@@ -102,6 +102,8 @@ import {
 } from './world/interiors';
 import { SkySystem, TIME_PRESETS, formatTimeLabel } from './world/sky';
 import { buildStreetProps } from './world/streetProps';
+import { buildLaneGraph } from './world/laneGraph';
+import { createTrafficSignalController } from './world/trafficSignals';
 import type { DistrictId } from './world/types';
 
 async function bootstrap(): Promise<void> {
@@ -159,6 +161,8 @@ async function bootstrap(): Promise<void> {
 
   // Build deterministic coastal Miami world + live PMREM reflections + street props
   const blueprint = createCityBlueprint();
+  const trafficSignals = createTrafficSignalController(blueprint.trafficSignals);
+  const laneGraph = buildLaneGraph(blueprint.trafficNodes);
   const sky = new SkySystem(scene, renderer);
   const cityHandles = buildCityScene(scene, blueprint);
   const streetProps = buildStreetProps(scene, blueprint);
@@ -1398,6 +1402,7 @@ async function bootstrap(): Promise<void> {
           pWorld.x,
           pWorld.z,
           pedestrians,
+          { elapsed, signals: trafficSignals, laneGraph },
         );
         stepPedestrians(pedestrians, vehicles, dt, trafficCars, blueprint.colliders, pWorld.x, pWorld.z);
         focusVec.set(pWorld.x, pWorld.y, pWorld.z);
@@ -1416,7 +1421,7 @@ async function bootstrap(): Promise<void> {
           vehicleMeshes.get(v.id)?.syncFromState(v, skyRes.nightFactor, dt, false, pWorld.x, pWorld.z);
         }
         activeHeadlights.sync(null, skyRes.nightFactor);
-        trafficMeshes.syncFromState(trafficCars, skyRes.nightFactor, pWorld.x, pWorld.z);
+        trafficMeshes.syncFromState(trafficCars, skyRes.nightFactor, pWorld.x, pWorld.z, elapsed);
         pedestrianMeshes.syncFromState(pedestrians, dt, pWorld.x, pWorld.z, ragdollWorld);
         boatMeshes.update(elapsed, dt, skyRes.nightFactor);
         beaconRenderer.update(elapsed, missions, activeInterior.id);
@@ -1868,6 +1873,12 @@ async function bootstrap(): Promise<void> {
       player.x,
       player.z,
       pedestrians,
+      {
+        elapsed,
+        signals: trafficSignals,
+        laneGraph,
+        playerPos: activeVehicle ? null : { x: player.x, z: player.z, onFoot: true },
+      },
     );
 
     // 3. Now step player (using up-to-date car positions so traffic can NEVER move onto/through the player!)
@@ -2199,7 +2210,7 @@ async function bootstrap(): Promise<void> {
       activeBodyGroup,
       cameraCtrl.mode === 'hood',
     );
-    trafficMeshes.syncFromState(trafficCars, skyRes.nightFactor, player.x, player.z);
+    trafficMeshes.syncFromState(trafficCars, skyRes.nightFactor, player.x, player.z, elapsed);
     pedestrianMeshes.syncFromState(pedestrians, dt, player.x, player.z, ragdollWorld);
     boatMeshes.update(elapsed, dt, skyRes.nightFactor);
     beaconRenderer.update(elapsed, missions, null);

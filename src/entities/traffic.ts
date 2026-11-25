@@ -14,8 +14,19 @@ import { resolveCarVsBuildingSAT, resolveCarVsCarSAT, resolveCarVsObbSAT } from 
 import { DynamicPointGrid, forEachNearbyAABB, forEachNearbyOBB } from '../core/spatialGrid';
 import type { CarModelKind } from '../world/assets';
 import { getGroundHeight, isDeepWater } from '../world/cityData';
+import {
+  buildLaneGraph,
+  getLaneByNodes,
+  sampleConnector,
+  sampleLookaheadOnRoute,
+  sampleRoadLane,
+  type IntersectionConnector,
+  type LaneGraph,
+  type RoadLane,
+} from '../world/laneGraph';
 import { createLightGlowTexture } from '../world/postfx';
 import { createContactShadowTexture } from '../world/textures';
+import type { TrafficSignalController } from '../world/trafficSignals';
 import type { TrafficNode } from '../world/types';
 import { createSculptedTrafficBodyGeometry } from './carGeometry';
 import type { VehicleState } from './vehicle';
@@ -42,11 +53,36 @@ export interface TrafficCarState {
   fromNode: number;
   toNode: number;
   progress: number;
+  /** Directed road lane id in LaneGraph (-1 if uninitialized) */
+  laneId: number;
+  /** Active Bezier intersection connector id (-1 while driving on a straight road lane) */
+  connectorId: number;
+  /** Pre-selected upcoming Bezier intersection connector id (used for turn blinkers & corner braking) */
+  nextConnectorId: number;
+  /** Arc-length distance (meters) along the active lane or Bezier connector */
+  distAlong: number;
+  /** Turn indicator state: -1 = left blinker, 0 = off, +1 = right blinker */
+  turnSignal: -1 | 0 | 1;
+  /** True while braking or holding stopped at a signal/obstacle (lights up rear brake lamps) */
+  braking: boolean;
+  /** Seconds spent waiting behind a stationary vehicle in-lane (triggers smooth lateral bypass) */
+  blockedTimer: number;
+  /** Smooth temporary lateral lane offset (meters, negative = left) while bypassing a parked car */
+  lateralOffset: number;
+  /** Cumulative wheel rotation angle (radians) */
+  wheelSpin: number;
   lastImpactSpeed: number;
   lastImpactX: number;
   lastImpactZ: number;
   lastImpactNx: number;
   lastImpactNz: number;
+}
+
+export interface TrafficStepContext {
+  elapsed?: number;
+  signals?: TrafficSignalController | null;
+  laneGraph?: LaneGraph | null;
+  playerPos?: { x: number; z: number; onFoot: boolean } | null;
 }
 
 const TRAFFIC_MODELS: CarModelKind[] = ['taxi', 'suv', 'ev', 'coupe', 'gt', 'jdm', 'spyder'];
@@ -73,38 +109,87 @@ const TRAFFIC_RECYCLE_DIST = 320;
 const TRAFFIC_SPAWN_MIN = 230;
 const TRAFFIC_SPAWN_MAX = 305;
 
+// Industry-standard IDM (Intelligent Driver Model) longitudinal parameters
+const IDM_A_MAX = 2.6; // m/s^2 comfortable urban acceleration
+const IDM_B_COMF = 3.4; // m/s^2 comfortable braking
+const IDM_B_MAX = 10.5; // m/s^2 emergency braking
+const IDM_S0 = 2.8; // m minimum standstill bumper-to-bumper gap
+const IDM_T = 1.25; // s safe time headway
+const HALF_CAR_LEN = 2.28; // m
+const TURN_SIGNAL_LOOKAHEAD = 26.0; // m before stop line to start blinking
+const TWO_SQRT_AB = 2 * Math.sqrt(IDM_A_MAX * IDM_B_COMF);
+
+// Cached lane graphs per blueprint node array (zero rebuild cost per frame!)
+const laneGraphCache = new WeakMap<readonly TrafficNode[], LaneGraph>();
+
+export function getOrBuildLaneGraph(nodes: readonly TrafficNode[]): LaneGraph {
+  let cached = laneGraphCache.get(nodes);
+  if (!cached) {
+    cached = buildLaneGraph(nodes);
+    laneGraphCache.set(nodes, cached);
+  }
+  return cached;
+}
+
+/** Deterministic route choice at an intersection, gently preferring straight travel like real urban traffic. */
+function pickNextConnector(car: TrafficCarState, lane: RoadLane, graph: LaneGraph): number {
+  const outs = lane.outgoingConnectors;
+  if (outs.length === 0) return -1;
+  if (outs.length === 1) return outs[0];
+
+  const hash = Math.abs(
+    Math.imul(car.id + 13, 2654435761) ^
+      Math.imul(lane.id + 7, 1597334677) ^
+      Math.imul(Math.floor(car.x + car.z) + 1024, 3812015801),
+  );
+  // Real city drivers continue straight ~55% of the time when a straight option exists
+  const straightId = outs.find((cid) => graph.connectors[cid].turnKind === 'straight');
+  if (straightId !== undefined && hash % 100 < 55) {
+    return straightId;
+  }
+  return outs[hash % outs.length];
+}
+
+/** Evaluates IDM longitudinal acceleration for an obstacle at net bumper gap `gap` with relative closing speed `dv`. */
+function computeIdmInteraction(v: number, gap: number, dv: number, minGap = IDM_S0, headway = IDM_T): number {
+  const sStar = minGap + Math.max(0, v * headway + (v * dv) / TWO_SQRT_AB);
+  const effGap = Math.max(gap, 0.2);
+  const ratio = sStar / effGap;
+  return -IDM_A_MAX * ratio * ratio;
+}
+
 export function createTrafficCars(nodes: TrafficNode[], count = 48): TrafficCarState[] {
   const rng = createRng(991122);
   const cars: TrafficCarState[] = [];
   if (nodes.length === 0) return cars;
 
-  // Identify central & coastal nodes so the player's starting neighborhood has lively traffic immediately
-  const coreIndices: number[] = [];
-  for (let i = 0; i < nodes.length; i++) {
-    if (nodes[i].x >= -240 && nodes[i].z >= -240 && nodes[i].neighbors.length > 0) {
-      coreIndices.push(i);
+  const graph = getOrBuildLaneGraph(nodes);
+  if (graph.lanes.length === 0) return cars;
+
+  // Identify central & coastal lanes so the player's starting neighborhood has lively traffic immediately
+  const coreLanes: RoadLane[] = [];
+  for (const lane of graph.lanes) {
+    const midX = (lane.startX + lane.endX) * 0.5;
+    const midZ = (lane.startZ + lane.endZ) * 0.5;
+    if (midX >= -240 && midZ >= -240) {
+      coreLanes.push(lane);
     }
   }
 
   for (let i = 0; i < count; i++) {
-    const preferCore = coreIndices.length > 0 && i % 5 < 2;
-    let chosenFrom = -1;
-    let chosenTo = -1;
-    let chosenProgress = 0.5;
+    const preferCore = coreLanes.length > 0 && i % 5 < 2;
+    let chosenLane: RoadLane | null = null;
+    let chosenDist = 0;
     let chosenPos = { x: 0, z: 0, yaw: 0 };
 
-    for (let attempt = 0; attempt < 14; attempt++) {
-      const fromIdx =
-        preferCore && attempt < 8
-          ? coreIndices[Math.floor(rng() * coreIndices.length)]
-          : Math.floor(rng() * nodes.length);
-      const from = nodes[fromIdx];
-      if (!from || from.neighbors.length === 0) continue;
-      const toIdx = from.neighbors[Math.floor(rng() * from.neighbors.length)];
-      const to = nodes[toIdx];
-      if (!to) continue;
-      const progress = 0.12 + rng() * 0.76;
-      const pos = lanePosition(from, to, progress);
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const lane =
+        preferCore && attempt < 9
+          ? coreLanes[Math.floor(rng() * coreLanes.length)]
+          : graph.lanes[Math.floor(rng() * graph.lanes.length)];
+      const frac = 0.1 + rng() * 0.72;
+      const dist = frac * lane.length;
+      const pos = sampleRoadLane(lane, dist);
 
       let crowded = false;
       for (let j = 0; j < cars.length; j++) {
@@ -115,23 +200,24 @@ export function createTrafficCars(nodes: TrafficNode[], count = 48): TrafficCarS
           break;
         }
       }
-      chosenFrom = fromIdx;
-      chosenTo = toIdx;
-      chosenProgress = progress;
+      chosenLane = lane;
+      chosenDist = dist;
       chosenPos = pos;
       if (!crowded) break;
     }
 
-    if (chosenFrom < 0) continue;
+    if (!chosenLane) continue;
     const modelKind = TRAFFIC_MODELS[i % TRAFFIC_MODELS.length];
-    const initSpeed = 11 + rng() * 6.5;
+    const cruiseSpeed = Math.min(chosenLane.speedLimit + 1.5, 11.5 + rng() * 5.0);
+    const initSpeed = Math.min(cruiseSpeed, 10 + rng() * 4.5);
     const mass =
       modelKind === 'suv'
         ? 2150
         : modelKind === 'taxi' || modelKind === 'ev'
           ? 1720
           : 1520;
-    cars.push({
+
+    const car: TrafficCarState = {
       id: i,
       modelKind,
       x: chosenPos.x,
@@ -147,17 +233,28 @@ export function createTrafficCars(nodes: TrafficNode[], count = 48): TrafficCarS
       rollTilt: 0,
       suspOffset: 0,
       speed: initSpeed,
-      cruiseSpeed: 12 + rng() * 6.5,
+      cruiseSpeed,
       color: modelKind === 'taxi' ? 0xf5b81d : TRAFFIC_COLORS[i % TRAFFIC_COLORS.length],
-      fromNode: chosenFrom,
-      toNode: chosenTo,
-      progress: chosenProgress,
+      fromNode: chosenLane.fromNode,
+      toNode: chosenLane.toNode,
+      progress: clamp(chosenDist / chosenLane.length, 0, 1),
+      laneId: chosenLane.id,
+      connectorId: -1,
+      nextConnectorId: -1,
+      distAlong: chosenDist,
+      turnSignal: 0,
+      braking: false,
+      blockedTimer: 0,
+      lateralOffset: 0,
+      wheelSpin: rng() * Math.PI * 2,
       lastImpactSpeed: 0,
       lastImpactX: chosenPos.x,
       lastImpactZ: chosenPos.z,
       lastImpactNx: 0,
       lastImpactNz: 1,
-    });
+    };
+    car.nextConnectorId = pickNextConnector(car, chosenLane, graph);
+    cars.push(car);
   }
   return cars;
 }
@@ -181,7 +278,7 @@ export function findNearestTrafficCar(
 }
 
 /**
- * Relocates a commandeered AI traffic car slot to a distant road intersection (>220m away)
+ * Relocates a commandeered AI traffic car slot to a distant road lane (>220m away)
  * so the player drives the taken car as a full VehicleState while street traffic stays lively.
  */
 export function relocateTrafficCarAway(
@@ -191,191 +288,199 @@ export function relocateTrafficCarAway(
   avoidZ: number,
 ): void {
   if (nodes.length === 0) return;
-  let chosenIdx = -1;
+  const graph = getOrBuildLaneGraph(nodes);
+  if (graph.lanes.length === 0) return;
+
+  let chosenLane: RoadLane | null = null;
   let bestDistSq = -1;
-  for (let i = 0; i < nodes.length; i++) {
-    const n = nodes[i];
-    if (n.neighbors.length === 0) continue;
-    const dSq = (n.x - avoidX) * (n.x - avoidX) + (n.z - avoidZ) * (n.z - avoidZ);
+  for (let i = 0; i < graph.lanes.length; i++) {
+    const lane = graph.lanes[(i + car.id * 7) % graph.lanes.length];
+    const mx = (lane.startX + lane.endX) * 0.5;
+    const mz = (lane.startZ + lane.endZ) * 0.5;
+    const dSq = (mx - avoidX) * (mx - avoidX) + (mz - avoidZ) * (mz - avoidZ);
     if (dSq > 240 * 240 && dSq < 460 * 460) {
-      chosenIdx = i;
+      chosenLane = lane;
       break;
     }
     if (dSq > bestDistSq) {
       bestDistSq = dSq;
-      chosenIdx = i;
+      chosenLane = lane;
     }
   }
-  if (chosenIdx < 0) chosenIdx = 0;
-  const from = nodes[chosenIdx];
-  if (from.neighbors.length === 0) return;
-  const toIdx = from.neighbors[car.id % from.neighbors.length];
-  const to = nodes[toIdx];
-  const pos = lanePosition(from, to, 0.25);
-  car.fromNode = chosenIdx;
-  car.toNode = toIdx;
+  if (!chosenLane) chosenLane = graph.lanes[0];
+  const distAlong = chosenLane.length * 0.25;
+  const pos = sampleRoadLane(chosenLane, distAlong);
+  car.fromNode = chosenLane.fromNode;
+  car.toNode = chosenLane.toNode;
+  car.laneId = chosenLane.id;
+  car.connectorId = -1;
+  car.distAlong = distAlong;
   car.progress = 0.25;
+  car.nextConnectorId = pickNextConnector(car, chosenLane, graph);
   car.x = pos.x;
   car.z = pos.z;
   car.y = getGroundHeight(pos.x, pos.z);
   car.yaw = pos.yaw;
   car.yawRate = 0;
-  car.vx = Math.sin(pos.yaw) * car.cruiseSpeed;
-  car.vz = -Math.cos(pos.yaw) * car.cruiseSpeed;
-  car.speed = car.cruiseSpeed;
+  const spd = Math.min(car.cruiseSpeed, chosenLane.speedLimit);
+  car.vx = Math.sin(pos.yaw) * spd;
+  car.vz = -Math.cos(pos.yaw) * spd;
+  car.speed = spd;
   car.stunnedTimer = 0;
   car.pitchTilt = 0;
   car.rollTilt = 0;
   car.suspOffset = 0;
-}
-
-function lanePosition(
-  from: TrafficNode,
-  to: TrafficNode,
-  t: number,
-): { x: number; z: number; yaw: number } {
-  const dx = to.x - from.x;
-  const dz = to.z - from.z;
-  const len = Math.hypot(dx, dz) || 1;
-  const rx = -dz / len;
-  const rz = dx / len;
-  const laneOffset = 3.8;
-  return {
-    x: from.x + dx * t + rx * laneOffset,
-    z: from.z + dz * t + rz * laneOffset,
-    yaw: yawFromDir(dx, dz),
-  };
+  car.turnSignal = 0;
+  car.braking = false;
+  car.blockedTimer = 0;
+  car.lateralOffset = 0;
 }
 
 let trafficRecycleCursor = 0;
 
 /**
  * Invisibly recycles a distant AI traffic car (> TRAFFIC_RECYCLE_DIST away) onto an
- * uncrowded road segment in the outer horizon ring [TRAFFIC_SPAWN_MIN, TRAFFIC_SPAWN_MAX]
+ * uncrowded road lane in the outer horizon ring [TRAFFIC_SPAWN_MIN, TRAFFIC_SPAWN_MAX]
  * around the player so every avenue stays lively without cars ever popping into view.
  */
 function recycleTrafficNearFocus(
   car: TrafficCarState,
   cars: TrafficCarState[],
-  nodes: TrafficNode[],
+  graph: LaneGraph,
   playerVehicles: VehicleState[],
   focusX: number,
   focusZ: number,
 ): void {
-  const nLen = nodes.length;
-  if (nLen === 0) return;
+  const lLen = graph.lanes.length;
+  if (lLen === 0) return;
   const minSq = TRAFFIC_SPAWN_MIN * TRAFFIC_SPAWN_MIN;
   const maxSq = TRAFFIC_SPAWN_MAX * TRAFFIC_SPAWN_MAX;
-  const start = trafficRecycleCursor % nLen;
-  trafficRecycleCursor = (trafficRecycleCursor + 7) % nLen;
+  const start = trafficRecycleCursor % lLen;
+  trafficRecycleCursor = (trafficRecycleCursor + 11) % lLen;
 
-  for (let step = 0; step < nLen; step++) {
-    const fromIdx = (start + step) % nLen;
-    const from = nodes[fromIdx];
-    if (from.neighbors.length === 0) continue;
+  for (let step = 0; step < lLen; step++) {
+    const lane = graph.lanes[(start + step) % lLen];
+    const t = 0.2 + ((car.id * 17 + step * 13) % 50) / 100;
+    const dist = t * lane.length;
+    const pos = sampleRoadLane(lane, dist);
+    const dSq = (pos.x - focusX) * (pos.x - focusX) + (pos.z - focusZ) * (pos.z - focusZ);
+    if (dSq < minSq || dSq > maxSq) continue;
 
-    for (let k = 0; k < from.neighbors.length; k++) {
-      const toIdx = from.neighbors[(car.id + k) % from.neighbors.length];
-      const to = nodes[toIdx];
-      if (!to) continue;
-      const t = 0.25 + ((car.id * 17 + step * 13) % 50) / 100;
-      const pos = lanePosition(from, to, t);
-      const dSq = (pos.x - focusX) * (pos.x - focusX) + (pos.z - focusZ) * (pos.z - focusZ);
-      if (dSq < minSq || dSq > maxSq) continue;
-
-      let clear = true;
-      for (let j = 0; j < cars.length; j++) {
-        const o = cars[j];
-        if (o === car) continue;
-        const dx = o.x - pos.x;
-        const dz = o.z - pos.z;
-        if (dx * dx + dz * dz < 20 * 20) {
-          clear = false;
-          break;
-        }
+    let clear = true;
+    for (let j = 0; j < cars.length; j++) {
+      const o = cars[j];
+      if (o === car) continue;
+      const dx = o.x - pos.x;
+      const dz = o.z - pos.z;
+      if (dx * dx + dz * dz < 20 * 20) {
+        clear = false;
+        break;
       }
-      if (!clear) continue;
-      for (let j = 0; j < playerVehicles.length; j++) {
-        const pv = playerVehicles[j];
-        const dx = pv.x - pos.x;
-        const dz = pv.z - pos.z;
-        if (dx * dx + dz * dz < 24 * 24) {
-          clear = false;
-          break;
-        }
-      }
-      if (!clear) continue;
-
-      car.fromNode = fromIdx;
-      car.toNode = toIdx;
-      car.progress = t;
-      car.x = pos.x;
-      car.z = pos.z;
-      car.y = getGroundHeight(pos.x, pos.z);
-      car.yaw = pos.yaw;
-      car.yawRate = 0;
-      car.speed = car.cruiseSpeed;
-      car.vx = Math.sin(pos.yaw) * car.cruiseSpeed;
-      car.vz = -Math.cos(pos.yaw) * car.cruiseSpeed;
-      car.pitchTilt = 0;
-      car.rollTilt = 0;
-      car.suspOffset = 0;
-      return;
     }
+    if (!clear) continue;
+    for (let j = 0; j < playerVehicles.length; j++) {
+      const pv = playerVehicles[j];
+      const dx = pv.x - pos.x;
+      const dz = pv.z - pos.z;
+      if (dx * dx + dz * dz < 24 * 24) {
+        clear = false;
+        break;
+      }
+    }
+    if (!clear) continue;
+
+    car.fromNode = lane.fromNode;
+    car.toNode = lane.toNode;
+    car.laneId = lane.id;
+    car.connectorId = -1;
+    car.distAlong = dist;
+    car.progress = t;
+    car.nextConnectorId = pickNextConnector(car, lane, graph);
+    car.x = pos.x;
+    car.z = pos.z;
+    car.y = getGroundHeight(pos.x, pos.z);
+    car.yaw = pos.yaw;
+    car.yawRate = 0;
+    const spd = Math.min(car.cruiseSpeed, lane.speedLimit);
+    car.speed = spd;
+    car.vx = Math.sin(pos.yaw) * spd;
+    car.vz = -Math.cos(pos.yaw) * spd;
+    car.pitchTilt = 0;
+    car.rollTilt = 0;
+    car.suspOffset = 0;
+    car.turnSignal = 0;
+    car.braking = false;
+    car.blockedTimer = 0;
+    car.lateralOffset = 0;
+    return;
   }
 }
 
 /**
- * Projects a recovered traffic car onto the closest road edge & progress t matching its heading,
- * so post-crash cars resume driving smoothly from where they stopped instead of snapping across lanes!
+ * Projects a recovered post-crash traffic car onto the closest directed road lane & distance
+ * aligned with its current heading so cars resume driving smoothly without snapping across lanes!
  */
-function reattachTrafficToNearestLane(car: TrafficCarState, nodes: TrafficNode[]): void {
-  if (nodes.length === 0) return;
+function reattachTrafficToNearestLane(car: TrafficCarState, graph: LaneGraph): void {
+  if (graph.lanes.length === 0) return;
   const cFx = Math.sin(car.yaw);
   const cFz = -Math.cos(car.yaw);
-  let bestFrom = car.fromNode;
-  let bestTo = car.toNode;
-  let bestT = 0.25;
+  let bestLane = graph.lanes[0];
+  let bestDist = 0;
   let bestScore = Infinity;
 
-  for (let i = 0; i < nodes.length; i++) {
-    const a = nodes[i];
-    if (a.neighbors.length === 0) continue;
-    for (let k = 0; k < a.neighbors.length; k++) {
-      const j = a.neighbors[k];
-      const b = nodes[j];
-      if (!b) continue;
-      const dx = b.x - a.x;
-      const dz = b.z - a.z;
-      const lenSq = dx * dx + dz * dz;
-      if (lenSq < 1) continue;
-      const len = Math.sqrt(lenSq);
-      // Right-hand lane centerline endpoints
-      const rx = (-dz / len) * 3.8;
-      const rz = (dx / len) * 3.8;
-      const ax = a.x + rx;
-      const az = a.z + rz;
-      const t = clamp(((car.x - ax) * dx + (car.z - az) * dz) / lenSq, 0.05, 0.92);
-      const px = ax + dx * t;
-      const pz = az + dz * t;
-      const dSq = (car.x - px) * (car.x - px) + (car.z - pz) * (car.z - pz);
-      const align = (dx / len) * cFx + (dz / len) * cFz;
-      // Gently prefer the lane aligned with the car's current facing direction
-      const score = dSq + (1 - align) * 28;
-      if (score < bestScore) {
-        bestScore = score;
-        bestFrom = i;
-        bestTo = j;
-        bestT = t;
-      }
+  for (let i = 0; i < graph.lanes.length; i++) {
+    const lane = graph.lanes[i];
+    const proj = clamp(
+      (car.x - lane.startX) * lane.dirX + (car.z - lane.startZ) * lane.dirZ,
+      0,
+      lane.length * 0.92,
+    );
+    const px = lane.startX + lane.dirX * proj;
+    const pz = lane.startZ + lane.dirZ * proj;
+    const dSq = (car.x - px) * (car.x - px) + (car.z - pz) * (car.z - pz);
+    const align = lane.dirX * cFx + lane.dirZ * cFz;
+    const score = dSq + (1 - align) * 28;
+    if (score < bestScore) {
+      bestScore = score;
+      bestLane = lane;
+      bestDist = proj;
     }
   }
 
-  car.fromNode = bestFrom;
-  car.toNode = bestTo;
-  car.progress = bestT;
+  car.laneId = bestLane.id;
+  car.connectorId = -1;
+  car.fromNode = bestLane.fromNode;
+  car.toNode = bestLane.toNode;
+  car.distAlong = bestDist;
+  car.progress = clamp(bestDist / bestLane.length, 0, 1);
+  car.nextConnectorId = pickNextConnector(car, bestLane, graph);
   car.speed = Math.min(car.speed, 2.5);
   car.yawRate = 0;
+  car.blockedTimer = 0;
+  car.lateralOffset = 0;
+}
+
+/** Ensures a car's directed lane/connector state stays synchronized if tests mutate fromNode/toNode/progress. */
+function ensureSyncedLaneState(car: TrafficCarState, graph: LaneGraph): RoadLane | null {
+  if (car.connectorId >= 0) {
+    const conn = graph.connectors[car.connectorId];
+    if (conn) return graph.lanes[conn.fromLaneId] ?? null;
+    car.connectorId = -1;
+  }
+
+  let lane = car.laneId >= 0 ? graph.lanes[car.laneId] : null;
+  if (!lane || lane.fromNode !== car.fromNode || lane.toNode !== car.toNode) {
+    lane = getLaneByNodes(graph, car.fromNode, car.toNode) ?? graph.lanes[0] ?? null;
+    if (!lane) return null;
+    car.laneId = lane.id;
+    car.connectorId = -1;
+    car.distAlong = clamp(car.progress, 0, 1) * lane.length;
+    car.nextConnectorId = pickNextConnector(car, lane, graph);
+  }
+  if (car.nextConnectorId < 0 || graph.connectors[car.nextConnectorId]?.fromLaneId !== lane.id) {
+    car.nextConnectorId = pickNextConnector(car, lane, graph);
+  }
+  return lane;
 }
 
 const trafficGrid = new DynamicPointGrid(20, 128, 512);
@@ -391,11 +496,17 @@ export function stepTraffic(
   focusX?: number,
   focusZ?: number,
   pedestrians?: ReadonlyArray<{ x: number; z: number; ragdollMode: string }>,
+  context?: TrafficStepContext,
 ): void {
   const safeDt = clamp(dt, 0.001, 0.05);
   const recycleSq = TRAFFIC_RECYCLE_DIST * TRAFFIC_RECYCLE_DIST;
   const renderDistSq = TRAFFIC_RENDER_DIST * TRAFFIC_RENDER_DIST;
   let recycledThisStep = 0;
+
+  const graph = context?.laneGraph ?? getOrBuildLaneGraph(nodes);
+  const signals = context?.signals ?? null;
+  const elapsed = context?.elapsed ?? 0;
+  const playerPos = context?.playerPos ?? null;
 
   // Build O(N) spatial hashes once per tick for fast neighbor/pedestrian/SAT lookups!
   trafficGrid.rebuild(cars);
@@ -403,7 +514,7 @@ export function stepTraffic(
     trafficPedGrid.rebuild(pedestrians);
   }
 
-  // 1. Advance either lane-following AI or free-skidding post-crash rigid-body physics!
+  // 1. Advance either IDM+PurePursuit lane-graph AI or free-skidding post-crash rigid-body physics
   for (let i = 0; i < cars.length; i++) {
     const car = cars[i];
     car.lastImpactSpeed = 0;
@@ -415,7 +526,7 @@ export function stepTraffic(
       const dfz = car.z - focusZ;
       distFocusSq = dfx * dfx + dfz * dfz;
       if (car.stunnedTimer <= 0 && recycledThisStep < 2 && distFocusSq > recycleSq) {
-        recycleTrafficNearFocus(car, cars, nodes, playerVehicles, focusX, focusZ);
+        recycleTrafficNearFocus(car, cars, graph, playerVehicles, focusX, focusZ);
         recycledThisStep++;
         const nfx = car.x - focusX;
         const nfz = car.z - focusZ;
@@ -426,6 +537,8 @@ export function stepTraffic(
     if (car.stunnedTimer > 0) {
       // Free-skidding arcade crash physics: car spins & slides freely on its tires, then settles cleanly to a stop
       car.stunnedTimer = Math.max(0, car.stunnedTimer - safeDt);
+      car.braking = true;
+      car.turnSignal = 0;
       const prevX = car.x;
       const prevZ = car.z;
 
@@ -478,154 +591,357 @@ export function stepTraffic(
       car.rollTilt = lerp(car.rollTilt, clamp(car.yawRate * 0.04, -0.1, 0.1), clamp(safeDt * 8, 0, 1));
       car.suspOffset = lerp(car.suspOffset, 0, clamp(safeDt * 9, 0, 1));
 
-      // Keep car in free-skid damping until nearly stopped, then ALWAYS reattach to nearest road segment!
       if (car.stunnedTimer <= 0) {
         if (car.speed > 1.8) {
           car.stunnedTimer = 0.25;
         } else {
-          reattachTrafficToNearestLane(car, nodes);
+          reattachTrafficToNearestLane(car, graph);
         }
       }
       continue;
     }
 
-    const from = nodes[car.fromNode];
-    const to = nodes[car.toNode];
-    if (!from || !to) continue;
-    const segLen = Math.hypot(to.x - from.x, to.z - from.z) || 1;
+    const activeLane = ensureSyncedLaneState(car, graph);
+    if (!activeLane) continue;
+    const activeConn: IntersectionConnector | null =
+      car.connectorId >= 0 ? (graph.connectors[car.connectorId] ?? null) : null;
+    const nextConn: IntersectionConnector | null =
+      !activeConn && car.nextConnectorId >= 0 ? (graph.connectors[car.nextConnectorId] ?? null) : null;
 
     const fx = Math.sin(car.yaw);
     const fz = -Math.cos(car.yaw);
-    const rx = -fz;
-    const rz = fx;
-    let targetSpeed = car.cruiseSpeed;
+    const rx = Math.cos(car.yaw);
+    const rz = Math.sin(car.yaw);
 
-    // 1a. Brake cleanly for player vehicles (parked or moving) ahead in our lane
-    for (let pvi = 0; pvi < playerVehicles.length; pvi++) {
-      const pv = playerVehicles[pvi];
-      const dx = pv.x - car.x;
-      const dz = pv.z - car.z;
-      const dSq = dx * dx + dz * dz;
-      if (dSq > 17 * 17) continue;
-      const dist = Math.sqrt(dSq) || 0.001;
-      const fwdProj = dx * fx + dz * fz;
-      const latProj = Math.abs(dx * rx + dz * rz);
-      if (fwdProj > 0 && latProj < 3.4) {
-        if (dist < 10.5) {
-          targetSpeed = 0;
-          break;
+    // Desired free-flow speed respects road hierarchy and active Bezier curvature speed cap
+    const baseLimit = activeConn ? activeConn.maxSpeed : activeLane.speedLimit;
+    const v0 = Math.min(car.cruiseSpeed, baseLimit);
+    const v = car.speed;
+
+    // Free-road IDM acceleration term
+    const speedRatio = v / Math.max(0.5, v0);
+    const aFree = IDM_A_MAX * (1 - speedRatio * speedRatio * speedRatio * speedRatio);
+    let minIntAccel = 0; // Most restrictive interaction term (<= 0)
+    let hasStopConstraint = false;
+    let stoppedForSignalOrPed = false;
+    let stationaryBlockerAhead = false;
+
+    const applyConstraint = (gap: number, vLead: number, minGap = IDM_S0, headway = IDM_T) => {
+      const aInt = computeIdmInteraction(v, gap, v - vLead, minGap, headway);
+      if (aInt < minIntAccel) minIntAccel = aInt;
+      if (gap < minGap + 3.5 && vLead < 0.8) hasStopConstraint = true;
+    };
+
+    // 1a. Upcoming turn speed-limit lookahead & turn indicator activation
+    if (activeConn) {
+      car.turnSignal = activeConn.turnKind === 'left' ? -1 : activeConn.turnKind === 'right' ? 1 : 0;
+    } else if (nextConn) {
+      const distToStopLine = activeLane.length - car.distAlong;
+      if (distToStopLine <= TURN_SIGNAL_LOOKAHEAD) {
+        car.turnSignal = nextConn.turnKind === 'left' ? -1 : nextConn.turnKind === 'right' ? 1 : 0;
+      } else {
+        car.turnSignal = 0;
+      }
+
+      // Smooth kinematic corner-entry deceleration before entering a left/right turn connector
+      if (nextConn.maxSpeed < v0 && distToStopLine > 0 && distToStopLine < 28) {
+        if (v > nextConn.maxSpeed) {
+          const reqDecel = (v * v - nextConn.maxSpeed * nextConn.maxSpeed) / (2 * Math.max(distToStopLine, 1.5));
+          if (reqDecel > 0.4) {
+            minIntAccel = Math.min(minIntAccel, -Math.min(IDM_B_MAX, reqDecel + 0.4) - aFree);
+          }
         }
-        targetSpeed = Math.min(targetSpeed, car.cruiseSpeed * clamp((dist - 10.5) / 6.5, 0, 1));
+      }
+    } else {
+      car.turnSignal = 0;
+    }
+
+    // 1b. Traffic signal stop-line compliance (4-phase N-S / E-W with yellow-light commitment zone)
+    if (!activeConn && signals) {
+      const aspect = signals.getVehicleAspect(activeLane.toNode, activeLane.axis, elapsed);
+      if (aspect === 'red' || aspect === 'yellow') {
+        const bumperGapToLine = activeLane.length - car.distAlong - HALF_CAR_LEN;
+        let mustStop = false;
+        if (aspect === 'red') {
+          // Stop if front bumper hasn't already crossed well past the stop line
+          mustStop = bumperGapToLine > -1.2 && bumperGapToLine < 34;
+        } else {
+          // Yellow commitment zone: stop if comfortable braking distance fits before stop line
+          const comfortableStopDist = (v * v) / (2 * 4.2);
+          mustStop = bumperGapToLine > 1.2 && bumperGapToLine < 34 && bumperGapToLine >= comfortableStopDist * 0.72;
+        }
+        if (mustStop) {
+          const effGap = Math.max(0.05, bumperGapToLine);
+          applyConstraint(effGap, 0, 1.2, 0.55);
+          // Crisp stop-line braking floor eliminates asymptotic IDM creep right before the crosswalk
+          if (effGap < 18) {
+            const stopDecel = (v * v) / (2 * Math.max(effGap - 0.6, 0.25)) + 0.5;
+            minIntAccel = Math.min(minIntAccel, -Math.min(IDM_B_MAX, stopDecel) - aFree);
+          }
+          if (effGap < 2.2 && v < 1.5) {
+            minIntAccel = -IDM_B_MAX - aFree;
+          }
+          stoppedForSignalOrPed = true;
+        }
       }
     }
 
-    // 1b. Smooth following distance & deadlock-free intersection yielding via spatial hash!
-    if (targetSpeed > 0) {
-      trafficGrid.forEachIndexInRadius(car.x, car.z, 18.5, (j) => {
-        if (i === j) return;
-        const other = cars[j];
-        const dx = other.x - car.x;
-        const dz = other.z - car.z;
-        const dSq = dx * dx + dz * dz;
-        if (dSq > 18 * 18) return;
-        const fwdProj = dx * fx + dz * fz;
-        if (fwdProj <= 0.5) return;
-        const dist = Math.sqrt(dSq) || 0.001;
-        const latProj = Math.abs(dx * rx + dz * rz);
-        const oFx = Math.sin(other.yaw);
-        const oFz = -Math.cos(other.yaw);
-        const headingDot = fx * oFx + fz * oFz;
+    // 1c. Spatial-hash AI car-following, intersection conflict-zone yielding & left-turn yielding
+    const approachingStop = !activeConn && activeLane.length - car.distAlong < 14;
+    const enteringLeftTurn =
+      (approachingStop && nextConn?.turnKind === 'left') ||
+      (activeConn?.turnKind === 'left' && car.distAlong < activeConn.length * 0.35);
 
-        if (headingDot > 0.45 && latProj < 2.8) {
-          // Same-lane following: maintain clean 9.5m center-to-center spacing (~5m bumper gap)
-          if (dist < 9.5 || other.stunnedTimer > 0) {
-            targetSpeed = 0;
-            return false;
-          }
-          const followFactor = clamp((dist - 9.5) / 8.5, 0, 1);
-          targetSpeed = Math.min(targetSpeed, other.speed + (car.cruiseSpeed - other.speed) * followFactor * 0.65);
-        } else if (headingDot < -0.65 && latProj < 2.3 && dist < 11) {
-          // Head-on obstacle blocking our lane (e.g. spun-out car)
-          targetSpeed = 0;
-          return false;
-        } else if (Math.abs(headingDot) <= 0.45 && dist < 16 && fwdProj > dist * 0.52) {
-          // Cross-traffic approaching intersection: yield cleanly if other car is crossing in front of our lane
-          const otherHeadingTowardMe = (car.x - other.x) * oFx + (car.z - other.z) * oFz;
-          const otherAlreadyInPath = latProj < 4.5 && fwdProj < 12;
-          if (otherAlreadyInPath || (otherHeadingTowardMe > -2 && (other.speed > car.speed + 0.5 || other.id < car.id))) {
-            targetSpeed = 0;
-            return false;
+    trafficGrid.forEachIndexInRadius(car.x, car.z, 26, (j) => {
+      if (i === j) return;
+      const other = cars[j];
+
+      const dx = other.x - car.x;
+      const dz = other.z - car.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq > 26 * 26) return;
+      const dist = Math.sqrt(dSq) || 0.001;
+      const fwdProj = dx * fx + dz * fz;
+      const latProj = Math.abs(dx * rx + dz * rz);
+      const oFx = Math.sin(other.yaw);
+      const oFz = -Math.cos(other.yaw);
+      const headingDot = fx * oFx + fz * oFz;
+
+      // Same-lane / same-connector car-following via IDM
+      if (fwdProj > 0.4 && headingDot > 0.45 && latProj < 2.65) {
+        const netGap = fwdProj - HALF_CAR_LEN * 2;
+        const vLead = Math.max(0, other.vx * fx + other.vz * fz);
+        if (other.stunnedTimer > 0) {
+          applyConstraint(netGap, 0, 3.2, 1.3);
+        } else {
+          applyConstraint(netGap, vLead);
+        }
+        if (other.speed < 0.8 && netGap < 7.5 && other.stunnedTimer <= 0) {
+          stationaryBlockerAhead = true;
+        }
+        return;
+      }
+
+      // Head-on obstacle blocking our lane (e.g. spun-out car)
+      if (fwdProj > 0.5 && headingDot < -0.65 && latProj < 2.2 && dist < 13) {
+        applyConstraint(fwdProj - HALF_CAR_LEN * 2, 0, 3.0, 1.2);
+        return;
+      }
+
+      // Intersection conflict-zone occupancy: never enter a connector if another car is crossing a conflicting path
+      const plannedConn = activeConn ?? (approachingStop ? nextConn : null);
+      if (plannedConn && other.connectorId >= 0) {
+        const isConflict = plannedConn.conflictingConnectorIds.includes(other.connectorId);
+        if (isConflict) {
+          const otherConn = graph.connectors[other.connectorId];
+          const otherProgress = otherConn ? other.distAlong / otherConn.length : 0;
+          // Yield if the other car is already further inside the intersection or has priority
+          if (!activeConn || otherProgress > car.distAlong / plannedConn.length + 0.05 || (other.id < car.id && dist < 14)) {
+            const gapToConflict = activeConn ? Math.max(0.2, dist - 5.2) : Math.max(0.2, activeLane.length - car.distAlong - HALF_CAR_LEN);
+            applyConstraint(gapToConflict, 0, 1.4, 1.0);
+            return;
           }
         }
-      });
+      }
+
+      // Left-turn yielding: yield to oncoming traffic approaching on opposing lane
+      if (enteringLeftTurn && nextConn && nextConn.yieldToLaneIds.length > 0) {
+        const isOpposingIncoming =
+          other.connectorId < 0 &&
+          nextConn.yieldToLaneIds.includes(other.laneId) &&
+          other.speed > 1.8;
+        if (isOpposingIncoming) {
+          const oppLane = graph.lanes[other.laneId];
+          const oppDistToBox = oppLane ? oppLane.length - other.distAlong : Infinity;
+          if (oppDistToBox < 24) {
+            const stopGap = activeConn ? 0.5 : Math.max(0.2, activeLane.length - car.distAlong - HALF_CAR_LEN);
+            applyConstraint(stopGap, 0, 1.2, 1.0);
+            stoppedForSignalOrPed = true;
+            return;
+          }
+        }
+      }
+
+      // General cross-traffic safety yield (for unsignalized intersections & mid-box protection)
+      if (fwdProj > 0.5 && Math.abs(headingDot) <= 0.45 && dist < 16 && fwdProj > dist * 0.48) {
+        const otherHeadingTowardMe = (car.x - other.x) * oFx + (car.z - other.z) * oFz;
+        const otherAlreadyInPath = latProj < 4.5 && fwdProj < 12;
+        if (otherAlreadyInPath || (otherHeadingTowardMe > -2 && (other.speed > car.speed + 0.5 || other.id < car.id))) {
+          applyConstraint(Math.max(0.2, fwdProj - HALF_CAR_LEN * 2), 0, 2.2, 1.0);
+        }
+      }
+    });
+
+    // 1d. Brake cleanly for player vehicles (parked or moving), supporting smooth parked-car bypass!
+    let stationaryBlockerOnLane = false;
+    const bypassWidthThreshold = Math.abs(car.lateralOffset) > 1.0 ? 2.15 : 2.95;
+    for (let pvIdx = 0; pvIdx < playerVehicles.length; pvIdx++) {
+      const pv = playerVehicles[pvIdx];
+      const dx = pv.x - car.x;
+      const dz = pv.z - car.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq > 22 * 22) continue;
+      const fwdProj = dx * fx + dz * fz;
+      const latProj = Math.abs(dx * rx + dz * rz);
+      const pvSpeed = Math.hypot(pv.vx, pv.vz);
+      if (pvSpeed < 0.7 && !activeConn) {
+        // Track whether the parked car is still beside or ahead of us on the original lane centerline
+        const laneDx = pv.x - (activeLane.startX + activeLane.dirX * car.distAlong);
+        const laneDz = pv.z - (activeLane.startZ + activeLane.dirZ * car.distAlong);
+        const laneFwd = laneDx * activeLane.dirX + laneDz * activeLane.dirZ;
+        const laneLat = Math.abs(laneDx * activeLane.rightX + laneDz * activeLane.rightZ);
+        if (laneFwd > -5.5 && laneFwd < 15.0 && laneLat < 2.6) {
+          stationaryBlockerOnLane = true;
+        }
+      }
+      const effLatThresh = pvSpeed < 0.7 ? bypassWidthThreshold : 2.95;
+      if (fwdProj > 0.4 && latProj < effLatThresh) {
+        const netGap = fwdProj - HALF_CAR_LEN * 2;
+        if (pvSpeed < 0.7) {
+          stationaryBlockerAhead = true;
+        }
+        const vLead = Math.max(0, pv.vx * fx + pv.vz * fz);
+        applyConstraint(netGap, vLead, 3.2, 1.35);
+      }
     }
 
-    // 1c. Yield calmly for pedestrians crossing directly in front of our bumper (spatial hash!)
-    if (targetSpeed > 0 && pedestrians && pedestrians.length > 0) {
-      trafficPedGrid.forEachIndexInRadius(car.x, car.z, 11.0, (pIdx) => {
+    // 1e. Yield calmly for pedestrians AND the on-foot player crossing directly in front of our bumper
+    if (pedestrians && pedestrians.length > 0) {
+      trafficPedGrid.forEachIndexInRadius(car.x, car.z, 13.0, (pIdx) => {
         const ped = pedestrians[pIdx];
         if (ped.ragdollMode !== 'normal') return;
         const dx = ped.x - car.x;
         const dz = ped.z - car.z;
         const dSq = dx * dx + dz * dz;
-        if (dSq > 10.5 * 10.5) return;
+        if (dSq > 13 * 13) return;
         const fwdProj = dx * fx + dz * fz;
         const latProj = Math.abs(dx * rx + dz * rz);
-        if (fwdProj > 1.5 && fwdProj < 10.5 && latProj < 2.1) {
-          targetSpeed = 0;
-          return false;
+        if (fwdProj > 1.2 && fwdProj < 12.5 && latProj < 2.2) {
+          applyConstraint(Math.max(0.1, fwdProj - HALF_CAR_LEN - 0.6), 0, 1.6, 1.0);
+          stoppedForSignalOrPed = true;
         }
       });
     }
-
-    // Crisp braking vs smooth city acceleration so cars stop well before bumpers touch!
-    const accelRate = targetSpeed < car.speed ? 10.5 : 3.4;
-    car.speed = lerp(car.speed, targetSpeed, clamp(safeDt * accelRate, 0, 1));
-    car.progress += (car.speed * safeDt) / segLen;
-
-    if (car.progress >= 1) {
-      const prevId = car.fromNode;
-      const nextNode = nodes[car.toNode];
-      const neighbors = nextNode.neighbors;
-      // Pick next node without allocating a filtered array!
-      let candCount = 0;
-      for (let k = 0; k < neighbors.length; k++) {
-        if (neighbors[k] !== prevId) candCount++;
-      }
-      const rawIdx = car.id + Math.floor(car.x + car.z);
-      let pick = neighbors[0];
-      if (candCount > 0) {
-        let targetK = ((rawIdx % candCount) + candCount) % candCount;
-        for (let k = 0; k < neighbors.length; k++) {
-          if (neighbors[k] !== prevId) {
-            if (targetK === 0) {
-              pick = neighbors[k];
-              break;
-            }
-            targetK--;
-          }
+    if (playerPos && playerPos.onFoot) {
+      const dx = playerPos.x - car.x;
+      const dz = playerPos.z - car.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < 14 * 14) {
+        const fwdProj = dx * fx + dz * fz;
+        const latProj = Math.abs(dx * rx + dz * rz);
+        if (fwdProj > 1.2 && fwdProj < 13.5 && latProj < 2.3) {
+          applyConstraint(Math.max(0.1, fwdProj - HALF_CAR_LEN - 0.7), 0, 1.8, 1.0);
+          stoppedForSignalOrPed = true;
         }
-      } else if (neighbors.length > 0) {
-        pick = neighbors[((rawIdx % neighbors.length) + neighbors.length) % neighbors.length];
       }
-      car.fromNode = car.toNode;
-      car.toNode = pick;
-      car.progress -= 1;
     }
 
-    // Physically bounded lane steering (NEVER computes teleport/lerp velocity spikes on turns or recovery!)
+    // 1f. Patience-based parked-car lateral bypass (latches until cleanly past the stationary vehicle!)
+    if (
+      !activeConn &&
+      stationaryBlockerAhead &&
+      !stoppedForSignalOrPed &&
+      car.speed < 1.2 &&
+      activeLane.length - car.distAlong > 14
+    ) {
+      car.blockedTimer += safeDt;
+    } else if (car.blockedTimer > 2.6 && stationaryBlockerOnLane && !activeConn && !stoppedForSignalOrPed) {
+      // Hold bypass latch while passing beside the parked vehicle
+      car.blockedTimer = 3.0;
+    } else if (!stationaryBlockerAhead && !stationaryBlockerOnLane) {
+      car.blockedTimer = Math.max(0, car.blockedTimer - safeDt * 1.5);
+    }
+
+    let desiredLateral = 0;
+    if (!activeConn && car.blockedTimer > 2.6) {
+      // Check oncoming lane clearance before swinging slightly left around a parked car
+      let oncomingClear = true;
+      trafficGrid.forEachIndexInRadius(car.x, car.z, 28, (j) => {
+        if (i === j) return;
+        const other = cars[j];
+        const dx = other.x - car.x;
+        const dz = other.z - car.z;
+        const fwd = dx * fx + dz * fz;
+        const lat = dx * rx + dz * rz;
+        if (fwd > -4 && fwd < 28 && lat < -1.0 && lat > -6.5) {
+          oncomingClear = false;
+          return false;
+        }
+      });
+      if (oncomingClear) {
+        desiredLateral = -3.3;
+      }
+    }
+    car.lateralOffset = lerp(car.lateralOffset, desiredLateral, clamp(safeDt * 2.2, 0, 1));
+    if (activeConn) car.lateralOffset = lerp(car.lateralOffset, 0, clamp(safeDt * 5.0, 0, 1));
+
+    // Integrate IDM longitudinal acceleration
+    const accel = clamp(aFree + minIntAccel, -IDM_B_MAX, IDM_A_MAX);
+    car.speed = clamp(car.speed + accel * safeDt, 0, v0 + 1.0);
+    if (car.speed < 0.04 && accel <= 0) car.speed = 0;
+    car.braking = accel < -0.95 || (car.speed < 0.45 && hasStopConstraint);
+    car.wheelSpin += (car.speed * safeDt) / 0.34;
+
+    // 1g. Advance arc-length along active road lane or Bezier intersection connector
+    car.distAlong += car.speed * safeDt;
+    if (car.connectorId >= 0) {
+      const conn = graph.connectors[car.connectorId];
+      if (car.distAlong >= conn.length) {
+        const overflow = car.distAlong - conn.length;
+        const outLane = graph.lanes[conn.toLaneId];
+        car.connectorId = -1;
+        car.laneId = outLane.id;
+        car.fromNode = outLane.fromNode;
+        car.toNode = outLane.toNode;
+        car.distAlong = Math.min(overflow, outLane.length * 0.5);
+        car.nextConnectorId = pickNextConnector(car, outLane, graph);
+        car.progress = clamp(car.distAlong / outLane.length, 0, 1);
+      } else {
+        car.progress = clamp(car.distAlong / conn.length, 0, 1);
+      }
+    } else {
+      const lane = graph.lanes[car.laneId];
+      if (car.distAlong >= lane.length) {
+        const overflow = car.distAlong - lane.length;
+        const enterConnId =
+          car.nextConnectorId >= 0 && graph.connectors[car.nextConnectorId]?.fromLaneId === lane.id
+            ? car.nextConnectorId
+            : pickNextConnector(car, lane, graph);
+        if (enterConnId >= 0) {
+          const conn = graph.connectors[enterConnId];
+          const outLane = graph.lanes[conn.toLaneId];
+          car.connectorId = enterConnId;
+          car.distAlong = Math.min(overflow, conn.length * 0.8);
+          car.fromNode = conn.nodeId;
+          car.toNode = outLane.toNode;
+          car.progress = clamp(car.distAlong / conn.length, 0, 1);
+        } else {
+          car.distAlong = lane.length;
+          car.progress = 1;
+        }
+      } else {
+        car.progress = clamp(car.distAlong / lane.length, 0, 1);
+      }
+    }
+
+    // 1h. Pure Pursuit spline tracking with physically bounded velocity (zero teleport/lerp spikes!)
     const prevX = car.x;
     const prevZ = car.z;
-    const pos = lanePosition(nodes[car.fromNode], nodes[car.toNode], clamp(car.progress, 0, 1));
-    const errX = pos.x - car.x;
-    const errZ = pos.z - car.z;
+    const targetSample =
+      car.connectorId >= 0
+        ? sampleConnector(graph.connectors[car.connectorId], car.distAlong)
+        : sampleRoadLane(graph.lanes[car.laneId], car.distAlong, car.lateralOffset);
+
+    const errX = targetSample.x - car.x;
+    const errZ = targetSample.z - car.z;
     const errDist = Math.hypot(errX, errZ);
     const maxStep = Math.max(car.speed, 2.5) * safeDt * 1.25 + 0.02;
     if (errDist > 1e-4) {
-      const stepDist = Math.min(errDist, maxStep, errDist * clamp(safeDt * 8.5, 0, 1) + car.speed * safeDt * 0.55);
+      const stepDist = Math.min(errDist, maxStep, errDist * clamp(safeDt * 10.0, 0, 1) + car.speed * safeDt * 0.65);
       car.x += (errX / errDist) * stepDist;
       car.z += (errZ / errDist) * stepDist;
     }
+
     const rawVx = (car.x - prevX) / safeDt;
     const rawVz = (car.z - prevZ) / safeDt;
     const rawSpd = Math.hypot(rawVx, rawVz);
@@ -638,10 +954,24 @@ export function stepTraffic(
       car.vx = rawVx;
       car.vz = rawVz;
     }
+
     car.y = getGroundHeight(car.x, car.z);
-    // Steer yaw smoothly toward actual travel vector while turning through intersections
-    const desiredYaw = errDist > 1.2 ? yawFromDir(errX, errZ) : pos.yaw;
-    car.yaw = lerpAngle(car.yaw, desiredYaw, clamp(safeDt * 6.5, 0, 1));
+
+    // Pure Pursuit lookahead steering: smoothly aims nose along Bezier turn arcs!
+    const lookDist = clamp(3.0 + car.speed * 0.36, 3.0, 8.2);
+    const lookPt = sampleLookaheadOnRoute(
+      graph,
+      car.laneId,
+      car.connectorId,
+      car.nextConnectorId,
+      car.distAlong,
+      lookDist,
+      car.connectorId >= 0 ? 0 : car.lateralOffset,
+    );
+    const ldx = lookPt.x - car.x;
+    const ldz = lookPt.z - car.z;
+    const desiredYaw = Math.hypot(ldx, ldz) > 0.6 ? yawFromDir(ldx, ldz) : targetSample.yaw;
+    car.yaw = lerpAngle(car.yaw, desiredYaw, clamp(safeDt * (car.speed > 0.4 ? 7.5 : 3.5), 0, 1));
     car.yawRate = 0;
 
     // Only compute 4-point terrain slope pitch/roll for visible cars on sloped inland/bridge terrain!
@@ -653,8 +983,8 @@ export function stepTraffic(
       if (!isFlatCoastal) {
         const tFx = Math.sin(car.yaw);
         const tFz = -Math.cos(car.yaw);
-        const tRx = -tFz;
-        const tRz = tFx;
+        const tRx = Math.cos(car.yaw);
+        const tRz = Math.sin(car.yaw);
         tPitch = clamp(
           Math.atan2(
             getGroundHeight(car.x + tFx * 1.8, car.z + tFz * 1.8) -
@@ -674,7 +1004,9 @@ export function stepTraffic(
           0.2,
         );
       }
-      car.pitchTilt = lerp(car.pitchTilt, tPitch, clamp(safeDt * 8, 0, 1));
+      // Subtle brake nose-dive & acceleration squat
+      const dynamicPitch = clamp(accel * 0.0045, -0.032, 0.018);
+      car.pitchTilt = lerp(car.pitchTilt, tPitch + dynamicPitch, clamp(safeDt * 8, 0, 1));
       car.rollTilt = lerp(car.rollTilt, tRoll, clamp(safeDt * 8, 0, 1));
       car.suspOffset = lerp(car.suspOffset, 0, clamp(safeDt * 10, 0, 1));
     }
@@ -735,7 +1067,6 @@ export function stepTraffic(
       const impact = contact.closingSpeed;
       const eitherStunned = a.stunnedTimer > 0 || b.stunnedTimer > 0;
       if (impact < 5.5 && !eitherStunned) {
-        // Minor AI-vs-AI brush: separate cleanly and brake smoothly without launching into pinball chaos!
         a.speed *= 0.2;
         b.speed *= 0.2;
         a.vx *= 0.25;
@@ -772,7 +1103,13 @@ export function stepTraffic(
 export interface TrafficRenderer {
   root: THREE.Group;
   attachGltfCars: (cloneCar: (kind: CarModelKind) => THREE.Group | null) => void;
-  syncFromState: (cars: TrafficCarState[], nightFactor: number, focusX?: number, focusZ?: number) => void;
+  syncFromState: (
+    cars: TrafficCarState[],
+    nightFactor: number,
+    focusX?: number,
+    focusZ?: number,
+    elapsed?: number,
+  ) => void;
 }
 
 export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene): TrafficRenderer {
@@ -787,7 +1124,21 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x16181f, roughness: 0.88 });
   const rimMat = new THREE.MeshStandardMaterial({ color: 0xd8e0ec, metalness: 0.9, roughness: 0.16 });
   const headMat = new THREE.MeshStandardMaterial({ color: 0xfff8dc, emissive: 0xffe8a3, emissiveIntensity: 1.0 });
-  const tailMat = new THREE.MeshStandardMaterial({ color: 0xff1e3e, emissive: 0xff1133, emissiveIntensity: 1.0 });
+  const tailMat = new THREE.MeshStandardMaterial({ color: 0xff1e3e, emissive: 0xff1133, emissiveIntensity: 0.9 });
+  const brakeGlowMat = new THREE.MeshBasicMaterial({
+    color: 0xff2233,
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const blinkerMat = new THREE.MeshBasicMaterial({
+    color: 0xffaa00,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
   const shadowMat = new THREE.MeshBasicMaterial({
     map: createContactShadowTexture(),
     transparent: true,
@@ -815,12 +1166,17 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
   const tailBarGeo = new THREE.BoxGeometry(1.46, 0.11, 0.08);
   const shadowGeo = new THREE.PlaneGeometry(2.7, 5.2);
   shadowGeo.rotateX(-Math.PI * 0.5);
+  const brakeLampGeo = new THREE.BoxGeometry(0.42, 0.13, 0.06);
+  const blinkerLampGeo = new THREE.BoxGeometry(0.18, 0.12, 0.08);
 
   const groups: THREE.Group[] = [];
   const proceduralShells: (THREE.Group | null)[] = [];
   const paintMats: THREE.MeshPhysicalMaterial[] = [];
   // Cache traffic clearcoat paint materials by hex color (68 -> 15 materials!)
   const paintMatByColor = new Map<number, THREE.MeshPhysicalMaterial>();
+  const brakeLamps: THREE.Group[] = [];
+  const leftBlinkers: THREE.Group[] = [];
+  const rightBlinkers: THREE.Group[] = [];
 
   for (const c of cars) {
     const isSuv = c.modelKind === 'suv';
@@ -875,6 +1231,39 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
     g.add(proc);
     proceduralShells.push(proc);
 
+    // Per-car brake lamp overlays (shared material, toggled via .visible for zero shader overhead!)
+    const lampY = isSuv ? 0.78 : 0.66;
+    const brakeGroup = new THREE.Group();
+    const bLeft = new THREE.Mesh(brakeLampGeo, brakeGlowMat);
+    bLeft.position.set(-0.62, lampY, 2.22);
+    const bRight = new THREE.Mesh(brakeLampGeo, brakeGlowMat);
+    bRight.position.set(0.62, lampY, 2.22);
+    brakeGroup.add(bLeft, bRight);
+    brakeGroup.visible = false;
+    g.add(brakeGroup);
+    brakeLamps.push(brakeGroup);
+
+    // Per-car left & right amber turn-signal indicators (front + rear corners)
+    const lBlink = new THREE.Group();
+    const lFront = new THREE.Mesh(blinkerLampGeo, blinkerMat);
+    lFront.position.set(-0.84, lampY - 0.04, -2.2);
+    const lRear = new THREE.Mesh(blinkerLampGeo, blinkerMat);
+    lRear.position.set(-0.84, lampY, 2.22);
+    lBlink.add(lFront, lRear);
+    lBlink.visible = false;
+    g.add(lBlink);
+    leftBlinkers.push(lBlink);
+
+    const rBlink = new THREE.Group();
+    const rFront = new THREE.Mesh(blinkerLampGeo, blinkerMat);
+    rFront.position.set(0.84, lampY - 0.04, -2.2);
+    const rRear = new THREE.Mesh(blinkerLampGeo, blinkerMat);
+    rRear.position.set(0.84, lampY, 2.22);
+    rBlink.add(rFront, rRear);
+    rBlink.visible = false;
+    g.add(rBlink);
+    rightBlinkers.push(rBlink);
+
     // Subtle additive headlight glare halo at night
     const hGlow = new THREE.Sprite(sharedHeadGlowMat);
     hGlow.position.set(0, isSuv ? 0.68 : 0.56, -2.35);
@@ -905,7 +1294,6 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
         const paint = paintMats[i];
         model.traverse((obj) => {
           if (!(obj instanceof THREE.Mesh)) return;
-          // Contact shadow plane grounds traffic cars with zero extra shadow-pass cost
           obj.castShadow = false;
           obj.receiveShadow = false;
 
@@ -944,11 +1332,18 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
       }
     },
 
-    syncFromState(stateCars: TrafficCarState[], nightFactor: number, focusX?: number, focusZ?: number) {
+    syncFromState(
+      stateCars: TrafficCarState[],
+      nightFactor: number,
+      focusX?: number,
+      focusZ?: number,
+      elapsed = 0,
+    ) {
       headMat.emissiveIntensity = 0.6 + nightFactor * 2.5;
       tailMat.emissiveIntensity = 0.7 + nightFactor * 2.1;
       sharedHeadGlowMat.opacity = 0.08 + nightFactor * 0.45;
       const renderSq = TRAFFIC_RENDER_DIST * TRAFFIC_RENDER_DIST;
+      const blinkClock = Math.floor(elapsed * 2.6);
       for (let i = 0; i < stateCars.length && i < groups.length; i++) {
         const c = stateCars[i];
         if (focusX !== undefined && focusZ !== undefined) {
@@ -958,6 +1353,11 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
         }
         groups[i].position.set(c.x, c.y + c.suspOffset, c.z);
         groups[i].rotation.set(c.pitchTilt, -c.yaw, c.rollTilt);
+
+        brakeLamps[i].visible = c.braking;
+        const blinkOn = ((blinkClock + c.id) & 1) === 0;
+        leftBlinkers[i].visible = c.turnSignal === -1 && blinkOn;
+        rightBlinkers[i].visible = c.turnSignal === 1 && blinkOn;
       }
     },
   };

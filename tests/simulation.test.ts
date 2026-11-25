@@ -11,6 +11,7 @@ import {
 } from '../src/core/audio';
 import { InputManager } from '../src/core/input';
 import { SpatialHash2D, buildColliderSpatialHash, buildObbSpatialHash } from '../src/core/spatialHash';
+import { buildLaneGraph, getLaneByNodes, sampleRoadLane } from '../src/world/laneGraph';
 import {
   SIGNAL_CYCLE_SEC,
   createTrafficSignalController,
@@ -59,7 +60,7 @@ import {
 } from '../src/entities/vehicle';
 import { RagdollPhysicsWorld } from '../src/systems/ragdollWorld';
 import { DRACO_DECODER_PATH, INTERIOR_PROP_KINDS, INTERIOR_TEXTURE_KEYS } from '../src/world/assets';
-import { createCityBlueprint, getGroundHeight, isDeepWater } from '../src/world/cityData';
+import { createCityBlueprint, getGroundHeight, isDeepWater, isOnCityBlockSidewalk } from '../src/world/cityData';
 import {
   FLOOR_STRIDE_Y,
   INTERIOR_ORIGIN_Y,
@@ -1714,5 +1715,185 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
       if (st.ewPedWalk) sawEwPedWalk = true;
     }
     expect(sawNsGreen && sawEwGreen && sawAllRed && sawNsPedWalk && sawEwPedWalk).toBe(true);
+  });
+
+  it('drives traffic with IDM car-following, red-light stop-line compliance, smooth Bezier turns, player yielding, and parked-car bypass', () => {
+    const graph = buildLaneGraph(blueprint.trafficNodes);
+    const signals = createTrafficSignalController(blueprint.trafficSignals);
+
+    // 1. Lane graph builds directed lanes & Bezier turn connectors with curvature speed limits
+    expect(graph.lanes.length).toBeGreaterThan(250);
+    expect(graph.connectors.length).toBeGreaterThan(600);
+    const rightConns = graph.connectors.filter((c) => c.turnKind === 'right');
+    const leftConns = graph.connectors.filter((c) => c.turnKind === 'left');
+    expect(rightConns.length).toBeGreaterThan(100);
+    expect(leftConns.length).toBeGreaterThan(100);
+    for (const rc of rightConns) {
+      expect(rc.maxSpeed).toBeLessThan(8.5);
+    }
+    for (const lc of leftConns) {
+      expect(lc.maxSpeed).toBeLessThan(9.5);
+    }
+
+    // Pick a central signalized intersection (Collins Ave x=70, 5th St z=-20 -> ix=7, iz=6? let's query signals!)
+    const sigInt = signals.intersections.find((s) => s.ix >= 2 && s.ix <= 6 && s.iz >= 2 && s.iz <= 6)!;
+    expect(sigInt).toBeDefined();
+    // Incoming N-S lane heading North from (ix, iz+1) -> (ix, iz)
+    const southNodeId = (sigInt.iz + 1) * blueprint.avenueXs.length + sigInt.ix;
+    const nsLane = getLaneByNodes(graph, southNodeId, sigInt.nodeId)!;
+    expect(nsLane).toBeDefined();
+    expect(nsLane.axis).toBe('ns');
+
+    // Find an elapsed time where N-S is RED (right at start of E-W green)
+    let redTime = 0;
+    for (let t = 0; t < SIGNAL_CYCLE_SEC; t += 0.2) {
+      if (signals.getVehicleAspect(sigInt.nodeId, 'ns', t) === 'red') {
+        // Pick a moment with at least 4s of red remaining
+        if (signals.getVehicleAspect(sigInt.nodeId, 'ns', t + 4.0) === 'red') {
+          redTime = t;
+          break;
+        }
+      }
+    }
+
+    // 2. Red-light stop-line compliance: car brakes and halts before stop line, lighting brake lamps!
+    const redCar = createTrafficCars(blueprint.trafficNodes, 1)[0];
+    const startDist = nsLane.length - 26;
+    const startSample = sampleRoadLane(nsLane, startDist);
+    redCar.laneId = nsLane.id;
+    redCar.connectorId = -1;
+    redCar.fromNode = nsLane.fromNode;
+    redCar.toNode = nsLane.toNode;
+    redCar.distAlong = startDist;
+    redCar.progress = startDist / nsLane.length;
+    redCar.x = startSample.x;
+    redCar.z = startSample.z;
+    redCar.yaw = startSample.yaw;
+    redCar.speed = 12;
+    redCar.vx = startSample.tx * 12;
+    redCar.vz = startSample.tz * 12;
+    redCar.nextConnectorId = nsLane.outgoingConnectors.find((cid) => graph.connectors[cid].turnKind === 'straight')!;
+
+    let sawBraking = false;
+    for (let f = 0; f < 210; f++) {
+      stepTraffic([redCar], blueprint.trafficNodes, [], 1 / 60, blueprint.colliders, blueprint.propObbs, undefined, undefined, undefined, {
+        elapsed: redTime + f / 60,
+        signals,
+        laneGraph: graph,
+      });
+      if (redCar.braking) sawBraking = true;
+    }
+    expect(sawBraking).toBe(true);
+    expect(redCar.connectorId).toBe(-1); // Still behind stop line, never ran the red light!
+    expect(redCar.speed).toBeLessThan(0.6);
+    expect(redCar.distAlong).toBeLessThanOrEqual(nsLane.length + 0.5);
+
+    // Once signal turns GREEN, the car accelerates smoothly through the intersection!
+    let greenTime = redTime;
+    while (signals.getVehicleAspect(sigInt.nodeId, 'ns', greenTime) !== 'green') {
+      greenTime += 0.5;
+    }
+    for (let f = 0; f < 300; f++) {
+      stepTraffic([redCar], blueprint.trafficNodes, [], 1 / 60, blueprint.colliders, blueprint.propObbs, undefined, undefined, undefined, {
+        elapsed: greenTime + f / 60,
+        signals,
+        laneGraph: graph,
+      });
+    }
+    expect(redCar.speed).toBeGreaterThan(7.0);
+    expect(redCar.laneId).not.toBe(nsLane.id); // Cleared the intersection onto the outgoing lane!
+
+    // 3. Smooth Bezier right turn: activates right turn signal, slows down for the corner, never clips sidewalk!
+    const turnCar = createTrafficCars(blueprint.trafficNodes, 1)[0];
+    const rightConnId = nsLane.outgoingConnectors.find((cid) => graph.connectors[cid].turnKind === 'right')!;
+    expect(rightConnId).toBeDefined();
+    const tStartDist = nsLane.length - 20;
+    const tSample = sampleRoadLane(nsLane, tStartDist);
+    turnCar.laneId = nsLane.id;
+    turnCar.connectorId = -1;
+    turnCar.fromNode = nsLane.fromNode;
+    turnCar.toNode = nsLane.toNode;
+    turnCar.distAlong = tStartDist;
+    turnCar.progress = tStartDist / nsLane.length;
+    turnCar.x = tSample.x;
+    turnCar.z = tSample.z;
+    turnCar.yaw = tSample.yaw;
+    turnCar.speed = 14;
+    turnCar.nextConnectorId = rightConnId;
+
+    let sawRightBlinker = false;
+    let enteredRightConn = false;
+    let maxTurnSpeed = 0;
+    for (let f = 0; f < 240; f++) {
+      stepTraffic([turnCar], blueprint.trafficNodes, [], 1 / 60, blueprint.colliders, blueprint.propObbs, undefined, undefined, undefined, {
+        laneGraph: graph,
+      });
+      if (turnCar.turnSignal === 1) sawRightBlinker = true;
+      if (turnCar.connectorId === rightConnId) {
+        enteredRightConn = true;
+        maxTurnSpeed = Math.max(maxTurnSpeed, turnCar.speed);
+      }
+      expect(isOnCityBlockSidewalk(turnCar.x, turnCar.z), 'turning car must never clip raised sidewalk corner').toBe(false);
+    }
+    expect(sawRightBlinker).toBe(true);
+    expect(enteredRightConn).toBe(true);
+    expect(maxTurnSpeed).toBeLessThan(9.5); // Decelerated cleanly for 90-deg turn instead of 15 m/s!
+
+    // 4. Traffic yields cleanly for the on-foot player standing ahead in the lane!
+    const yieldCar = createTrafficCars(blueprint.trafficNodes, 1)[0];
+    const ySample = sampleRoadLane(nsLane, 10);
+    const playerAhead = sampleRoadLane(nsLane, 21);
+    yieldCar.laneId = nsLane.id;
+    yieldCar.connectorId = -1;
+    yieldCar.fromNode = nsLane.fromNode;
+    yieldCar.toNode = nsLane.toNode;
+    yieldCar.distAlong = 10;
+    yieldCar.progress = 10 / nsLane.length;
+    yieldCar.x = ySample.x;
+    yieldCar.z = ySample.z;
+    yieldCar.yaw = ySample.yaw;
+    yieldCar.speed = 10;
+    for (let f = 0; f < 180; f++) {
+      stepTraffic([yieldCar], blueprint.trafficNodes, [], 1 / 60, blueprint.colliders, blueprint.propObbs, undefined, undefined, undefined, {
+        laneGraph: graph,
+        playerPos: { x: playerAhead.x, z: playerAhead.z, onFoot: true },
+      });
+    }
+    expect(yieldCar.speed).toBeLessThan(0.5);
+    expect(Math.hypot(yieldCar.x - playerAhead.x, yieldCar.z - playerAhead.z)).toBeGreaterThan(2.4);
+
+    // 5. Parked-car bypass: car stuck behind a stationary player vehicle swings around and passes it!
+    const bypassCar = createTrafficCars(blueprint.trafficNodes, 1)[0];
+    const bStart = sampleRoadLane(nsLane, 8);
+    const parkedPos = sampleRoadLane(nsLane, 20);
+    bypassCar.laneId = nsLane.id;
+    bypassCar.connectorId = -1;
+    bypassCar.fromNode = nsLane.fromNode;
+    bypassCar.toNode = nsLane.toNode;
+    bypassCar.distAlong = 8;
+    bypassCar.progress = 8 / nsLane.length;
+    bypassCar.x = bStart.x;
+    bypassCar.z = bStart.z;
+    bypassCar.yaw = bStart.yaw;
+    bypassCar.speed = 8;
+
+    const parkedCar = createVehicleState(DEFAULT_VEHICLES[0]);
+    parkedCar.x = parkedPos.x;
+    parkedCar.z = parkedPos.z;
+    parkedCar.yaw = parkedPos.yaw;
+    parkedCar.vx = 0;
+    parkedCar.vz = 0;
+    parkedCar.speed = 0;
+
+    let minLateral = 0;
+    for (let f = 0; f < 540; f++) {
+      stepTraffic([bypassCar], blueprint.trafficNodes, [parkedCar], 1 / 60, blueprint.colliders, blueprint.propObbs, undefined, undefined, undefined, {
+        laneGraph: graph,
+      });
+      minLateral = Math.min(minLateral, bypassCar.lateralOffset);
+    }
+    expect(minLateral).toBeLessThan(-1.8);
+    expect(bypassCar.distAlong).toBeGreaterThan(28); // Successfully passed the parked vehicle!
+    expect(Math.abs(bypassCar.lateralOffset)).toBeLessThan(1.2); // Merged cleanly back into right lane!
   });
 });
