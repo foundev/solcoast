@@ -21,6 +21,7 @@ import {
   CAUSEWAY,
   EMERALD_CAUSEWAY,
   EMERALD_CAY_BOUNDS,
+  GROVE_BRIDGE,
   ISLAND_LINK_BRIDGE,
   KEY_SOL_BOUNDS,
   NORTH_CAUSEWAY,
@@ -104,6 +105,11 @@ describe('Sol Coast World Blueprint', () => {
     // Sidewalks remain cleanly +SIDEWALK_HEIGHT above the rolling terrain elevation at the same spot
     const hillSidewalkY = getGroundHeight(-450, -450);
     expect(hillSidewalkY - getTerrainHeight(-450, -450)).toBeCloseTo(SIDEWALK_HEIGHT, 3);
+    // Grove Botanical Park arched footbridge elevates the player cleanly over the pond crest!
+    const pondGroundY = getTerrainHeight(GROVE_BRIDGE.centerX, GROVE_BRIDGE.centerZ) + SIDEWALK_HEIGHT;
+    const bridgeCrestY = getGroundHeight(GROVE_BRIDGE.centerX, GROVE_BRIDGE.centerZ);
+    expect(bridgeCrestY - pondGroundY).toBeGreaterThan(1.3);
+    expect(getGroundHeight(GROVE_BRIDGE.centerX - GROVE_BRIDGE.halfSpanX, GROVE_BRIDGE.centerZ)).toBeLessThan(bridgeCrestY);
   });
 
   it('classifies water boundaries accurately while keeping piers, twin causeways, islands, port, and marina docks dry', () => {

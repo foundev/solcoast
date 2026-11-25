@@ -462,6 +462,16 @@ export const CAUSEWAY = {
   peakY: 4.0,
 };
 
+/** Arched cedar timber footbridge spanning the Koi & Lotus Pond in Grove Botanical Park. */
+export const GROVE_BRIDGE = {
+  centerX: -515,
+  centerZ: -65,
+  halfSpanX: 8.2,
+  halfWidthZ: 1.45,
+  deckBaseOffset: 0.37,
+  archPeak: 1.15,
+};
+
 export const DISTRICTS: Record<DistrictId, DistrictInfo> = {
   'ocean-drive': {
     id: 'ocean-drive',
@@ -752,6 +762,21 @@ function getBaseGroundHeight(x: number, z: number): number {
   }
 
   const baseTerrainY = getTerrainHeight(x, z);
+
+  // Grove Botanical Park arched cedar timber footbridge over the Koi & Lotus Pond
+  if (
+    Math.abs(x - GROVE_BRIDGE.centerX) <= GROVE_BRIDGE.halfSpanX &&
+    Math.abs(z - GROVE_BRIDGE.centerZ) <= GROVE_BRIDGE.halfWidthZ
+  ) {
+    const t = clamp(
+      (x - (GROVE_BRIDGE.centerX - GROVE_BRIDGE.halfSpanX)) / (GROVE_BRIDGE.halfSpanX * 2),
+      0,
+      1,
+    );
+    const pondBaseY = getTerrainHeight(GROVE_BRIDGE.centerX, GROVE_BRIDGE.centerZ) + SIDEWALK_HEIGHT;
+    const bridgeDeckY = pondBaseY + GROVE_BRIDGE.deckBaseOffset + Math.sin(t * Math.PI) * GROVE_BRIDGE.archPeak;
+    return Math.max(baseTerrainY + SIDEWALK_HEIGHT, bridgeDeckY);
+  }
 
   // Raised city-block concrete sidewalks draped over rolling mainland terrain
   if (isOnCityBlockSidewalk(x, z)) {
@@ -2408,11 +2433,14 @@ export function createCityBlueprint(): CityBlueprint {
     { cx: 5.5, cz: 42.5, halfW: 0.65, halfD: 0.65, rotY: 0 },
     { cx: 9.5, cz: 42.5, halfW: 0.65, halfD: 0.65, rotY: 0 },
   );
-  // Grove Botanical Park North Overlook Conservatory planter & Koi Pond boulder banks (-515, -65)
+  // Grove Botanical Park North Overlook Conservatory planter, Koi Pond boulder banks, & bridge side railings!
   propObbs.push(
     { cx: -515, cz: -86, halfW: 1.1, halfD: 1.1, rotY: 0 },
     { cx: -515, cz: -72.5, halfW: 3.6, halfD: 1.2, rotY: 0 },
     { cx: -515, cz: -57.5, halfW: 3.6, halfD: 1.2, rotY: 0 },
+    // Bridge north & south timber handrails so players walk cleanly over the arched deck (never through the sides!)
+    { cx: GROVE_BRIDGE.centerX, cz: GROVE_BRIDGE.centerZ - 1.38, halfW: GROVE_BRIDGE.halfSpanX, halfD: 0.14, rotY: 0 },
+    { cx: GROVE_BRIDGE.centerX, cz: GROVE_BRIDGE.centerZ + 1.38, halfW: GROVE_BRIDGE.halfSpanX, halfD: 0.14, rotY: 0 },
   );
   // Park Live Oak & Royal Poinciana shade tree trunk colliders across all 3 rebooted parks
   for (const [tx, tz] of [
