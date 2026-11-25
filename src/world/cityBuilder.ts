@@ -21,6 +21,13 @@ import {
   getShorelineX,
   getTerrainHeight,
 } from './cityData';
+import {
+  FACADE_TILE_METRICS,
+  appendRooftopParapetAndMechanicals,
+  appendStreetLevelStorefrontDetails,
+  createMetricBuildingBox,
+  createMetricStorefrontBox,
+} from './buildingGeometry';
 import { createFountainWaterEffect, type AnimatedFountainWater } from './fountains';
 import {
   createAsphaltPbrSet,
@@ -28,7 +35,11 @@ import {
   createBuildingFacadePbr,
   createPalmBarkPbrSet,
   createPalmFrondTexture,
+  createRoofMembranePbr,
   createSidewalkPbrSet,
+  createStorefrontPbr,
+  createStuccoPbr,
+  createTerracottaTilePbr,
   createWoodPlankPbrSet,
 } from './textures';
 import type { BuildingSpec, CityBlueprint } from './types';
@@ -461,6 +472,12 @@ interface SharedBuildingMaterials {
   villaRoofMat: THREE.MeshStandardMaterial;
   villaMidSlabMat: THREE.MeshStandardMaterial;
   villaPoolMat: THREE.MeshPhysicalMaterial;
+  roofMembraneMat: THREE.MeshStandardMaterial;
+  terracottaTileMat: THREE.MeshStandardMaterial;
+  stuccoTrimMat: THREE.MeshStandardMaterial;
+  darkMetalMat: THREE.MeshStandardMaterial;
+  cedarWoodMat: THREE.MeshStandardMaterial;
+  storefrontMat: THREE.MeshStandardMaterial;
 }
 
 function pushMergedBox(
@@ -524,16 +541,15 @@ function buildBuildingMesh(
   group.add(detailGroup);
   const shadowMeshes: THREE.Mesh[] = [];
 
-  // True architectural story height scaling (~3.5m per story so windows match 1.8m humans & 1.2m cars)
-  const rx = Math.max(1, Math.round(b.width / 16));
-  const ry =
-    b.style === 'skyscraper' || b.style === 'resort-tower'
-      ? Math.max(1, Math.round(b.height / 44))
-      : b.style === 'warehouse-mural'
-        ? 1
-        : Math.max(1, Math.round(b.height / 24));
-  // Cache PBR facade textures & materials by (style, wallColor) ONLY — UV tiling (rx, ry) is baked
-  // directly into each building's BufferGeometry UVs! Cuts ~65 redundant 512px PBR sets down to ~20!
+  // Deterministic building seed for architectural variety (massing, rooftop mechanical layout, crowns)
+  let bSeed = 0;
+  for (let i = 0; i < b.id.length; i++) {
+    bSeed = (bSeed * 31 + b.id.charCodeAt(i)) | 0;
+  }
+  bSeed = Math.abs(bSeed + Math.round(b.x * 7 + b.z * 13));
+
+  // Shared 1:1 PBR facade materials (metric UV scaling happens per-face in createMetricBuildingBox -> zero stretch!)
+  const metric = FACADE_TILE_METRICS[b.style];
   const key = `${b.style}-${b.wallColor}`;
 
   // Special Landmark: Circular Ribbed Sol Coast Stadium / Arena!
@@ -615,24 +631,28 @@ function buildBuildingMesh(
   let wallMat = facadeCache.get(key);
   if (!wallMat) {
     if (b.style === 'villa' || b.style === 'pavilion') {
+      const stPbr = createStuccoPbr(b.wallColor);
       wallMat = new THREE.MeshStandardMaterial({
-        color: b.wallColor,
-        roughness: 0.48,
-        metalness: 0.06,
+        map: stPbr.map,
+        normalMap: stPbr.normalMap,
+        normalScale: new THREE.Vector2(0.75, 0.75),
+        roughnessMap: stPbr.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.04,
       });
     } else {
       const pbr = createBuildingFacadePbr(b.wallColor, b.style, 1, 1);
       wallMat = new THREE.MeshStandardMaterial({
         map: pbr.map,
         normalMap: pbr.normalMap,
-        normalScale: new THREE.Vector2(0.85, 0.85),
+        normalScale: new THREE.Vector2(0.95, 0.95),
         roughnessMap: pbr.roughnessMap,
         roughness: 1.0,
-        metalness: b.style === 'skyscraper' ? 0.52 : b.style === 'resort-tower' ? 0.34 : 0.12,
+        metalness: b.style === 'skyscraper' ? 0.5 : b.style === 'resort-tower' ? 0.3 : 0.1,
         emissive: new THREE.Color(0xffffff),
         emissiveMap: pbr.emissiveMap,
         emissiveIntensity: 0.25,
-        envMapIntensity: b.style === 'skyscraper' || b.style === 'resort-tower' ? 1.55 : 1.0,
+        envMapIntensity: b.style === 'skyscraper' || b.style === 'resort-tower' ? 1.5 : 1.05,
       });
       windowMaterials.push(wallMat);
     }
@@ -643,18 +663,22 @@ function buildBuildingMesh(
   if (!accentMat) {
     accentMat = new THREE.MeshStandardMaterial({
       color: b.accentColor,
-      roughness: 0.42,
-      metalness: 0.22,
+      roughness: 0.56,
+      metalness: 0.14,
     });
     shared.accentCache.set(b.accentColor, accentMat);
   }
 
-  // Batched close-up detail geometry lists (slashing ~14 draws/building down to ~2-4 draws!)
+  // Batched close-up detail geometry lists (keeps every building to just a handful of draw calls!)
   const accentDetailGeos: THREE.BufferGeometry[] = [];
   const glassDetailGeos: THREE.BufferGeometry[] = [];
   const hvacDetailGeos: THREE.BufferGeometry[] = [];
   const slabDetailGeos: THREE.BufferGeometry[] = [];
+  const trimDetailGeos: THREE.BufferGeometry[] = [];
+  const darkMetalDetailGeos: THREE.BufferGeometry[] = [];
+  const cedarDetailGeos: THREE.BufferGeometry[] = [];
   const neonDetailGeos: THREE.BufferGeometry[] = [];
+  const towerMats: THREE.Material[] = [wallMat, shared.roofMembraneMat];
 
   // Solid architectural concrete foundation plinth below y = 0 so buildings on sloped Sunset Hills &
   // Coconut Grove blocks embed cleanly into rolling terrain with ZERO floating downhill corners!
@@ -669,63 +693,72 @@ function buildBuildingMesh(
     group.add(plinth);
   }
 
-  // Main tower volume + real transparent ground-floor glass storefronts with visible illuminated interior lobbies!
+  // Main tower volume with exact world-metric UVs & dedicated roof membrane + realistic ground-floor storefronts!
   if (b.style === 'villa') {
     const lowerH = b.height * 0.52;
-    const mainMesh = new THREE.Mesh(new THREE.BoxGeometry(b.width, lowerH, b.depth), wallMat);
+    const mainMesh = new THREE.Mesh(
+      createMetricBuildingBox(b.width, lowerH, b.depth, metric.tileW, metric.tileH),
+      towerMats,
+    );
     mainMesh.position.y = lowerH * 0.5;
     mainMesh.castShadow = true;
     mainMesh.receiveShadow = true;
     group.add(mainMesh);
     shadowMeshes.push(mainMesh);
   } else if (b.style === 'pavilion') {
-    const mainMesh = new THREE.Mesh(new THREE.BoxGeometry(b.width, b.height, b.depth), wallMat);
+    const mainMesh = new THREE.Mesh(
+      createMetricBuildingBox(b.width, b.height, b.depth, metric.tileW, metric.tileH),
+      towerMats,
+    );
     mainMesh.position.y = b.height * 0.5;
     mainMesh.castShadow = true;
     mainMesh.receiveShadow = true;
     group.add(mainMesh);
     shadowMeshes.push(mainMesh);
   } else {
-    const lobbyH = Math.min(3.6, b.height * 0.45);
+    const lobbyH = Math.min(3.8, b.height * 0.42);
     const upperH = Math.max(1.0, b.height - lobbyH);
-    const mainGeo = new THREE.BoxGeometry(b.width, upperH, b.depth);
-    scaleGeoUvs(mainGeo, rx, ry);
-    const mainMesh = new THREE.Mesh(mainGeo, wallMat);
+    const mainMesh = new THREE.Mesh(
+      createMetricBuildingBox(b.width, upperH, b.depth, metric.tileW, metric.tileH),
+      towerMats,
+    );
     mainMesh.position.y = lobbyH + upperH * 0.5;
     mainMesh.castShadow = true;
     mainMesh.receiveShadow = true;
     group.add(mainMesh);
     shadowMeshes.push(mainMesh);
 
-    // Recessed warm-lit ground-floor lobby interior core (kept in silhouette group so distant towers don't float above ground!)
-    const coreW = Math.max(1.8, b.width - 2.6);
-    const coreD = Math.max(1.8, b.depth - 2.6);
-    const lobbyCore = new THREE.Mesh(new THREE.BoxGeometry(coreW, lobbyH - 0.06, coreD), lobbyInteriorMat);
-    lobbyCore.position.y = lobbyH * 0.5;
-    group.add(lobbyCore);
+    // Realistic street-level commercial/hotel storefront podium (stone kick-plate, mullions, entry doors, warm interior!)
+    const storefrontMesh = new THREE.Mesh(
+      createMetricStorefrontBox(b.width - 0.06, lobbyH, b.depth - 0.06, 16.0),
+      [shared.storefrontMat, shared.roofMembraneMat],
+    );
+    storefrontMesh.position.y = lobbyH * 0.5;
+    storefrontMesh.receiveShadow = true;
+    group.add(storefrontMesh);
 
-    // 4 corner structural columns + transparent glass curtain wall (merged into close-up detailGroup!)
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        pushMergedBox(
-          accentDetailGeos,
-          0.44,
-          lobbyH,
-          0.44,
-          sx * (b.width * 0.5 - 0.32),
-          lobbyH * 0.5,
-          sz * (b.depth * 0.5 - 0.32),
-        );
-      }
-    }
-    pushMergedBox(glassDetailGeos, b.width - 0.08, lobbyH - 0.04, b.depth - 0.08, 0, lobbyH * 0.5, 0);
+    // 3D ground-floor structural piers, pilasters, belt cornice & entrance canopies (batched into detailGroup!)
+    const hasCanopy = b.style !== 'warehouse-mural';
+    appendStreetLevelStorefrontDetails(
+      b.width,
+      b.depth,
+      lobbyH,
+      trimDetailGeos,
+      darkMetalDetailGeos,
+      accentDetailGeos,
+      hasCanopy,
+    );
   }
 
   if (b.style === 'art-deco') {
     // Classic Miami South Beach curved corner drum + eyebrow balconies + stepped penthouse
     const drumRadius = Math.min(b.width, b.depth) * 0.24;
     const drumGeo = new THREE.CylinderGeometry(drumRadius, drumRadius, b.height + 1.4, 14);
-    scaleGeoUvs(drumGeo, rx, ry);
+    scaleGeoUvs(
+      drumGeo,
+      Math.max(1, Math.round((Math.PI * 2 * drumRadius) / metric.tileW)),
+      Math.max(1, Math.round((b.height + 1.4) / metric.tileH)),
+    );
     const cornerDrum = new THREE.Mesh(drumGeo, wallMat);
     cornerDrum.position.set(b.width * 0.44, (b.height + 1.4) * 0.5, b.depth * 0.44);
     cornerDrum.castShadow = true;
@@ -752,7 +785,11 @@ function buildBuildingMesh(
   } else if (b.style === 'skyscraper') {
     // Architectural setback tier + mechanical penthouse + spire
     const setbackGeo = new THREE.BoxGeometry(b.width * 0.74, b.height * 0.18, b.depth * 0.74);
-    scaleGeoUvs(setbackGeo, rx, ry);
+    scaleGeoUvs(
+      setbackGeo,
+      Math.max(1, Math.round((b.width * 0.74) / metric.tileW)),
+      Math.max(1, Math.round((b.height * 0.18) / metric.tileH)),
+    );
     const setback = new THREE.Mesh(setbackGeo, wallMat);
     setback.position.y = b.height + b.height * 0.09;
     group.add(setback);
@@ -864,10 +901,35 @@ function buildBuildingMesh(
     addMergedGroup(group, neonDetailGeos, neonMat);
   }
 
+  // Add raised rooftop parapet walls, coping & HVAC mechanicals on flat-roofed buildings!
+  if (
+    b.style === 'art-deco' ||
+    b.style === 'neon-club' ||
+    b.style === 'warehouse-mural'
+  ) {
+    appendRooftopParapetAndMechanicals(
+      b.width,
+      b.depth,
+      b.height,
+      bSeed,
+      trimDetailGeos,
+      hvacDetailGeos,
+      darkMetalDetailGeos,
+      {
+        parapetH: b.style === 'art-deco' ? 1.0 : 0.75,
+        includeBulkhead: b.style !== 'warehouse-mural',
+        includeUnits: true,
+      },
+    );
+  }
+
   addMergedGroup(detailGroup, accentDetailGeos, accentMat);
   addMergedGroup(detailGroup, glassDetailGeos, lobbyGlassMat);
   addMergedGroup(detailGroup, hvacDetailGeos, hvacMat);
   addMergedGroup(detailGroup, slabDetailGeos, shared.resortSlabMat);
+  addMergedGroup(detailGroup, trimDetailGeos, shared.stuccoTrimMat, false, true);
+  addMergedGroup(detailGroup, darkMetalDetailGeos, shared.darkMetalMat);
+  addMergedGroup(detailGroup, cedarDetailGeos, shared.cedarWoodMat);
 
   return { group, detailGroup, shadowMeshes };
 }
@@ -1842,12 +1904,45 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   windowMaterials.push(lobbyInteriorMat);
   const hvacMat = new THREE.MeshStandardMaterial({ color: 0x7e8796, roughness: 0.75, metalness: 0.35 });
 
+  const roofMembranePbr = createRoofMembranePbr();
+  const terracottaTilePbr = createTerracottaTilePbr();
+  const stuccoTrimPbr = createStuccoPbr(0xf2ede3);
+  const storefrontPbr = createStorefrontPbr();
+  const storefrontMat = new THREE.MeshStandardMaterial({
+    map: storefrontPbr.map,
+    normalMap: storefrontPbr.normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: storefrontPbr.roughnessMap,
+    roughness: 1.0,
+    metalness: 0.25,
+    emissive: new THREE.Color(0xffffff),
+    emissiveMap: storefrontPbr.emissiveMap,
+    emissiveIntensity: 0.28,
+    envMapIntensity: 1.45,
+  });
+  windowMaterials.push(storefrontMat);
+
   const sharedBuildingMats: SharedBuildingMaterials = {
     accentCache: new Map<number, THREE.MeshStandardMaterial>(),
     neonCache: new Map<number, THREE.MeshStandardMaterial>(),
-    resortSlabMat: new THREE.MeshStandardMaterial({ color: 0xf7fafe, roughness: 0.32, metalness: 0.08 }),
-    villaRoofMat: new THREE.MeshStandardMaterial({ color: 0xfbfaf7, roughness: 0.36 }),
-    villaMidSlabMat: new THREE.MeshStandardMaterial({ color: 0xf4f2ec, roughness: 0.42 }),
+    resortSlabMat: new THREE.MeshStandardMaterial({
+      map: stuccoTrimPbr.map,
+      normalMap: stuccoTrimPbr.normalMap,
+      normalScale: new THREE.Vector2(0.5, 0.5),
+      color: 0xf7fafe,
+      roughness: 0.42,
+      metalness: 0.06,
+    }),
+    villaRoofMat: new THREE.MeshStandardMaterial({
+      map: stuccoTrimPbr.map,
+      color: 0xfbfaf7,
+      roughness: 0.48,
+    }),
+    villaMidSlabMat: new THREE.MeshStandardMaterial({
+      map: stuccoTrimPbr.map,
+      color: 0xf2efe8,
+      roughness: 0.5,
+    }),
     villaPoolMat: new THREE.MeshPhysicalMaterial({
       color: 0x1fd8e8,
       roughness: 0.08,
@@ -1855,6 +1950,41 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       emissive: 0x0b7b8f,
       emissiveIntensity: 0.35,
     }),
+    roofMembraneMat: new THREE.MeshStandardMaterial({
+      map: roofMembranePbr.map,
+      normalMap: roofMembranePbr.normalMap,
+      normalScale: new THREE.Vector2(0.8, 0.8),
+      roughnessMap: roofMembranePbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.05,
+    }),
+    terracottaTileMat: new THREE.MeshStandardMaterial({
+      map: terracottaTilePbr.map,
+      normalMap: terracottaTilePbr.normalMap,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughnessMap: terracottaTilePbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.04,
+    }),
+    stuccoTrimMat: new THREE.MeshStandardMaterial({
+      map: stuccoTrimPbr.map,
+      normalMap: stuccoTrimPbr.normalMap,
+      normalScale: new THREE.Vector2(0.65, 0.65),
+      roughnessMap: stuccoTrimPbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.04,
+    }),
+    darkMetalMat: new THREE.MeshStandardMaterial({
+      color: 0x242a35,
+      roughness: 0.36,
+      metalness: 0.65,
+    }),
+    cedarWoodMat: new THREE.MeshStandardMaterial({
+      color: 0x8a5a34,
+      roughness: 0.7,
+      metalness: 0.04,
+    }),
+    storefrontMat,
   };
 
   const SHOWCASE_BUILDING_MAP: Record<string, InteriorPropKind> = {
