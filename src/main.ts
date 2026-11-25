@@ -103,6 +103,7 @@ import {
 import { SkySystem, TIME_PRESETS, formatTimeLabel } from './world/sky';
 import { buildStreetProps } from './world/streetProps';
 import { buildLaneGraph } from './world/laneGraph';
+import { buildSidewalkGraph } from './world/sidewalkGraph';
 import { createTrafficSignalController } from './world/trafficSignals';
 import type { DistrictId } from './world/types';
 
@@ -163,6 +164,7 @@ async function bootstrap(): Promise<void> {
   const blueprint = createCityBlueprint();
   const trafficSignals = createTrafficSignalController(blueprint.trafficSignals);
   const laneGraph = buildLaneGraph(blueprint.trafficNodes);
+  const sidewalkGraph = buildSidewalkGraph(blueprint);
   const sky = new SkySystem(scene, renderer);
   const cityHandles = buildCityScene(scene, blueprint);
   const streetProps = buildStreetProps(scene, blueprint);
@@ -257,7 +259,7 @@ async function bootstrap(): Promise<void> {
   // 216 varied locals & joggers across 52 citywide stroll corridors, & 13 coastal boats/ships
   const trafficCars = createTrafficCars(blueprint.trafficNodes, 112);
   const trafficMeshes = createTrafficMeshes(trafficCars, scene);
-  const pedestrians = createPedestrians(216);
+  const pedestrians = createPedestrians(216, sidewalkGraph);
   const pedestrianMeshes = createPedestrianMeshes(pedestrians, scene);
   const coastalBoats = createCoastalBoatFleet();
   const boatMeshes = createCoastalBoatMeshes(coastalBoats, scene, () => cityHandles.hideFallbackYachts());
@@ -1404,7 +1406,17 @@ async function bootstrap(): Promise<void> {
           pedestrians,
           { elapsed, signals: trafficSignals, laneGraph },
         );
-        stepPedestrians(pedestrians, vehicles, dt, trafficCars, blueprint.colliders, pWorld.x, pWorld.z);
+        stepPedestrians(
+          pedestrians,
+          vehicles,
+          dt,
+          trafficCars,
+          blueprint.colliders,
+          pWorld.x,
+          pWorld.z,
+          blueprint.propObbs,
+          { elapsed, signals: trafficSignals, sidewalkGraph },
+        );
         focusVec.set(pWorld.x, pWorld.y, pWorld.z);
         const skyRes = sky.update(timeOfDayHours, elapsed, focusVec);
         cityHandles.updateAnimation(
@@ -1944,7 +1956,17 @@ async function bootstrap(): Promise<void> {
       handleMeleeEvent(stepPlayerCombat(player, dt, snap.blocking, pedestrians, blueprint.colliders));
     }
 
-    stepPedestrians(pedestrians, vehicles, dt, trafficCars, blueprint.colliders, player.x, player.z);
+    stepPedestrians(
+      pedestrians,
+      vehicles,
+      dt,
+      trafficCars,
+      blueprint.colliders,
+      player.x,
+      player.z,
+      blueprint.propObbs,
+      { elapsed, signals: trafficSignals, sidewalkGraph },
+    );
 
     // Fetch the Rapier3D chunk on the first pending ragdoll impact.
     const needsRagdollWorld =
@@ -2272,7 +2294,7 @@ async function bootstrap(): Promise<void> {
         const pStep = Math.floor(ped.walkPhase / Math.PI);
         const prevStep = pedStepIndices.get(ped.id);
         pedStepIndices.set(ped.id, pStep);
-        if (prevStep === undefined || prevStep === pStep || ped.ragdollMode !== 'normal' || ped.speed < 0.3) {
+        if (prevStep === undefined || prevStep === pStep || ped.ragdollMode !== 'normal' || ped.actualSpeed < 0.3) {
           continue;
         }
         const sp = computeSpatialPanGain(player.x, player.z, cameraCtrl.yaw, ped.x, ped.z, 15);

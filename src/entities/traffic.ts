@@ -439,7 +439,7 @@ function reattachTrafficToNearestLane(car: TrafficCarState, graph: LaneGraph): v
     const pz = lane.startZ + lane.dirZ * proj;
     const dSq = (car.x - px) * (car.x - px) + (car.z - pz) * (car.z - pz);
     const align = lane.dirX * cFx + lane.dirZ * cFz;
-    const score = dSq + (1 - align) * 28;
+    const score = dSq + (1 - align) * 6;
     if (score < bestScore) {
       bestScore = score;
       bestLane = lane;
@@ -707,8 +707,9 @@ export function stepTraffic(
       const oFz = -Math.cos(other.yaw);
       const headingDot = fx * oFx + fz * oFz;
 
-      // Same-lane / same-connector car-following via IDM
-      if (fwdProj > 0.4 && headingDot > 0.45 && latProj < 2.65) {
+      // Same-lane / same-connector car-following via IDM (wider footprint when angled or stopped in lane)
+      const followLat = other.speed < 2.5 || headingDot < 0.85 ? 3.15 : 2.65;
+      if (fwdProj > 0.4 && headingDot > 0.45 && latProj < followLat) {
         const netGap = fwdProj - HALF_CAR_LEN * 2;
         const vLead = Math.max(0, other.vx * fx + other.vz * fz);
         if (other.stunnedTimer > 0) {
@@ -935,7 +936,7 @@ export function stepTraffic(
     const errX = targetSample.x - car.x;
     const errZ = targetSample.z - car.z;
     const errDist = Math.hypot(errX, errZ);
-    const maxStep = Math.max(car.speed, 2.5) * safeDt * 1.25 + 0.02;
+    const maxStep = Math.max(car.speed, 0.4) * safeDt * 1.25 + 0.005;
     if (errDist > 1e-4) {
       const stepDist = Math.min(errDist, maxStep, errDist * clamp(safeDt * 10.0, 0, 1) + car.speed * safeDt * 0.65);
       car.x += (errX / errDist) * stepDist;

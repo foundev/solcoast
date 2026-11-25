@@ -12,6 +12,8 @@ import {
 import { InputManager } from '../src/core/input';
 import { SpatialHash2D, buildColliderSpatialHash, buildObbSpatialHash } from '../src/core/spatialHash';
 import { buildLaneGraph, getLaneByNodes, sampleRoadLane } from '../src/world/laneGraph';
+import { buildSidewalkGraph } from '../src/world/sidewalkGraph';
+import { resolveCircleOBB } from '../src/core/math';
 import {
   SIGNAL_CYCLE_SEC,
   createTrafficSignalController,
@@ -1895,5 +1897,66 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     expect(minLateral).toBeLessThan(-1.8);
     expect(bypassCar.distAlong).toBeGreaterThan(28); // Successfully passed the parked vehicle!
     expect(Math.abs(bypassCar.lateralOffset)).toBeLessThan(1.2); // Merged cleanly back into right lane!
+  });
+
+  it('builds a connected Sidewalk & Crosswalk Graph, steers pedestrians cleanly around street props, and tracks real actualSpeed', () => {
+    const swGraph = buildSidewalkGraph(blueprint);
+    expect(swGraph.nodes.length).toBeGreaterThan(280);
+    expect(swGraph.edges.length).toBeGreaterThan(900);
+    const crosswalkEdges = swGraph.edges.filter((e) => e.kind === 'crosswalk');
+    expect(crosswalkEdges.length).toBeGreaterThan(250);
+    expect(swGraph.pois.length).toBeGreaterThan(15);
+
+    // Every sidewalk graph node sits on dry walkable ground outside building colliders
+    for (const node of swGraph.nodes) {
+      expect(isDeepWater(node.x, node.z), `sidewalk node ${node.id} (${node.x},${node.z}) in deep water`).toBe(false);
+      const inBuilding = blueprint.colliders.some(
+        (b) => node.x > b.minX + 0.1 && node.x < b.maxX - 0.1 && node.z > b.minZ + 0.1 && node.z < b.maxZ - 0.1,
+      );
+      expect(inBuilding, `sidewalk node ${node.id} (${node.x},${node.z}) inside building`).toBe(false);
+    }
+
+    // 1. Pedestrian walking straight toward an Ocean Drive sidewalk café OBB smoothly curves around it (zero clipping!)
+    const cafeSpec = blueprint.sidewalkCafes[0];
+    expect(cafeSpec).toBeDefined();
+    const cafeObb = blueprint.propObbs.find(
+      (o) => Math.abs(o.cx - cafeSpec.x) < 0.05 && Math.abs(o.cz - cafeSpec.z) < 0.05,
+    )!;
+    expect(cafeObb).toBeDefined();
+
+    const walker = createPedestrians(1, swGraph)[0];
+    walker.waypoints = [
+      { x: cafeSpec.x, z: cafeSpec.z - 6 },
+      { x: cafeSpec.x, z: cafeSpec.z + 6 },
+    ];
+    walker.wpIndex = 1;
+    walker.dir = 1;
+    walker.x = cafeSpec.x;
+    walker.z = cafeSpec.z - 5;
+    walker.speed = 1.6;
+
+    let maxLatOffset = 0;
+    for (let f = 0; f < 360; f++) {
+      stepPedestrians([walker], [], 1 / 60, [], blueprint.colliders, cafeSpec.x, cafeSpec.z, blueprint.propObbs, {
+        sidewalkGraph: swGraph,
+      });
+      maxLatOffset = Math.max(maxLatOffset, Math.abs(walker.x - cafeSpec.x));
+      // Never clips into the café table OBB!
+      expect(resolveCircleOBB(walker.x, walker.z, 0.38, cafeObb).hit).toBe(false);
+    }
+    expect(maxLatOffset).toBeGreaterThan(0.8); // Actively curved around the café table
+    expect(walker.z).toBeGreaterThan(cafeSpec.z + 2.0); // Successfully passed past it
+    expect(walker.actualSpeed).toBeGreaterThan(0.8);
+
+    // 2. Graph-navigating pedestrians roam across connected sidewalk & crosswalk edges over time
+    const crowd = createPedestrians(48, swGraph);
+    const startEdges = crowd.map((p) => p.navEdgeId);
+    for (let f = 0; f < 600; f++) {
+      stepPedestrians(crowd, [], 1 / 60, [], blueprint.colliders, undefined, undefined, blueprint.propObbs, {
+        sidewalkGraph: swGraph,
+      });
+    }
+    const transitioned = crowd.filter((p, idx) => p.navEdgeId !== startEdges[idx]).length;
+    expect(transitioned).toBeGreaterThanOrEqual(8);
   });
 });

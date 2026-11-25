@@ -1,5 +1,15 @@
 import * as THREE from 'three';
-import { clamp, createRng, lerpAngle, resolveCircleAABB, yawFromDir, type AABB } from '../core/math';
+import {
+  clamp,
+  createRng,
+  lerp,
+  lerpAngle,
+  resolveCircleAABB,
+  resolveCircleOBB,
+  yawFromDir,
+  type AABB,
+  type OBB2D,
+} from '../core/math';
 import {
   applyCarHitToHuman,
   computeTumblePivotY,
@@ -9,14 +19,36 @@ import {
   type HumanRagdollMode,
   type OrientedCarHull,
 } from '../core/physics';
-import { DynamicPointGrid, forEachNearbyAABB } from '../core/spatialGrid';
+import { DynamicPointGrid, forEachNearbyAABB, forEachNearbyOBB } from '../core/spatialGrid';
 import type { ClonedPerson } from '../world/assets';
 import { getGroundHeight, isDeepWater } from '../world/cityData';
+import {
+  buildSidewalkGraph,
+  type SidewalkEdge,
+  type SidewalkGraph,
+} from '../world/sidewalkGraph';
 import { createContactShadowTexture } from '../world/textures';
+import type { TrafficSignalController } from '../world/trafficSignals';
 import type { RagdollPhysicsWorld } from '../systems/ragdollWorld';
 import { createHumanRigController, type HumanRigController } from './humanRig';
 import type { TrafficCarState } from './traffic';
 import type { VehicleState } from './vehicle';
+
+export type PedestrianBehaviorMode = 'stroll' | 'wait_crosswalk' | 'crossing' | 'idle_poi' | 'flee';
+
+export interface PedestrianDangerPulse {
+  x: number;
+  z: number;
+  radius: number;
+}
+
+export interface PedestrianStepContext {
+  elapsed?: number;
+  signals?: TrafficSignalController | null;
+  sidewalkGraph?: SidewalkGraph | null;
+  propObbs?: readonly OBB2D[];
+  dangerPulses?: readonly PedestrianDangerPulse[];
+}
 
 export interface PedestrianState extends HumanBodyPhysics {
   id: number;
@@ -30,11 +62,25 @@ export interface PedestrianState extends HumanBodyPhysics {
   vy: number;
   vz: number;
   yaw: number;
+  /** Desired cruise speed (m/s) while strolling/jogging */
   speed: number;
+  /** Actual smoothed ground displacement speed (m/s), used to drive Idle/Walk/Run animation & footsteps */
+  actualSpeed: number;
   walkPhase: number;
   waypoints: { x: number; z: number }[];
   wpIndex: number;
   dir: 1 | -1;
+  /** Active SidewalkGraph navigation state (-1 when following custom/legacy waypoints) */
+  navEdgeId: number;
+  navFromNode: number;
+  navToNode: number;
+  /** High-level city-life behavioral FSM state */
+  behaviorMode: PedestrianBehaviorMode;
+  behaviorTimer: number;
+  poiCooldown: number;
+  lookTargetYaw: number;
+  fleeDirX: number;
+  fleeDirZ: number;
   ragdollMode: HumanRagdollMode;
   ragdollTimer: number;
   fallPitch: number;
@@ -48,7 +94,7 @@ export interface PedestrianState extends HumanBodyPhysics {
   pendingHitReact?: boolean;
 }
 
-// 36 scenic pedestrian stroll corridors spanning ALL 14 Sol Coast districts (avenues, cross-streets, beach, parks & hills)!
+// 38 scenic pedestrian stroll corridors spanning ALL 14 Sol Coast districts (retained for compatibility & reference!)
 export const STROLL_ROUTES: { x: number; z: number }[][] = [
   // 1. Boardwalk Promenade West Lane
   [
@@ -415,37 +461,66 @@ const PED_RECYCLE_DIST = 175;
 const PED_SPAWN_MIN = 112;
 const PED_SPAWN_MAX = 170;
 
+let defaultSidewalkGraph: SidewalkGraph | null = null;
+export function getDefaultSidewalkGraph(): SidewalkGraph {
+  if (!defaultSidewalkGraph) {
+    defaultSidewalkGraph = buildSidewalkGraph();
+  }
+  return defaultSidewalkGraph;
+}
+
+/** Deterministic selection of the next sidewalk/crosswalk edge at a corner node (avoids instant U-turns). */
+function pickNextSidewalkEdge(
+  p: PedestrianState,
+  graph: SidewalkGraph,
+  arrivedNodeId: number,
+  prevNodeId: number,
+): SidewalkEdge | null {
+  const node = graph.nodes[arrivedNodeId];
+  if (!node || node.edges.length === 0) return null;
+
+  const nonBacktrack = node.edges.filter((eid) => graph.edges[eid].toNode !== prevNodeId);
+  const pool = nonBacktrack.length > 0 ? nonBacktrack : node.edges;
+  if (pool.length === 1) return graph.edges[pool[0]];
+
+  const hash = Math.abs(
+    Math.imul(p.id + 31, 2654435761) ^
+      Math.imul(arrivedNodeId + 17, 1597334677) ^
+      Math.imul(Math.floor(p.walkPhase * 10) + 19, 3812015801),
+  );
+
+  // Gently prefer continuing on sidewalks/scenic or crossing streets naturally (varied corner turning!)
+  return graph.edges[pool[hash % pool.length]];
+}
+
 /**
- * Computes evenly spaced positions along a multi-segment route so pedestrians
- * start well-distributed instead of clumping together, and assigns every walker
- * on the same route a guaranteed DISTINCT base avatar model (avoiding modulo collisions!).
+ * Spawns varied locals & joggers across the blueprint Sidewalk & Crosswalk Graph (turning street corners,
+ * crossing crosswalks, and strolling beaches/parks/piers) while guaranteeing distinct base avatars per bucket.
  */
-export function createPedestrians(count = 144): PedestrianState[] {
+export function createPedestrians(count = 144, sidewalkGraph?: SidewalkGraph): PedestrianState[] {
   const rng = createRng(551305);
   const peds: PedestrianState[] = [];
+  const graph = sidewalkGraph ?? getDefaultSidewalkGraph();
   const routeCount = STROLL_ROUTES.length;
-  const perRoute = Math.max(1, Math.ceil(count / routeCount));
+
+  // Spawn strictly on non-crosswalk edges (sidewalks & scenic paths) so nobody starts in the middle of asphalt!
+  const walkableEdges = graph.edges.filter((e) => e.kind !== 'crosswalk');
 
   for (let i = 0; i < count; i++) {
     const routeIdx = i % routeCount;
     const slotOnRoute = Math.floor(i / routeCount);
     const route = STROLL_ROUTES[routeIdx];
 
-    // Spread walkers evenly across valid consecutive open segments (0..N-2) so nobody spawns on
-    // invalid wrap-around diagonals across buildings or open Marina water!
-    const totalSegs = Math.max(1, route.length - 1);
-    const routeFrac = ((slotOnRoute + 0.12 + rng() * 0.72) / perRoute) % 1;
-    const exactSeg = routeFrac * totalSegs;
-    const startIdx = Math.min(totalSegs - 1, Math.floor(exactSeg));
-    const nextIdx = startIdx + 1;
-    const t = exactSeg - Math.floor(exactSeg);
+    // Pick a well-distributed sidewalk or scenic edge across all 14 districts
+    const edgeIdx = (Math.floor((i * walkableEdges.length) / Math.max(1, count)) + (i % 7) * 3) % walkableEdges.length;
+    const edge = walkableEdges[edgeIdx];
+    const fromNode = graph.nodes[edge.fromNode];
+    const toNode = graph.nodes[edge.toNode];
+    const t = 0.14 + rng() * 0.72;
+    const x = fromNode.x + (toNode.x - fromNode.x) * t + (rng() - 0.5) * 0.6;
+    const z = fromNode.z + (toNode.z - fromNode.z) * t + (rng() - 0.5) * 0.6;
 
-    const a = route[startIdx];
-    const b = route[nextIdx];
-    const x = a.x + (b.x - a.x) * t + (rng() - 0.5) * 0.8;
-    const z = a.z + (b.z - a.z) * t + (rng() - 0.5) * 0.8;
-
-    // Guarantee each slot (0..perRoute-1) on the SAME route gets a DIFFERENT base avatar (0..5)!
+    // Guarantee each slot (0..perRoute-1) on the SAME route bucket gets a DIFFERENT base avatar (0..5)!
     const avatarBase = (slotOnRoute + routeIdx * 5) % BASE_AVATAR_COUNT;
     const styleTier = (routeIdx + slotOnRoute * 3) % 12;
     const variantIndex = styleTier * BASE_AVATAR_COUNT + avatarBase;
@@ -453,6 +528,7 @@ export function createPedestrians(count = 144): PedestrianState[] {
     // Mix casual strollers (1.2-1.75 m/s) with energetic boardwalk/park/avenue joggers (2.2-2.7 m/s)
     const isJogger = (i * 7 + routeIdx) % 11 === 0;
     const speed = isJogger ? 2.2 + rng() * 0.5 : 1.2 + rng() * 0.55;
+    const initYaw = yawFromDir(toNode.x - fromNode.x, toNode.z - fromNode.z);
 
     peds.push({
       id: i,
@@ -461,15 +537,25 @@ export function createPedestrians(count = 144): PedestrianState[] {
       x,
       y: getGroundHeight(x, z),
       z,
-      vx: 0,
+      vx: Math.sin(initYaw) * speed,
       vy: 0,
-      vz: 0,
-      yaw: yawFromDir(b.x - a.x, b.z - a.z),
+      vz: -Math.cos(initYaw) * speed,
+      yaw: initYaw,
       speed,
+      actualSpeed: speed,
       walkPhase: rng() * Math.PI * 2,
       waypoints: route,
-      wpIndex: nextIdx,
+      wpIndex: 1,
       dir: slotOnRoute % 2 === 0 ? 1 : -1,
+      navEdgeId: edge.id,
+      navFromNode: edge.fromNode,
+      navToNode: edge.toNode,
+      behaviorMode: 'stroll',
+      behaviorTimer: 0,
+      poiCooldown: 6 + rng() * 14,
+      lookTargetYaw: initYaw,
+      fleeDirX: 0,
+      fleeDirZ: 0,
       ragdollMode: 'normal',
       ragdollTimer: 0,
       fallPitch: 0,
@@ -491,64 +577,72 @@ let pedRecycleCursor = 0;
 
 /**
  * Invisibly streams distant non-ragdolling pedestrians (> PED_RECYCLE_DIST away) onto active
- * sidewalks in the outer ring [PED_SPAWN_MIN, PED_SPAWN_MAX] around the player so every district
- * feels lively with strolling locals and joggers without popping into view.
+ * sidewalks & scenic paths in the outer ring [PED_SPAWN_MIN, PED_SPAWN_MAX] around the player.
  */
 function recyclePedestrianNearFocus(
   p: PedestrianState,
   peds: PedestrianState[],
+  graph: SidewalkGraph,
   focusX: number,
   focusZ: number,
 ): void {
-  const rCount = STROLL_ROUTES.length;
+  const eCount = graph.edges.length;
+  if (eCount === 0) return;
   const minSq = PED_SPAWN_MIN * PED_SPAWN_MIN;
   const maxSq = PED_SPAWN_MAX * PED_SPAWN_MAX;
-  const startRoute = pedRecycleCursor % rCount;
-  pedRecycleCursor = (pedRecycleCursor + 5) % rCount;
+  const startEdge = pedRecycleCursor % eCount;
+  pedRecycleCursor = (pedRecycleCursor + 13) % eCount;
 
-  for (let rStep = 0; rStep < rCount; rStep++) {
-    const rIdx = (startRoute + rStep) % rCount;
-    const route = STROLL_ROUTES[rIdx];
-    const segCount = Math.max(1, route.length - 1);
+  for (let step = 0; step < eCount; step++) {
+    const eIdx = (startEdge + step) % eCount;
+    const edge = graph.edges[eIdx];
+    if (edge.kind === 'crosswalk') continue; // Never spawn mid-street!
+    const a = graph.nodes[edge.fromNode];
+    const b = graph.nodes[edge.toNode];
 
-    for (let seg = 0; seg < segCount; seg++) {
-      const a = route[seg];
-      const b = route[seg + 1];
-      // Sample 6 evenly distributed candidate points along each valid sidewalk segment
-      for (let s = 0; s < 6; s++) {
-        const jitter = ((p.id * 17 + rStep * 11 + s * 7) % 11) * 0.01;
-        const t = 0.06 + s * 0.16 + jitter;
-        const sx = a.x + (b.x - a.x) * t;
-        const sz = a.z + (b.z - a.z) * t;
-        const dSq = (sx - focusX) * (sx - focusX) + (sz - focusZ) * (sz - focusZ);
-        if (dSq < minSq || dSq > maxSq) continue;
-        if (isDeepWater(sx, sz)) continue;
+    // Quick midpoint reject before fine sampling
+    const midX = (a.x + b.x) * 0.5;
+    const midZ = (a.z + b.z) * 0.5;
+    const maxReach = PED_SPAWN_MAX + edge.length * 0.6;
+    if ((midX - focusX) * (midX - focusX) + (midZ - focusZ) * (midZ - focusZ) > maxReach * maxReach) {
+      continue;
+    }
 
-        let crowded = false;
-        for (let j = 0; j < peds.length; j++) {
-          const o = peds[j];
-          if (o === p) continue;
-          const ox = o.x - sx;
-          const oz = o.z - sz;
-          if (ox * ox + oz * oz < 3.4 * 3.4) {
-            crowded = true;
-            break;
-          }
+    for (let s = 0; s < 5; s++) {
+      const jitter = ((p.id * 17 + step * 11 + s * 7) % 11) * 0.01;
+      const t = 0.1 + s * 0.18 + jitter;
+      const sx = a.x + (b.x - a.x) * t;
+      const sz = a.z + (b.z - a.z) * t;
+      const dSq = (sx - focusX) * (sx - focusX) + (sz - focusZ) * (sz - focusZ);
+      if (dSq < minSq || dSq > maxSq) continue;
+      if (isDeepWater(sx, sz)) continue;
+
+      let crowded = false;
+      for (let j = 0; j < peds.length; j++) {
+        const o = peds[j];
+        if (o === p) continue;
+        const ox = o.x - sx;
+        const oz = o.z - sz;
+        if (ox * ox + oz * oz < 3.4 * 3.4) {
+          crowded = true;
+          break;
         }
-        if (crowded) continue;
-
-        p.routeIndex = rIdx;
-        p.waypoints = route;
-        p.wpIndex = seg + 1;
-        p.dir = (p.id + rStep) % 2 === 0 ? 1 : -1;
-        p.x = sx;
-        p.z = sz;
-        p.y = getGroundHeight(sx, sz);
-        p.vx = 0;
-        p.vz = 0;
-        p.yaw = yawFromDir(b.x - a.x, b.z - a.z);
-        return;
       }
+      if (crowded) continue;
+
+      p.navEdgeId = edge.id;
+      p.navFromNode = edge.fromNode;
+      p.navToNode = edge.toNode;
+      p.behaviorMode = 'stroll';
+      p.behaviorTimer = 0;
+      p.x = sx;
+      p.z = sz;
+      p.y = getGroundHeight(sx, sz);
+      p.yaw = yawFromDir(b.x - a.x, b.z - a.z);
+      p.vx = Math.sin(p.yaw) * p.speed;
+      p.vz = -Math.cos(p.yaw) * p.speed;
+      p.actualSpeed = p.speed;
+      return;
     }
   }
 }
@@ -573,6 +667,8 @@ export function stepPedestrians(
   colliders: AABB[] = [],
   focusX?: number,
   focusZ?: number,
+  propObbs: OBB2D[] = [],
+  context?: PedestrianStepContext,
 ): void {
   const safeDt = clamp(dt, 0.001, 0.05);
   const pedRadius = 0.44;
@@ -580,7 +676,10 @@ export function stepPedestrians(
   const activeSimSq = (PED_RENDER_DIST + 30) * (PED_RENDER_DIST + 30);
   let recycledThisStep = 0;
 
-  // Build spatial grids once per tick to eliminate O(N^2) ped-ped and ped-traffic scans!
+  const graph = context?.sidewalkGraph ?? getDefaultSidewalkGraph();
+  const effectiveObbs = context?.propObbs ?? propObbs;
+
+  // Build spatial grids once per tick to eliminate O(N^2) ped-ped, ped-traffic, and TTC crowd scans!
   pedGrid.rebuild(peds);
   const hasTraffic = trafficCars.length > 0;
   if (hasTraffic) {
@@ -603,7 +702,7 @@ export function stepPedestrians(
         distFocusSq > recycleSq &&
         recycledThisStep < 4
       ) {
-        recyclePedestrianNearFocus(p, peds, focusX, focusZ);
+        recyclePedestrianNearFocus(p, peds, graph, focusX, focusZ);
         recycledThisStep++;
         const nfx = p.x - focusX;
         const nfz = p.z - focusZ;
@@ -654,103 +753,186 @@ export function stepPedestrians(
       });
     }
 
-    // 2. When Rapier3D articulated ragdoll or 3-stage physical get-up owns this pedestrian, skip fallback/strolling!
+    // 2. When Rapier3D articulated ragdoll or 3-stage physical get-up owns this pedestrian, skip strolling!
     if (p.rapierControlled) {
+      p.actualSpeed = 0;
       continue;
     }
 
     // 3. Fallback tumble/stumble/slide/recovery when Rapier3D isn't active (light stumbles or headless tests)
     if (stepHumanRagdollPhysics(p, safeDt, colliders, false)) {
+      p.actualSpeed = Math.hypot(p.vx, p.vz);
       continue;
     }
 
-    // 4. Normal strolling locomotion along route with calm sidestep & personal-space separation
-    const target = p.waypoints[p.wpIndex];
-    let dx = target.x - p.x;
-    let dz = target.z - p.z;
-    const dist = Math.hypot(dx, dz);
+    // 4. Determine navigation goal: blueprint SidewalkGraph (unless custom waypoints were manually assigned in a test)
+    const usingCustomWaypoints = p.waypoints !== STROLL_ROUTES[p.routeIndex] || p.navEdgeId < 0;
+    let targetX: number;
+    let targetZ: number;
 
-    if (dist < 2.2) {
-      let next = p.wpIndex + p.dir;
-      if (next >= p.waypoints.length || next < 0) {
-        p.dir = p.dir === 1 ? -1 : 1;
-        next = clamp(p.wpIndex + p.dir, 0, p.waypoints.length - 1);
+    if (usingCustomWaypoints) {
+      const target = p.waypoints[p.wpIndex];
+      targetX = target.x;
+      targetZ = target.z;
+      const dist = Math.hypot(targetX - p.x, targetZ - p.z);
+      if (dist < 2.2) {
+        let next = p.wpIndex + p.dir;
+        if (next >= p.waypoints.length || next < 0) {
+          p.dir = p.dir === 1 ? -1 : 1;
+          next = clamp(p.wpIndex + p.dir, 0, p.waypoints.length - 1);
+        }
+        p.wpIndex = next;
+        targetX = p.waypoints[p.wpIndex].x;
+        targetZ = p.waypoints[p.wpIndex].z;
       }
-      p.wpIndex = next;
+    } else {
+      let curEdge = graph.edges[p.navEdgeId];
+      if (!curEdge) {
+        curEdge = graph.edges[0];
+        p.navEdgeId = curEdge.id;
+        p.navFromNode = curEdge.fromNode;
+        p.navToNode = curEdge.toNode;
+      }
+      let toNode = graph.nodes[p.navToNode];
+      const distToNode = Math.hypot(toNode.x - p.x, toNode.z - p.z);
+      if (distToNode < 1.9) {
+        const nextEdge = pickNextSidewalkEdge(p, graph, p.navToNode, p.navFromNode);
+        if (nextEdge) {
+          p.navEdgeId = nextEdge.id;
+          p.navFromNode = nextEdge.fromNode;
+          p.navToNode = nextEdge.toNode;
+          toNode = graph.nodes[nextEdge.toNode];
+        }
+      }
+      targetX = toNode.x;
+      targetZ = toNode.z;
     }
 
-    // Step aside calmly around slow/parked cars (player & AI) with tangential passing so nobody oscillates!
+    let dx = targetX - p.x;
+    let dz = targetZ - p.z;
+    const dist = Math.hypot(dx, dz);
+
+    // 5. Predictive TTC crowd avoidance + smooth car & outdoor prop OBB steering!
     let avoidX = 0;
     let avoidZ = 0;
     let speedBoost = 1.0;
     const goalDirX = dist > 0.05 ? dx / dist : 0;
     const goalDirZ = dist > 0.05 ? dz / dist : 0;
+
     if (isNearFocus) {
-      for (let vi = 0; vi < vehicles.length; vi++) {
-        const v = vehicles[vi];
-        if (v.vx * v.vx + v.vz * v.vz > 196) continue;
-        const ox = p.x - v.x;
-        const oz = p.z - v.z;
+      const steerAroundCar = (cx: number, cz: number, cvx: number, cvz: number, radius: number) => {
+        if (cvx * cvx + cvz * cvz > 196) return;
+        const ox = p.x - cx;
+        const oz = p.z - cz;
         const dSq = ox * ox + oz * oz;
-        if (dSq >= 4.4 * 4.4 || dSq <= 0.0001) continue;
+        if (dSq >= radius * radius || dSq <= 0.0001) return;
         const d = Math.sqrt(dSq);
         const nx = ox / d;
         const nz = oz / d;
         const tx = -nz;
         const tz = nx;
         const sideSign = tx * goalDirX + tz * goalDirZ >= 0 ? 1 : -1;
-        const strength = clamp((4.4 - d) / 4.4, 0.2, 1.0) * 1.45;
+        const strength = clamp((radius - d) / radius, 0.2, 1.0) * 1.45;
         avoidX += (nx * 0.65 + tx * sideSign * 0.75) * strength;
         avoidZ += (nz * 0.65 + tz * sideSign * 0.75) * strength;
-        speedBoost = 1.25;
-      }
+        speedBoost = Math.max(speedBoost, 1.25);
+      };
 
+      for (let vi = 0; vi < vehicles.length; vi++) {
+        const v = vehicles[vi];
+        steerAroundCar(v.x, v.z, v.vx, v.vz, 4.4);
+      }
       if (hasTraffic) {
         pedTrafficGrid.forEachIndexInRadius(p.x, p.z, 3.9, (ti) => {
           const tc = trafficCars[ti];
-          if (tc.vx * tc.vx + tc.vz * tc.vz > 196) return;
-          const ox = p.x - tc.x;
-          const oz = p.z - tc.z;
+          steerAroundCar(tc.x, tc.z, tc.vx, tc.vz, 3.8);
+        });
+      }
+
+      // Proactive tangential sidestep around outdoor street furniture (cafés, palms, benches, planters, bollards!)
+      if (effectiveObbs.length > 0) {
+        forEachNearbyOBB(effectiveObbs, p.x, p.z, 2.8, (obb) => {
+          const ox = p.x - obb.cx;
+          const oz = p.z - obb.cz;
+          const effR = Math.hypot(obb.halfW, obb.halfD) + pedRadius + 0.75;
           const dSq = ox * ox + oz * oz;
-          if (dSq >= 3.8 * 3.8 || dSq <= 0.0001) return;
+          if (dSq >= effR * effR || dSq <= 1e-6) return;
           const d = Math.sqrt(dSq);
+          // Only steer if obstacle is roughly ahead or very close
+          const fwdDot = (-ox / d) * goalDirX + (-oz / d) * goalDirZ;
+          if (fwdDot < -0.15 && d > effR * 0.65) return;
           const nx = ox / d;
           const nz = oz / d;
           const tx = -nz;
           const tz = nx;
           const sideSign = tx * goalDirX + tz * goalDirZ >= 0 ? 1 : -1;
-          const strength = clamp((3.8 - d) / 3.8, 0.2, 1.0) * 1.45;
-          avoidX += (nx * 0.65 + tx * sideSign * 0.75) * strength;
-          avoidZ += (nz * 0.65 + tz * sideSign * 0.75) * strength;
-          speedBoost = 1.25;
+          const strength = clamp((effR - d) / effR, 0.15, 1.0) * 1.1;
+          avoidX += (nx * 0.55 + tx * sideSign * 0.85) * strength;
+          avoidZ += (nz * 0.55 + tz * sideSign * 0.85) * strength;
         });
       }
 
-      // Smooth right-hand passing separation via O(1) spatial hash!
-      pedGrid.forEachIndexInRadius(p.x, p.z, 1.7, (j) => {
+      // Predictive TTC (Time-To-Collision) + right-hand passing crowd avoidance via spatial hash!
+      const desiredVx = goalDirX * p.speed;
+      const desiredVz = goalDirZ * p.speed;
+      pedGrid.forEachIndexInRadius(p.x, p.z, 4.4, (j) => {
         if (i === j) return;
         const other = peds[j];
         const ox = p.x - other.x;
         const oz = p.z - other.z;
         const dSq = ox * ox + oz * oz;
-        if (dSq < 1.65 * 1.65 && dSq > 0.0001) {
-          const d = Math.sqrt(dSq);
+        if (dSq <= 1e-6 || dSq > 4.4 * 4.4) return;
+        const d = Math.sqrt(dSq);
+
+        // 1) Immediate personal-space separation (< 1.65m) with right-hand pass bias
+        if (d < 1.65) {
           const nx = ox / d;
           const nz = oz / d;
-          const push = (1.65 - d) * 0.42;
-          avoidX += (nx * 0.65 - nz * 0.45) * push;
-          avoidZ += (nz * 0.65 + nx * 0.45) * push;
+          const push = (1.65 - d) * 0.45;
+          avoidX += (nx * 0.65 - nz * 0.48) * push;
+          avoidZ += (nz * 0.65 + nx * 0.48) * push;
+          return;
+        }
+
+        // 2) Predictive Time-To-Collision (1.65m .. 4.4m): smoothly curve right before meeting oncoming walkers
+        const relPosX = other.x - p.x;
+        const relPosZ = other.z - p.z;
+        const relVelX = desiredVx - other.vx;
+        const relVelZ = desiredVz - other.vz;
+        const relVelSq = relVelX * relVelX + relVelZ * relVelZ;
+        if (relVelSq > 0.15) {
+          const closingDot = relPosX * relVelX + relPosZ * relVelZ;
+          if (closingDot > 0) {
+            const ttc = closingDot / relVelSq;
+            if (ttc > 0 && ttc < 2.2) {
+              // Closest point of approach distance squared
+              const cpaX = relPosX - relVelX * ttc;
+              const cpaZ = relPosZ - relVelZ * ttc;
+              const cpaDistSq = cpaX * cpaX + cpaZ * cpaZ;
+              if (cpaDistSq < 1.05 * 1.05) {
+                const urgency = ((2.2 - ttc) / 2.2) * 0.42;
+                // Polite right-hand sidestep relative to our goal direction
+                const rightX = -goalDirZ;
+                const rightZ = goalDirX;
+                avoidX += rightX * urgency;
+                avoidZ += rightZ * urgency;
+              }
+            }
+          }
         }
       });
     }
 
     // Clamp avoidance magnitude so walkers stay smoothly forward-moving instead of oscillating in place
     const avoidMagSq = avoidX * avoidX + avoidZ * avoidZ;
-    if (avoidMagSq > 0.85 * 0.85) {
-      const sc = 0.85 / Math.sqrt(avoidMagSq);
+    if (avoidMagSq > 0.88 * 0.88) {
+      const sc = 0.88 / Math.sqrt(avoidMagSq);
       avoidX *= sc;
       avoidZ *= sc;
     }
+
+    const prevX = p.x;
+    const prevZ = p.z;
 
     if (dist > 0.05) {
       dx = goalDirX + avoidX;
@@ -760,15 +942,24 @@ export function stepPedestrians(
       dz /= len;
 
       const curSpeed = p.speed * speedBoost;
-      p.vx = dx * curSpeed;
-      p.vz = dz * curSpeed;
-      let nextX = p.x + p.vx * safeDt;
-      let nextZ = p.z + p.vz * safeDt;
+      let nextX = p.x + dx * curSpeed * safeDt;
+      let nextZ = p.z + dz * curSpeed * safeDt;
 
-      // Keep sidestepping walkers cleanly outside nearby building facades & dry land
+      // Resolve building facade AABBs via spatial grid
       if (isNearFocus && colliders.length > 0) {
         forEachNearbyAABB(colliders, nextX, nextZ, pedRadius + 0.5, (box) => {
           const res = resolveCircleAABB(nextX, nextZ, pedRadius, box);
+          if (res.hit) {
+            nextX += res.dx;
+            nextZ += res.dz;
+          }
+        });
+      }
+
+      // Resolve outdoor street furniture OBBs (cafés, benches, palms, planters, bollards, hydrants, loungers!)
+      if (isNearFocus && effectiveObbs.length > 0) {
+        forEachNearbyOBB(effectiveObbs, nextX, nextZ, 2.5, (obb) => {
+          const res = resolveCircleOBB(nextX, nextZ, pedRadius, obb);
           if (res.hit) {
             nextX += res.dx;
             nextZ += res.dz;
@@ -781,8 +972,22 @@ export function stepPedestrians(
         p.z = nextZ;
       }
       p.y = getGroundHeight(p.x, p.z);
-      p.yaw = lerpAngle(p.yaw, yawFromDir(dx, dz), clamp(safeDt * 6.5, 0, 1));
-      p.walkPhase += curSpeed * safeDt * 2.1;
+
+      const movedX = p.x - prevX;
+      const movedZ = p.z - prevZ;
+      p.vx = movedX / safeDt;
+      p.vz = movedZ / safeDt;
+      const instSpeed = Math.hypot(p.vx, p.vz);
+      p.actualSpeed = lerp(p.actualSpeed, instSpeed, clamp(safeDt * 10, 0, 1));
+
+      if (instSpeed > 0.12) {
+        p.yaw = lerpAngle(p.yaw, yawFromDir(dx, dz), clamp(safeDt * 6.5, 0, 1));
+        p.walkPhase += instSpeed * safeDt * 2.1;
+      }
+    } else {
+      p.vx = 0;
+      p.vz = 0;
+      p.actualSpeed = lerp(p.actualSpeed, 0, clamp(safeDt * 10, 0, 1));
     }
   }
 }
@@ -809,9 +1014,9 @@ interface PedInstance {
 }
 
 /**
- * Renders 70+ varied locals across all 11 districts using styled Ready Player Me
- * civilian avatars driven by 4 distinct studio optical mocap walk clips, seamlessly
- * handing off to live 11-limb Rapier3D articulated ragdolls & 3-stage physical get-ups on impact!
+ * Renders 144 varied locals across all 14 districts using styled Ready Player Me
+ * civilian avatars driven by 4 distinct studio optical mocap walk clips + idle/run,
+ * seamlessly handing off to live 11-limb Rapier3D articulated ragdolls & 3-stage physical get-ups on impact!
  */
 export function createPedestrianMeshes(peds: PedestrianState[], scene: THREE.Scene): PedestrianRenderer {
   const container = new THREE.Group();
@@ -936,13 +1141,13 @@ export function createPedestrianMeshes(peds: PedestrianState[], scene: THREE.Sce
             inst.tumblePivot.rotation.set(0, 0, 0);
             continue;
           } else {
-            // 3-stage physical get-up finished cleanly -> resume studio mocap stroll!
             p.rapierControlled = false;
             p.ragdollMode = 'normal';
             p.fallPitch = 0;
             p.fallRoll = 0;
             p.vx = 0;
             p.vz = 0;
+            p.actualSpeed = 0;
           }
         }
 
@@ -967,8 +1172,14 @@ export function createPedestrianMeshes(peds: PedestrianState[], scene: THREE.Sce
         }
         const rigDt = dSq > halfRateSq ? dt * 2 : dt;
         const ragdollFrozen = p.ragdollMode === 'airborne' || p.ragdollMode === 'downed';
-        const isJogging = p.speed > 2.05;
-        const animSpeed = p.ragdollMode === 'normal' ? p.speed * 2.4 : p.ragdollMode === 'recovering' ? 0.1 : 1.0;
+        // Drive mocap Idle/Walk/Run & playback speed from ACTUAL ground velocity (zero moonwalking!)
+        const isJogging = p.actualSpeed > 2.05;
+        const animSpeed =
+          p.ragdollMode === 'normal'
+            ? p.actualSpeed * 2.4
+            : p.ragdollMode === 'recovering'
+              ? 0.1
+              : 1.0;
         inst.rig.update(rigDt, animSpeed, isJogging, p.ragdollMode !== 'airborne', elapsedAccum + i, ragdollFrozen);
       }
     },
