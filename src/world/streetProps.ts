@@ -19,11 +19,12 @@ import {
   type SidewalkDistrictStyle,
 } from './textures';
 import { evaluateSignalPhase } from './trafficSignals';
-import type { InteriorPropKind } from './assets';
+import type { InteriorPropKind, LoadedGameAssets } from './assets';
 import type { CityBlueprint } from './types';
 
 export interface StreetPropsHandles {
   root: THREE.Group;
+  applyPhotoTextures: (textures: LoadedGameAssets['textures']) => void;
   attachGltfProps: (propsMap: Map<InteriorPropKind, THREE.Group>) => void;
   update: (elapsed: number, nightFactor: number, focusX?: number, focusZ?: number) => void;
 }
@@ -921,6 +922,39 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
 
   return {
     root,
+    applyPhotoTextures(textures: LoadedGameAssets['textures']) {
+      // Upgrade all 64 city block sidewalks & granite curbs from synthetic canvas fills to real 1K Poly Haven PBR!
+      if (textures.sidewalk) {
+        for (const [style, tint] of [
+          ['coastal', 0xd6d1c6],
+          ['urban', 0xc2c5ca],
+        ] as const) {
+          const m = sidewalkTopMats[style];
+          m.map = textures.sidewalk.map;
+          m.normalMap = textures.sidewalk.normalMap;
+          m.normalScale.set(1.05, 1.05);
+          m.roughnessMap = textures.sidewalk.roughnessMap;
+          m.roughness = 0.92;
+          m.color.setHex(tint);
+          m.needsUpdate = true;
+        }
+        curbEdgeMat.map = textures.sidewalk.map;
+        curbEdgeMat.normalMap = textures.sidewalk.normalMap;
+        curbEdgeMat.roughnessMap = textures.sidewalk.roughnessMap;
+        curbEdgeMat.color.setHex(0xa8abb2);
+        curbEdgeMat.needsUpdate = true;
+      }
+      if (textures.paverStone) {
+        const med = sidewalkTopMats.mediterranean;
+        med.map = textures.paverStone.map;
+        med.normalMap = textures.paverStone.normalMap;
+        med.normalScale.set(1.15, 1.15);
+        med.roughnessMap = textures.paverStone.roughnessMap;
+        med.roughness = 0.94;
+        med.color.setHex(0xd4c8b6);
+        med.needsUpdate = true;
+      }
+    },
     attachGltfProps(propsMap: Map<InteriorPropKind, THREE.Group>) {
       const tintCache = new Map<string, THREE.MeshStandardMaterial>();
       const getTinted = (m: THREE.MeshStandardMaterial, colorHex: number): THREE.MeshStandardMaterial => {

@@ -278,6 +278,12 @@ export interface LoadedGameAssets {
     sand?: LoadedPbrTextures;
     wood?: LoadedPbrTextures;
     concrete?: LoadedPbrTextures;
+    grass?: LoadedPbrTextures;
+    sidewalk?: LoadedPbrTextures;
+    paverStone?: LoadedPbrTextures;
+    paverBrick?: LoadedPbrTextures;
+    roofTile?: LoadedPbrTextures;
+    bark?: LoadedPbrTextures;
   };
   cloneProtagonist: () => ClonedPerson | null;
   clonePedestrian: (variantIndex?: number, uniform?: NpcUniformKind) => ClonedPerson | null;
@@ -961,6 +967,12 @@ export async function loadGameAssets(
     sand,
     wood,
     concrete,
+    grass,
+    sidewalk,
+    paverStone,
+    paverBrick,
+    roofTile,
+    bark,
   ] = await Promise.all([
     loadGltfSafe('/assets/models/ferrari.glb', 'Loading exotic vehicles…'),
     loadGltfSafe('/assets/models/car_spyder.glb', 'Loading exotic vehicles…'),
@@ -1009,6 +1021,12 @@ export async function loadGameAssets(
     track(loadPbrSet(texLoader, 'sand', 10, 48), 'Streaming photographic PBR textures…'),
     track(loadPbrSet(texLoader, 'wood', 14, 2), 'Streaming photographic PBR textures…'),
     track(loadPbrSet(texLoader, 'concrete', 42, 42), 'Streaming photographic PBR textures…'),
+    track(loadPbrSet(texLoader, 'grass', 1, 1), 'Streaming photographic PBR textures…'),
+    track(loadPbrSet(texLoader, 'sidewalk', 1, 1), 'Streaming photographic PBR textures…'),
+    track(loadPbrSet(texLoader, 'paver_stone', 1, 1), 'Streaming photographic PBR textures…'),
+    track(loadPbrSet(texLoader, 'paver_brick', 1, 1), 'Streaming photographic PBR textures…'),
+    track(loadPbrSet(texLoader, 'roof_tile', 1, 1), 'Streaming photographic PBR textures…'),
+    track(loadPbrSet(texLoader, 'bark', 1, 3), 'Streaming photographic PBR textures…'),
   ]);
 
   pmrem.dispose();
@@ -1133,6 +1151,12 @@ export async function loadGameAssets(
       sand,
       wood,
       concrete,
+      grass,
+      sidewalk,
+      paverStone,
+      paverBrick,
+      roofTile,
+      bark,
     },
     cloneProtagonist() {
       const src = protagonistGltf ?? pedestrianGltfs[0];

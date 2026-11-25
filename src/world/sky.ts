@@ -144,9 +144,10 @@ const DAY_SUN = new THREE.Color(0xfff5e2);
 const SUNSET_SUN = new THREE.Color(0xff9a52);
 const MOON_SUN = new THREE.Color(0x88b0ff);
 const NIGHT_GROUND = new THREE.Color(0x070a14);
-const NIGHT_HEMI_GROUND = new THREE.Color(0x101424);
+const DAY_HEMI_SKY_TINT = new THREE.Color(0x88b4dc);
+const NIGHT_HEMI_GROUND = new THREE.Color(0x0a0d18);
 const INTERIOR_BG = new THREE.Color(0x090c14);
-const SHADOW_TEXEL_SIZE = (92 * 2) / 2048;
+const SHADOW_TEXEL_SIZE = (78 * 2) / 2048;
 
 export class SkySystem {
   public readonly skyMesh: THREE.Mesh;
@@ -212,22 +213,22 @@ export class SkySystem {
     this.skyMesh.frustumCulled = false;
     scene.add(this.skyMesh);
 
-    this.sunLight = new THREE.DirectionalLight(0xffe1b8, 2.7);
+    this.sunLight = new THREE.DirectionalLight(0xffe6c4, 3.0);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 10;
-    this.sunLight.shadow.camera.far = 280;
-    const d = 92;
+    this.sunLight.shadow.camera.far = 260;
+    const d = 78;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0004;
-    this.sunLight.shadow.normalBias = 0.025;
+    this.sunLight.shadow.bias = -0.00035;
+    this.sunLight.shadow.normalBias = 0.022;
     scene.add(this.sunLight);
     scene.add(this.sunLight.target);
 
-    this.hemiLight = new THREE.HemisphereLight(0x9bd6ff, 0x3a2d40, 0.72);
+    this.hemiLight = new THREE.HemisphereLight(0x88b4dc, 0x262830, 0.42);
     scene.add(this.hemiLight);
 
     this.fog = new THREE.FogExp2(0xd78f8c, 0.00125);
@@ -324,8 +325,8 @@ export class SkySystem {
         this.scene.backgroundBlurriness = 0;
         this.skyMesh.visible = false;
       }
-      this.scene.environmentIntensity = lerp(0.88, 0.36, nightFactor);
-      this.scene.backgroundIntensity = lerp(0.85, 0.38, nightFactor);
+      this.scene.environmentIntensity = lerp(0.68, 0.30, nightFactor);
+      this.scene.backgroundIntensity = lerp(0.90, 0.42, nightFactor);
     } else {
       this.skyMesh.visible = true;
       const hourDiff = Math.abs(h - this.lastEnvHour);
@@ -334,7 +335,7 @@ export class SkySystem {
         this.lastEnvHour = h;
         const nextRT = this.pmrem!.fromScene(this.envScene!, 0.035);
         this.scene.environment = nextRT.texture;
-        this.scene.environmentIntensity = lerp(0.88, 0.36, nightFactor);
+        this.scene.environmentIntensity = lerp(0.68, 0.30, nightFactor);
         this.envRenderTarget?.dispose();
         this.envRenderTarget = nextRT;
       }
@@ -350,15 +351,16 @@ export class SkySystem {
     this.sunLight.target.position.copy(this.tmpSnappedFocus);
     this.sunLight.target.updateMatrixWorld();
     this.sunLight.color.copy(this.tmpSunColor);
-    this.sunLight.intensity = lerp(2.25, 0.48, nightFactor) - sunsetBand * 0.15;
+    // High-contrast crisp sunlight vs cool ambient shadow depth (eliminates flat washed-out cartoon look!)
+    this.sunLight.intensity = lerp(2.95, 0.42, nightFactor) - sunsetBand * 0.12;
 
-    this.hemiLight.color.copy(this.tmpHorizon);
-    this.hemiLight.groundColor.setHex(0x3a2d40).lerp(NIGHT_HEMI_GROUND, nightFactor);
-    this.hemiLight.intensity = lerp(0.55, 0.28, nightFactor);
+    this.hemiLight.color.copy(this.tmpHorizon).lerp(DAY_HEMI_SKY_TINT, 0.35);
+    this.hemiLight.groundColor.setHex(0x282930).lerp(NIGHT_HEMI_GROUND, nightFactor);
+    this.hemiLight.intensity = lerp(0.36, 0.22, nightFactor);
 
-    this.fog.color.copy(this.tmpHorizon).lerp(this.tmpZenith, 0.28);
-    // Crisp, clear Miami coastal air — light distant horizon haze only, never foggy soup
-    this.fog.density = lerp(0.00036, 0.00062, nightFactor) + sunsetBand * 0.00008;
+    this.fog.color.copy(this.tmpHorizon).lerp(this.tmpZenith, 0.32);
+    // Subtle realistic coastal atmospheric perspective so distant towers sit naturally in the skyline
+    this.fog.density = lerp(0.00046, 0.00072, nightFactor) + sunsetBand * 0.00008;
 
     this.updateResult.nightFactor = nightFactor;
     this.updateResult.timeLabel = formatTimeLabel(h);

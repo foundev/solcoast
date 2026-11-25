@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { LoadedGameAssets } from './assets';
 import { SIDEWALK_HEIGHT, getTerrainHeight } from './cityData';
 import {
   createBasketballCourtPbr,
@@ -227,7 +228,10 @@ export function buildRebootedParks(
   root: THREE.Group,
   streetLampMaterials: THREE.MeshStandardMaterial[],
   neonMaterials: THREE.MeshStandardMaterial[],
-): { fallbackHoopsGroup: THREE.Group } {
+): {
+  fallbackHoopsGroup: THREE.Group;
+  applyPhotoTextures: (textures: LoadedGameAssets['textures']) => void;
+} {
   const parksGroup = new THREE.Group();
   root.add(parksGroup);
 
@@ -1026,5 +1030,56 @@ export function buildRebootedParks(
   // Merge all static park geometry into compact material-batched GPU draw calls!
   b.flush(parksGroup);
 
-  return { fallbackHoopsGroup };
+  const applyPhotoTextures = (textures: LoadedGameAssets['textures']) => {
+    if (textures.grass) {
+      grassMat.map = textures.grass.map;
+      grassMat.normalMap = textures.grass.normalMap;
+      grassMat.normalScale.set(1.2, 1.2);
+      grassMat.roughnessMap = textures.grass.roughnessMap;
+      grassMat.roughness = 0.96;
+      grassMat.color.setHex(0xbcc6a8);
+      grassMat.needsUpdate = true;
+    }
+    if (textures.paverStone) {
+      travertineMat.map = textures.paverStone.map;
+      travertineMat.normalMap = textures.paverStone.normalMap;
+      travertineMat.normalScale.set(1.05, 1.05);
+      travertineMat.roughnessMap = textures.paverStone.roughnessMap;
+      travertineMat.roughness = 0.9;
+      travertineMat.color.setHex(0xddd4c6);
+      travertineMat.needsUpdate = true;
+
+      boulderMat.map = textures.paverStone.map;
+      boulderMat.normalMap = textures.paverStone.normalMap;
+      boulderMat.roughnessMap = textures.paverStone.roughnessMap;
+      boulderMat.color.setHex(0x888d84);
+      boulderMat.needsUpdate = true;
+    }
+    if (textures.paverBrick) {
+      terracottaMat.map = textures.paverBrick.map;
+      terracottaMat.normalMap = textures.paverBrick.normalMap;
+      terracottaMat.normalScale.set(1.1, 1.1);
+      terracottaMat.roughnessMap = textures.paverBrick.roughnessMap;
+      terracottaMat.roughness = 0.9;
+      terracottaMat.color.setHex(0xd6b09a);
+      terracottaMat.needsUpdate = true;
+    }
+    if (textures.sidewalk) {
+      limestoneMat.map = textures.sidewalk.map;
+      limestoneMat.normalMap = textures.sidewalk.normalMap;
+      limestoneMat.roughnessMap = textures.sidewalk.roughnessMap;
+      limestoneMat.color.setHex(0xd6d0c4);
+      limestoneMat.needsUpdate = true;
+    }
+    if (textures.bark) {
+      barkMat.map = textures.bark.map;
+      barkMat.normalMap = textures.bark.normalMap;
+      barkMat.normalScale.set(1.35, 1.35);
+      barkMat.roughnessMap = textures.bark.roughnessMap;
+      barkMat.roughness = 0.95;
+      barkMat.needsUpdate = true;
+    }
+  };
+
+  return { fallbackHoopsGroup, applyPhotoTextures };
 }

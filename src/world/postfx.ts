@@ -36,18 +36,25 @@ const CINEMATIC_GRADE_SHADER = {
       float b = texture2D(tDiffuse, vUv - centered * ca).b;
       vec3 col = vec3(r, g, b);
 
-      // Subtle S-curve contrast & saturation lift
+      // Grounded modern photorealistic filmic color grade:
+      // 1) Subtle natural desaturation of loud daytime primaries (eliminates cartoony toy greens/cyans)
+      //    while letting electric midnight neon stay vibrant.
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(luma), col, mix(1.14, 1.22, uNightFactor));
-      col = col * col * (3.0 - 2.0 * col) * 0.16 + col * 0.84;
+      float sat = mix(0.92, 1.08, uNightFactor);
+      col = mix(vec3(luma), col, sat);
 
-      // Golden-hour / teal-shadow Miami split toning
-      vec3 warmHigh = mix(vec3(1.04, 1.01, 0.96), vec3(1.03, 0.96, 1.06), uNightFactor);
-      vec3 coolLow = mix(vec3(0.95, 0.99, 1.05), vec3(0.92, 0.97, 1.08), uNightFactor);
-      col *= mix(coolLow, warmHigh, smoothstep(0.12, 0.78, luma));
+      // 2) Crisp cinematic S-curve contrast & deeper grounded shadow toe
+      vec3 sCurve = col * col * (3.0 - 2.0 * col);
+      col = mix(col, sCurve, 0.24);
+      col = max(col - vec3(0.012), vec3(0.0)) * 1.025;
 
-      // Gentle cinematic vignette
-      float vig = 1.0 - smoothstep(0.28, 0.92, r2 * 1.45) * 0.34;
+      // 3) Modern architectural coastal split-toning: crisp cool skylight shadows + sunlit warm stone highlights
+      vec3 warmHigh = mix(vec3(1.03, 1.00, 0.95), vec3(1.02, 0.97, 1.05), uNightFactor);
+      vec3 coolLow = mix(vec3(0.93, 0.97, 1.04), vec3(0.90, 0.95, 1.08), uNightFactor);
+      col *= mix(coolLow, warmHigh, smoothstep(0.14, 0.80, luma));
+
+      // 4) Subtle optical camera vignette
+      float vig = 1.0 - smoothstep(0.32, 0.96, r2 * 1.38) * 0.26;
       col *= vig;
 
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);

@@ -161,30 +161,37 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     float hZ = waveHeight(vWorldPos.xz + vec2(0.0, eps), detailWeight);
     vec3 normal = normalize(vec3((hC - hX) * 0.58, 1.0, (hC - hZ) * 0.58));
 
-    // Shallow Miami turquoise water blending into rich Atlantic sapphire along curved shoreline
+    // Realistic coastal ocean depth transition around ALL 4 sides of the mainland + Key Sol
+    // (eliminates flat electric-cyan west/north horizons!)
     float shoreX = 203.5 + sin(vWorldPos.z * 0.018) * 5.5 + cos(vWorldPos.z * 0.041 + 0.7) * 2.5;
-    float coastDist = clamp((vWorldPos.x - (shoreX - 8.0)) / 145.0, 0.0, 1.0);
-    vec3 shallowDay = vec3(0.06, 0.64, 0.72);
-    vec3 deepDay = vec3(0.018, 0.18, 0.36);
+    float dEast = max(0.0, vWorldPos.x - (shoreX - 6.0));
+    float dWest = max(0.0, -568.0 - vWorldPos.x);
+    float dNorth = max(0.0, -572.0 - vWorldPos.z);
+    float dSouth = max(0.0, vWorldPos.z - 196.0);
+    float offshore = max(max(dEast, dWest), max(dNorth, dSouth));
+    float coastDist = clamp(offshore / 115.0, 0.0, 1.0);
+    // Natural realistic Atlantic palette: muted emerald-teal shallows -> deep oceanic navy-sapphire
+    vec3 shallowDay = vec3(0.055, 0.34, 0.42);
+    vec3 deepDay = vec3(0.014, 0.088, 0.185);
     vec3 baseDay = mix(shallowDay, deepDay, smoothstep(0.0, 1.0, coastDist));
-    vec3 baseNight = vec3(0.012, 0.05, 0.12);
+    vec3 baseNight = vec3(0.008, 0.028, 0.068);
     vec3 waterCol = mix(baseDay, baseNight, uNightFactor);
 
-    // Subtle turquoise subsurface scattering through sunlit wave crests
+    // Subtle sunlit subsurface scattering through wave crests
     vec3 sunDir = normalize(uSunDir);
     float sssDot = max(dot(viewDir, -sunDir + normal * 0.6), 0.0);
     float sss = sssDot * sssDot * sssDot * clamp(vWave + 0.35, 0.0, 1.0);
-    waterCol += vec3(0.05, 0.48, 0.52) * sss * (1.0 - uNightFactor * 0.85) * 0.55;
+    waterCol += vec3(0.03, 0.24, 0.28) * sss * (1.0 - uNightFactor * 0.85) * 0.45;
 
     // Physically inspired Schlick Fresnel sky/horizon reflection
     float cosTheta = max(dot(viewDir, normal), 0.0);
     float omc = 1.0 - cosTheta;
     float omc2 = omc * omc;
-    float fresnel = 0.03 + 0.97 * (omc2 * omc2);
+    float fresnel = 0.04 + 0.96 * (omc2 * omc2);
     float refSun = max(dot(reflect(-viewDir, normal), sunDir), 0.0);
     float refSun2 = refSun * refSun;
-    vec3 skyReflect = mix(uFogColor * 0.92, uSunColor * 0.85, refSun2 * refSun2 * refSun * 0.4);
-    waterCol = mix(waterCol, skyReflect, clamp(fresnel * 0.85, 0.0, 0.88));
+    vec3 skyReflect = mix(uFogColor * 0.78, uSunColor * 0.82, refSun2 * refSun2 * refSun2 * 0.38);
+    waterCol = mix(waterCol, skyReflect, clamp(fresnel * 0.90, 0.0, 0.92));
 
     // Tight sparkling sun specular path + broader glitter
     vec3 halfVec = normalize(sunDir + viewDir);
@@ -2081,7 +2088,8 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
 
   // 10. Rebooted Botanical & Architectural Parks (Palm Plaza, Coral Park & Athletic Commons, Grove Botanical Sanctuary)
   const parkY = SIDEWALK_HEIGHT;
-  const { fallbackHoopsGroup } = buildRebootedParks(root, streetLampMaterials, neonMaterials);
+  const parkHandles = buildRebootedParks(root, streetLampMaterials, neonMaterials);
+  const { fallbackHoopsGroup } = parkHandles;
 
   const fallbackFountainGroup = new THREE.Group();
   const fountainRim = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 6.6, 1.1, 24), seawallMat);
@@ -2345,9 +2353,10 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   });
   const palmFrondMat = new THREE.MeshStandardMaterial({
     map: palmFrondTex,
+    color: 0xaab598,
     alphaTest: 0.35,
-    roughness: 0.68,
-    metalness: 0.04,
+    roughness: 0.78,
+    metalness: 0.02,
     side: THREE.DoubleSide,
   });
   const { geo: trunkGeo, tipOffset } = createCanonicalPalmTrunkGeometry();
@@ -2565,10 +2574,29 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   };
 
   const applyPhotoTextures = (textures: LoadedGameAssets['textures']) => {
+    parkHandles.applyPhotoTextures(textures);
+    if (textures.roofTile) {
+      sharedBuildingMats.terracottaTileMat.map = textures.roofTile.map;
+      sharedBuildingMats.terracottaTileMat.normalMap = textures.roofTile.normalMap;
+      sharedBuildingMats.terracottaTileMat.normalScale.set(1.25, 1.25);
+      sharedBuildingMats.terracottaTileMat.roughnessMap = textures.roofTile.roughnessMap;
+      sharedBuildingMats.terracottaTileMat.roughness = 0.88;
+      sharedBuildingMats.terracottaTileMat.color.setHex(0xe8d8cc);
+      sharedBuildingMats.terracottaTileMat.needsUpdate = true;
+    }
+    if (textures.bark) {
+      palmTrunkMat.map = textures.bark.map;
+      palmTrunkMat.normalMap = textures.bark.normalMap;
+      palmTrunkMat.normalScale.set(1.2, 1.2);
+      palmTrunkMat.roughnessMap = textures.bark.roughnessMap;
+      palmTrunkMat.color.setHex(0xc8beae);
+      palmTrunkMat.needsUpdate = true;
+    }
     if (textures.concrete) {
       mainlandMat.map = textures.concrete.map;
       mainlandMat.normalMap = textures.concrete.normalMap;
       mainlandMat.roughnessMap = textures.concrete.roughnessMap;
+      mainlandMat.color.setHex(0xb8bac0);
       mainlandMat.needsUpdate = true;
       sidewalkPbr.map.dispose();
       sidewalkPbr.normalMap.dispose();
@@ -2599,7 +2627,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       woodPbr.roughnessMap.dispose();
     }
     if (textures.asphalt) {
-      // Road ribbon UVs already store (1, rep), so a single shared photo asphalt repeat (1.5, 0.85) covers ALL 22 roads!
+      // Road ribbon UVs already store (1, rep), so a single shared photo asphalt repeat (1.5, 0.85) covers ALL roads!
       const roadMap = textures.asphalt.map.clone();
       roadMap.repeat.set(1.5, 0.85);
       roadMap.needsUpdate = true;
@@ -2611,14 +2639,17 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       roadRough.needsUpdate = true;
       roadMat.map = roadMap;
       roadMat.normalMap = roadNorm;
+      roadMat.normalScale.set(1.1, 1.1);
       roadMat.roughnessMap = roadRough;
-      roadMat.color.setHex(0xb8bec8);
+      roadMat.roughness = 0.84;
+      roadMat.color.setHex(0x8a909a);
       roadMat.needsUpdate = true;
-
       intersectionMat.map = textures.asphalt.map;
       intersectionMat.normalMap = textures.asphalt.normalMap;
+      intersectionMat.normalScale.set(1.1, 1.1);
       intersectionMat.roughnessMap = textures.asphalt.roughnessMap;
-      intersectionMat.color.setHex(0xa8aeb8);
+      intersectionMat.roughness = 0.84;
+      intersectionMat.color.setHex(0x808690);
       intersectionMat.needsUpdate = true;
       roadMarkingsGroup.visible = true;
       asphaltPbr.map.dispose();

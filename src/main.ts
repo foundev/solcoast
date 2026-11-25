@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 
 import {
   SoundEngine,
@@ -103,6 +107,7 @@ import {
   type InteriorNpcDef,
 } from './world/interiors';
 import { SkySystem, TIME_PRESETS, formatTimeLabel } from './world/sky';
+import { createCinematicGradePass } from './world/postfx';
 import { buildStreetProps } from './world/streetProps';
 import { buildLaneGraph } from './world/laneGraph';
 import { buildSidewalkGraph } from './world/sidewalkGraph';
@@ -156,12 +161,41 @@ async function bootstrap(): Promise<void> {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.96;
+  renderer.toneMappingExposure = 0.94;
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.25, 1250);
+
+  // Modern WebGL2 MSAA Post-Processing Pipeline: RenderPass -> subtle physical UnrealBloom -> Filmic Color Grade -> OutputPass
+  const renderTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
+    type: THREE.HalfFloatType,
+    samples: 4,
+  });
+  const composer = new EffectComposer(renderer, renderTarget);
+  composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  composer.setSize(window.innerWidth, window.innerHeight);
+  composer.addPass(new RenderPass(scene, camera));
+  const bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(window.innerWidth, window.innerHeight),
+    0.2,
+    0.42,
+    0.92,
+  );
+  composer.addPass(bloomPass);
+  composer.addPass(new OutputPass());
+  const cinematicPass = createCinematicGradePass();
+  composer.addPass(cinematicPass);
+
+  let lastNightFactor = 0.15;
+  const renderFrame = (nightFactor: number, speedNorm = 0) => {
+    lastNightFactor = nightFactor;
+    bloomPass.strength = 0.16 + nightFactor * 0.34;
+    cinematicPass.uniforms.uNightFactor.value = nightFactor;
+    cinematicPass.uniforms.uSpeedNorm.value = speedNorm;
+    composer.render();
+  };
 
   // Build deterministic coastal Miami world + live PMREM reflections + street props
   const blueprint = createCityBlueprint();
@@ -305,6 +339,7 @@ async function bootstrap(): Promise<void> {
   // Attach every HD 3D model, uniform, HDRI reflection & photographic PBR texture BEFORE rendering the first frame!
   sky.setHdriSet(assets.hdris);
   cityHandles.applyPhotoTextures(assets.textures);
+  streetProps.applyPhotoTextures(assets.textures);
 
   for (const v of vehicles) {
     const carModel = assets.cloneCarModel(v.config.modelKind);
@@ -529,6 +564,7 @@ async function bootstrap(): Promise<void> {
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h);
+    composer.setSize(w, h);
     if (paused) pausedRenderedOnce = false;
   });
 
@@ -1090,7 +1126,7 @@ async function bootstrap(): Promise<void> {
     if (paused) {
       // Avoid burning GPU/battery at 60-120 FPS while frozen on the pause menu
       if (!pausedRenderedOnce) {
-        renderer.render(scene, camera);
+        renderFrame(lastNightFactor, 0);
         pausedRenderedOnce = true;
       }
       return;
@@ -1126,7 +1162,7 @@ async function bootstrap(): Promise<void> {
         activeInterior,
         true,
       );
-      renderer.render(scene, camera);
+      renderFrame(lastNightFactor, 0);
       lastDrawCalls = renderer.info.render.calls;
       return;
     }
@@ -1567,7 +1603,7 @@ async function bootstrap(): Promise<void> {
           pursuit.cruisers,
         );
 
-        renderer.render(scene, camera);
+        renderFrame(skyRes.nightFactor, 0);
         lastDrawCalls = renderer.info.render.calls;
         return;
       }
@@ -1752,7 +1788,7 @@ async function bootstrap(): Promise<void> {
           openDoorIds,
           ownedKeycards,
         );
-        renderer.render(scene, camera);
+        renderFrame(lastNightFactor, 0);
         lastDrawCalls = renderer.info.render.calls;
         return;
       } else if (activeVehicle) {
@@ -2393,7 +2429,10 @@ async function bootstrap(): Promise<void> {
       pursuit.officers,
     );
 
-    renderer.render(scene, camera);
+    const speedNorm = activeVehicle
+      ? clamp(Math.abs(activeVehicle.speed) / Math.max(1, activeVehicle.config.maxSpeed), 0, 1)
+      : 0;
+    renderFrame(skyRes.nightFactor, speedNorm);
     lastDrawCalls = renderer.info.render.calls;
   };
 
@@ -2429,7 +2468,7 @@ async function bootstrap(): Promise<void> {
   cameraCtrl.snap();
   cameraCtrl.update(camera, 0.016, player, initVehicle);
   minimap.render(blueprint, player, vehicles, trafficCars, missions);
-  renderer.render(scene, camera);
+  renderFrame(initSky.nightFactor, 0);
   lastDrawCalls = renderer.info.render.calls;
 
   advanceLoading('Welcome to Sol Coast!', totalSteps - completedSteps);
@@ -2458,7 +2497,7 @@ async function bootstrap(): Promise<void> {
         camera.position.set(cx, cy, cz);
         camera.lookAt(tx, ty, tz);
         camera.updateMatrixWorld(true);
-        renderer.render(scene, camera);
+        renderFrame(s.nightFactor, 0);
         return {
           drawCalls: renderer.info.render.calls,
           triangles: renderer.info.render.triangles,
