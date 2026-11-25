@@ -73,6 +73,21 @@ const SHOTS = [
     label: 'Ocean Drive & Downtown — Midnight Neon & Lit Windows',
     view: [152, 12, 58, 75, 14, -20, 22.4],
   },
+  {
+    name: '08_park_palm_plaza.png',
+    label: 'Palm Plaza Central Park — Fountain Promenade, Pergola & Poinciana Canopy',
+    view: [60, 14.5, 60, 18, 3.0, 18, 15.8],
+  },
+  {
+    name: '09_park_coral_athletic.png',
+    label: 'Coral Park — Regulation Court, Bleachers, Backstops & Spanish Courtyard',
+    view: [-296, 15.0, 62, -338, 3.0, 22, 15.4],
+  },
+  {
+    name: '10_park_grove_botanical.png',
+    label: 'Grove Botanical Park — Hillside Arboretum, Koi Pond, Bridge & Conservatory',
+    view: [-476, 18.0, -32, -516, 4.5, -70, 15.6],
+  },
 ];
 
 async function waitForServer(url, timeoutMs = 15000) {

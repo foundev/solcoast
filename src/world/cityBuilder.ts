@@ -39,6 +39,7 @@ import {
   pushHollowPerimeterRailing,
 } from './buildingGeometry';
 import { createFountainWaterEffect, type AnimatedFountainWater } from './fountains';
+import { buildRebootedParks } from './parkBuilder';
 import {
   createAsphaltPbrSet,
   createBeachSandPbrSet,
@@ -2078,23 +2079,9 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     root.add(dock);
   }
 
-  // 10. Palm Plaza Central Park & Tiered Fountain (resting cleanly atop raised sidewalk slab)
+  // 10. Rebooted Botanical & Architectural Parks (Palm Plaza, Coral Park & Athletic Commons, Grove Botanical Sanctuary)
   const parkY = SIDEWALK_HEIGHT;
-  const parkGrass = new THREE.Mesh(
-    new THREE.BoxGeometry(66, 0.04, 66),
-    new THREE.MeshStandardMaterial({ color: 0x38854f, roughness: 0.92 }),
-  );
-  parkGrass.position.set(25, parkY + 0.015, 25);
-  parkGrass.receiveShadow = true;
-  root.add(parkGrass);
-
-  const pathMat = new THREE.MeshStandardMaterial({ color: 0xe2d7c8, roughness: 0.78 });
-  const pathNS = new THREE.Mesh(new THREE.BoxGeometry(7, 0.05, 66), pathMat);
-  pathNS.position.set(25, parkY + 0.02, 25);
-  root.add(pathNS);
-  const pathEW = new THREE.Mesh(new THREE.BoxGeometry(66, 0.05, 7), pathMat);
-  pathEW.position.set(25, parkY + 0.02, 25);
-  root.add(pathEW);
+  const { fallbackHoopsGroup } = buildRebootedParks(root, streetLampMaterials, neonMaterials);
 
   const fallbackFountainGroup = new THREE.Group();
   const fountainRim = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 6.6, 1.1, 24), seawallMat);
@@ -2151,71 +2138,6 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     animatedOutdoorFountains.push({ fx, x: spec.x, z: spec.z });
   }
 
-  // 10b. Coral Park & Outdoor Miami Basketball Court (-380..-290, -20..70 -> center -335, 25)
-  const coralGrass = new THREE.Mesh(
-    new THREE.BoxGeometry(66, 0.04, 66),
-    new THREE.MeshStandardMaterial({ color: 0x3f8c4f, roughness: 0.92 }),
-  );
-  coralGrass.position.set(-335, parkY + 0.015, 25);
-  coralGrass.receiveShadow = true;
-  root.add(coralGrass);
-
-  const courtMat = new THREE.MeshStandardMaterial({ color: 0x16808c, roughness: 0.72 });
-  const courtKeyMat = new THREE.MeshStandardMaterial({ color: 0xe64a78, roughness: 0.74 });
-  const courtLineMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.65 });
-  const courtDeck = new THREE.Mesh(new THREE.BoxGeometry(17, 0.05, 30), courtMat);
-  courtDeck.position.set(-335, parkY + 0.03, 25);
-  courtDeck.receiveShadow = true;
-  root.add(courtDeck);
-
-  // Painted center circle & coral key lanes + two glass basketball hoops!
-  const midRing = new THREE.Mesh(new THREE.RingGeometry(2.3, 2.55, 24), courtLineMat);
-  midRing.rotation.x = -Math.PI * 0.5;
-  midRing.position.set(-335, parkY + 0.065, 25);
-  root.add(midRing);
-
-  const fallbackHoopsGroup = new THREE.Group();
-  root.add(fallbackHoopsGroup);
-  const hoopPostMat = new THREE.MeshStandardMaterial({ color: 0x222938, metalness: 0.7, roughness: 0.32 });
-  const backboardMat = new THREE.MeshStandardMaterial({ color: 0xedf6ff, roughness: 0.18, metalness: 0.1 });
-  const rimMat = new THREE.MeshStandardMaterial({ color: 0xff5a22, roughness: 0.35, metalness: 0.6 });
-  for (const side of [-1, 1]) {
-    const keyPaint = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.055, 5.8), courtKeyMat);
-    keyPaint.position.set(-335, parkY + 0.034, 25 + side * 11.4);
-    root.add(keyPaint);
-
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 3.6, 8), hoopPostMat);
-    post.position.set(-335, parkY + 1.8, 25 + side * 14.4);
-    fallbackHoopsGroup.add(post);
-
-    const board = new THREE.Mesh(new THREE.BoxGeometry(1.85, 1.15, 0.08), backboardMat);
-    board.position.set(-335, parkY + 3.4, 25 + side * 13.7);
-    fallbackHoopsGroup.add(board);
-
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.03, 8, 16), rimMat);
-    rim.rotation.x = Math.PI * 0.5;
-    rim.position.set(-335, parkY + 3.05, 25 + side * 13.3);
-    fallbackHoopsGroup.add(rim);
-  }
-
-  // 10c. Grove Botanical Park rolling hillside lawn (-560..-470, -110..-20 -> center -515, -65)
-  const groveGeo = new THREE.PlaneGeometry(66, 66, 12, 12);
-  groveGeo.rotateX(-Math.PI * 0.5);
-  const gPos = groveGeo.attributes.position;
-  for (let i = 0; i < gPos.count; i++) {
-    const wx = gPos.getX(i) - 515;
-    const wz = gPos.getZ(i) - 65;
-    gPos.setY(i, getTerrainHeight(wx, wz) + SIDEWALK_HEIGHT + 0.03);
-  }
-  groveGeo.computeVertexNormals();
-  const groveGrass = new THREE.Mesh(
-    groveGeo,
-    new THREE.MeshStandardMaterial({ color: 0x35824b, roughness: 0.92 }),
-  );
-  groveGrass.position.set(-515, 0, -65);
-  groveGrass.receiveShadow = true;
-  root.add(groveGrass);
-
   // 10d. Bayview Observatory Park rolling hilltop lawn (-200..-110, -740..-650 -> center -155, -695)
   const bayviewGeo = new THREE.PlaneGeometry(66, 66, 12, 12);
   bayviewGeo.rotateX(-Math.PI * 0.5);
@@ -2242,7 +2164,6 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   stuntPlazaPad.position.set(-695, SIDEWALK_HEIGHT + 0.025, -245);
   stuntPlazaPad.receiveShadow = true;
   root.add(stuntPlazaPad);
-
   // 11. PBR Buildings with Real Transparent Glass Lobbies, Balconies, Villas & Penthouses!
   const facadeCache = new Map<string, THREE.MeshStandardMaterial>();
   const lobbyGlassMat = new THREE.MeshPhysicalMaterial({
