@@ -2083,4 +2083,90 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     expect(Math.hypot(fleePed.x - dangerX, fleePed.z - dangerZ)).toBeGreaterThan(10);
     expect(fleePed.behaviorMode).toBe('stroll'); // Recovered cleanly back to normal strolling!
   });
+
+  it('runs unified 68-car + 144-pedestrian city simulation for 1,200 frames with signals, turns, crosswalks, and zero deadlocks', () => {
+    const graph = buildLaneGraph(blueprint.trafficNodes);
+    const swGraph = buildSidewalkGraph(blueprint);
+    const signals = createTrafficSignalController(blueprint.trafficSignals);
+    const fleet = DEFAULT_VEHICLES.map(createVehicleState);
+    const traffic = createTrafficCars(blueprint.trafficNodes, 68);
+    const peds = createPedestrians(144, swGraph);
+
+    let sawCarBraking = false;
+    let sawTurnSignal = false;
+    let sawBezierConnector = false;
+    let sawPedWait = false;
+    let sawPedCross = false;
+    let maxCarSpeed = 0;
+
+    const startCarPos = traffic.map((c) => ({ x: c.x, z: c.z }));
+    const focusX = 70; // Collins Ave & 5th St — dense signalized Midtown/Ocean Dr corridor
+    const focusZ = -20;
+
+    for (let f = 0; f < 1200; f++) {
+      const elapsed = f / 60;
+      stepTraffic(
+        traffic,
+        blueprint.trafficNodes,
+        fleet,
+        1 / 60,
+        blueprint.colliders,
+        blueprint.propObbs,
+        focusX,
+        focusZ,
+        peds,
+        { elapsed, signals, laneGraph: graph },
+      );
+      stepPedestrians(
+        peds,
+        fleet,
+        1 / 60,
+        traffic,
+        blueprint.colliders,
+        focusX,
+        focusZ,
+        blueprint.propObbs,
+        { elapsed, signals, sidewalkGraph: swGraph },
+      );
+
+      for (let i = 0; i < traffic.length; i++) {
+        const c = traffic[i];
+        if (c.braking) sawCarBraking = true;
+        if (c.turnSignal !== 0) sawTurnSignal = true;
+        if (c.connectorId >= 0) sawBezierConnector = true;
+        const spd = Math.hypot(c.vx, c.vz);
+        if (spd > maxCarSpeed) maxCarSpeed = spd;
+      }
+      for (let i = 0; i < peds.length; i++) {
+        const p = peds[i];
+        if (p.behaviorMode === 'wait_crosswalk') sawPedWait = true;
+        if (p.behaviorMode === 'crossing') sawPedCross = true;
+      }
+    }
+
+    // Traffic health & realism invariants
+    expect(sawCarBraking).toBe(true);
+    expect(sawTurnSignal).toBe(true);
+    expect(sawBezierConnector).toBe(true);
+    expect(maxCarSpeed).toBeLessThan(26);
+    const carsMoved = traffic.filter(
+      (c, idx) => Math.hypot(c.x - startCarPos[idx].x, c.z - startCarPos[idx].z) > 15,
+    ).length;
+    expect(carsMoved).toBeGreaterThanOrEqual(45); // Fluid citywide traffic with zero global gridlock!
+
+    for (const c of traffic) {
+      expect(Number.isFinite(c.x) && Number.isFinite(c.y) && Number.isFinite(c.z)).toBe(true);
+      expect(Number.isFinite(c.yaw)).toBe(true);
+      expect(isDeepWater(c.x, c.z)).toBe(false);
+    }
+
+    // Pedestrian health & city-life invariants
+    expect(sawPedWait).toBe(true);
+    expect(sawPedCross).toBe(true);
+    for (const p of peds) {
+      expect(Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)).toBe(true);
+      expect(Number.isFinite(p.yaw)).toBe(true);
+      expect(isDeepWater(p.x, p.z)).toBe(false);
+    }
+  });
 });

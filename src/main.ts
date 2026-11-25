@@ -1971,6 +1971,12 @@ async function bootstrap(): Promise<void> {
         dangerPulses.push({ x: trafficCars[tIdx].x, z: trafficCars[tIdx].z, radius: 20 });
       }
     }
+    for (let pIdx = 0; pIdx < pedestrians.length; pIdx++) {
+      const ped = pedestrians[pIdx];
+      if (ped.ragdollMode === 'airborne' && ped.vy > 1.5) {
+        dangerPulses.push({ x: ped.x, z: ped.z, radius: 16 });
+      }
+    }
 
     stepPedestrians(
       pedestrians,
