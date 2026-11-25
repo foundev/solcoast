@@ -557,17 +557,256 @@ export function createWoodPlankPbrSet(): PbrTextureSet {
   return { map, normalMap, roughnessMap };
 }
 
+let cachedGrainCanvas: HTMLCanvasElement | null = null;
+function getStuccoGrainTile(): HTMLCanvasElement {
+  if (cachedGrainCanvas) return cachedGrainCanvas;
+  const s = 128;
+  const c = document.createElement('canvas');
+  c.width = s;
+  c.height = s;
+  const ctx = c.getContext('2d')!;
+  const img = ctx.createImageData(s, s);
+  for (let y = 0; y < s; y++) {
+    for (let x = 0; x < s; x++) {
+      const n1 = hash2(x, y);
+      const n2 = hash2(Math.floor(x / 3), Math.floor(y / 3));
+      const n3 = hash2(Math.floor(x / 8), Math.floor(y / 8));
+      const v = n1 * 0.4 + n2 * 0.35 + n3 * 0.25;
+      const idx = (y * s + x) * 4;
+      const bright = v > 0.5;
+      img.data[idx] = bright ? 255 : 0;
+      img.data[idx + 1] = bright ? 252 : 2;
+      img.data[idx + 2] = bright ? 246 : 8;
+      img.data[idx + 3] = Math.round(Math.abs(v - 0.5) * 46);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  cachedGrainCanvas = c;
+  return c;
+}
+
+function overlayStuccoGrain(ctx: CanvasRenderingContext2D, size: number, alpha = 0.85): void {
+  const pat = ctx.createPattern(getStuccoGrainTile(), 'repeat');
+  if (!pat) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = pat;
+  ctx.fillRect(0, 0, size, size);
+  ctx.restore();
+}
+
 /**
- * High-detail architectural PBR facade generator with separate diffuse, roughness
- * (mirror-smooth glass vs matte mullions/stucco), normal depth, and night-lit emissive windows!
+ * Draws a photorealistic recessed architectural window with cast lintel shadow (baked AO),
+ * stone/metal sill, perimeter frame + mullions, interior room depth (blinds/drapes/ceiling),
+ * subtle diagonal coastal sky reflection, low-roughness glass mask, and realistic night emissive!
+ */
+function drawDetailedWindow(
+  dCtx: CanvasRenderingContext2D,
+  rCtx: CanvasRenderingContext2D,
+  eCtx: CanvasRenderingContext2D,
+  height: Float32Array,
+  hSize: number,
+  tSize: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  seed: number,
+  opts: {
+    litChance: number;
+    frameColor: string;
+    sillColor?: string;
+    mullionCols?: number;
+    mullionRows?: number;
+    arched?: boolean;
+    skyTintTop?: string;
+    skyTintBot?: string;
+    blinds?: boolean;
+  },
+): void {
+  const isLit = seed < opts.litChance;
+  const hScale = hSize / tSize;
+
+  // Baked ambient-occlusion shadow halo around window reveal
+  dCtx.fillStyle = 'rgba(12, 16, 24, 0.28)';
+  if (opts.arched) {
+    const r = w * 0.5 + 4;
+    dCtx.fillRect(x - 4, y + r - 2, w + 8, h - r + 7);
+    dCtx.beginPath();
+    dCtx.arc(x + w * 0.5, y + r - 2, r, Math.PI, 0);
+    dCtx.fill();
+  } else {
+    dCtx.fillRect(x - 3, y - 3, w + 6, h + 6);
+  }
+
+  // Outer frame / stone surround
+  dCtx.fillStyle = opts.frameColor;
+  if (opts.arched) {
+    const r = w * 0.5 + 3;
+    dCtx.fillRect(x - 3, y + r - 2, w + 6, h - r + 5);
+    dCtx.beginPath();
+    dCtx.arc(x + w * 0.5, y + r - 2, r, Math.PI, 0);
+    dCtx.fill();
+  } else {
+    dCtx.fillRect(x - 2, y - 2, w + 4, h + 4);
+  }
+
+  // Clip to glass opening
+  dCtx.save();
+  dCtx.beginPath();
+  if (opts.arched) {
+    const r = w * 0.5;
+    dCtx.moveTo(x, y + h);
+    dCtx.lineTo(x, y + r);
+    dCtx.arc(x + r, y + r, r, Math.PI, 0);
+    dCtx.lineTo(x + w, y + h);
+    dCtx.closePath();
+  } else {
+    dCtx.rect(x, y, w, h);
+  }
+  dCtx.clip();
+
+  // Glass + interior depth gradient
+  const gGrad = dCtx.createLinearGradient(x, y, x, y + h);
+  if (isLit) {
+    gGrad.addColorStop(0, seed < opts.litChance * 0.45 ? '#7c8f9e' : '#6c8598');
+    gGrad.addColorStop(0.55, '#3b5368');
+    gGrad.addColorStop(1, '#1d2d3d');
+  } else {
+    gGrad.addColorStop(0, opts.skyTintTop ?? '#2a4c68');
+    gGrad.addColorStop(0.5, '#193147');
+    gGrad.addColorStop(1, opts.skyTintBot ?? '#0d1b2a');
+  }
+  dCtx.fillStyle = gGrad;
+  dCtx.fillRect(x, y, w, h);
+
+  // Subtle interior ceiling & wall perspective band
+  dCtx.fillStyle = isLit ? 'rgba(255, 224, 178, 0.22)' : 'rgba(150, 200, 235, 0.1)';
+  dCtx.fillRect(x, y, w, h * 0.26);
+
+  // Optional Venetian blinds or side drapes (varied per room!)
+  const blindStyle = hash2(seed * 91.3, x * 0.17);
+  if (opts.blinds !== false && blindStyle < 0.58) {
+    const blindDrop = h * (0.22 + (blindStyle / 0.58) * 0.52);
+    dCtx.fillStyle = isLit ? 'rgba(244, 232, 212, 0.28)' : 'rgba(200, 215, 230, 0.14)';
+    for (let by = y + 3; by < y + blindDrop; by += 5) {
+      dCtx.fillRect(x, by, w, 2);
+    }
+  } else if (blindStyle > 0.72) {
+    // Soft side curtains framing the glass
+    const cw = w * 0.22;
+    dCtx.fillStyle = 'rgba(22, 26, 36, 0.42)';
+    dCtx.fillRect(x, y, cw, h);
+    dCtx.fillRect(x + w - cw, y, cw, h);
+  }
+
+  // Crisp diagonal sky Fresnel sheen across glass
+  const sheen = dCtx.createLinearGradient(x, y, x + w, y + h);
+  sheen.addColorStop(0, 'rgba(190, 230, 255, 0.22)');
+  sheen.addColorStop(0.42, 'rgba(190, 230, 255, 0.04)');
+  sheen.addColorStop(0.46, 'rgba(255, 255, 255, 0.12)');
+  sheen.addColorStop(0.54, 'rgba(255, 255, 255, 0.0)');
+  sheen.addColorStop(1, 'rgba(0, 0, 0, 0.14)');
+  dCtx.fillStyle = sheen;
+  dCtx.fillRect(x, y, w, h);
+
+  // Deep top lintel shadow inside the glass recess
+  const topAO = dCtx.createLinearGradient(x, y, x, y + Math.min(14, h * 0.28));
+  topAO.addColorStop(0, 'rgba(4, 8, 14, 0.62)');
+  topAO.addColorStop(1, 'rgba(4, 8, 14, 0)');
+  dCtx.fillStyle = topAO;
+  dCtx.fillRect(x, y, w, Math.min(14, h * 0.28));
+
+  // Interior mullions / window sash dividers
+  const cols = opts.mullionCols ?? 2;
+  const rows = opts.mullionRows ?? 1;
+  dCtx.fillStyle = opts.frameColor;
+  for (let c = 1; c < cols; c++) {
+    const mx = Math.round(x + (w * c) / cols) - 1;
+    dCtx.fillRect(mx, y, 2, h);
+  }
+  for (let r = 1; r < rows; r++) {
+    const my = Math.round(y + (h * r) / rows) - 1;
+    dCtx.fillRect(x, my, w, 2);
+  }
+  dCtx.restore();
+
+  // Protruding bottom sill ledge + cast shadow beneath sill
+  if (opts.sillColor) {
+    dCtx.fillStyle = opts.sillColor;
+    dCtx.fillRect(x - 4, y + h, w + 8, 5);
+    dCtx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+    dCtx.fillRect(x - 3, y + h + 5, w + 6, 4);
+  }
+
+  // Mirror-smooth glass roughness vs matte frame/wall
+  rCtx.fillStyle = 'rgb(18,18,18)';
+  rCtx.fillRect(x + 1, y + 1, Math.max(1, w - 2), Math.max(1, h - 2));
+  rCtx.fillStyle = 'rgb(115,115,115)';
+  for (let c = 1; c < cols; c++) {
+    rCtx.fillRect(Math.round(x + (w * c) / cols) - 1, y, 2, h);
+  }
+
+  // Nighttime interior room illumination with natural warm/cool variety & partial blind masking
+  if (isLit) {
+    const temp = hash2(seed * 37.1, y * 0.11);
+    const colTop =
+      temp < 0.35
+        ? '#ffe5b0'
+        : temp < 0.65
+          ? '#ffcf94'
+          : temp < 0.85
+            ? '#fff2d6'
+            : '#cdeeff';
+    const colBot = temp < 0.85 ? '#6e4e34' : '#3a5970';
+    const eGrad = eCtx.createLinearGradient(x, y, x, y + h);
+    eGrad.addColorStop(0, colTop);
+    eGrad.addColorStop(0.58, colTop);
+    eGrad.addColorStop(1, colBot);
+    eCtx.fillStyle = eGrad;
+    eCtx.fillRect(x + 2, y + 2, Math.max(1, w - 4), Math.max(1, h - 4));
+
+    // Mask mullions & blinds out of emissive so lit rooms have crisp silhouettes!
+    eCtx.fillStyle = '#000000';
+    for (let c = 1; c < cols; c++) {
+      eCtx.fillRect(Math.round(x + (w * c) / cols) - 1, y, 2, h);
+    }
+    for (let r = 1; r < rows; r++) {
+      eCtx.fillRect(x, Math.round(y + (h * r) / rows) - 1, w, 2);
+    }
+    if (opts.blinds !== false && blindStyle < 0.45) {
+      eCtx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+      eCtx.fillRect(x, y, w, h * (0.25 + blindStyle * 0.7));
+    }
+  }
+
+  // Recess window depth in height map so mullions & frames catch sharp directional sunlight
+  const hx0 = Math.max(0, Math.floor(x * hScale));
+  const hx1 = Math.min(hSize, Math.ceil((x + w) * hScale));
+  const hy0 = Math.max(0, Math.floor(y * hScale));
+  const hy1 = Math.min(hSize, Math.ceil((y + h) * hScale));
+  for (let py = hy0; py < hy1; py++) {
+    const rowOff = py * hSize;
+    for (let px = hx0; px < hx1; px++) {
+      height[rowOff + px] = 0.22;
+    }
+  }
+}
+
+/**
+ * High-resolution 1024x1024 architectural PBR facade generator with separate diffuse,
+ * roughness (mirror glass vs brushed aluminum mullions vs matte troweled stucco/brick),
+ * 512x512 baked normal depth, and varied warm/cool night-lit room interiors!
  */
 export function createBuildingFacadePbr(
   baseHex: number,
   style: 'skyscraper' | 'art-deco' | 'neon-club' | 'warehouse-mural' | 'mediterranean' | 'resort-tower',
-  repeatX: number,
-  repeatY: number,
+  repeatX = 1,
+  repeatY = 1,
 ): PbrTextureSet {
-  const size = 512;
+  const size = 1024;
+  const hSize = 512;
+
   const dCanvas = document.createElement('canvas');
   dCanvas.width = size;
   dCanvas.height = size;
@@ -583,7 +822,7 @@ export function createBuildingFacadePbr(
   eCanvas.height = size;
   const eCtx = eCanvas.getContext('2d')!;
 
-  const height = new Float32Array(size * size);
+  const height = new Float32Array(hSize * hSize);
   height.fill(0.78);
 
   const baseColor = new THREE.Color(baseHex);
@@ -591,254 +830,418 @@ export function createBuildingFacadePbr(
   dCtx.fillRect(0, 0, size, size);
 
   // Default matte roughness for concrete/stucco, black for unlit emissive
-  rCtx.fillStyle = style === 'skyscraper' ? 'rgb(160,160,160)' : 'rgb(212,212,212)';
+  rCtx.fillStyle = style === 'skyscraper' ? 'rgb(138,138,138)' : 'rgb(216,216,216)';
   rCtx.fillRect(0, 0, size, size);
   eCtx.fillStyle = '#000000';
   eCtx.fillRect(0, 0, size, size);
 
   if (style === 'skyscraper') {
-    // Architectural aluminum spandrel slabs & recessed mirror-reflective glass curtain bays
-    const floorH = 32;
-    const bayW = 32;
-    for (let y = 0; y < size; y += floorH) {
-      // Floor slab horizontal spandrel
-      dCtx.fillStyle = 'rgba(215, 228, 240, 0.25)';
-      dCtx.fillRect(0, y, size, 7);
-      rCtx.fillStyle = 'rgb(180,180,180)';
-      rCtx.fillRect(0, y, size, 7);
+    // Authentic Miami/Brickell glass curtain wall: 8 floors x 8 bays per tile (~3.8m floor, ~2.0m bay)
+    const floorH = 128;
+    const bayW = 128;
+    const hScale = hSize / size;
 
-      for (let x = 0; x < size; x += bayW) {
-        const wx = x + 3;
-        const wy = y + 8;
-        const ww = bayW - 6;
-        const wh = floorH - 10;
+    // Subtle vertical metallic cladding grain
+    overlayStuccoGrain(dCtx, size, 0.3);
 
-        // Subtle variation in interior blinds/tint
-        const roomSeed = hash2(x * 0.13, y * 0.17);
-        const isLit = roomSeed < 0.42;
+    for (let fy = 0; fy < size; fy += floorH) {
+      // Spandrel structural floor slab panel (brushed anodized aluminum + dark shadow-box glass)
+      const spGrad = dCtx.createLinearGradient(0, fy, 0, fy + 30);
+      spGrad.addColorStop(0, 'rgba(200, 218, 234, 0.34)');
+      spGrad.addColorStop(0.25, 'rgba(95, 118, 138, 0.45)');
+      spGrad.addColorStop(0.85, 'rgba(42, 58, 76, 0.65)');
+      spGrad.addColorStop(1, 'rgba(18, 28, 40, 0.8)');
+      dCtx.fillStyle = spGrad;
+      dCtx.fillRect(0, fy, size, 30);
+      rCtx.fillStyle = 'rgb(112,112,112)';
+      rCtx.fillRect(0, fy, size, 30);
 
-        // Glass pane diffuse: deep coastal blue-teal reflecting sky
-        const grad = dCtx.createLinearGradient(wx, wy, wx, wy + wh);
-        grad.addColorStop(0, isLit ? '#4e6f88' : '#18344c');
-        grad.addColorStop(1, isLit ? '#2f4c63' : '#0d2133');
-        dCtx.fillStyle = grad;
-        dCtx.fillRect(wx, wy, ww, wh);
+      // Raised horizontal transom in height map
+      const hy0 = Math.floor(fy * hScale);
+      const hy1 = Math.min(hSize, Math.ceil((fy + 30) * hScale));
+      for (let py = hy0; py < hy1; py++) {
+        for (let px = 0; px < hSize; px++) height[py * hSize + px] = 0.94;
+      }
 
-        // Glass panes are super glossy (low roughness = crisp sky IBL reflection!)
-        rCtx.fillStyle = 'rgb(22,22,22)';
-        rCtx.fillRect(wx, wy, ww, wh);
+      // Per-floor tenant lighting coherence (some office floors mostly lit, others quiet)
+      const floorActivity = hash2(fy * 0.017, baseHex * 0.0001);
+      const floorLitChance = floorActivity < 0.35 ? 0.68 : floorActivity < 0.7 ? 0.32 : 0.14;
 
-        // Warm illuminated interior ceilings at night
-        if (isLit) {
-          const warm = roomSeed < 0.2 ? '#ffdfa8' : roomSeed < 0.34 ? '#ffd099' : '#c6f1ff';
-          const eGrad = eCtx.createLinearGradient(wx, wy, wx, wy + wh);
-          eGrad.addColorStop(0, warm);
-          eGrad.addColorStop(0.55, warm);
-          eGrad.addColorStop(1, '#3d2f22');
-          eCtx.fillStyle = eGrad;
-          eCtx.fillRect(wx + 2, wy + 2, ww - 4, wh - 4);
-        }
+      for (let fx = 0; fx < size; fx += bayW) {
+        const seed = hash2(fx * 0.071 + baseHex * 0.0003, fy * 0.093);
+        drawDetailedWindow(dCtx, rCtx, eCtx, height, hSize, size, fx + 8, fy + 34, bayW - 16, floorH - 40, seed, {
+          litChance: floorLitChance,
+          frameColor: '#253344',
+          mullionCols: 2,
+          mullionRows: 1,
+          skyTintTop: '#3a6688',
+          skyTintBot: '#12263a',
+        });
 
-        // Recess windows in height map so mullions catch sunlight bevels
-        for (let py = wy; py < wy + wh; py++) {
-          for (let px = wx; px < wx + ww; px++) {
-            height[py * size + px] = 0.28;
-          }
-        }
+        // Crisp vertical extruded aluminum curtain-wall mullion fin
+        dCtx.fillStyle = 'rgba(185, 204, 222, 0.42)';
+        dCtx.fillRect(fx, fy, 5, floorH);
+        dCtx.fillStyle = 'rgba(16, 24, 34, 0.55)';
+        dCtx.fillRect(fx + 5, fy, 3, floorH);
+        rCtx.fillStyle = 'rgb(96,96,96)';
+        rCtx.fillRect(fx, fy, 8, floorH);
       }
     }
   } else if (style === 'art-deco') {
-    // Classic South Beach fluted stucco + horizontal eyebrow ledges + recessed hotel windows
-    for (let y = 0; y < size; y += 64) {
-      // Fluted concrete trim band
-      dCtx.fillStyle = 'rgba(255, 255, 255, 0.36)';
-      dCtx.fillRect(0, y, size, 8);
-      dCtx.fillStyle = 'rgba(0, 0, 0, 0.12)';
-      dCtx.fillRect(0, y + 8, size, 3);
-      for (let py = y; py < y + 8; py++) {
-        for (let px = 0; px < size; px++) height[py * size + px] = 0.96;
+    // Classic South Beach Miami Art Deco: troweled pastel stucco, cream fluted stringcourses, recessed hotel windows
+    overlayStuccoGrain(dCtx, size, 0.95);
+    const floorH = 256; // 4 stories per 14.4m tile (~3.6m per story)
+    const bayW = 170; // 6 crisp hotel window bays across 16m
+    const hScale = hSize / size;
+
+    // Subtle vertical rain-wash weathering gradient per story
+    for (let fy = 0; fy < size; fy += floorH) {
+      // Cream Art Deco stepped stringcourse + eyebrow shadow band
+      dCtx.fillStyle = 'rgba(255, 252, 246, 0.78)';
+      dCtx.fillRect(0, fy, size, 16);
+      dCtx.fillStyle = 'rgba(225, 218, 206, 0.7)';
+      dCtx.fillRect(0, fy + 16, size, 6);
+      const aoGrad = dCtx.createLinearGradient(0, fy + 22, 0, fy + 44);
+      aoGrad.addColorStop(0, 'rgba(20, 18, 28, 0.24)');
+      aoGrad.addColorStop(1, 'rgba(20, 18, 28, 0)');
+      dCtx.fillStyle = aoGrad;
+      dCtx.fillRect(0, fy + 22, size, 22);
+
+      // Raised horizontal concrete band in height map
+      const hy0 = Math.floor(fy * hScale);
+      const hy1 = Math.min(hSize, Math.ceil((fy + 22) * hScale));
+      for (let py = hy0; py < hy1; py++) {
+        for (let px = 0; px < hSize; px++) height[py * hSize + px] = 0.96;
       }
 
-      for (let x = 20; x < size - 20; x += 64) {
-        const wy = y + 18;
-        const ww = 34;
-        const wh = 34;
-        const seed = hash2(x * 0.2, y * 0.3);
-        const lit = seed < 0.55;
+      // Vertical fluted Deco pilasters between bays
+      for (let col = 0; col < 6; col++) {
+        const px = Math.round(col * bayW);
+        dCtx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+        dCtx.fillRect(px + 2, fy + 22, 10, floorH - 22);
+        dCtx.fillStyle = 'rgba(0, 0, 0, 0.11)';
+        dCtx.fillRect(px + 12, fy + 22, 4, floorH - 22);
 
-        // Window frame & shadow recess
-        dCtx.fillStyle = 'rgba(255,255,255,0.65)';
-        dCtx.fillRect(x - 3, wy - 3, ww + 6, wh + 6);
-        dCtx.fillStyle = lit ? '#6e6a68' : '#1b2c40';
-        dCtx.fillRect(x, wy, ww, wh);
-        // Subtle venetian blind horizontal lines
-        dCtx.fillStyle = 'rgba(255,255,255,0.12)';
-        for (let by = wy + 4; by < wy + wh; by += 6) {
-          dCtx.fillRect(x, by, ww, 1);
-        }
+        const wx = px + 34;
+        const wy = fy + 56;
+        const ww = 104;
+        const wh = 138;
+        const seed = hash2(col * 13.7 + baseHex * 0.0002, fy * 0.031);
 
-        // Glass window roughness
-        rCtx.fillStyle = 'rgb(28,28,28)';
-        rCtx.fillRect(x, wy, ww, wh);
+        // Cream Art Deco window eyebrow hood above each window
+        dCtx.fillStyle = 'rgba(255, 251, 245, 0.85)';
+        dCtx.fillRect(wx - 10, wy - 14, ww + 20, 9);
+        dCtx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+        dCtx.fillRect(wx - 8, wy - 5, ww + 16, 6);
 
-        if (lit) {
-          eCtx.fillStyle = seed < 0.3 ? '#ffe0a3' : '#ffc694';
-          eCtx.fillRect(x + 2, wy + 2, ww - 4, wh - 4);
-        }
-
-        for (let py = wy; py < wy + wh; py++) {
-          for (let px = x; px < x + ww; px++) height[py * size + px] = 0.2;
-        }
+        drawDetailedWindow(dCtx, rCtx, eCtx, height, hSize, size, wx, wy, ww, wh, seed, {
+          litChance: 0.48,
+          frameColor: '#f3eee6',
+          sillColor: '#efe9df',
+          mullionCols: 2,
+          mullionRows: 2,
+          skyTintTop: '#3b6482',
+          skyTintBot: '#192b3d',
+        });
       }
     }
   } else if (style === 'warehouse-mural') {
-    // Vibrant Wynwood street-art mural brick/stucco warehouse with bold geometric pop-art & gallery doors!
+    // Authentic Wynwood Arts District: textured running-bond brick wall with curated pop-art mural OVER brick mortar!
     const muralPalettes = [
-      ['#ff2e93', '#2cf3ff', '#ffd166', '#1b1734'],
-      ['#ff6b35', '#00d2d3', '#ffe66d', '#22183b'],
-      ['#9b5de5', '#f15bb5', '#00f5d4', '#161b33'],
-      ['#ff4d6d', '#ffbe0b', '#3a86ff', '#141829'],
+      ['#e03e7d', '#1fb6cc', '#e8b948', '#222038', '#f2ece1'],
+      ['#d95f30', '#18a3a6', '#e6c95a', '#261e36', '#efe8dc'],
+      ['#7e4ec4', '#d94c93', '#1cc4ad', '#1d2236', '#f0ebe3'],
+      ['#d6455d', '#e0a92b', '#3373d6', '#1c2030', '#ede8df'],
     ];
     const pal = muralPalettes[baseHex % muralPalettes.length];
+
+    // 1. Paint bold curated mural composition first
     dCtx.fillStyle = pal[3];
     dCtx.fillRect(0, 0, size, size);
 
-    // Bold diagonal color blocks & retro Miami sun-circles
+    // Lower painted brick wainscoting band + diagonal mural shapes + Miami sun motif
+    dCtx.fillStyle = pal[4];
+    dCtx.fillRect(0, size * 0.74, size, size * 0.26);
+
     dCtx.fillStyle = pal[0];
     dCtx.beginPath();
-    dCtx.moveTo(0, size * 0.25);
-    dCtx.lineTo(size * 0.65, 0);
-    dCtx.lineTo(size, size * 0.42);
-    dCtx.lineTo(size * 0.3, size * 0.72);
+    dCtx.moveTo(0, size * 0.28);
+    dCtx.lineTo(size * 0.62, size * 0.14);
+    dCtx.lineTo(size, size * 0.46);
+    dCtx.lineTo(size * 0.28, size * 0.74);
     dCtx.closePath();
     dCtx.fill();
 
     dCtx.fillStyle = pal[1];
     dCtx.beginPath();
-    dCtx.arc(size * 0.72, size * 0.34, size * 0.22, 0, Math.PI * 2);
+    dCtx.arc(size * 0.73, size * 0.42, size * 0.2, 0, Math.PI * 2);
     dCtx.fill();
 
+    // Stylized geometric horizon stripes & waves
     dCtx.fillStyle = pal[2];
     for (let s = 0; s < 5; s++) {
-      dCtx.fillRect(28 + s * 22, size * 0.54 + s * 14, size * 0.48, 12);
+      dCtx.fillRect(64 + s * 38, size * 0.56 + s * 22, size * 0.46, 16);
     }
 
-    // Subtle painted cinderblock mortar lines
-    dCtx.strokeStyle = 'rgba(0,0,0,0.18)';
-    dCtx.lineWidth = 2;
-    for (let y = 0; y < size; y += 32) {
+    // 2. Overlay authentic running-bond brick courses & weathered mortar joints right over the paint!
+    const brickH = 24;
+    const brickW = 64;
+    const hScale = hSize / size;
+    dCtx.strokeStyle = 'rgba(15, 16, 22, 0.34)';
+    dCtx.lineWidth = 3;
+    for (let row = 0; row < size / brickH; row++) {
+      const y = row * brickH;
       dCtx.beginPath();
       dCtx.moveTo(0, y);
       dCtx.lineTo(size, y);
       dCtx.stroke();
-    }
 
-    // Clerestory warehouse windows near top + warm gallery glow at night
-    for (let x = 24; x < size - 24; x += 76) {
-      dCtx.fillStyle = '#182436';
-      dCtx.fillRect(x, 22, 54, 42);
-      rCtx.fillStyle = 'rgb(28,28,28)';
-      rCtx.fillRect(x, 22, 54, 42);
-      eCtx.fillStyle = '#ffe5ad';
-      eCtx.fillRect(x + 3, 25, 48, 36);
+      const shift = (row & 1) * (brickW * 0.5);
+      for (let x = shift; x < size; x += brickW) {
+        dCtx.beginPath();
+        dCtx.moveTo(x, y);
+        dCtx.lineTo(x, y + brickH);
+        dCtx.stroke();
+        // Subtle per-brick tone variation
+        const bVar = (hash2(x * 0.13, row * 3.7) - 0.5) * 0.12;
+        dCtx.fillStyle = bVar > 0 ? `rgba(255,255,255,${bVar})` : `rgba(0,0,0,${-bVar})`;
+        dCtx.fillRect(x + 2, y + 2, brickW - 4, brickH - 4);
+      }
+
+      // Mortar groove in height map
+      const hy = Math.min(hSize - 1, Math.floor(y * hScale));
+      for (let px = 0; px < hSize; px++) height[hy * hSize + px] = 0.35;
+    }
+    overlayStuccoGrain(dCtx, size, 0.9);
+
+    // 3. Exposed structural concrete pilasters & upper steel clerestory gallery windows
+    dCtx.fillStyle = '#c8c4bc';
+    dCtx.fillRect(0, 0, 28, size);
+    dCtx.fillRect(size - 28, 0, 28, size);
+    dCtx.fillRect(0, 0, size, 28);
+    dCtx.fillStyle = 'rgba(0,0,0,0.22)';
+    dCtx.fillRect(28, 0, 10, size);
+    dCtx.fillRect(0, 28, size, 12);
+
+    for (let col = 0; col < 5; col++) {
+      const wx = 68 + col * 184;
+      const seed = hash2(col * 7.3, baseHex * 0.001);
+      drawDetailedWindow(dCtx, rCtx, eCtx, height, hSize, size, wx, 52, 136, 94, seed, {
+        litChance: 0.72,
+        frameColor: '#252a33',
+        sillColor: '#b7b3ab',
+        mullionCols: 3,
+        mullionRows: 2,
+        blinds: false,
+      });
     }
   } else if (style === 'mediterranean') {
-    // Coral Heights / Little Havana warm stucco with arched windows & wrought-iron balconies
-    for (let y = 0; y < size; y += 85) {
-      // Decorative sandstone cornice molding
-      dCtx.fillStyle = 'rgba(255, 244, 226, 0.55)';
-      dCtx.fillRect(0, y, size, 9);
-      for (let x = 26; x < size - 26; x += 84) {
-        const wy = y + 22;
-        const ww = 38;
-        const wh = 48;
-        const seed = hash2(x * 0.19, y * 0.27);
-        const lit = seed < 0.52;
+    // Authentic Coral Heights / Coral Gables Spanish Revival: mottled warm stucco, stone moldings, arched windows & wrought iron
+    overlayStuccoGrain(dCtx, size, 1.0);
+    const floorH = 341; // ~3 stories per 11m tile (~3.6m per story)
+    const bayW = 256; // 4 generous Mediterranean bays per 16m
+    const hScale = hSize / size;
 
-        // Cream stone arch surround
-        dCtx.fillStyle = '#f5ead6';
-        dCtx.fillRect(x - 4, wy + 12, ww + 8, wh - 8);
+    // Subtle warm terracotta/ochre plaster mottling
+    for (let p = 0; p < 36; p++) {
+      const mx = hash2(p, 1.3) * size;
+      const my = hash2(p, 5.7) * size;
+      const mr = 80 + hash2(p, 9.1) * 140;
+      const mGrad = dCtx.createRadialGradient(mx, my, 8, mx, my, mr);
+      mGrad.addColorStop(0, p % 2 === 0 ? 'rgba(255, 240, 215, 0.09)' : 'rgba(130, 82, 48, 0.08)');
+      mGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      dCtx.fillStyle = mGrad;
+      dCtx.fillRect(mx - mr, my - mr, mr * 2, mr * 2);
+    }
+
+    for (let row = 0; row < 3; row++) {
+      const fy = Math.round(row * floorH);
+      // Carved coral-limestone stringcourse molding + underside shadow
+      dCtx.fillStyle = '#efe3ce';
+      dCtx.fillRect(0, fy, size, 18);
+      dCtx.fillStyle = '#d4c3a7';
+      dCtx.fillRect(0, fy + 18, size, 6);
+      const ao = dCtx.createLinearGradient(0, fy + 24, 0, fy + 48);
+      ao.addColorStop(0, 'rgba(42, 26, 14, 0.28)');
+      ao.addColorStop(1, 'rgba(42, 26, 14, 0)');
+      dCtx.fillStyle = ao;
+      dCtx.fillRect(0, fy + 24, size, 24);
+
+      const hy0 = Math.floor(fy * hScale);
+      const hy1 = Math.min(hSize, Math.ceil((fy + 22) * hScale));
+      for (let py = hy0; py < hy1; py++) {
+        for (let px = 0; px < hSize; px++) height[py * hSize + px] = 0.95;
+      }
+
+      for (let col = 0; col < 4; col++) {
+        const wx = col * bayW + 66;
+        const wy = fy + 68;
+        const ww = 124;
+        const wh = 192;
+        const seed = hash2(col * 11.3 + baseHex * 0.0002, row * 7.9);
+
+        // Cream limestone arch keystone surround
+        dCtx.fillStyle = '#f2e6d0';
+        dCtx.fillRect(wx - 12, wy + 56, ww + 24, wh - 46);
         dCtx.beginPath();
-        dCtx.arc(x + ww * 0.5, wy + 14, ww * 0.5 + 4, Math.PI, 0);
+        dCtx.arc(wx + ww * 0.5, wy + 62, ww * 0.5 + 12, Math.PI, 0);
         dCtx.fill();
 
-        // Recessed arched window pane
-        dCtx.fillStyle = lit ? '#6e5c4e' : '#1b2836';
-        dCtx.fillRect(x, wy + 14, ww, wh - 14);
-        dCtx.beginPath();
-        dCtx.arc(x + ww * 0.5, wy + 14, ww * 0.5, Math.PI, 0);
-        dCtx.fill();
+        drawDetailedWindow(dCtx, rCtx, eCtx, height, hSize, size, wx, wy, ww, wh, seed, {
+          litChance: 0.45,
+          frameColor: '#4c3422',
+          sillColor: '#e5d4b8',
+          mullionCols: 2,
+          mullionRows: 3,
+          arched: true,
+          skyTintTop: '#31526d',
+          skyTintBot: '#182534',
+        });
 
-        // Dark wrought-iron balcony railing bars across lower half
-        dCtx.fillStyle = '#1d222b';
-        dCtx.fillRect(x - 6, wy + wh - 16, ww + 12, 3);
-        for (let bx = x - 4; bx <= x + ww + 4; bx += 7) {
-          dCtx.fillRect(bx, wy + wh - 16, 2, 16);
+        // Ornate dark wrought-iron Juliet balcony balustrade across lower third + cast shadow
+        const railY = wy + wh - 66;
+        dCtx.fillStyle = 'rgba(20, 14, 10, 0.25)';
+        dCtx.fillRect(wx - 14, railY + 6, ww + 28, 66);
+        dCtx.fillStyle = '#1b1f27';
+        dCtx.fillRect(wx - 16, railY, ww + 32, 6);
+        dCtx.fillRect(wx - 16, wy + wh - 4, ww + 32, 5);
+        for (let bx = wx - 12; bx <= wx + ww + 12; bx += 14) {
+          dCtx.fillRect(bx, railY, 4, 66);
         }
-
-        rCtx.fillStyle = 'rgb(30,30,30)';
-        rCtx.fillRect(x, wy + 4, ww, wh - 4);
-        if (lit) {
-          eCtx.fillStyle = '#ffd596';
-          eCtx.fillRect(x + 3, wy + 10, ww - 6, wh - 24);
-        }
-        for (let py = wy + 6; py < wy + wh; py++) {
-          for (let px = x; px < x + ww; px++) height[py * size + px] = 0.22;
-        }
+        rCtx.fillStyle = 'rgb(110,110,110)';
+        rCtx.fillRect(wx - 16, railY, ww + 32, 6);
       }
     }
   } else if (style === 'resort-tower') {
-    // Sleek North Beach white-and-turquoise oceanfront luxury condo with wide bright glass slabs
-    for (let y = 0; y < size; y += 42) {
-      // Bright white cantilevered concrete balcony slab edge
-      dCtx.fillStyle = '#f4f7fb';
-      dCtx.fillRect(0, y, size, 12);
-      rCtx.fillStyle = 'rgb(165,165,165)';
-      rCtx.fillRect(0, y, size, 12);
-      for (let py = y; py < y + 12; py++) {
-        for (let px = 0; px < size; px++) height[py * size + px] = 0.96;
+    // Sleek North Beach / Sunny Isles oceanfront luxury condo: bright white concrete slabs + deep shadow + panoramic glass
+    overlayStuccoGrain(dCtx, size, 0.45);
+    const floorH = 170; // 6 luxury condo stories per 22m tile (~3.65m per story)
+    const bayW = 256;
+    const hScale = hSize / size;
+
+    for (let row = 0; row < 6; row++) {
+      const fy = Math.round(row * floorH);
+
+      // Crisp architectural white concrete balcony fascia + underside shadow AO
+      dCtx.fillStyle = '#f2f5f9';
+      dCtx.fillRect(0, fy, size, 28);
+      dCtx.fillStyle = '#d3dce6';
+      dCtx.fillRect(0, fy + 28, size, 6);
+      const underShadow = dCtx.createLinearGradient(0, fy + 34, 0, fy + 76);
+      underShadow.addColorStop(0, 'rgba(12, 22, 34, 0.48)');
+      underShadow.addColorStop(1, 'rgba(12, 22, 34, 0)');
+      dCtx.fillStyle = underShadow;
+      dCtx.fillRect(0, fy + 34, size, 42);
+      rCtx.fillStyle = 'rgb(185,185,185)';
+      rCtx.fillRect(0, fy, size, 34);
+
+      const hy0 = Math.floor(fy * hScale);
+      const hy1 = Math.min(hSize, Math.ceil((fy + 30) * hScale));
+      for (let py = hy0; py < hy1; py++) {
+        for (let px = 0; px < hSize; px++) height[py * hSize + px] = 0.96;
       }
 
-      // Panoramic aqua-tinted balcony railing + interior floor-to-ceiling glass
-      for (let x = 0; x < size; x += 64) {
-        const seed = hash2(x * 0.11, y * 0.23);
-        const lit = seed < 0.45;
-        const grad = dCtx.createLinearGradient(x, y + 12, x, y + 42);
-        grad.addColorStop(0, lit ? '#84c9d4' : '#2a6f86');
-        grad.addColorStop(1, lit ? '#498b9e' : '#18495c');
-        dCtx.fillStyle = grad;
-        dCtx.fillRect(x + 2, y + 12, 60, 29);
-        rCtx.fillStyle = 'rgb(18,18,18)';
-        rCtx.fillRect(x + 2, y + 12, 60, 29);
-        if (lit) {
-          eCtx.fillStyle = seed < 0.22 ? '#fff0c2' : '#c6f6ff';
-          eCtx.fillRect(x + 6, y + 15, 52, 20);
-        }
+      for (let col = 0; col < 4; col++) {
+        const bx = col * bayW;
+        const seed = hash2(col * 19.3 + baseHex * 0.0001, row * 11.7);
+
+        // White vertical apartment divider shear wall
+        dCtx.fillStyle = '#eaedf2';
+        dCtx.fillRect(bx, fy + 34, 18, floorH - 34);
+        dCtx.fillStyle = 'rgba(0,0,0,0.22)';
+        dCtx.fillRect(bx + 18, fy + 34, 6, floorH - 34);
+
+        // Floor-to-ceiling sliding glass balcony doors
+        drawDetailedWindow(
+          dCtx,
+          rCtx,
+          eCtx,
+          height,
+          hSize,
+          size,
+          bx + 24,
+          fy + 36,
+          bayW - 30,
+          floorH - 40,
+          seed,
+          {
+            litChance: 0.42,
+            frameColor: '#2c3948',
+            mullionCols: 3,
+            mullionRows: 1,
+            skyTintTop: '#4e8ca8',
+            skyTintBot: '#1b475c',
+          },
+        );
+
+        // Translucent coastal-aqua tempered glass guardrail across bottom 35% of balcony opening
+        const railTop = fy + floorH - 52;
+        dCtx.fillStyle = 'rgba(125, 208, 226, 0.24)';
+        dCtx.fillRect(bx + 24, railTop, bayW - 30, 48);
+        dCtx.fillStyle = 'rgba(235, 245, 255, 0.75)';
+        dCtx.fillRect(bx + 24, railTop, bayW - 30, 4);
       }
     }
   } else {
-    // Sleek dark architectural lounge/club facade with glossy glass bands & neon strips
-    for (let y = 0; y < size; y += 64) {
-      dCtx.fillStyle = '#111524';
-      dCtx.fillRect(14, y + 18, size - 28, 30);
-      rCtx.fillStyle = 'rgb(20,20,20)';
-      rCtx.fillRect(14, y + 18, size - 28, 30);
+    // Sleek Midtown Miami / Design District architectural club & lounge: dark charcoal fluted concrete + warm smoked glazing
+    overlayStuccoGrain(dCtx, size, 0.85);
+    const floorH = 256;
+    const hScale = hSize / size;
 
-      const accent = (y / 64) % 2 === 0 ? '#ff3d9a' : '#2cf3ff';
-      eCtx.fillStyle = accent;
-      eCtx.fillRect(18, y + 28, size - 36, 8);
+    // Subtle dark architectural concrete panel joints & vertical fluting
+    for (let x = 0; x < size; x += 64) {
+      dCtx.fillStyle = 'rgba(255, 255, 255, 0.04)';
+      dCtx.fillRect(x, 0, 3, size);
+      dCtx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+      dCtx.fillRect(x + 3, 0, 3, size);
+    }
 
-      for (let py = y + 18; py < y + 48; py++) {
-        for (let px = 14; px < size - 14; px++) height[py * size + px] = 0.25;
+    for (let row = 0; row < 4; row++) {
+      const fy = row * floorH;
+      // Brushed dark bronze horizontal fascia band
+      dCtx.fillStyle = '#2d2838';
+      dCtx.fillRect(0, fy, size, 24);
+      dCtx.fillStyle = 'rgba(255,255,255,0.08)';
+      dCtx.fillRect(0, fy, size, 4);
+      rCtx.fillStyle = 'rgb(108,108,108)';
+      rCtx.fillRect(0, fy, size, 24);
+
+      const hy0 = Math.floor(fy * hScale);
+      const hy1 = Math.min(hSize, Math.ceil((fy + 24) * hScale));
+      for (let py = hy0; py < hy1; py++) {
+        for (let px = 0; px < hSize; px++) height[py * hSize + px] = 0.94;
+      }
+
+      // Recessed smoked-glass lounge bays with vertical acoustic bronze louvers
+      for (let col = 0; col < 4; col++) {
+        const wx = col * 256 + 24;
+        const wy = fy + 56;
+        const ww = 208;
+        const wh = 148;
+        const seed = hash2(col * 17.1 + baseHex * 0.0005, row * 23.3);
+        drawDetailedWindow(dCtx, rCtx, eCtx, height, hSize, size, wx, wy, ww, wh, seed, {
+          litChance: 0.65,
+          frameColor: '#1a1926',
+          sillColor: '#353145',
+          mullionCols: 3,
+          mullionRows: 1,
+          skyTintTop: '#242942',
+          skyTintBot: '#101222',
+        });
+
+        // Tasteful thin architectural LED covelight strip tucked under top lintel (not giant candy blocks!)
+        const accentHex = (row + col) % 2 === 0 ? '#ff5ca8' : '#3ee6ff';
+        eCtx.fillStyle = accentHex;
+        eCtx.fillRect(wx + 6, wy + 2, ww - 12, 5);
       }
     }
   }
 
-  // Add fine architectural stucco/concrete micro-noise to height map
+  // Add subtle architectural stucco/concrete micro-noise to normal height map
   for (let i = 0; i < height.length; i++) {
-    const x = i % size;
-    const y = (i / size) | 0;
-    height[i] += (hash2(x, y) - 0.5) * 0.06;
+    const x = i % hSize;
+    const y = (i / hSize) | 0;
+    height[i] += (hash2(x, y) - 0.5) * 0.07;
   }
 
   const map = new THREE.CanvasTexture(dCanvas);
@@ -859,7 +1262,348 @@ export function createBuildingFacadePbr(
   emissiveMap.repeat.set(repeatX, repeatY);
   emissiveMap.colorSpace = THREE.SRGBColorSpace;
 
-  const normalMap = heightToNormalTexture(height, size, 2.2, repeatX, repeatY);
+  const normalMap = heightToNormalTexture(height, hSize, 2.4, repeatX, repeatY);
+
+  return { map, normalMap, roughnessMap, emissiveMap };
+}
+
+/**
+ * Weathered commercial tar-and-gravel / rolled-membrane flat rooftop PBR texture.
+ * Applied exclusively to roof faces so buildings NEVER display windows on their roofs!
+ */
+export function createRoofMembranePbr(): PbrTextureSet {
+  const size = 512;
+  const dCanvas = document.createElement('canvas');
+  dCanvas.width = size;
+  dCanvas.height = size;
+  const dCtx = dCanvas.getContext('2d')!;
+
+  const rCanvas = document.createElement('canvas');
+  rCanvas.width = size;
+  rCanvas.height = size;
+  const rCtx = rCanvas.getContext('2d')!;
+
+  const height = new Float32Array(size * size);
+  const dImg = dCtx.createImageData(size, size);
+  const rImg = rCtx.createImageData(size, size);
+
+  for (let y = 0; y < size; y++) {
+    const seamY = y % 128 < 4;
+    for (let x = 0; x < size; x++) {
+      const g1 = hash2(x, y);
+      const g2 = hash2(Math.floor(x / 4), Math.floor(y / 4));
+      const g3 = hash2(Math.floor(x / 18), Math.floor(y / 18));
+      const grain = g1 * 0.45 + g2 * 0.35 + g3 * 0.2;
+      const base = seamY ? 68 : 96 + (grain - 0.5) * 34;
+      const idx = (y * size + x) * 4;
+      dImg.data[idx] = Math.round(base + 2);
+      dImg.data[idx + 1] = Math.round(base + 1);
+      dImg.data[idx + 2] = Math.round(base - 2);
+      dImg.data[idx + 3] = 255;
+
+      const rv = Math.round((seamY ? 0.68 : 0.88 + (g1 - 0.5) * 0.1) * 255);
+      rImg.data[idx] = rImg.data[idx + 1] = rImg.data[idx + 2] = rv;
+      rImg.data[idx + 3] = 255;
+
+      height[y * size + x] = seamY ? 0.3 : 0.65 + grain * 0.35;
+    }
+  }
+  dCtx.putImageData(dImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+
+  const map = new THREE.CanvasTexture(dCanvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+
+  const roughnessMap = new THREE.CanvasTexture(rCanvas);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+
+  const normalMap = heightToNormalTexture(height, size, 2.0, 1, 1);
+  return { map, normalMap, roughnessMap };
+}
+
+/**
+ * Overlapping Spanish barrel terracotta clay roof tiles PBR texture with scalloped ridges,
+ * warm kiln-fired color variation, and deep normal grooves for Coral Heights / Coconut Grove roofs.
+ */
+export function createTerracottaTilePbr(): PbrTextureSet {
+  const size = 512;
+  const dCanvas = document.createElement('canvas');
+  dCanvas.width = size;
+  dCanvas.height = size;
+  const dCtx = dCanvas.getContext('2d')!;
+
+  const rCanvas = document.createElement('canvas');
+  rCanvas.width = size;
+  rCanvas.height = size;
+  const rCtx = rCanvas.getContext('2d')!;
+
+  const height = new Float32Array(size * size);
+  const dImg = dCtx.createImageData(size, size);
+  const rImg = rCtx.createImageData(size, size);
+
+  const tileW = 32;
+  const tileH = 48;
+
+  for (let y = 0; y < size; y++) {
+    const row = Math.floor(y / tileH);
+    const ly = (y % tileH) / tileH; // 0 = upper overlap, 1 = lower lip
+    const lipShadow = ly > 0.86 ? (ly - 0.86) / 0.14 : 0;
+    for (let x = 0; x < size; x++) {
+      const col = Math.floor(x / tileW);
+      const lx = (x % tileW) / tileW; // 0..1 across barrel curve
+      const arch = Math.sin(lx * Math.PI); // 0 in trough, 1 on barrel crest
+      const tileVar = (hash2(col + 11, row + 23) - 0.5) * 32;
+      const micro = (hash2(x, y) - 0.5) * 14;
+
+      const shade = 0.62 + arch * 0.42 - lipShadow * 0.34;
+      const r = clampByte((194 + tileVar) * shade + micro);
+      const g = clampByte((92 + tileVar * 0.55) * shade + micro * 0.6);
+      const b = clampByte((60 + tileVar * 0.35) * shade + micro * 0.5);
+
+      const idx = (y * size + x) * 4;
+      dImg.data[idx] = r;
+      dImg.data[idx + 1] = g;
+      dImg.data[idx + 2] = b;
+      dImg.data[idx + 3] = 255;
+
+      const rv = clampByte((0.72 + (1 - arch) * 0.2 + (hash2(x, y) - 0.5) * 0.08) * 255);
+      rImg.data[idx] = rImg.data[idx + 1] = rImg.data[idx + 2] = rv;
+      rImg.data[idx + 3] = 255;
+
+      height[y * size + x] = arch * 0.78 + (1 - lipShadow) * 0.22;
+    }
+  }
+  dCtx.putImageData(dImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+
+  const map = new THREE.CanvasTexture(dCanvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+
+  const roughnessMap = new THREE.CanvasTexture(rCanvas);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+
+  const normalMap = heightToNormalTexture(height, size, 3.4, 1, 1);
+  return { map, normalMap, roughnessMap };
+}
+
+function clampByte(v: number): number {
+  return v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
+}
+
+/**
+ * Fine-troweled coastal architectural stucco / limestone PBR texture for villas, parapets & trims.
+ */
+export function createStuccoPbr(baseHex = 0xf4efe6): PbrTextureSet {
+  const size = 256;
+  const dCanvas = document.createElement('canvas');
+  dCanvas.width = size;
+  dCanvas.height = size;
+  const dCtx = dCanvas.getContext('2d')!;
+
+  const rCanvas = document.createElement('canvas');
+  rCanvas.width = size;
+  rCanvas.height = size;
+  const rCtx = rCanvas.getContext('2d')!;
+
+  const c = new THREE.Color(baseHex);
+  const br = Math.round(c.r * 255);
+  const bg = Math.round(c.g * 255);
+  const bb = Math.round(c.b * 255);
+
+  const height = new Float32Array(size * size);
+  const dImg = dCtx.createImageData(size, size);
+  const rImg = rCtx.createImageData(size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const n1 = hash2(x, y);
+      const n2 = hash2(Math.floor(x / 3), Math.floor(y / 3));
+      const n3 = hash2(Math.floor(x / 10), Math.floor(y / 10));
+      const v = n1 * 0.4 + n2 * 0.35 + n3 * 0.25;
+      const delta = (v - 0.5) * 18;
+      const idx = (y * size + x) * 4;
+      dImg.data[idx] = clampByte(br + delta);
+      dImg.data[idx + 1] = clampByte(bg + delta);
+      dImg.data[idx + 2] = clampByte(bb + delta * 0.9);
+      dImg.data[idx + 3] = 255;
+
+      const rv = clampByte((0.8 + (n2 - 0.5) * 0.14) * 255);
+      rImg.data[idx] = rImg.data[idx + 1] = rImg.data[idx + 2] = rv;
+      rImg.data[idx + 3] = 255;
+      height[y * size + x] = 0.6 + v * 0.4;
+    }
+  }
+  dCtx.putImageData(dImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+
+  const map = new THREE.CanvasTexture(dCanvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+
+  const roughnessMap = new THREE.CanvasTexture(rCanvas);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+
+  const normalMap = heightToNormalTexture(height, size, 1.4, 1, 1);
+  return { map, normalMap, roughnessMap };
+}
+
+/**
+ * Ground-floor commercial retail / hotel lobby storefront PBR texture (1024x512, 16m wide x 4m tall).
+ * Features stone kick-plate dado, dark anodized aluminum mullions, glass transom windows,
+ * recessed double entry doors with chrome handles, and warm lived-in lobby/shop interiors!
+ */
+export function createStorefrontPbr(): PbrTextureSet {
+  const w = 1024;
+  const h = 512;
+  const dCanvas = document.createElement('canvas');
+  dCanvas.width = w;
+  dCanvas.height = h;
+  const dCtx = dCanvas.getContext('2d')!;
+
+  const rCanvas = document.createElement('canvas');
+  rCanvas.width = w;
+  rCanvas.height = h;
+  const rCtx = rCanvas.getContext('2d')!;
+
+  const eCanvas = document.createElement('canvas');
+  eCanvas.width = w;
+  eCanvas.height = h;
+  const eCtx = eCanvas.getContext('2d')!;
+
+  // Dark stone/concrete base framing
+  dCtx.fillStyle = '#333842';
+  dCtx.fillRect(0, 0, w, h);
+  rCtx.fillStyle = 'rgb(190,190,190)';
+  rCtx.fillRect(0, 0, w, h);
+  eCtx.fillStyle = '#000000';
+  eCtx.fillRect(0, 0, w, h);
+
+  // Upper structural entablature lintel fascia (top 14%)
+  dCtx.fillStyle = '#d8d4cc';
+  dCtx.fillRect(0, 0, w, 68);
+  dCtx.fillStyle = 'rgba(0,0,0,0.28)';
+  dCtx.fillRect(0, 68, w, 12);
+
+  // Lower stone kick-plate dado (bottom 15%)
+  dCtx.fillStyle = '#565a62';
+  dCtx.fillRect(0, h - 76, w, 76);
+  dCtx.fillStyle = '#3e424a';
+  dCtx.fillRect(0, h - 80, w, 6);
+  overlayStuccoGrain(dCtx, h, 0.7);
+
+  // 4 storefront bays across 16m (each bay ~4m wide): bay 1 & 3 are display glazing, bay 2 is double entry doors!
+  const bayW = 256;
+  for (let b = 0; b < 4; b++) {
+    const bx = b * bayW;
+    const isDoorBay = b === 1;
+
+    // Structural stone pilaster between bays
+    dCtx.fillStyle = '#cfc9be';
+    dCtx.fillRect(bx, 68, 24, h - 68);
+    dCtx.fillStyle = 'rgba(0,0,0,0.25)';
+    dCtx.fillRect(bx + 24, 68, 6, h - 68);
+
+    const gx = bx + 32;
+    const gw = bayW - 40;
+    const gy = 84;
+    const gh = isDoorBay ? h - 92 : h - 168;
+
+    // Dark anodized aluminum frame
+    dCtx.fillStyle = '#1e242e';
+    dCtx.fillRect(gx - 6, gy - 6, gw + 12, gh + 12);
+
+    // Warm sunlit/nightlit retail or lobby interior behind glass
+    const intGrad = dCtx.createLinearGradient(gx, gy, gx, gy + gh);
+    intGrad.addColorStop(0, '#5d6b78');
+    intGrad.addColorStop(0.28, '#384654');
+    intGrad.addColorStop(0.7, '#222b36');
+    intGrad.addColorStop(1, '#121820');
+    dCtx.fillStyle = intGrad;
+    dCtx.fillRect(gx, gy, gw, gh);
+
+    // Subtle interior pendant lamp pools & back-wall shelving silhouette
+    dCtx.fillStyle = 'rgba(255, 222, 168, 0.16)';
+    dCtx.fillRect(gx + 10, gy + 12, gw - 20, gh * 0.34);
+    dCtx.fillStyle = 'rgba(14, 18, 26, 0.38)';
+    dCtx.fillRect(gx + 14, gy + gh * 0.62, gw - 28, gh * 0.34);
+
+    // Glossy sky reflection diagonal
+    const refl = dCtx.createLinearGradient(gx, gy, gx + gw, gy + gh);
+    refl.addColorStop(0, 'rgba(180, 224, 250, 0.24)');
+    refl.addColorStop(0.45, 'rgba(180, 224, 250, 0.04)');
+    refl.addColorStop(0.5, 'rgba(255, 255, 255, 0.14)');
+    refl.addColorStop(0.58, 'rgba(255, 255, 255, 0)');
+    dCtx.fillStyle = refl;
+    dCtx.fillRect(gx, gy, gw, gh);
+
+    // Transom divider bar + vertical mullions (or double door center stile + stainless handles)
+    dCtx.fillStyle = '#1a202a';
+    dCtx.fillRect(gx, gy + 74, gw, 8);
+    if (isDoorBay) {
+      dCtx.fillRect(gx + gw * 0.5 - 5, gy + 74, 10, gh - 74);
+      // Brushed stainless vertical door pull handles
+      dCtx.fillStyle = '#d4dde8';
+      dCtx.fillRect(gx + gw * 0.5 - 18, gy + 185, 5, 58);
+      dCtx.fillRect(gx + gw * 0.5 + 13, gy + 185, 5, 58);
+    } else {
+      dCtx.fillRect(gx + gw * 0.5 - 3, gy, 6, gh);
+    }
+
+    // Mirror-smooth glass roughness
+    rCtx.fillStyle = 'rgb(16,16,16)';
+    rCtx.fillRect(gx, gy, gw, gh);
+
+    // Warm inviting interior glow at dusk/night (masked by mullions & transom!)
+    const eGrad = eCtx.createLinearGradient(gx, gy, gx, gy + gh);
+    eGrad.addColorStop(0, '#ffe3b0');
+    eGrad.addColorStop(0.55, '#e8b97a');
+    eGrad.addColorStop(1, '#5c4228');
+    eCtx.fillStyle = eGrad;
+    eCtx.fillRect(gx + 4, gy + 4, gw - 8, gh - 8);
+    eCtx.fillStyle = '#000000';
+    eCtx.fillRect(gx, gy + 74, gw, 8);
+    eCtx.fillRect(gx + gw * 0.5 - 4, gy, 8, gh);
+  }
+
+  const map = new THREE.CanvasTexture(dCanvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.ClampToEdgeWrapping;
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+
+  const roughnessMap = new THREE.CanvasTexture(rCanvas);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.ClampToEdgeWrapping;
+
+  const emissiveMap = new THREE.CanvasTexture(eCanvas);
+  emissiveMap.wrapS = THREE.RepeatWrapping;
+  emissiveMap.wrapT = THREE.ClampToEdgeWrapping;
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+
+  // Lightweight normal map from height (pillared storefront depth)
+  const hSize = 256;
+  const height = new Float32Array(hSize * hSize);
+  height.fill(0.3);
+  for (let y = 0; y < hSize; y++) {
+    const isTop = y < 34;
+    const isBot = y > hSize - 38;
+    for (let x = 0; x < hSize; x++) {
+      const isPilaster = x % 64 < 8;
+      height[y * hSize + x] = isTop || isBot || isPilaster ? 0.92 : 0.22;
+    }
+  }
+  const normalMap = heightToNormalTexture(height, hSize, 2.2, 1, 1);
 
   return { map, normalMap, roughnessMap, emissiveMap };
 }
