@@ -7,6 +7,7 @@ import {
   createHippedTileRoofGeometry,
   createMetricBuildingBox,
   createSlantedCrownGeometry,
+  pushHollowPerimeterRailing,
 } from '../src/world/buildingGeometry';
 import { MISSIONS } from '../src/systems/missions';
 import {
@@ -302,12 +303,37 @@ describe('Sol Coast World Blueprint', () => {
     const dark: import('three').BufferGeometry[] = [];
     const canopy: import('three').BufferGeometry[] = [];
     const hvac: import('three').BufferGeometry[] = [];
-    appendStreetLevelStorefrontDetails(22, 18, 3.8, trim, dark, canopy, true);
+    const railing: import('three').BufferGeometry[] = [];
+    appendStreetLevelStorefrontDetails(22, 18, 3.8, trim, dark, canopy, false);
+    // Ground-level storefront details must stay tightly within the building footprint (<= 0.5m relief, NO floating patios!)
+    // and ground pilasters must anchor deep below y = 0 so sloped hills never expose floating bases!
+    let minPilasterY = Infinity;
+    for (const g of trim) {
+      g.computeBoundingBox();
+      const bb = g.boundingBox!;
+      expect(Math.max(Math.abs(bb.min.x), Math.abs(bb.max.x))).toBeLessThanOrEqual(22 * 0.5 + 0.45);
+      expect(Math.max(Math.abs(bb.min.z), Math.abs(bb.max.z))).toBeLessThanOrEqual(18 * 0.5 + 0.45);
+      minPilasterY = Math.min(minPilasterY, bb.min.y);
+    }
+    expect(minPilasterY).toBeLessThanOrEqual(-3.0);
+
+    // Hollow perimeter railing emits 4 distinct thin wall panels centered at (offsetX, centerY, offsetZ) (NO solid glass lids!)
+    pushHollowPerimeterRailing(railing, 10, 8, 1.0, 0.1, 5.0, 3.0, -2.0);
+    expect(railing.length).toBe(4);
+    for (const rg of railing) {
+      rg.computeBoundingBox();
+      const bb = rg.boundingBox!;
+      expect(bb.min.x).toBeGreaterThanOrEqual(3.0 - 5.01);
+      expect(bb.max.x).toBeLessThanOrEqual(3.0 + 5.01);
+      expect(bb.min.z).toBeGreaterThanOrEqual(-2.0 - 4.01);
+      expect(bb.max.z).toBeLessThanOrEqual(-2.0 + 4.01);
+    }
+
     appendRooftopParapetAndMechanicals(22, 18, 24, 7, trim, hvac, dark);
     expect(trim.length).toBeGreaterThan(10);
     expect(dark.length).toBeGreaterThan(8);
     expect(hvac.length).toBeGreaterThanOrEqual(2);
-    for (const g of [...trim, ...dark, ...canopy, ...hvac, box, slanted, hipped]) {
+    for (const g of [...trim, ...dark, ...canopy, ...hvac, ...railing, box, slanted, hipped]) {
       g.dispose();
     }
   });

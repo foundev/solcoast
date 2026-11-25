@@ -30,6 +30,7 @@ import {
   createMetricBuildingBox,
   createMetricStorefrontBox,
   createSlantedCrownGeometry,
+  pushHollowPerimeterRailing,
 } from './buildingGeometry';
 import { createFountainWaterEffect, type AnimatedFountainWater } from './fountains';
 import {
@@ -481,6 +482,7 @@ interface SharedBuildingMaterials {
   darkMetalMat: THREE.MeshStandardMaterial;
   cedarWoodMat: THREE.MeshStandardMaterial;
   storefrontMat: THREE.MeshStandardMaterial;
+  balconyGlassMat: THREE.MeshPhysicalMaterial;
 }
 
 function pushMergedBox(
@@ -711,8 +713,8 @@ function buildBuildingMesh(
   if (b.style === 'villa') {
     const lowerH = b.height * 0.52;
     const mainMesh = new THREE.Mesh(
-      createMetricBuildingBox(b.width, lowerH, b.depth, metric.tileW, metric.tileH),
-      towerMats,
+      createMetricStorefrontBox(b.width - 0.16, lowerH, b.depth - 0.16, 12.0),
+      [shared.storefrontMat, shared.roofMembraneMat],
     );
     mainMesh.position.y = lowerH * 0.5;
     mainMesh.castShadow = true;
@@ -817,16 +819,16 @@ function buildBuildingMesh(
       }
       pushMergedBox(trimDetailGeos, b.width * 0.68, 2.1, b.depth * 0.68, 0, b.height + 1.05, 0);
     } else {
-      // Tripartite symmetrical Art Deco boutique hotel with twin corner piers & recessed crown
+      // Tripartite symmetrical Art Deco boutique hotel with grounded corner piers & recessed crown
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
           pushMergedBox(
             trimDetailGeos,
             1.1,
-            b.height + 1.6,
+            b.height + 5.2,
             1.1,
             sx * (b.width * 0.5 - 0.28),
-            (b.height + 1.6) * 0.5,
+            (b.height + 1.6 - 3.6) * 0.5,
             sz * (b.depth * 0.5 - 0.28),
           );
         }
@@ -834,34 +836,25 @@ function buildBuildingMesh(
       pushMergedBox(trimDetailGeos, b.width * 0.54, 2.2, b.depth * 0.54, 0, b.height + 1.1, 0);
     }
 
-    // Authentic South Beach cream-stucco horizontal eyebrow sunshades (aligned to exact 3.6m story height!)
-    for (let ey = 4.0; ey < b.height - 1.2; ey += 3.6) {
-      pushMergedBox(trimDetailGeos, b.width + 0.72, 0.24, b.depth + 0.72, 0, ey, 0);
-      if (ey >= 7.0 && ey < b.height - 3.0) {
-        pushMergedBox(darkMetalDetailGeos, b.width + 0.64, 0.08, b.depth + 0.64, 0, ey + 0.96, 0);
-      }
+    // Authentic South Beach cream-stucco horizontal eyebrow sunshades (attached cleanly to facade — zero floating rails!)
+    for (let ey = 4.2; ey < b.height - 1.2; ey += 3.6) {
+      pushMergedBox(trimDetailGeos, b.width + 0.56, 0.22, b.depth + 0.56, 0, ey, 0);
+      pushMergedBox(accentDetailGeos, b.width + 0.6, 0.06, b.depth + 0.6, 0, ey + 0.12, 0);
     }
-
-    // Sloped boutique fabric storefront awnings over ground-floor street bays
-    const awningY = 3.55;
-    pushMergedBox(accentDetailGeos, b.width * 0.76, 0.14, 1.35, 0, awningY, b.depth * 0.5 + 0.62, 0.26);
-    pushMergedBox(accentDetailGeos, b.width * 0.76, 0.14, 1.35, 0, awningY, -b.depth * 0.5 - 0.62, -0.26);
-    pushMergedBox(accentDetailGeos, 1.35, 0.14, b.depth * 0.76, b.width * 0.5 + 0.62, awningY, 0);
-    pushMergedBox(accentDetailGeos, 1.35, 0.14, b.depth * 0.76, -b.width * 0.5 - 0.62, awningY, 0);
   } else if (b.style === 'skyscraper') {
     // 4 distinct Miami / Brickell high-rise skyscraper archetypes with structural fins, mechanical bands & varied crowns!
     const skyVariant = bSeed % 4;
 
-    // Extruded vertical architectural corner columns & mid-facade structural fins (breaks box flatness!)
+    // Extruded vertical architectural corner columns anchored below y = 0 (breaks box flatness & never floats!)
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         pushMergedBox(
           darkMetalDetailGeos,
           0.62,
-          b.height,
+          b.height + 3.6,
           0.62,
           sx * (b.width * 0.5 + 0.06),
-          b.height * 0.5,
+          (b.height - 3.6) * 0.5,
           sz * (b.depth * 0.5 + 0.06),
         );
       }
@@ -941,8 +934,9 @@ function buildBuildingMesh(
       group.add(upper);
       shadowMeshes.push(upper);
 
-      // Glass sky-terrace parapet around lower roof deck
-      pushMergedBox(glassDetailGeos, b.width - 0.4, 1.25, b.depth - 0.4, 0, b.height + 0.65, 0);
+      // Hollow 4-sided glass sky-terrace parapet around lower roof deck (no solid glass lid!)
+      pushHollowPerimeterRailing(glassDetailGeos, b.width - 0.4, b.depth - 0.4, 1.2, 0.1, b.height + 0.6);
+      pushHollowPerimeterRailing(darkMetalDetailGeos, b.width - 0.36, b.depth - 0.36, 0.08, 0.12, b.height + 1.22);
       crownTopY = b.height + upperH;
       crownW = upperW;
       crownD = upperD;
@@ -987,97 +981,97 @@ function buildBuildingMesh(
       );
     }
   } else if (b.style === 'villa') {
-    // Authentic luxury Miami Modernist Coastal Villa: white stucco, warm cedar soffits & privacy louvers, glass terraces, framed infinity pool!
+    // Authentic luxury Miami Modernist Coastal Villa: grounded stucco piers framing panoramic glass,
+    // warm cedar soffits & privacy louvers, hollow glass balcony railings (ZERO floating exterior patios!)
     const lowerH = b.height * 0.52;
     const upperH = b.height * 0.44;
-    const upperW = b.width * 0.84;
-    const upperD = b.depth * 0.82;
+    const upperW = b.width * 0.82;
+    const upperD = b.depth * 0.8;
 
-    // Ground-floor panoramic villa glass openings framed by dark bronze mullions
-    const lowerGlass = new THREE.Mesh(
-      createMetricStorefrontBox(b.width * 0.78, lowerH - 0.35, b.depth + 0.08, 12.0),
-      [shared.storefrontMat, shared.roofMembraneMat],
-    );
-    lowerGlass.position.y = lowerH * 0.5;
-    detailGroup.add(lowerGlass);
+    // Grounded corner stucco shear walls extending deep below y = 0 (never float on sloped Sunset Hills!)
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        pushMergedBox(
+          trimDetailGeos,
+          1.8,
+          lowerH + 3.6,
+          1.8,
+          sx * (b.width * 0.5 - 0.82),
+          (lowerH - 3.6) * 0.5,
+          sz * (b.depth * 0.5 - 0.82),
+        );
+      }
+    }
 
-    // Cantilevered mid-floor terrace slab + warm cedar underside soffit + frameless glass terrace railing!
+    // Cantilevered mid-floor terrace slab + warm cedar soffit + hollow 4-sided glass terrace railing & handrail!
+    const terraceW = b.width + 1.4;
+    const terraceD = b.depth + 1.4;
     const midSlab = new THREE.Mesh(
-      new THREE.BoxGeometry(b.width + 2.2, 0.38, b.depth + 2.2),
+      new THREE.BoxGeometry(terraceW, 0.36, terraceD),
       shared.villaMidSlabMat,
     );
     midSlab.position.y = lowerH;
     midSlab.castShadow = true;
     group.add(midSlab);
-    pushMergedBox(cedarDetailGeos, b.width + 1.9, 0.12, b.depth + 1.9, 0, lowerH - 0.22, 0);
-    pushMergedBox(glassDetailGeos, b.width + 2.0, 1.0, b.depth + 2.0, 0, lowerH + 0.68, 0);
-    pushMergedBox(darkMetalDetailGeos, b.width + 2.02, 0.06, b.depth + 2.02, 0, lowerH + 1.18, 0);
+    pushMergedBox(cedarDetailGeos, terraceW - 0.25, 0.1, terraceD - 0.25, 0, lowerH - 0.22, 0);
+    pushHollowPerimeterRailing(glassDetailGeos, terraceW - 0.14, terraceD - 0.14, 0.96, 0.08, lowerH + 0.66);
+    pushHollowPerimeterRailing(darkMetalDetailGeos, terraceW - 0.12, terraceD - 0.12, 0.06, 0.1, lowerH + 1.16);
 
-    // Upper luxury suite volume (panoramic glazing + textured stucco corner shear walls + vertical cedar louver screen)
+    // Upper luxury suite volume (panoramic glazing + textured stucco wing walls + vertical cedar louver screen)
     const upperSuite = new THREE.Mesh(
       createMetricStorefrontBox(upperW, upperH, upperD, 12.0),
       [shared.storefrontMat, shared.roofMembraneMat],
     );
-    upperSuite.position.y = lowerH + upperH * 0.5 + 0.16;
+    upperSuite.position.y = lowerH + upperH * 0.5 + 0.18;
     upperSuite.castShadow = true;
     group.add(upperSuite);
     shadowMeshes.push(upperSuite);
 
-    // Architectural stucco wing walls & warm vertical cedar privacy louvers on upper balcony
-    pushMergedBox(trimDetailGeos, 0.65, upperH + 0.2, upperD * 0.62, -upperW * 0.5 - 0.2, lowerH + upperH * 0.5 + 0.15, 0);
-    pushMergedBox(trimDetailGeos, upperW * 0.45, upperH + 0.2, 0.55, upperW * 0.26, lowerH + upperH * 0.5 + 0.15, -upperD * 0.5 - 0.18);
+    pushMergedBox(trimDetailGeos, 0.65, upperH + 0.12, upperD * 0.64, -upperW * 0.5 - 0.22, lowerH + upperH * 0.5 + 0.18, 0);
+    pushMergedBox(trimDetailGeos, upperW * 0.46, upperH + 0.12, 0.55, upperW * 0.24, lowerH + upperH * 0.5 + 0.18, -upperD * 0.5 - 0.2);
     for (let s = 0; s < 7; s++) {
-      const lx = upperW * 0.15 + s * 0.42;
+      const lx = upperW * 0.12 + s * 0.42;
       if (lx < upperW * 0.5 - 0.2) {
-        pushMergedBox(cedarDetailGeos, 0.1, upperH, 0.28, lx, lowerH + upperH * 0.5 + 0.16, upperD * 0.5 + 0.18);
+        pushMergedBox(cedarDetailGeos, 0.1, upperH, 0.26, lx, lowerH + upperH * 0.5 + 0.18, upperD * 0.5 + 0.18);
       }
     }
 
-    // Deep cantilevered flat roof canopy with warm cedar wood soffit & low perimeter parapet
+    // Overhanging flat roof canopy with warm cedar soffit + low rooftop coping parapet
+    const roofW = b.width + 1.8;
+    const roofD = b.depth + 1.8;
     const roof = new THREE.Mesh(
-      new THREE.BoxGeometry(b.width + 2.8, 0.52, b.depth + 2.8),
+      new THREE.BoxGeometry(roofW, 0.48, roofD),
       shared.villaRoofMat,
     );
-    roof.position.y = b.height + 0.26;
+    roof.position.y = b.height + 0.24;
     roof.castShadow = true;
     group.add(roof);
     shadowMeshes.push(roof);
-    pushMergedBox(cedarDetailGeos, b.width + 2.5, 0.12, b.depth + 2.5, 0, b.height - 0.04, 0);
-    pushMergedBox(darkMetalDetailGeos, b.width + 2.84, 0.14, b.depth + 2.84, 0, b.height + 0.55, 0);
-
-    // Travertine-coped backyard infinity pool deck
-    const poolW = b.width * 0.56;
-    const poolD = 4.4;
-    const poolZ = b.depth * 0.5 + 3.2;
-    pushMergedBox(trimDetailGeos, poolW + 1.2, 0.22, poolD + 1.2, 0, 0.09, poolZ);
-    const pool = new THREE.Mesh(new THREE.BoxGeometry(poolW, 0.26, poolD), shared.villaPoolMat);
-    pool.position.set(0, 0.11, poolZ);
-    detailGroup.add(pool);
+    pushMergedBox(cedarDetailGeos, roofW - 0.3, 0.1, roofD - 0.3, 0, b.height - 0.04, 0);
+    pushHollowPerimeterRailing(darkMetalDetailGeos, roofW, roofD, 0.28, 0.24, b.height + 0.6);
   } else if (b.style === 'warehouse-mural') {
-    // Wynwood Arts District industrial gallery warehouse: concrete framing pilasters, steel roll-up doors & sawtooth skylights!
+    // Wynwood Arts District industrial gallery warehouse: grounded concrete pilasters, steel roll-up doors & sawtooth skylights!
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         pushMergedBox(
           trimDetailGeos,
           0.72,
-          b.height + 0.8,
+          b.height + 4.0,
           0.72,
           sx * (b.width * 0.5 + 0.04),
-          (b.height + 0.8) * 0.5,
+          (b.height - 3.2) * 0.5,
           sz * (b.depth * 0.5 + 0.04),
         );
       }
     }
-    // Industrial dark-metal corrugated roll-up gallery loading doors on street facades
+    // Industrial dark-metal corrugated roll-up gallery loading doors flush against street facades
     const doorW = Math.min(4.6, b.width * 0.34);
     const doorH = 3.2;
     for (const zSign of [-1, 1]) {
-      pushMergedBox(darkMetalDetailGeos, doorW + 0.34, doorH + 0.24, 0.22, 0, doorH * 0.5, zSign * (b.depth * 0.5 + 0.06));
+      pushMergedBox(darkMetalDetailGeos, doorW + 0.34, doorH + 0.24, 0.18, 0, doorH * 0.5, zSign * (b.depth * 0.5 + 0.05));
       for (let ry = 0.55; ry < doorH - 0.2; ry += 0.52) {
-        pushMergedBox(hvacDetailGeos, doorW - 0.1, 0.1, 0.28, 0, ry, zSign * (b.depth * 0.5 + 0.08));
+        pushMergedBox(hvacDetailGeos, doorW - 0.1, 0.1, 0.24, 0, ry, zSign * (b.depth * 0.5 + 0.07));
       }
-      // Steel gallery entrance overhang awning
-      pushMergedBox(darkMetalDetailGeos, doorW + 1.2, 0.14, 1.3, 0, doorH + 0.22, zSign * (b.depth * 0.5 + 0.65));
     }
 
     // Authentic industrial sawtooth skylight roof bays (sloped metal roof + vertical clerestory glazing!)
@@ -1086,7 +1080,7 @@ function buildBuildingMesh(
     for (let r = 0; r < ridgeCount; r++) {
       const rz = -(b.depth - 1.4) * 0.5 + (r + 0.5) * ridgeDepth;
       pushMergedBox(hvacDetailGeos, b.width - 1.2, 0.35, ridgeDepth * 0.78, 0, b.height + 1.05, rz, 0.32);
-      pushMergedBox(glassDetailGeos, b.width - 1.4, 1.15, 0.14, 0, b.height + 0.82, rz - ridgeDepth * 0.36);
+      pushMergedBox(glassDetailGeos, b.width - 1.4, 1.15, 0.12, 0, b.height + 0.82, rz - ridgeDepth * 0.36);
       pushMergedBox(darkMetalDetailGeos, b.width - 1.1, 0.14, 0.22, 0, b.height + 1.45, rz - ridgeDepth * 0.36);
     }
   } else if (b.style === 'mediterranean') {
@@ -1102,30 +1096,30 @@ function buildBuildingMesh(
     group.add(hippedRoof);
     shadowMeshes.push(hippedRoof);
 
-    // Carved limestone roof cornice frieze & corner pilasters
-    pushMergedBox(trimDetailGeos, b.width + 0.85, 0.42, b.depth + 0.85, 0, b.height - 0.16, 0);
+    // Carved limestone roof cornice frieze & grounded corner pilasters
+    pushMergedBox(trimDetailGeos, b.width + 0.72, 0.4, b.depth + 0.72, 0, b.height - 0.16, 0);
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         pushMergedBox(
           trimDetailGeos,
           0.62,
-          b.height,
+          b.height + 3.6,
           0.62,
           sx * (b.width * 0.5 - 0.08),
-          b.height * 0.5,
+          (b.height - 3.6) * 0.5,
           sz * (b.depth * 0.5 - 0.08),
         );
       }
     }
 
-    // Projecting 3D wrought-iron Juliet balconies on upper story facades
+    // Projecting 3D wrought-iron Juliet balconies on upper story facades (well above street level!)
     if (b.height > 8.5) {
       const balY = 7.3;
       for (const side of [-1, 1]) {
-        pushMergedBox(trimDetailGeos, b.width * 0.52, 0.22, 0.72, 0, balY, side * (b.depth * 0.5 + 0.32));
-        pushMergedBox(darkMetalDetailGeos, b.width * 0.5, 0.88, 0.08, 0, balY + 0.52, side * (b.depth * 0.5 + 0.64));
-        pushMergedBox(trimDetailGeos, 0.72, 0.22, b.depth * 0.52, side * (b.width * 0.5 + 0.32), balY, 0);
-        pushMergedBox(darkMetalDetailGeos, 0.08, 0.88, b.depth * 0.5, side * (b.width * 0.5 + 0.64), balY + 0.52, 0);
+        pushMergedBox(trimDetailGeos, b.width * 0.48, 0.22, 0.62, 0, balY, side * (b.depth * 0.5 + 0.28));
+        pushMergedBox(darkMetalDetailGeos, b.width * 0.46, 0.88, 0.08, 0, balY + 0.52, side * (b.depth * 0.5 + 0.55));
+        pushMergedBox(trimDetailGeos, 0.62, 0.22, b.depth * 0.48, side * (b.width * 0.5 + 0.28), balY, 0);
+        pushMergedBox(darkMetalDetailGeos, 0.08, 0.88, b.depth * 0.46, side * (b.width * 0.5 + 0.55), balY + 0.52, 0);
       }
     }
 
@@ -1149,16 +1143,16 @@ function buildBuildingMesh(
       group.add(tRoof);
     }
   } else if (b.style === 'resort-tower') {
-    // North Beach / Sunny Isles oceanfront luxury condo: sculpted wave balconies + glass balustrades + rooftop pool deck!
+    // North Beach / Sunny Isles oceanfront luxury condo: sculpted wave balconies + hollow glass balustrades + rooftop pool deck!
     const storyStep = 3.6;
-    for (let fy = 4.0; fy < b.height - 1.0; fy += storyStep) {
-      const waveOff = Math.sin(fy * 0.36 + bSeed * 0.7) * 0.72;
-      const slabW = b.width + 1.85 + waveOff;
-      const slabD = b.depth + 1.85 - waveOff * 0.45;
-      pushMergedBox(slabDetailGeos, slabW, 0.3, slabD, 0, fy, 0);
-      // Tempered glass balcony guardrail & aluminum top handrail
-      pushMergedBox(glassDetailGeos, slabW - 0.14, 0.96, slabD - 0.14, 0, fy + 0.62, 0);
-      pushMergedBox(darkMetalDetailGeos, slabW - 0.1, 0.07, slabD - 0.1, 0, fy + 1.12, 0);
+    for (let fy = 4.2; fy < b.height - 1.0; fy += storyStep) {
+      const waveOff = Math.sin(fy * 0.36 + bSeed * 0.7) * 0.64;
+      const slabW = b.width + 1.55 + waveOff;
+      const slabD = b.depth + 1.55 - waveOff * 0.45;
+      pushMergedBox(slabDetailGeos, slabW, 0.28, slabD, 0, fy, 0);
+      // Hollow 4-sided tempered glass balcony guardrail & aluminum top handrail (NO solid glass lids!)
+      pushHollowPerimeterRailing(glassDetailGeos, slabW - 0.14, slabD - 0.14, 0.94, 0.08, fy + 0.61);
+      pushHollowPerimeterRailing(darkMetalDetailGeos, slabW - 0.1, slabD - 0.1, 0.06, 0.1, fy + 1.1);
     }
 
     // Vertical white architectural shear-wall fins framing the condo corners
@@ -1176,47 +1170,60 @@ function buildBuildingMesh(
       }
     }
 
-    // Rooftop Sky-Lounge Penthouse + Glass Windbreak Parapet + Cedar Pergola + Rooftop Infinity Pool!
-    const phW = b.width * 0.52;
-    const phD = b.depth * 0.52;
+    // Rooftop Sky-Lounge Penthouse + Hollow Glass Windbreak Parapet + Supported Cedar Pergola + Rooftop Lap Pool!
+    const phW = b.width * 0.5;
+    const phD = b.depth * 0.5;
     const phH = 3.8;
     const phMesh = new THREE.Mesh(
       createMetricStorefrontBox(phW, phH, phD, 12.0),
       [shared.storefrontMat, shared.roofMembraneMat],
     );
-    phMesh.position.set(-b.width * 0.1, b.height + phH * 0.5, -b.depth * 0.1);
+    phMesh.position.set(-b.width * 0.12, b.height + phH * 0.5, -b.depth * 0.12);
     detailGroup.add(phMesh);
-    pushMergedBox(slabDetailGeos, phW + 1.6, 0.36, phD + 1.6, -b.width * 0.1, b.height + phH + 0.18, -b.depth * 0.1);
-    // Rooftop turquoise lap pool + cedar pergola beams on sun-deck side
-    const skyPool = new THREE.Mesh(
-      new THREE.BoxGeometry(b.width * 0.32, 0.22, b.depth * 0.48),
-      shared.villaPoolMat,
-    );
-    skyPool.position.set(b.width * 0.24, b.height + 0.14, b.depth * 0.12);
+    pushMergedBox(slabDetailGeos, phW + 1.4, 0.34, phD + 1.4, -b.width * 0.12, b.height + phH + 0.17, -b.depth * 0.12);
+
+    // Rooftop turquoise lap pool framed accurately at (spX, spZ) by 4 hollow travertine coping edges
+    const spW = b.width * 0.3;
+    const spD = b.depth * 0.44;
+    const spX = b.width * 0.24;
+    const spZ = b.depth * 0.14;
+    pushHollowPerimeterRailing(trimDetailGeos, spW + 0.7, spD + 0.7, 0.3, 0.35, b.height + 0.15, spX, spZ);
+    const skyPool = new THREE.Mesh(new THREE.BoxGeometry(spW, 0.22, spD), shared.villaPoolMat);
+    skyPool.position.set(spX, b.height + 0.13, spZ);
     detailGroup.add(skyPool);
-    pushMergedBox(glassDetailGeos, b.width - 0.4, 1.35, b.depth - 0.4, 0, b.height + 0.7, 0);
+
+    // Hollow 4-sided glass rooftop windbreak railing
+    pushHollowPerimeterRailing(glassDetailGeos, b.width - 0.4, b.depth - 0.4, 1.3, 0.1, b.height + 0.65);
+    pushHollowPerimeterRailing(darkMetalDetailGeos, b.width - 0.36, b.depth - 0.36, 0.08, 0.12, b.height + 1.32);
+
+    // Properly supported cedar pergola (4 dark steel corner columns + overhead cedar rafters!)
+    const pgW = b.width * 0.3;
+    const pgD = 4.2;
+    const pgX = b.width * 0.24;
+    const pgZ = -b.depth * 0.24;
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        pushMergedBox(darkMetalDetailGeos, 0.16, 2.8, 0.16, pgX + sx * pgW * 0.46, b.height + 1.4, pgZ + sz * pgD * 0.46);
+      }
+    }
     for (let s = -2; s <= 2; s++) {
-      pushMergedBox(cedarDetailGeos, b.width * 0.34, 0.14, 0.16, b.width * 0.24, b.height + 2.8, s * 1.1 - b.depth * 0.22);
+      pushMergedBox(cedarDetailGeos, pgW, 0.14, 0.16, pgX, b.height + 2.84, pgZ + s * (pgD * 0.22));
     }
   } else if (b.style === 'neon-club') {
-    // Midtown architectural lounge & club: dark charcoal facade piers, VIP cantilevered entry portico & acoustic screen!
+    // Midtown architectural lounge & club: grounded dark charcoal corner piers & acoustic rooftop mechanicals
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         pushMergedBox(
           darkMetalDetailGeos,
-          0.78,
-          b.height + 0.9,
-          0.78,
-          sx * (b.width * 0.5 + 0.06),
-          (b.height + 0.9) * 0.5,
-          sz * (b.depth * 0.5 + 0.06),
+          0.74,
+          b.height + 4.4,
+          0.74,
+          sx * (b.width * 0.5 + 0.04),
+          (b.height - 2.8) * 0.5,
+          sz * (b.depth * 0.5 + 0.04),
         );
       }
     }
-    // Deep cantilevered VIP entry portico canopy + recessed warm soffit
-    const portW = Math.min(b.width * 0.58, 9.5);
-    pushMergedBox(darkMetalDetailGeos, portW, 0.36, 2.2, 0, 3.7, b.depth * 0.5 + 1.05);
-    pushMergedBox(darkMetalDetailGeos, portW, 0.36, 2.2, 0, 3.7, -b.depth * 0.5 - 1.05);
     pushMergedBox(hvacDetailGeos, b.width * 0.48, 2.0, b.depth * 0.36, 0, b.height + 1.0, 0);
   }
 
@@ -1266,7 +1273,7 @@ function buildBuildingMesh(
   }
 
   addMergedGroup(detailGroup, accentDetailGeos, accentMat);
-  addMergedGroup(detailGroup, glassDetailGeos, lobbyGlassMat);
+  addMergedGroup(detailGroup, glassDetailGeos, shared.balconyGlassMat);
   addMergedGroup(detailGroup, hvacDetailGeos, hvacMat);
   addMergedGroup(detailGroup, slabDetailGeos, shared.resortSlabMat);
   addMergedGroup(detailGroup, trimDetailGeos, shared.stuccoTrimMat, false, true);
@@ -2320,6 +2327,16 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       metalness: 0.04,
     }),
     storefrontMat,
+    balconyGlassMat: new THREE.MeshPhysicalMaterial({
+      color: 0x5c9ab8,
+      roughness: 0.08,
+      metalness: 0.25,
+      transparent: true,
+      opacity: 0.55,
+      clearcoat: 1.0,
+      envMapIntensity: 1.8,
+      depthWrite: true,
+    }),
   };
 
   const SHOWCASE_BUILDING_MAP: Record<string, InteriorPropKind> = {

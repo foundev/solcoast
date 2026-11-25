@@ -262,8 +262,33 @@ function addBox(
 }
 
 /**
- * Adds architectural ground-floor 3D relief: structural corner & intermediate pilasters,
- * stone/concrete cornice belt between ground & upper floors, and cantilevered entrance canopies!
+ * Builds 4 thin hollow perimeter railing/parapet panels (N, S, E, W) with NO top/bottom solid box lids!
+ * Eliminates alpha-sorting corruption and floating solid glass blocks on balconies & terraces.
+ */
+export function pushHollowPerimeterRailing(
+  list: THREE.BufferGeometry[],
+  w: number,
+  d: number,
+  h: number,
+  thick: number,
+  centerY: number,
+  offsetX = 0,
+  offsetZ = 0,
+): void {
+  const hw = w * 0.5;
+  const hd = d * 0.5;
+  const innerD = Math.max(0.1, d - thick * 2);
+  addBox(list, w, h, thick, offsetX, centerY, offsetZ + hd - thick * 0.5);
+  addBox(list, w, h, thick, offsetX, centerY, offsetZ - hd + thick * 0.5);
+  addBox(list, thick, h, innerD, offsetX + hw - thick * 0.5, centerY, offsetZ);
+  addBox(list, thick, h, innerD, offsetX - hw + thick * 0.5, centerY, offsetZ);
+}
+
+/**
+ * Adds grounded architectural ground-floor 3D relief hugging the building facade:
+ * - Corner & bay structural pilasters anchored deep below y = 0 (so they NEVER float on sloped hills!)
+ * - Clean stone/concrete cornice belt separating the ground floor from the upper shaft
+ * Stays tightly within the building collider margin (no floating head-height patios or awnings!).
  */
 export function appendStreetLevelStorefrontDetails(
   w: number,
@@ -271,49 +296,35 @@ export function appendStreetLevelStorefrontDetails(
   lobbyH: number,
   trimGeos: THREE.BufferGeometry[],
   darkMetalGeos: THREE.BufferGeometry[],
-  canopyGeos: THREE.BufferGeometry[],
-  includeAwning = true,
+  _canopyGeos: THREE.BufferGeometry[],
+  _includeAwning = false,
 ): void {
   const hw = w * 0.5;
   const hd = d * 0.5;
 
-  // Ground-to-upper architectural cornice belt ledge
-  addBox(trimGeos, w + 0.56, 0.34, d + 0.56, 0, lobbyH + 0.04, 0);
+  // Ground-to-upper architectural cornice belt ledge (tight 0.24m architectural relief)
+  addBox(trimGeos, w + 0.48, 0.34, d + 0.48, 0, lobbyH + 0.04, 0);
+  addBox(darkMetalGeos, w + 0.52, 0.08, d + 0.52, 0, lobbyH + 0.23, 0);
 
-  // Structural corner piers + bay pilasters spaced every ~5m along all 4 facades
+  // Structural corner piers + bay pilasters anchored down to y = -3.6m so sloped hills NEVER expose floating bases!
+  const anchorDepth = 3.6;
+  const colH = lobbyH + anchorDepth;
+  const colCenterY = (lobbyH - anchorDepth) * 0.5;
+
   const xCols = Math.max(2, Math.round(w / 5.2));
   for (let i = 0; i <= xCols; i++) {
     const px = -hw + (w * i) / xCols;
     const isCorner = i === 0 || i === xCols;
-    const pw = isCorner ? 0.56 : 0.36;
-    const pd = isCorner ? 0.56 : 0.28;
-    addBox(trimGeos, pw, lobbyH, pd, px, lobbyH * 0.5, hd + 0.04);
-    addBox(trimGeos, pw, lobbyH, pd, px, lobbyH * 0.5, -hd - 0.04);
+    const pw = isCorner ? 0.54 : 0.34;
+    const pd = isCorner ? 0.54 : 0.24;
+    addBox(trimGeos, pw, colH, pd, px, colCenterY, hd + 0.03);
+    addBox(trimGeos, pw, colH, pd, px, colCenterY, -hd - 0.03);
   }
   const zCols = Math.max(2, Math.round(d / 5.2));
   for (let i = 1; i < zCols; i++) {
     const pz = -hd + (d * i) / zCols;
-    addBox(trimGeos, 0.28, lobbyH, 0.36, hw + 0.04, lobbyH * 0.5, pz);
-    addBox(trimGeos, 0.28, lobbyH, 0.36, -hw - 0.04, lobbyH * 0.5, pz);
-  }
-
-  // Cantilevered dark-metal & architectural entrance canopies on two street-facing sides
-  if (includeAwning && w >= 9 && d >= 9) {
-    const canopyW = Math.min(w * 0.42, 6.2);
-    const canopyD = Math.min(d * 0.42, 6.2);
-    const canopyY = Math.max(2.75, lobbyH - 0.38);
-
-    // +Z & -Z entrance marquees
-    addBox(darkMetalGeos, canopyW, 0.16, 1.55, 0, canopyY, hd + 0.78);
-    addBox(canopyGeos, canopyW - 0.16, 0.08, 1.38, 0, canopyY - 0.1, hd + 0.75);
-    addBox(darkMetalGeos, canopyW, 0.16, 1.55, 0, canopyY, -hd - 0.78);
-    addBox(canopyGeos, canopyW - 0.16, 0.08, 1.38, 0, canopyY - 0.1, -hd - 0.75);
-
-    // +X & -X entrance marquees
-    addBox(darkMetalGeos, 1.55, 0.16, canopyD, hw + 0.78, canopyY, 0);
-    addBox(canopyGeos, 1.38, 0.08, canopyD - 0.16, hw + 0.75, canopyY - 0.1, 0);
-    addBox(darkMetalGeos, 1.55, 0.16, canopyD, -hw - 0.78, canopyY, 0);
-    addBox(canopyGeos, 1.38, 0.08, canopyD - 0.16, -hw - 0.75, canopyY - 0.1, 0);
+    addBox(trimGeos, 0.24, colH, 0.34, hw + 0.03, colCenterY, pz);
+    addBox(trimGeos, 0.24, colH, 0.34, -hw - 0.03, colCenterY, pz);
   }
 }
 
