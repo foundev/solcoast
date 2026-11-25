@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { clamp } from '../core/math';
 import type { CarModelKind, InteriorPropKind, InteriorTextureMap, LoadedGameAssets } from './assets';
 import {
   AIRFIELD_BOUNDS,
@@ -27,6 +28,7 @@ import {
   appendStreetLevelStorefrontDetails,
   createMetricBuildingBox,
   createMetricStorefrontBox,
+  createSlantedCrownGeometry,
 } from './buildingGeometry';
 import { createFountainWaterEffect, type AnimatedFountainWater } from './fountains';
 import {
@@ -751,55 +753,227 @@ function buildBuildingMesh(
   }
 
   if (b.style === 'art-deco') {
-    // Classic Miami South Beach curved corner drum + eyebrow balconies + stepped penthouse
-    const drumRadius = Math.min(b.width, b.depth) * 0.24;
-    const drumGeo = new THREE.CylinderGeometry(drumRadius, drumRadius, b.height + 1.4, 14);
-    scaleGeoUvs(
-      drumGeo,
-      Math.max(1, Math.round((Math.PI * 2 * drumRadius) / metric.tileW)),
-      Math.max(1, Math.round((b.height + 1.4) / metric.tileH)),
-    );
-    const cornerDrum = new THREE.Mesh(drumGeo, wallMat);
-    cornerDrum.position.set(b.width * 0.44, (b.height + 1.4) * 0.5, b.depth * 0.44);
-    cornerDrum.castShadow = true;
-    group.add(cornerDrum);
-    shadowMeshes.push(cornerDrum);
+    // Authentic South Beach Miami Art Deco (3 varied silhouettes instead of identical clones!)
+    const decoVariant = bSeed % 3;
+    if (decoVariant === 0) {
+      // Classic stepped Ocean Drive central ziggurat pediment + vertical Deco speed-fins
+      const pedW = b.width * 0.44;
+      const pedD = b.depth * 0.62;
+      const pedH = 3.2;
+      const pedMesh = new THREE.Mesh(
+        createMetricBuildingBox(pedW, pedH, pedD, 7.5, 7.5),
+        [shared.stuccoTrimMat, shared.roofMembraneMat],
+      );
+      pedMesh.position.y = b.height + pedH * 0.5;
+      pedMesh.castShadow = true;
+      group.add(pedMesh);
+      shadowMeshes.push(pedMesh);
 
-    const step = new THREE.Mesh(
-      new THREE.BoxGeometry(b.width * 0.72, 2.8, b.depth * 0.72),
-      accentMat,
-    );
-    step.position.y = b.height + 1.4;
-    group.add(step);
+      // Stepped side wing shoulders + triple vertical speed-fins on front/back faces
+      pushMergedBox(trimDetailGeos, b.width * 0.72, 1.4, b.depth * 0.76, 0, b.height + 0.7, 0);
+      for (const fOff of [-0.9, 0, 0.9]) {
+        pushMergedBox(trimDetailGeos, 0.24, b.height * 0.68, 0.34, fOff, b.height * 0.66, b.depth * 0.5 + 0.14);
+        pushMergedBox(trimDetailGeos, 0.24, b.height * 0.68, 0.34, fOff, b.height * 0.66, -b.depth * 0.5 - 0.14);
+        pushMergedBox(trimDetailGeos, 0.34, b.height * 0.68, 0.24, b.width * 0.5 + 0.14, b.height * 0.66, fOff);
+        pushMergedBox(trimDetailGeos, 0.34, b.height * 0.68, 0.24, -b.width * 0.5 - 0.14, b.height * 0.66, fOff);
+      }
+    } else if (decoVariant === 1) {
+      // Streamline Moderne curved corner turret + horizontal Deco speed-bands
+      const drumRadius = Math.min(b.width, b.depth) * 0.22;
+      const cornerSignX = (bSeed & 4) !== 0 ? 1 : -1;
+      const cornerSignZ = (bSeed & 8) !== 0 ? 1 : -1;
+      const cornerDrum = new THREE.Mesh(
+        new THREE.CylinderGeometry(drumRadius, drumRadius, b.height + 2.0, 16),
+        shared.stuccoTrimMat,
+      );
+      cornerDrum.position.set(cornerSignX * b.width * 0.44, (b.height + 2.0) * 0.5, cornerSignZ * b.depth * 0.44);
+      cornerDrum.castShadow = true;
+      group.add(cornerDrum);
+      shadowMeshes.push(cornerDrum);
 
-    // Classic horizontal Art Deco sun-visor eyebrows & glass balcony railings (merged!)
-    for (let ey = 4.2; ey < b.height - 2; ey += 5.4) {
-      pushMergedBox(accentDetailGeos, b.width + 1.35, 0.34, b.depth + 1.35, 0, ey, 0);
-      if (ey > 5.0) {
-        pushMergedBox(glassDetailGeos, b.width + 1.26, 0.92, b.depth + 1.26, 0, ey + 0.62, 0);
+      // Dark horizontal wraparound porthole/ribbon bands on curved turret
+      for (let ty = 5.4; ty < b.height + 0.8; ty += 3.6) {
+        pushMergedBox(
+          darkMetalDetailGeos,
+          drumRadius * 2.04,
+          0.32,
+          drumRadius * 2.04,
+          cornerSignX * b.width * 0.44,
+          ty,
+          cornerSignZ * b.depth * 0.44,
+        );
+      }
+      pushMergedBox(trimDetailGeos, b.width * 0.68, 2.1, b.depth * 0.68, 0, b.height + 1.05, 0);
+    } else {
+      // Tripartite symmetrical Art Deco boutique hotel with twin corner piers & recessed crown
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          pushMergedBox(
+            trimDetailGeos,
+            1.1,
+            b.height + 1.6,
+            1.1,
+            sx * (b.width * 0.5 - 0.28),
+            (b.height + 1.6) * 0.5,
+            sz * (b.depth * 0.5 - 0.28),
+          );
+        }
+      }
+      pushMergedBox(trimDetailGeos, b.width * 0.54, 2.2, b.depth * 0.54, 0, b.height + 1.1, 0);
+    }
+
+    // Authentic South Beach cream-stucco horizontal eyebrow sunshades (aligned to exact 3.6m story height!)
+    for (let ey = 4.0; ey < b.height - 1.2; ey += 3.6) {
+      pushMergedBox(trimDetailGeos, b.width + 0.72, 0.24, b.depth + 0.72, 0, ey, 0);
+      if (ey >= 7.0 && ey < b.height - 3.0) {
+        pushMergedBox(darkMetalDetailGeos, b.width + 0.64, 0.08, b.depth + 0.64, 0, ey + 0.96, 0);
       }
     }
 
-    // Ground-floor sloped boutique storefront canopy awning
-    pushMergedBox(accentDetailGeos, b.width + 2.2, 0.18, b.depth + 2.2, 0, 3.7, 0);
+    // Sloped boutique fabric storefront awnings over ground-floor street bays
+    const awningY = 3.55;
+    pushMergedBox(accentDetailGeos, b.width * 0.76, 0.14, 1.35, 0, awningY, b.depth * 0.5 + 0.62, 0.26);
+    pushMergedBox(accentDetailGeos, b.width * 0.76, 0.14, 1.35, 0, awningY, -b.depth * 0.5 - 0.62, -0.26);
+    pushMergedBox(accentDetailGeos, 1.35, 0.14, b.depth * 0.76, b.width * 0.5 + 0.62, awningY, 0);
+    pushMergedBox(accentDetailGeos, 1.35, 0.14, b.depth * 0.76, -b.width * 0.5 - 0.62, awningY, 0);
   } else if (b.style === 'skyscraper') {
-    // Architectural setback tier + mechanical penthouse + spire
-    const setbackGeo = new THREE.BoxGeometry(b.width * 0.74, b.height * 0.18, b.depth * 0.74);
-    scaleGeoUvs(
-      setbackGeo,
-      Math.max(1, Math.round((b.width * 0.74) / metric.tileW)),
-      Math.max(1, Math.round((b.height * 0.18) / metric.tileH)),
-    );
-    const setback = new THREE.Mesh(setbackGeo, wallMat);
-    setback.position.y = b.height + b.height * 0.09;
-    group.add(setback);
+    // 4 distinct Miami / Brickell high-rise skyscraper archetypes with structural fins, mechanical bands & varied crowns!
+    const skyVariant = bSeed % 4;
 
-    const topY = b.height + b.height * 0.18;
-    pushMergedBox(hvacDetailGeos, b.width * 0.42, 3.2, b.depth * 0.42, 0, topY + 1.6, 0);
+    // Extruded vertical architectural corner columns & mid-facade structural fins (breaks box flatness!)
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        pushMergedBox(
+          darkMetalDetailGeos,
+          0.62,
+          b.height,
+          0.62,
+          sx * (b.width * 0.5 + 0.06),
+          b.height * 0.5,
+          sz * (b.depth * 0.5 + 0.06),
+        );
+      }
+    }
+    // Recessed dark mechanical louver floor band mid-tower on tall high-rises (> 48m)
+    if (b.height > 48) {
+      const mechY = Math.round((b.height * 0.56) / 3.7) * 3.7;
+      pushMergedBox(darkMetalDetailGeos, b.width + 0.18, 2.6, b.depth + 0.18, 0, mechY, 0);
+    }
 
-    const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.34, 10, 8), accentMat);
-    spire.position.y = topY + 8.0;
-    group.add(spire);
+    let crownTopY = b.height;
+    let crownW = b.width;
+    let crownD = b.depth;
+
+    if (skyVariant === 0) {
+      // Archetype 0: Stepped Miami Financial Tower with double setbacks + illuminated glass crown + twin spires
+      const tier1H = b.height * 0.16;
+      const tier1W = b.width * 0.78;
+      const tier1D = b.depth * 0.78;
+      const tier1 = new THREE.Mesh(
+        createMetricBuildingBox(tier1W, tier1H, tier1D, metric.tileW, metric.tileH),
+        towerMats,
+      );
+      tier1.position.y = b.height + tier1H * 0.5;
+      tier1.castShadow = true;
+      group.add(tier1);
+      shadowMeshes.push(tier1);
+
+      const tier2H = Math.max(4.5, b.height * 0.1);
+      const tier2W = b.width * 0.52;
+      const tier2D = b.depth * 0.52;
+      const tier2 = new THREE.Mesh(
+        createMetricBuildingBox(tier2W, tier2H, tier2D, metric.tileW, metric.tileH),
+        towerMats,
+      );
+      tier2.position.y = b.height + tier1H + tier2H * 0.5;
+      group.add(tier2);
+
+      crownTopY = b.height + tier1H + tier2H;
+      crownW = tier2W;
+      crownD = tier2D;
+
+      // Twin tapered architectural communications spires
+      for (const sx of [-1, 1]) {
+        const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.28, 12, 8), shared.darkMetalMat);
+        spire.position.set(sx * tier2W * 0.22, crownTopY + 6.0, 0);
+        group.add(spire);
+      }
+    } else if (skyVariant === 1) {
+      // Archetype 1: Slanted Brickell Glass-Wedge Crown Tower (iconic Miami diagonal roofline!)
+      const crownH = clamp(b.height * 0.2, 6.5, 14.0);
+      const slanted = new THREE.Mesh(
+        createSlantedCrownGeometry(b.width * 0.94, crownH, b.depth * 0.94, metric.tileW, metric.tileH, (bSeed & 4) !== 0),
+        towerMats,
+      );
+      slanted.position.y = b.height;
+      slanted.castShadow = true;
+      group.add(slanted);
+      shadowMeshes.push(slanted);
+
+      // Sloped steel crown trim rails
+      pushMergedBox(darkMetalDetailGeos, b.width + 0.3, 0.45, b.depth + 0.3, 0, b.height + 0.15, 0);
+      crownTopY = b.height;
+      crownW = 0; // Slanted roof doesn't use flat parapet on top
+    } else if (skyVariant === 2) {
+      // Archetype 2: Asymmetric Cantilevered Modernist Tower with Sky-Terrace Deck!
+      const upperH = b.height * 0.22;
+      const upperW = b.width * 0.68;
+      const upperD = b.depth * 0.72;
+      const offX = (b.width - upperW) * 0.42 * ((bSeed & 4) !== 0 ? 1 : -1);
+      const upper = new THREE.Mesh(
+        createMetricBuildingBox(upperW, upperH, upperD, metric.tileW, metric.tileH),
+        towerMats,
+      );
+      upper.position.set(offX, b.height + upperH * 0.5, 0);
+      upper.castShadow = true;
+      group.add(upper);
+      shadowMeshes.push(upper);
+
+      // Glass sky-terrace parapet around lower roof deck
+      pushMergedBox(glassDetailGeos, b.width - 0.4, 1.25, b.depth - 0.4, 0, b.height + 0.65, 0);
+      crownTopY = b.height + upperH;
+      crownW = upperW;
+      crownD = upperD;
+      pushMergedBox(hvacDetailGeos, upperW * 0.44, 2.8, upperD * 0.44, offX, crownTopY + 1.4, 0);
+      pushMergedBox(darkMetalDetailGeos, upperW + 0.2, 0.55, upperD + 0.2, offX, crownTopY + 0.25, 0);
+      crownW = 0; // Handled offset crown mechanicals directly
+    } else {
+      // Archetype 3: Ribbed Neo-Deco Limestone/Glass Skyline Tower + Central Spire
+      const ribStep = Math.max(3.6, b.width / 4);
+      for (let rx = -b.width * 0.5 + ribStep; rx < b.width * 0.5 - 0.8; rx += ribStep) {
+        pushMergedBox(trimDetailGeos, 0.38, b.height - 3.8, 0.32, rx, 3.8 + (b.height - 3.8) * 0.5, b.depth * 0.5 + 0.08);
+        pushMergedBox(trimDetailGeos, 0.38, b.height - 3.8, 0.32, rx, 3.8 + (b.height - 3.8) * 0.5, -b.depth * 0.5 - 0.08);
+      }
+      const stepH = b.height * 0.14;
+      const stepW = b.width * 0.72;
+      const stepD = b.depth * 0.72;
+      const setback = new THREE.Mesh(
+        createMetricBuildingBox(stepW, stepH, stepD, metric.tileW, metric.tileH),
+        towerMats,
+      );
+      setback.position.y = b.height + stepH * 0.5;
+      group.add(setback);
+      crownTopY = b.height + stepH;
+      crownW = stepW;
+      crownD = stepD;
+
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.38, 13, 8), shared.stuccoTrimMat);
+      spire.position.y = crownTopY + 6.5;
+      group.add(spire);
+    }
+
+    if (crownW > 0) {
+      appendRooftopParapetAndMechanicals(
+        crownW,
+        crownD,
+        crownTopY,
+        bSeed,
+        darkMetalDetailGeos,
+        hvacDetailGeos,
+        darkMetalDetailGeos,
+        { parapetH: 1.25, includeBulkhead: true, includeUnits: true },
+      );
+    }
   } else if (b.style === 'villa') {
     // Sleek cantilevered modernist coastal villa roof + panoramic glass + turquoise pool!
     const roof = new THREE.Mesh(
@@ -862,41 +1036,79 @@ function buildBuildingMesh(
 
     pushMergedBox(accentDetailGeos, b.width + 1.6, 0.35, b.depth + 1.6, 0, b.height + 0.08, 0);
   } else if (b.style === 'resort-tower') {
-    // North Beach sleek cantilevered wave-balcony floor slabs + rooftop infinity lounge (merged!)
-    for (let fy = 5.5; fy < b.height - 1.5; fy += 5.8) {
-      const waveOff = Math.sin(fy * 0.45) * 0.9;
-      pushMergedBox(slabDetailGeos, b.width + 2.2 + waveOff, 0.36, b.depth + 2.2 - waveOff * 0.5, 0, fy, 0);
+    // North Beach / Sunny Isles oceanfront luxury condo: sculpted wave balconies + glass balustrades + rooftop pool deck!
+    const storyStep = 3.6;
+    for (let fy = 4.0; fy < b.height - 1.0; fy += storyStep) {
+      const waveOff = Math.sin(fy * 0.36 + bSeed * 0.7) * 0.72;
+      const slabW = b.width + 1.85 + waveOff;
+      const slabD = b.depth + 1.85 - waveOff * 0.45;
+      pushMergedBox(slabDetailGeos, slabW, 0.3, slabD, 0, fy, 0);
+      // Tempered glass balcony guardrail & aluminum top handrail
+      pushMergedBox(glassDetailGeos, slabW - 0.14, 0.96, slabD - 0.14, 0, fy + 0.62, 0);
+      pushMergedBox(darkMetalDetailGeos, slabW - 0.1, 0.07, slabD - 0.1, 0, fy + 1.12, 0);
     }
-    const phCore = new THREE.Mesh(
-      new THREE.BoxGeometry(b.width * 0.44, 4.0, b.depth * 0.44),
-      lobbyInteriorMat,
+
+    // Vertical white architectural shear-wall fins framing the condo corners
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        pushMergedBox(
+          slabDetailGeos,
+          0.55,
+          b.height - 3.8,
+          0.55,
+          sx * (b.width * 0.5 + 0.2),
+          3.8 + (b.height - 3.8) * 0.5,
+          sz * (b.depth * 0.5 + 0.2),
+        );
+      }
+    }
+
+    // Rooftop Sky-Lounge Penthouse + Glass Windbreak Parapet + Cedar Pergola + Rooftop Infinity Pool!
+    const phW = b.width * 0.52;
+    const phD = b.depth * 0.52;
+    const phH = 3.8;
+    const phMesh = new THREE.Mesh(
+      createMetricStorefrontBox(phW, phH, phD, 12.0),
+      [shared.storefrontMat, shared.roofMembraneMat],
     );
-    phCore.position.y = b.height + 2.05;
-    detailGroup.add(phCore);
-    pushMergedBox(glassDetailGeos, b.width * 0.62, 4.2, b.depth * 0.62, 0, b.height + 2.1, 0);
-    pushMergedBox(slabDetailGeos, b.width * 0.72, 0.5, b.depth * 0.72, 0, b.height + 4.35, 0);
+    phMesh.position.set(-b.width * 0.1, b.height + phH * 0.5, -b.depth * 0.1);
+    detailGroup.add(phMesh);
+    pushMergedBox(slabDetailGeos, phW + 1.6, 0.36, phD + 1.6, -b.width * 0.1, b.height + phH + 0.18, -b.depth * 0.1);
+    // Rooftop turquoise lap pool + cedar pergola beams on sun-deck side
+    const skyPool = new THREE.Mesh(
+      new THREE.BoxGeometry(b.width * 0.32, 0.22, b.depth * 0.48),
+      shared.villaPoolMat,
+    );
+    skyPool.position.set(b.width * 0.24, b.height + 0.14, b.depth * 0.12);
+    detailGroup.add(skyPool);
+    pushMergedBox(glassDetailGeos, b.width - 0.4, 1.35, b.depth - 0.4, 0, b.height + 0.7, 0);
+    for (let s = -2; s <= 2; s++) {
+      pushMergedBox(cedarDetailGeos, b.width * 0.34, 0.14, 0.16, b.width * 0.24, b.height + 2.8, s * 1.1 - b.depth * 0.22);
+    }
   } else if (b.style === 'neon-club') {
     // Rooftop HVAC box
     pushMergedBox(hvacDetailGeos, 3.5, 1.8, 2.8, 0, b.height + 0.9, 0);
   }
 
-  // Glowing Miami neon rooftop rim & vertical Art Deco fins (shared material by hex + merged!)
+  // Tasteful slender architectural LED/neon tube coves (0.14m crisp light tubes instead of thick glowing blocks!)
   if (b.neonColor !== undefined) {
     let neonMat = shared.neonCache.get(b.neonColor);
     if (!neonMat) {
       neonMat = new THREE.MeshStandardMaterial({
         color: b.neonColor,
         emissive: b.neonColor,
-        emissiveIntensity: 1.6,
+        emissiveIntensity: 1.5,
         roughness: 0.2,
       });
       shared.neonCache.set(b.neonColor, neonMat);
       neonMaterials.push(neonMat);
     }
 
-    pushMergedBox(neonDetailGeos, b.width + 0.32, 0.34, b.depth + 0.32, 0, b.height - 0.45, 0);
+    pushMergedBox(neonDetailGeos, b.width + 0.22, 0.14, b.depth + 0.22, 0, b.height - 0.16, 0);
     if (b.hasRoofSign) {
-      pushMergedBox(neonDetailGeos, 0.4, b.height * 0.52, 1.2, b.width * 0.5 + 0.22, b.height * 0.62, 0);
+      // Crisp Art Deco vertical architectural neon blade fin with dark metal housing!
+      pushMergedBox(darkMetalDetailGeos, 0.36, b.height * 0.42, 0.95, b.width * 0.5 + 0.18, b.height * 0.64, 0);
+      pushMergedBox(neonDetailGeos, 0.14, b.height * 0.38, 0.22, b.width * 0.5 + 0.38, b.height * 0.64, 0);
     }
     addMergedGroup(group, neonDetailGeos, neonMat);
   }
