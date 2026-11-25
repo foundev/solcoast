@@ -4,8 +4,10 @@ import { SIDEWALK_HEIGHT, getTerrainHeight } from './cityData';
 import {
   createBasketballCourtPbr,
   createChainLinkTexture,
+  createLeafClusterTexture,
   createParkGrassPbr,
   createParkPaverPbr,
+  createTreeBarkPbr,
 } from './textures';
 
 /**
@@ -229,21 +231,28 @@ export function buildRebootedParks(
   const parksGroup = new THREE.Group();
   root.add(parksGroup);
 
-  const grassPbr = createParkGrassPbr(10, 10);
+  const grassPbr = createParkGrassPbr(1, 1);
+  const barkPbr = createTreeBarkPbr();
   const travertinePbr = createParkPaverPbr('travertine', 1, 1);
   const terracottaPbr = createParkPaverPbr('terracotta', 1, 1);
   const gravelPbr = createParkPaverPbr('gravel', 1, 1);
   const courtPbr = createBasketballCourtPbr();
   const chainLinkTex = createChainLinkTexture(14, 3);
+  const oakLeafTex = createLeafClusterTexture('oak');
+  const poincianaLeafTex = createLeafClusterTexture('poinciana');
+  const bougainvilleaLeafTex = createLeafClusterTexture('bougainvillea');
+  const hibiscusLeafTex = createLeafClusterTexture('hibiscus');
+  const fernLeafTex = createLeafClusterTexture('fern');
 
   // Shared realistic botanical & architectural materials
   const grassMat = new THREE.MeshStandardMaterial({
     map: grassPbr.map,
     normalMap: grassPbr.normalMap,
-    normalScale: new THREE.Vector2(0.85, 0.85),
+    normalScale: new THREE.Vector2(1.05, 1.05),
     roughnessMap: grassPbr.roughnessMap,
     roughness: 1.0,
-    metalness: 0.02,
+    metalness: 0.01,
+    vertexColors: true,
   });
   const travertineMat = new THREE.MeshStandardMaterial({
     map: travertinePbr.map,
@@ -305,43 +314,33 @@ export function buildRebootedParks(
     metalness: 0.01,
   });
   const barkMat = new THREE.MeshStandardMaterial({
-    color: 0x5c4738,
+    map: barkPbr.map,
+    normalMap: barkPbr.normalMap,
+    normalScale: new THREE.Vector2(1.2, 1.2),
     roughness: 0.94,
     metalness: 0.02,
   });
-  const oakCanopyMat = new THREE.MeshStandardMaterial({
-    color: 0x356436,
-    roughness: 0.86,
-    metalness: 0.02,
-  });
-  const tropicalLeafMat = new THREE.MeshStandardMaterial({
-    color: 0x457c3a,
-    roughness: 0.82,
-    metalness: 0.03,
-  });
-  const hedgeMat = new THREE.MeshStandardMaterial({
-    color: 0x2c5c31,
-    roughness: 0.88,
-    metalness: 0.02,
-  });
-  const poincianaMat = new THREE.MeshStandardMaterial({
-    color: 0xd9432b,
-    roughness: 0.72,
-    metalness: 0.02,
-  });
-  const bougainvilleaMat = new THREE.MeshStandardMaterial({
-    color: 0xd62d78,
-    roughness: 0.7,
-    metalness: 0.02,
-  });
-  const hibiscusMat = new THREE.MeshStandardMaterial({
-    color: 0xf2a93b,
-    roughness: 0.68,
-    metalness: 0.02,
-  });
+  // Alpha-cutout botanical foliage card materials (real serrated leaf silhouettes, zero cartoon spheres!)
+  const makeLeafCardMat = (tex: THREE.CanvasTexture) =>
+    new THREE.MeshStandardMaterial({
+      map: tex,
+      alphaTest: 0.36,
+      side: THREE.DoubleSide,
+      roughness: 0.78,
+      metalness: 0.02,
+    });
+  const oakCardMat = makeLeafCardMat(oakLeafTex);
+  const poincianaCardMat = makeLeafCardMat(poincianaLeafTex);
+  const bougainvilleaCardMat = makeLeafCardMat(bougainvilleaLeafTex);
+  const hibiscusCardMat = makeLeafCardMat(hibiscusLeafTex);
+  const fernCardMat = makeLeafCardMat(fernLeafTex);
+
   const boulderMat = new THREE.MeshStandardMaterial({
-    color: 0x7e837a,
-    roughness: 0.92,
+    map: gravelPbr.map,
+    normalMap: gravelPbr.normalMap,
+    normalScale: new THREE.Vector2(1.1, 1.1),
+    color: 0x8f9488,
+    roughness: 0.94,
     metalness: 0.04,
   });
   const lilyPadMat = new THREE.MeshStandardMaterial({
@@ -395,12 +394,11 @@ export function buildRebootedParks(
   b.register('aluminum', aluminumMat, true, true);
   b.register('mulch', mulchMat, false, true);
   b.register('bark', barkMat, true, true);
-  b.register('oak', oakCanopyMat, true, true);
-  b.register('tropical', tropicalLeafMat, true, true);
-  b.register('hedge', hedgeMat, true, true);
-  b.register('poinciana', poincianaMat, true, true);
-  b.register('bougainvillea', bougainvilleaMat, false, true);
-  b.register('hibiscus', hibiscusMat, false, true);
+  b.register('oakCard', oakCardMat, true, true);
+  b.register('poincianaCard', poincianaCardMat, true, true);
+  b.register('bougainvilleaCard', bougainvilleaCardMat, false, true);
+  b.register('hibiscusCard', hibiscusCardMat, false, true);
+  b.register('fernCard', fernCardMat, false, true);
   b.register('boulder', boulderMat, true, true);
   b.register('lily', lilyPadMat, false, true);
   b.register('lotus', lotusMat, false, true);
@@ -408,6 +406,32 @@ export function buildRebootedParks(
   b.register('lamp', parkLampGlobeMat, false, false);
 
   const parkY = SIDEWALK_HEIGHT;
+
+  /** Places an organic crossed-card botanical foliage tuft (3 intersecting angled alpha leaf cards!). */
+  const addFoliageTuft = (
+    cardKey: 'oakCard' | 'poincianaCard' | 'bougainvilleaCard' | 'hibiscusCard' | 'fernCard',
+    cx: number,
+    cy: number,
+    cz: number,
+    size: number,
+    seed: number,
+    horizontalCap = true,
+  ) => {
+    const planes = horizontalCap ? 3 : 2;
+    for (let p = 0; p < planes; p++) {
+      const g = new THREE.PlaneGeometry(size, size);
+      if (p === 2) {
+        // Slightly tilted horizontal canopy leaf card so top-down & elevated views look lush & leafy!
+        g.rotateX(-Math.PI * 0.44 + ((seed * 37) % 10) * 0.015);
+        g.rotateY(seed * 1.7);
+      } else {
+        g.rotateX(((p === 0 ? 1 : -1) * 0.24) + (((seed + p) * 19) % 7 - 3) * 0.04);
+        g.rotateY(seed * 1.3 + (p * Math.PI) / 2);
+      }
+      g.translate(cx, cy, cz);
+      b.push(cardKey, g);
+    }
+  };
 
   // Reusable architectural & botanical builders
   const addSculptedShadeTree = (
@@ -418,75 +442,43 @@ export function buildRebootedParks(
     seed = 1,
   ) => {
     const ty = getTerrainHeight(tx, tz) + SIDEWALK_HEIGHT;
-    const trunkH = 3.2 * scale;
-    // Deep root-flared main trunk anchored 1.2m below terrain so sloped hillside trees NEVER float!
-    b.cyl('bark', 0.26 * scale, 0.44 * scale, trunkH + 1.2, 8, tx, ty + (trunkH - 1.2) * 0.5, tz);
+    const trunkH = 3.1 * scale;
+    // Deep root-flared fissured bark trunk anchored 1.2m below terrain (zero hillside float!)
+    b.cyl('bark', 0.24 * scale, 0.44 * scale, trunkH + 1.2, 8, tx, ty + (trunkH - 1.2) * 0.5, tz);
 
-    // 4 spreading architectural main boughs radiating out from the upper trunk
-    const limbCount = 4;
+    const cardKey = species === 'poinciana' ? 'poincianaCard' : 'oakCard';
+
+    // 5 spreading gnarled structural boughs + secondary forks + layered alpha-tested leaf-sprig cards!
+    const limbCount = 5;
     for (let i = 0; i < limbCount; i++) {
-      const ang = (i / limbCount) * Math.PI * 2 + seed * 0.7;
-      const limbLen = (2.4 + (i % 2) * 0.5) * scale;
+      const ang = (i / limbCount) * Math.PI * 2 + seed * 0.73;
+      const limbLen = (2.7 + (i % 2) * 0.6) * scale;
       const lx = tx + Math.cos(ang) * limbLen * 0.46;
       const lz = tz + Math.sin(ang) * limbLen * 0.46;
-      const ly = ty + trunkH + limbLen * 0.28;
-      const tilt = 0.68 + (i % 2) * 0.14;
-      const g = new THREE.CylinderGeometry(0.11 * scale, 0.2 * scale, limbLen, 6);
+      const ly = ty + trunkH + limbLen * 0.26;
+      const tilt = 0.74 + (i % 2) * 0.14;
+      const g = new THREE.CylinderGeometry(0.09 * scale, 0.2 * scale, limbLen, 6);
       g.rotateZ(-tilt);
       g.rotateY(-ang);
       g.translate(lx, ly, lz);
       b.push('bark', g);
 
-      // Lush organic multi-lobe canopy cluster perched on each branch tip
-      const cx = tx + Math.cos(ang) * limbLen * 0.85;
-      const cz = tz + Math.sin(ang) * limbLen * 0.85;
-      const cy = ty + trunkH + limbLen * 0.64;
-      const canopyKey = species === 'poinciana' ? 'tropical' : 'oak';
-      b.sphere(
-        canopyKey,
-        (1.95 + (i % 2) * 0.3) * scale,
-        1,
-        cx,
-        cy,
-        cz,
-        1.25,
-        0.62,
-        1.15,
-        ang,
-      );
-      if (species === 'poinciana') {
-        // Fiery Royal Poinciana scarlet-coral blossom canopy crown!
-        b.sphere(
-          'poinciana',
-          (1.65 + (i % 2) * 0.22) * scale,
-          1,
-          cx,
-          cy + 0.55 * scale,
-          cz,
-          1.22,
-          0.46,
-          1.12,
-          ang + 0.4,
-        );
-      }
+      // Tip foliage cluster (crossed alpha-cutout leafy branch cards — real jagged leaf edges!)
+      const tipX = tx + Math.cos(ang) * limbLen * 0.92;
+      const tipZ = tz + Math.sin(ang) * limbLen * 0.92;
+      const tipY = ty + trunkH + limbLen * 0.62;
+      addFoliageTuft(cardKey, tipX, tipY, tipZ, (3.2 + (i % 2) * 0.5) * scale, seed * 11 + i * 7, true);
+
+      // Mid-limb secondary foliage tuft filling canopy volume naturally
+      const midX = tx + Math.cos(ang + 0.32) * limbLen * 0.56;
+      const midZ = tz + Math.sin(ang + 0.32) * limbLen * 0.56;
+      const midY = ty + trunkH + limbLen * 0.82;
+      addFoliageTuft(cardKey, midX, midY, midZ, 2.9 * scale, seed * 17 + i * 5, true);
     }
-    // Broad central crown cap unifying the shade tree silhouette
-    const crownKey = species === 'poinciana' ? 'poinciana' : 'oak';
-    b.sphere(
-      crownKey,
-      2.35 * scale,
-      1,
-      tx,
-      ty + trunkH + 2.35 * scale,
-      tz,
-      1.35,
-      0.64,
-      1.28,
-      seed,
-    );
-    if (species === 'oak') {
-      b.sphere('tropical', 1.8 * scale, 1, tx + 0.4 * scale, ty + trunkH + 2.85 * scale, tz - 0.3 * scale, 1.15, 0.55, 1.1, seed + 1.1);
-    }
+
+    // Upper central leafy crown unifying the shade tree with organic dappled sky gaps!
+    addFoliageTuft(cardKey, tx, ty + trunkH + 2.55 * scale, tz, 3.8 * scale, seed * 23, true);
+    addFoliageTuft('oakCard', tx + 0.35 * scale, ty + trunkH + 2.05 * scale, tz - 0.3 * scale, 3.1 * scale, seed * 29, true);
   };
 
   const addParkGlobeLamp = (lx: number, lz: number, height = 3.8) => {
@@ -525,21 +517,26 @@ export function buildRebootedParks(
     seed = 1,
   ) => {
     const fy = getTerrainHeight(fx, fz) + SIDEWALK_HEIGHT;
-    // Carved limestone planter curb + rich dark mulch + layered lush shrubs & flowers!
-    b.box('limestone', w + 0.36, 0.38, d + 0.36, fx, fy + 0.06, fz);
-    b.box('mulch', w, 0.3, d, fx, fy + 0.12, fz);
-    const nx = Math.max(2, Math.round(w / 1.4));
-    const nz = Math.max(1, Math.round(d / 1.4));
+    // Carved limestone planter curb + rich dark bark mulch + layered alpha-tested tropical ferns & flowering shrubs!
+    b.box('limestone', w + 0.36, 0.34, d + 0.36, fx, fy + 0.05, fz);
+    b.box('mulch', w, 0.28, d, fx, fy + 0.1, fz);
+    const cardKey =
+      flowerKey === 'bougainvillea'
+        ? 'bougainvilleaCard'
+        : flowerKey === 'hibiscus'
+          ? 'hibiscusCard'
+          : 'poincianaCard';
+    const nx = Math.max(2, Math.round(w / 1.35));
+    const nz = Math.max(1, Math.round(d / 1.35));
     for (let ix = 0; ix < nx; ix++) {
       for (let iz = 0; iz < nz; iz++) {
-        const px = fx - w * 0.4 + (nx === 1 ? 0 : (ix / (nx - 1)) * w * 0.8);
-        const pz = fz - d * 0.35 + (nz === 1 ? 0 : (iz / (nz - 1)) * d * 0.7);
-        const py = getTerrainHeight(px, pz) + SIDEWALK_HEIGHT + 0.35;
-        const r = 0.52 + ((ix * 7 + iz * 13 + seed) % 5) * 0.07;
-        b.sphere((ix + iz) % 2 === 0 ? 'hedge' : 'tropical', r, 1, px, py + r * 0.45, pz, 1.15, 0.78, 1.15, ix + seed);
-        if ((ix + iz + seed) % 2 === 0) {
-          b.sphere(flowerKey, r * 0.58, 0, px + 0.12, py + r * 0.9, pz - 0.08, 1.1, 0.65, 1.0, iz);
-        }
+        const px = fx - w * 0.38 + (nx === 1 ? 0 : (ix / (nx - 1)) * w * 0.76);
+        const pz = fz - d * 0.32 + (nz === 1 ? 0 : (iz / (nz - 1)) * d * 0.64);
+        const py = getTerrainHeight(px, pz) + SIDEWALK_HEIGHT + 0.22;
+        const sz = 1.25 + ((ix * 7 + iz * 13 + seed) % 4) * 0.16;
+        // Arching fern fan base + flowering tropical shrub sprigs (ZERO bowling-ball spheres!)
+        addFoliageTuft('fernCard', px, py + sz * 0.42, pz, sz, seed * 13 + ix * 5 + iz * 3, false);
+        addFoliageTuft(cardKey, px, py + sz * 0.56, pz, sz * 0.92, seed * 19 + ix * 11 + iz * 7, true);
       }
     }
   };
@@ -579,30 +576,45 @@ export function buildRebootedParks(
       const rx = px - (w + 0.3) * 0.5 + ((w + 0.3) * i) / rafters;
       b.box('cedar', 0.1, 0.18, d + 0.8, rx, py + colH + 0.42, pz);
     }
-    // Lush climbing bougainvillea draped over pergola corners
+    // Lush climbing bougainvillea foliage draped naturally over pergola rafters
     for (const sx of [-1, 1]) {
-      b.sphere('tropical', 0.85, 1, px + sx * hw, py + colH + 0.55, pz + hd, 1.2, 0.55, 1.0);
-      b.sphere('bougainvillea', 0.72, 0, px + sx * hw, py + colH + 0.72, pz + hd, 1.3, 0.45, 0.9);
+      addFoliageTuft('bougainvilleaCard', px + sx * hw, py + colH + 0.62, pz + hd, 1.9, sx * 7 + px, true);
+      addFoliageTuft('bougainvilleaCard', px + sx * hw * 0.5, py + colH + 0.58, pz - hd, 1.7, sx * 13 + pz, true);
     }
     // 2 shaded benches facing each other beneath the pergola
     addParkBench(px, pz - hd * 0.52, 0);
     addParkBench(px, pz + hd * 0.52, Math.PI);
   };
 
-  // Helper: terrain-conforming lush textured lawn mesh
+  // Helper: terrain-conforming lush textured lawn mesh with organic vertex-color depth (zero visible grid tiling!)
   const createDrapedLawn = (cx: number, cz: number, w: number, d: number, segs: number, yLift = 0.025) => {
     const geo = new THREE.PlaneGeometry(w, d, segs, segs);
     geo.rotateX(-Math.PI * 0.5);
     const pos = geo.attributes.position;
     const uv = geo.attributes.uv;
+    const colors = new Float32Array(pos.count * 3);
     for (let i = 0; i < pos.count; i++) {
       const lx = pos.getX(i);
       const lz = pos.getZ(i);
       const wx = cx + lx;
       const wz = cz + lz;
       pos.setXYZ(i, wx, getTerrainHeight(wx, wz) + SIDEWALK_HEIGHT + yLift, wz);
-      uv.setXY(i, (lx + w * 0.5) / 6.5, (lz + d * 0.5) / 6.5);
+      // Larger organic world tile (11.5m) eliminates regular checkerboard tiling
+      uv.setXY(i, (lx + w * 0.5) / 11.5, (lz + d * 0.5) / 11.5);
+      // Organic dappled sunlight / shade tinting + subtle edge darkening near curbs
+      const edgeX = Math.abs(lx) / (w * 0.5);
+      const edgeZ = Math.abs(lz) / (d * 0.5);
+      const edgeAo = 1.0 - Math.pow(Math.max(edgeX, edgeZ), 6) * 0.16;
+      const dapple =
+        0.92 +
+        Math.sin(wx * 0.11 + Math.cos(wz * 0.09) * 1.4) * 0.08 +
+        Math.cos(wz * 0.14 - wx * 0.07) * 0.06;
+      const tint = edgeAo * dapple;
+      colors[i * 3] = tint * 0.96;
+      colors[i * 3 + 1] = tint;
+      colors[i * 3 + 2] = tint * 0.9;
     }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
     const mesh = new THREE.Mesh(geo, grassMat);
     mesh.receiveShadow = true;
@@ -612,7 +624,7 @@ export function buildRebootedParks(
   // =========================================================================
   // PARK 1: PALM PLAZA CENTRAL PARK (center 25, 25 | 66x66m)
   // =========================================================================
-  createDrapedLawn(25, 25, 66, 66, 8, 0.02);
+  createDrapedLawn(25, 25, 66, 66, 18, 0.02);
 
   // Carved low limestone perimeter curb framing Palm Plaza cleanly along all 4 sides (with walkway openings!)
   for (const side of [-1, 1]) {
@@ -666,13 +678,13 @@ export function buildRebootedParks(
     }
   }
 
-  // Lush manicured tropical flowerbeds framing the 4 lawn quadrants
+  // Lush manicured tropical flowerbeds framing the 4 lawn quadrants (clear of all tree trunks!)
   addFlowerBed(18.5, 11.5, 4.8, 2.2, 'bougainvillea', 1);
   addFlowerBed(31.5, 11.5, 4.8, 2.2, 'hibiscus', 2);
   addFlowerBed(18.5, 38.5, 4.8, 2.2, 'hibiscus', 3);
   addFlowerBed(31.5, 38.5, 4.8, 2.2, 'bougainvillea', 4);
-  addFlowerBed(45.5, 8.5, 6.0, 2.6, 'poinciana', 5);
-  addFlowerBed(45.5, 41.5, 6.0, 2.6, 'bougainvillea', 6);
+  addFlowerBed(38.5, 4.2, 5.2, 2.2, 'poinciana', 5);
+  addFlowerBed(38.5, 46.8, 5.2, 2.2, 'bougainvillea', 6);
 
   // Palm Plaza Shade Tree Canopy (Royal Poinciana + Coastal Live Oak — matches cityData colliders!)
   const palmPlazaTrees: [number, number, 'oak' | 'poinciana', number][] = [
@@ -698,7 +710,7 @@ export function buildRebootedParks(
   // =========================================================================
   // PARK 2: CORAL PARK & ATHLETIC COMMONS (center -335, 25 | 66x66m)
   // =========================================================================
-  createDrapedLawn(-335, 25, 66, 66, 8, 0.02);
+  createDrapedLawn(-335, 25, 66, 66, 18, 0.02);
 
   // Warm terracotta perimeter walkways & connections to the Spanish fountain courtyard
   b.box('terracotta', 4.4, 0.07, 66, -335, parkY + 0.02, 25, 0, 0, 0, 2.8);
@@ -833,19 +845,34 @@ export function buildRebootedParks(
   // =========================================================================
   createDrapedLawn(-515, -65, 66, 66, 22, 0.03);
 
-  // Terrain-hugging crushed oolite limestone garden loop trail & cardinal connectors!
+  // Terrain-hugging smoothly curved crushed oolite limestone garden loop trail & cardinal connectors!
   const loopPts: [number, number][] = [];
-  const loopSteps = 20;
+  const loopSteps = 44;
   for (let i = 0; i < loopSteps; i++) {
     const a = (i / loopSteps) * Math.PI * 2;
-    const rx = 21.5 + Math.sin(a * 2) * 2.5;
-    const rz = 20.5 + Math.cos(a * 3) * 1.8;
+    const rx = 21.5 + Math.sin(a * 2) * 2.4;
+    const rz = 20.5 + Math.cos(a * 3) * 1.7;
     loopPts.push([-515 + Math.cos(a) * rx, -65 + Math.sin(a) * rz]);
   }
   for (let i = 0; i < loopSteps; i++) {
     const p0 = loopPts[i];
     const p1 = loopPts[(i + 1) % loopSteps];
-    b.terrainPathStrip('gravel', p0[0], p0[1], p1[0], p1[1], 3.0, 0.06, 6, 2.4);
+    // Slight tangent overlap seals miter joints seamlessly along curved terrain!
+    const dx = p1[0] - p0[0];
+    const dz = p1[1] - p0[1];
+    const len = Math.hypot(dx, dz) || 1;
+    const ext = 0.24 / len;
+    b.terrainPathStrip(
+      'gravel',
+      p0[0] - dx * ext,
+      p0[1] - dz * ext,
+      p1[0] + dx * ext,
+      p1[1] + dz * ext,
+      3.0,
+      0.06,
+      3,
+      2.4,
+    );
   }
   // Cardinal garden paths linking the street sidewalks into the loop & arched koi pond bridge
   b.terrainPathStrip('gravel', -548, -65, -522.5, -65, 3.2, 0.065, 8, 2.4);
@@ -876,8 +903,8 @@ export function buildRebootedParks(
     const by = Math.min(pondBaseY, getTerrainHeight(bx, bz) + SIDEWALK_HEIGHT);
     const r = 0.85 + (i % 4) * 0.26;
     b.sphere('boulder', r, 1, bx, by + r * 0.28, bz, 1.35, 0.72, 1.15, a);
-    if (i % 3 === 0) {
-      b.sphere('tropical', 0.65, 1, bx + Math.cos(a) * 0.7, by + 0.45, bz + Math.sin(a) * 0.7, 1.2, 0.7, 1.2, a);
+    if (i % 2 === 0) {
+      addFoliageTuft('fernCard', bx + Math.cos(a) * 0.75, by + 0.55, bz + Math.sin(a) * 0.75, 1.4, i * 11, false);
     }
   }
   // Deep stone retaining skirt around downhill pond edge so pond NEVER floats on the Coconut Grove slope!
@@ -957,8 +984,8 @@ export function buildRebootedParks(
   b.sphere('lamp', 0.32, 1, gzX, gzY + 6.5, gzZ);
   // Central stone botanical display planter inside the conservatory
   b.cyl('limestone', 1.15, 1.25, 0.85, 12, gzX, gzY + 0.72, gzZ);
-  b.sphere('tropical', 1.05, 1, gzX, gzY + 1.55, gzZ, 1.1, 0.85, 1.1);
-  b.sphere('bougainvillea', 0.72, 0, gzX, gzY + 2.1, gzZ, 1.1, 0.65, 1.1);
+  addFoliageTuft('fernCard', gzX, gzY + 1.55, gzZ, 1.8, 77, false);
+  addFoliageTuft('bougainvilleaCard', gzX, gzY + 1.85, gzZ, 1.65, 83, true);
 
   // Dense Coconut Grove Arboretum Shade Canopy (12 trees matching cityData colliders!)
   const groveTrees: [number, number, 'oak' | 'poinciana', number][] = [
@@ -989,8 +1016,8 @@ export function buildRebootedParks(
   ] as const) {
     addParkBench(bx, bz, yaw);
   }
-  for (let i = 0; i < 10; i++) {
-    const pt = loopPts[(i * 2) % loopPts.length];
+  for (let i = 0; i < 11; i++) {
+    const pt = loopPts[(i * 4) % loopPts.length];
     const py = getTerrainHeight(pt[0], pt[1]) + SIDEWALK_HEIGHT;
     b.cyl('iron', 0.08, 0.1, 0.85, 8, pt[0], py + 0.42, pt[1]);
     b.cyl('lamp', 0.085, 0.085, 0.22, 8, pt[0], py + 0.82, pt[1]);

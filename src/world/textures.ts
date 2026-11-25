@@ -1741,10 +1741,10 @@ export function createSmokePuffTexture(): THREE.CanvasTexture {
 
 /**
  * Rich, natural Miami St. Augustine park turf PBR texture set:
- * organic olive/emerald/warm-clover color mottling, subtle stadium-style mowing bands,
- * fine grass-blade height normal map, and matte botanical roughness (zero flat neon green!).
+ * deep subtropical olive-emerald tones with organic multi-octave soil/clover mottling,
+ * fine grass-blade height normal map, and matte botanical roughness (zero flat neon green or repetitive grid!).
  */
-export function createParkGrassPbr(repeatX = 10, repeatY = 10): PbrTextureSet {
+export function createParkGrassPbr(repeatX = 1, repeatY = 1): PbrTextureSet {
   const size = 512;
   const dCanvas = document.createElement('canvas');
   dCanvas.width = size;
@@ -1760,20 +1760,35 @@ export function createParkGrassPbr(repeatX = 10, repeatY = 10): PbrTextureSet {
   const dImg = dCtx.createImageData(size, size);
   const rImg = rCtx.createImageData(size, size);
 
+  // Tileable value-noise helper (exact periodic wrap across `period` cells)
+  const tileNoise = (x: number, y: number, period: number) => {
+    const gx = (x / size) * period;
+    const gy = (y / size) * period;
+    const ix = Math.floor(gx);
+    const iy = Math.floor(gy);
+    const fx = gx - ix;
+    const fy = gy - iy;
+    const u = fx * fx * (3 - 2 * fx);
+    const v = fy * fy * (3 - 2 * fy);
+    const h00 = hash2(ix % period, iy % period);
+    const h10 = hash2((ix + 1) % period, iy % period);
+    const h01 = hash2(ix % period, (iy + 1) % period);
+    const h11 = hash2((ix + 1) % period, (iy + 1) % period);
+    return (h00 * (1 - u) + h10 * u) * (1 - v) + (h01 * (1 - u) + h11 * u) * v;
+  };
+
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      // Multi-scale organic turf variation (broad warm/cool patches + fine blade grain)
-      const p1 = Math.sin(x * 0.0245 + Math.cos(y * 0.0245) * 1.6) * 0.5 + 0.5;
-      const p2 = Math.cos(y * 0.049 - x * 0.0245) * 0.5 + 0.5;
-      const patch = p1 * 0.6 + p2 * 0.4;
-      const mowStripe = Math.sin((x / size) * Math.PI * 8) * 0.045;
-      const blade = hash2(x, y) * 0.65 + hash2(Math.floor(x / 2), Math.floor(y / 2)) * 0.35;
-      const drySpeck = hash2(x * 1.7 + 19, y * 1.7 + 7) > 0.94 ? 1 : 0;
+      const nMacro = tileNoise(x, y, 4) * 0.55 + tileNoise(x, y, 8) * 0.45;
+      const nMed = tileNoise(x, y, 16) * 0.6 + tileNoise(x, y, 32) * 0.4;
+      const blade = hash2(x, y) * 0.58 + hash2(Math.floor(x / 2), Math.floor(y / 2)) * 0.42;
+      const dryBlade = hash2(x * 1.9 + 11, y * 1.9 + 23) > 0.91 ? 1 : 0;
+      const cloverDark = nMed < 0.34 ? -12 : 0;
 
-      // Natural warm subtropical grass tones (olive-emerald, NEVER artificial saturated neon!)
-      let r = 64 + patch * 24 + blade * 18 + mowStripe * 42 + drySpeck * 28;
-      let g = 104 + patch * 26 + blade * 24 + mowStripe * 50 + drySpeck * 18;
-      let b = 46 + patch * 12 + blade * 12 + mowStripe * 20 + drySpeck * 6;
+      // Deep realistic subtropical turf palette (rich olive-emerald, never washed-out pastel lime!)
+      const r = 42 + nMacro * 24 + nMed * 12 + blade * 16 + dryBlade * 34 + cloverDark * 0.5;
+      const g = 74 + nMacro * 28 + nMed * 16 + blade * 24 + dryBlade * 24 + cloverDark;
+      const b = 30 + nMacro * 10 + nMed * 8 + blade * 10 + dryBlade * 8 + cloverDark * 0.4;
 
       const idx = (y * size + x) * 4;
       dImg.data[idx] = Math.min(255, Math.max(0, Math.round(r)));
@@ -1781,13 +1796,13 @@ export function createParkGrassPbr(repeatX = 10, repeatY = 10): PbrTextureSet {
       dImg.data[idx + 2] = Math.min(255, Math.max(0, Math.round(b)));
       dImg.data[idx + 3] = 255;
 
-      const rough = Math.round((0.84 + (1 - blade) * 0.13) * 255);
+      const rough = Math.round((0.86 + (1 - blade) * 0.12) * 255);
       rImg.data[idx] = rough;
       rImg.data[idx + 1] = rough;
       rImg.data[idx + 2] = rough;
       rImg.data[idx + 3] = 255;
 
-      height[y * size + x] = blade * 0.78 + patch * 0.22;
+      height[y * size + x] = blade * 0.72 + nMed * 0.28;
     }
   }
   dCtx.putImageData(dImg, 0, 0);
@@ -1805,8 +1820,209 @@ export function createParkGrassPbr(repeatX = 10, repeatY = 10): PbrTextureSet {
   roughnessMap.wrapT = THREE.RepeatWrapping;
   roughnessMap.repeat.set(repeatX, repeatY);
 
-  const normalMap = heightToNormalTexture(height, size, 2.2, repeatX, repeatY);
+  const normalMap = heightToNormalTexture(height, size, 2.8, repeatX, repeatY);
   return { map, normalMap, roughnessMap };
+}
+
+/**
+ * Fissured dark subtropical Live Oak & Poinciana tree bark PBR set.
+ */
+export function createTreeBarkPbr(): PbrTextureSet {
+  const size = 256;
+  const dCanvas = document.createElement('canvas');
+  dCanvas.width = size;
+  dCanvas.height = size;
+  const dCtx = dCanvas.getContext('2d')!;
+  const height = new Float32Array(size * size);
+  const dImg = dCtx.createImageData(size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const furrow =
+        Math.sin((x / size) * Math.PI * 18 + Math.sin((y / size) * Math.PI * 6) * 1.4) * 0.5 + 0.5;
+      const grain = hash2(x, Math.floor(y / 2)) * 0.5 + hash2(x, y) * 0.5;
+      const h = furrow * 0.65 + grain * 0.35;
+      height[y * size + x] = h;
+      const idx = (y * size + x) * 4;
+      dImg.data[idx] = Math.round(58 + h * 46);
+      dImg.data[idx + 1] = Math.round(46 + h * 38);
+      dImg.data[idx + 2] = Math.round(36 + h * 30);
+      dImg.data[idx + 3] = 255;
+    }
+  }
+  dCtx.putImageData(dImg, 0, 0);
+
+  const map = new THREE.CanvasTexture(dCanvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(2, 3);
+  map.anisotropy = 4;
+  map.colorSpace = THREE.SRGBColorSpace;
+  const normalMap = heightToNormalTexture(height, size, 3.0, 2, 3);
+  return { map, normalMap, roughnessMap: map };
+}
+
+/**
+ * High-detail alpha-cutout botanical leaf-sprig & blossom-cluster card texture (512px)
+ * for realistic multi-layered tree canopies, Royal Poinciana blossoms, bougainvillea shrubs & tropical ferns!
+ */
+export function createLeafClusterTexture(
+  variant: 'oak' | 'poinciana' | 'bougainvillea' | 'hibiscus' | 'fern',
+): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+
+  // Deterministic pseudo-random helper
+  let s =
+    variant === 'oak'
+      ? 101
+      : variant === 'poinciana'
+        ? 209
+        : variant === 'bougainvillea'
+          ? 317
+          : variant === 'hibiscus'
+            ? 421
+            : 533;
+  const rnd = () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+
+  if (variant === 'fern') {
+    // Arching tropical sword-fern / palmetto frond cluster springing from bottom center
+    const fronds = 9;
+    for (let f = 0; f < fronds; f++) {
+      const ang = -Math.PI * 0.88 + (f / (fronds - 1)) * Math.PI * 0.76 + (rnd() - 0.5) * 0.08;
+      const len = 185 + rnd() * 65;
+      const ex = cx + Math.cos(ang) * len;
+      const ey = size * 0.9 + Math.sin(ang) * len;
+
+      // Woody green central stem
+      ctx.strokeStyle = '#2d5724';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(cx, size * 0.92);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+
+      // Paired serrated fern leaflets along stem
+      const pairs = 18;
+      for (let p = 2; p < pairs; p++) {
+        const t = p / pairs;
+        const px = cx + (ex - cx) * t;
+        const py = size * 0.92 + (ey - size * 0.92) * t;
+        const leafLen = Math.sin(t * Math.PI) * 44 + 8;
+        const shade = Math.round(t * 28);
+        for (const side of [-1, 1]) {
+          const la = ang + side * 1.08;
+          ctx.fillStyle = `rgb(${44 + shade}, ${96 + shade * 1.4}, ${36 + Math.round(shade * 0.5)})`;
+          ctx.beginPath();
+          ctx.ellipse(
+            px + Math.cos(la) * leafLen * 0.5,
+            py + Math.sin(la) * leafLen * 0.5,
+            leafLen * 0.54,
+            6.5,
+            la,
+            0,
+            Math.PI * 2,
+          );
+          ctx.fill();
+        }
+      }
+    }
+  } else {
+    // Woody interior twigs radiating from cluster center
+    ctx.strokeStyle = '#3d2d21';
+    ctx.lineWidth = 6;
+    const twigs = 7;
+    for (let t = 0; t < twigs; t++) {
+      const a = (t / twigs) * Math.PI * 2 + rnd() * 0.4;
+      const len = 135 + rnd() * 55;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(a) * len, cy + Math.sin(a) * len);
+      ctx.stroke();
+    }
+
+    // Layered botanical leaves: dark shadowed inner foliage -> mid-tone -> sunlit outer tips
+    const leafCount = variant === 'poinciana' ? 170 : 140;
+    for (let i = 0; i < leafCount; i++) {
+      const a = rnd() * Math.PI * 2;
+      const dist = Math.pow(rnd(), 0.62) * 195;
+      const lx = cx + Math.cos(a) * dist;
+      const ly = cy + Math.sin(a) * dist;
+      const orient = a + (rnd() - 0.5) * 1.1;
+      const radial = dist / 195; // 0 = shadowed core, 1 = sunlit outer rim
+
+      const lw = variant === 'poinciana' ? 16 + rnd() * 12 : 24 + rnd() * 18;
+      const lh = variant === 'poinciana' ? 6.5 + rnd() * 4 : 11 + rnd() * 8;
+
+      const r = Math.round(28 + radial * 36 + rnd() * 14);
+      const g = Math.round(58 + radial * 54 + rnd() * 18);
+      const b = Math.round(22 + radial * 20 + rnd() * 10);
+      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      ctx.beginPath();
+      ctx.ellipse(lx, ly, lw, lh, orient, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Subtle central leaf vein highlight on outer sunlit leaves
+      if (radial > 0.45 && i % 3 === 0) {
+        ctx.strokeStyle = `rgba(${Math.min(255, r + 26)},${Math.min(255, g + 34)},${Math.min(255, b + 16)},0.45)`;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(lx - Math.cos(orient) * lw * 0.7, ly - Math.sin(orient) * lw * 0.7);
+        ctx.lineTo(lx + Math.cos(orient) * lw * 0.7, ly + Math.sin(orient) * lw * 0.7);
+        ctx.stroke();
+      }
+    }
+
+    // Delicate scattered tropical floral petal clusters for Poinciana / Bougainvillea / Hibiscus!
+    if (variant !== 'oak') {
+      const bloomCount = variant === 'poinciana' ? 95 : 70;
+      for (let i = 0; i < bloomCount; i++) {
+        const a = rnd() * Math.PI * 2;
+        const dist = Math.pow(rnd(), 0.65) * 188;
+        const bx = cx + Math.cos(a) * dist;
+        const by = cy + Math.sin(a) * dist;
+        const petals = 4 + Math.floor(rnd() * 2);
+        const pr = variant === 'poinciana' ? 11 + rnd() * 8 : 13 + rnd() * 9;
+        for (let p = 0; p < petals; p++) {
+          const pa = (p / petals) * Math.PI * 2 + rnd() * 0.4;
+          const v = rnd();
+          if (variant === 'poinciana') {
+            ctx.fillStyle = `rgb(${Math.round(198 + v * 48)}, ${Math.round(48 + v * 42)}, ${Math.round(24 + v * 18)})`;
+          } else if (variant === 'bougainvillea') {
+            ctx.fillStyle = `rgb(${Math.round(186 + v * 58)}, ${Math.round(34 + v * 36)}, ${Math.round(108 + v * 46)})`;
+          } else {
+            ctx.fillStyle = `rgb(${Math.round(225 + v * 28)}, ${Math.round(140 + v * 58)}, ${Math.round(34 + v * 24)})`;
+          }
+          ctx.beginPath();
+          ctx.ellipse(
+            bx + Math.cos(pa) * pr * 0.55,
+            by + Math.sin(pa) * pr * 0.55,
+            pr * 0.65,
+            pr * 0.42,
+            pa,
+            0,
+            Math.PI * 2,
+          );
+          ctx.fill();
+        }
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
 }
 
 /**
@@ -1847,11 +2063,11 @@ export function createParkPaverPbr(
         const g1 = hash2(Math.floor(x / 2), Math.floor(y / 2));
         const g2 = hash2(x, y);
         const pebble = g1 * 0.65 + g2 * 0.35;
-        dImg.data[idx] = Math.round(182 + pebble * 42);
-        dImg.data[idx + 1] = Math.round(170 + pebble * 38);
-        dImg.data[idx + 2] = Math.round(148 + pebble * 34);
+        dImg.data[idx] = Math.round(142 + pebble * 40);
+        dImg.data[idx + 1] = Math.round(128 + pebble * 36);
+        dImg.data[idx + 2] = Math.round(108 + pebble * 30);
         dImg.data[idx + 3] = 255;
-        const rv = Math.round((0.88 - pebble * 0.14) * 255);
+        const rv = Math.round((0.9 - pebble * 0.14) * 255);
         rImg.data[idx] = rv;
         rImg.data[idx + 1] = rv;
         rImg.data[idx + 2] = rv;
@@ -1873,17 +2089,17 @@ export function createParkPaverPbr(
       let g: number;
       let b: number;
       if (isJoint) {
-        r = 128 + grain * 18;
-        g = 122 + grain * 16;
-        b = 112 + grain * 14;
+        r = 104 + grain * 18;
+        g = 98 + grain * 16;
+        b = 88 + grain * 14;
       } else if (style === 'terracotta') {
-        r = 178 + tileSeed * 34 + grain * 16;
-        g = 112 + tileSeed * 24 + grain * 14;
-        b = 84 + tileSeed * 18 + grain * 12;
+        r = 162 + tileSeed * 32 + grain * 16;
+        g = 96 + tileSeed * 22 + grain * 14;
+        b = 70 + tileSeed * 16 + grain * 12;
       } else {
-        r = 212 + tileSeed * 22 + grain * 12;
-        g = 200 + tileSeed * 20 + grain * 12;
-        b = 180 + tileSeed * 18 + grain * 10;
+        r = 186 + tileSeed * 24 + grain * 12;
+        g = 172 + tileSeed * 22 + grain * 12;
+        b = 150 + tileSeed * 18 + grain * 10;
       }
       dImg.data[idx] = Math.min(255, Math.round(r));
       dImg.data[idx + 1] = Math.min(255, Math.round(g));
