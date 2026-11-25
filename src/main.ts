@@ -1956,6 +1956,22 @@ async function bootstrap(): Promise<void> {
       handleMeleeEvent(stepPlayerCombat(player, dt, snap.blocking, pedestrians, blueprint.colliders));
     }
 
+    // Collect live panic/flee danger pulses (crashes, honking car horn, struck pedestrians) for nearby crowd reactions!
+    const dangerPulses: Array<{ x: number; z: number; radius: number }> = [];
+    if (activeVehicle && snap.horn) {
+      dangerPulses.push({ x: activeVehicle.x, z: activeVehicle.z, radius: 14 });
+    }
+    for (let vIdx = 0; vIdx < vehicles.length; vIdx++) {
+      if (vehicles[vIdx].lastCollisionImpact > 4.0) {
+        dangerPulses.push({ x: vehicles[vIdx].x, z: vehicles[vIdx].z, radius: 22 });
+      }
+    }
+    for (let tIdx = 0; tIdx < trafficCars.length; tIdx++) {
+      if (trafficCars[tIdx].lastImpactSpeed > 4.2) {
+        dangerPulses.push({ x: trafficCars[tIdx].x, z: trafficCars[tIdx].z, radius: 20 });
+      }
+    }
+
     stepPedestrians(
       pedestrians,
       vehicles,
@@ -1965,7 +1981,7 @@ async function bootstrap(): Promise<void> {
       player.x,
       player.z,
       blueprint.propObbs,
-      { elapsed, signals: trafficSignals, sidewalkGraph },
+      { elapsed, signals: trafficSignals, sidewalkGraph, dangerPulses },
     );
 
     // Fetch the Rapier3D chunk on the first pending ragdoll impact.

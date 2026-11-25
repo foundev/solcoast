@@ -1959,4 +1959,128 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     const transitioned = crowd.filter((p, idx) => p.navEdgeId !== startEdges[idx]).length;
     expect(transitioned).toBeGreaterThanOrEqual(8);
   });
+
+  it('runs living pedestrian FSM: waits at red crosswalks, crosses on Walk, pauses at POIs, and flees crashes/horns', () => {
+    const swGraph = buildSidewalkGraph(blueprint);
+    const signals = createTrafficSignalController(blueprint.trafficSignals);
+
+    // 1. Crosswalk waiting & brisk crossing tied to TrafficSignalController
+    const sigCwEdge = swGraph.edges.find(
+      (e) => e.kind === 'crosswalk' && e.walkAxis !== null && signals.isSignalizedNode(e.intersectionNodeId),
+    )!;
+    expect(sigCwEdge).toBeDefined();
+
+    // Find a time when pedestrian Walk is OFF (Don't Walk) and another when Walk is ON
+    let dontWalkTime = 0;
+    for (let t = 0; t < SIGNAL_CYCLE_SEC; t += 0.2) {
+      if (
+        !signals.canPedestrianWalk(sigCwEdge.intersectionNodeId, sigCwEdge.walkAxis!, t) &&
+        !signals.canPedestrianWalk(sigCwEdge.intersectionNodeId, sigCwEdge.walkAxis!, t + 3.0)
+      ) {
+        dontWalkTime = t;
+        break;
+      }
+    }
+    let walkTime = dontWalkTime;
+    while (!signals.canPedestrianWalk(sigCwEdge.intersectionNodeId, sigCwEdge.walkAxis!, walkTime)) {
+      walkTime += 0.25;
+    }
+
+    const fromCorner = swGraph.nodes[sigCwEdge.fromNode];
+    const toCorner = swGraph.nodes[sigCwEdge.toNode];
+    const cwPed = createPedestrians(1, swGraph)[0];
+    cwPed.navEdgeId = sigCwEdge.id;
+    cwPed.navFromNode = sigCwEdge.fromNode;
+    cwPed.navToNode = sigCwEdge.toNode;
+    cwPed.behaviorMode = 'wait_crosswalk';
+    cwPed.behaviorTimer = 0;
+    cwPed.x = fromCorner.x;
+    cwPed.z = fromCorner.z;
+    cwPed.actualSpeed = 1.4;
+
+    // During Don't Walk: pedestrian waits calmly at the curb and slows to idle!
+    for (let f = 0; f < 90; f++) {
+      stepPedestrians([cwPed], [], 1 / 60, [], blueprint.colliders, fromCorner.x, fromCorner.z, blueprint.propObbs, {
+        elapsed: dontWalkTime + f / 60,
+        signals,
+        sidewalkGraph: swGraph,
+      });
+    }
+    expect(cwPed.behaviorMode).toBe('wait_crosswalk');
+    expect(cwPed.actualSpeed).toBeLessThan(0.15);
+    expect(Math.hypot(cwPed.x - fromCorner.x, cwPed.z - fromCorner.z)).toBeLessThan(0.5);
+
+    // Once Walk turns on: pedestrian enters 'crossing' and crosses cleanly to the far curb!
+    let sawCrossing = false;
+    for (let f = 0; f < 180; f++) {
+      stepPedestrians([cwPed], [], 1 / 60, [], blueprint.colliders, fromCorner.x, fromCorner.z, blueprint.propObbs, {
+        elapsed: walkTime + f / 60,
+        signals,
+        sidewalkGraph: swGraph,
+      });
+      if ((cwPed.behaviorMode as string) === 'crossing') sawCrossing = true;
+    }
+    expect(sawCrossing).toBe(true);
+    expect(Math.hypot(cwPed.x - toCorner.x, cwPed.z - toCorner.z)).toBeLessThan(
+      Math.hypot(fromCorner.x - toCorner.x, fromCorner.z - toCorner.z) - 2.5,
+    );
+
+    // 2. Smart-Object POI pause: casual stroller pauses near Hotel Solaire storefront, then resumes strolling
+    const poi = swGraph.pois[0];
+    expect(poi).toBeDefined();
+    const poiPed = createPedestrians(1, swGraph)[0];
+    poiPed.speed = 1.45;
+    poiPed.poiCooldown = 0;
+    poiPed.behaviorMode = 'stroll';
+    poiPed.x = poi.x + 0.3;
+    poiPed.z = poi.z + 0.3;
+    // Keep nav edge non-crosswalk
+    const nonCw = swGraph.edges.find((e) => e.kind === 'sidewalk')!;
+    poiPed.navEdgeId = nonCw.id;
+    poiPed.navFromNode = nonCw.fromNode;
+    poiPed.navToNode = nonCw.toNode;
+
+    let sawIdlePoi = false;
+    let minIdleSpeed = Infinity;
+    for (let f = 0; f < 450; f++) {
+      stepPedestrians([poiPed], [], 1 / 60, [], blueprint.colliders, poi.x, poi.z, blueprint.propObbs, {
+        elapsed: f / 60,
+        sidewalkGraph: swGraph,
+      });
+      if ((poiPed.behaviorMode as string) === 'idle_poi') {
+        sawIdlePoi = true;
+        minIdleSpeed = Math.min(minIdleSpeed, poiPed.actualSpeed);
+      }
+    }
+    expect(sawIdlePoi).toBe(true);
+    expect(minIdleSpeed).toBeLessThan(0.2);
+    expect(poiPed.behaviorMode).toBe('stroll'); // Resumed strolling after pausing!
+
+    // 3. Panic / Flee reaction: nearby crash/horn danger pulse sends walker sprinting away
+    const fleePed = createPedestrians(1, swGraph)[0];
+    fleePed.x = 156;
+    fleePed.z = 20;
+    fleePed.speed = 1.4;
+    fleePed.behaviorMode = 'stroll';
+    const dangerX = 156;
+    const dangerZ = 25;
+
+    let sawFlee = false;
+    let maxFleeSpeed = 0;
+    for (let f = 0; f < 300; f++) {
+      stepPedestrians([fleePed], [], 1 / 60, [], blueprint.colliders, fleePed.x, fleePed.z, blueprint.propObbs, {
+        elapsed: f / 60,
+        sidewalkGraph: swGraph,
+        dangerPulses: f === 0 ? [{ x: dangerX, z: dangerZ, radius: 18 }] : [],
+      });
+      if ((fleePed.behaviorMode as string) === 'flee') {
+        sawFlee = true;
+        maxFleeSpeed = Math.max(maxFleeSpeed, fleePed.actualSpeed);
+      }
+    }
+    expect(sawFlee).toBe(true);
+    expect(maxFleeSpeed).toBeGreaterThan(2.5);
+    expect(Math.hypot(fleePed.x - dangerX, fleePed.z - dangerZ)).toBeGreaterThan(10);
+    expect(fleePed.behaviorMode).toBe('stroll'); // Recovered cleanly back to normal strolling!
+  });
 });

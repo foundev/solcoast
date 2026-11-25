@@ -20,12 +20,14 @@ import {
   type OrientedCarHull,
 } from '../core/physics';
 import { DynamicPointGrid, forEachNearbyAABB, forEachNearbyOBB } from '../core/spatialGrid';
+import { SpatialHash2D } from '../core/spatialHash';
 import type { ClonedPerson } from '../world/assets';
 import { getGroundHeight, isDeepWater } from '../world/cityData';
 import {
   buildSidewalkGraph,
   type SidewalkEdge,
   type SidewalkGraph,
+  type SidewalkPoi,
 } from '../world/sidewalkGraph';
 import { createContactShadowTexture } from '../world/textures';
 import type { TrafficSignalController } from '../world/trafficSignals';
@@ -469,6 +471,104 @@ export function getDefaultSidewalkGraph(): SidewalkGraph {
   return defaultSidewalkGraph;
 }
 
+// Spatial hash cache for static sidewalk POIs (zero per-frame rebuild!)
+const pedPoiHashCache = new WeakMap<SidewalkGraph, SpatialHash2D<SidewalkPoi>>();
+const queryPoiBuf: SidewalkPoi[] = [];
+
+function getPedPoiHash(graph: SidewalkGraph): SpatialHash2D<SidewalkPoi> | null {
+  if (graph.pois.length === 0) return null;
+  let cached = pedPoiHashCache.get(graph);
+  if (!cached) {
+    cached = new SpatialHash2D<SidewalkPoi>(14);
+    for (let i = 0; i < graph.pois.length; i++) {
+      const poi = graph.pois[i];
+      cached.insertPoint(poi.x, poi.z, poi);
+    }
+    pedPoiHashCache.set(graph, cached);
+  }
+  return cached;
+}
+
+/** Finds the closest walkable non-crosswalk sidewalk/scenic edge to re-anchor a pedestrian after fleeing. */
+function reattachPedToNearestEdge(p: PedestrianState, graph: SidewalkGraph): void {
+  let bestEdge: SidewalkEdge | null = null;
+  let bestDistSq = Infinity;
+  for (let i = 0; i < graph.edges.length; i++) {
+    const e = graph.edges[i];
+    if (e.kind === 'crosswalk') continue;
+    const a = graph.nodes[e.fromNode];
+    const b = graph.nodes[e.toNode];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const lenSq = dx * dx + dz * dz || 1;
+    const t = clamp(((p.x - a.x) * dx + (p.z - a.z) * dz) / lenSq, 0, 1);
+    const px = a.x + dx * t;
+    const pz = a.z + dz * t;
+    const dSq = (p.x - px) * (p.x - px) + (p.z - pz) * (p.z - pz);
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      bestEdge = e;
+    }
+  }
+  if (bestEdge) {
+    p.navEdgeId = bestEdge.id;
+    p.navFromNode = bestEdge.fromNode;
+    p.navToNode = bestEdge.toNode;
+  }
+}
+
+/** Checks whether a crosswalk edge is currently safe to enter (signal Walk phase + no speeding vehicle approaching). */
+function isCrosswalkSafeToEnter(
+  edge: SidewalkEdge,
+  graph: SidewalkGraph,
+  signals: TrafficSignalController | null,
+  elapsed: number,
+  vehicles: VehicleState[],
+  trafficCars: TrafficCarState[],
+): boolean {
+  if (signals && edge.intersectionNodeId >= 0 && edge.walkAxis) {
+    if (!signals.canPedestrianWalk(edge.intersectionNodeId, edge.walkAxis, elapsed)) {
+      return false;
+    }
+  }
+
+  const a = graph.nodes[edge.fromNode];
+  const b = graph.nodes[edge.toNode];
+  const midX = (a.x + b.x) * 0.5;
+  const midZ = (a.z + b.z) * 0.5;
+
+  // Check oncoming fast player vehicles near the crosswalk
+  for (let i = 0; i < vehicles.length; i++) {
+    const v = vehicles[i];
+    const dx = midX - v.x;
+    const dz = midZ - v.z;
+    const dSq = dx * dx + dz * dz;
+    if (dSq > 20 * 20 || dSq < 0.01) continue;
+    const d = Math.sqrt(dSq);
+    const approachingSpd = (v.vx * dx + v.vz * dz) / d;
+    if (approachingSpd > 3.5) return false;
+  }
+
+  // Check oncoming fast AI traffic cars near the crosswalk via spatial grid
+  let safe = true;
+  if (trafficCars.length > 0) {
+    pedTrafficGrid.forEachIndexInRadius(midX, midZ, 18, (ci) => {
+      const tc = trafficCars[ci];
+      const dx = midX - tc.x;
+      const dz = midZ - tc.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq > 18 * 18 || dSq < 0.01) return;
+      const d = Math.sqrt(dSq);
+      const approachingSpd = (tc.vx * dx + tc.vz * dz) / d;
+      if (approachingSpd > 3.5) {
+        safe = false;
+        return false;
+      }
+    });
+  }
+
+  return safe;
+}
 /** Deterministic selection of the next sidewalk/crosswalk edge at a corner node (avoids instant U-turns). */
 function pickNextSidewalkEdge(
   p: PedestrianState,
@@ -677,7 +777,11 @@ export function stepPedestrians(
   let recycledThisStep = 0;
 
   const graph = context?.sidewalkGraph ?? getDefaultSidewalkGraph();
+  const signals = context?.signals ?? null;
+  const elapsed = context?.elapsed ?? 0;
+  const dangerPulses = context?.dangerPulses;
   const effectiveObbs = context?.propObbs ?? propObbs;
+  const poiHash = getPedPoiHash(graph);
 
   // Build spatial grids once per tick to eliminate O(N^2) ped-ped, ped-traffic, and TTC crowd scans!
   pedGrid.rebuild(peds);
@@ -765,47 +869,210 @@ export function stepPedestrians(
       continue;
     }
 
-    // 4. Determine navigation goal: blueprint SidewalkGraph (unless custom waypoints were manually assigned in a test)
+    // 4. City-Life Behavioral FSM: panic/flee reaction -> crosswalk waiting/crossing -> Smart-Object POI pauses -> strolling
     const usingCustomWaypoints = p.waypoints !== STROLL_ROUTES[p.routeIndex] || p.navEdgeId < 0;
-    let targetX: number;
-    let targetZ: number;
 
-    if (usingCustomWaypoints) {
-      const target = p.waypoints[p.wpIndex];
-      targetX = target.x;
-      targetZ = target.z;
-      const dist = Math.hypot(targetX - p.x, targetZ - p.z);
-      if (dist < 2.2) {
-        let next = p.wpIndex + p.dir;
-        if (next >= p.waypoints.length || next < 0) {
-          p.dir = p.dir === 1 ? -1 : 1;
-          next = clamp(p.wpIndex + p.dir, 0, p.waypoints.length - 1);
-        }
-        p.wpIndex = next;
-        targetX = p.waypoints[p.wpIndex].x;
-        targetZ = p.waypoints[p.wpIndex].z;
-      }
-    } else {
-      let curEdge = graph.edges[p.navEdgeId];
-      if (!curEdge) {
-        curEdge = graph.edges[0];
-        p.navEdgeId = curEdge.id;
-        p.navFromNode = curEdge.fromNode;
-        p.navToNode = curEdge.toNode;
-      }
-      let toNode = graph.nodes[p.navToNode];
-      const distToNode = Math.hypot(toNode.x - p.x, toNode.z - p.z);
-      if (distToNode < 1.9) {
-        const nextEdge = pickNextSidewalkEdge(p, graph, p.navToNode, p.navFromNode);
-        if (nextEdge) {
-          p.navEdgeId = nextEdge.id;
-          p.navFromNode = nextEdge.fromNode;
-          p.navToNode = nextEdge.toNode;
-          toNode = graph.nodes[nextEdge.toNode];
+    // 4a. Check nearby danger pulses (crashes, horns, struck pedestrians) & out-of-control skidding traffic cars!
+    if (isNearFocus && p.behaviorMode !== 'flee') {
+      let threatX = 0;
+      let threatZ = 0;
+      let triggered = false;
+      if (dangerPulses && dangerPulses.length > 0) {
+        for (let dIdx = 0; dIdx < dangerPulses.length; dIdx++) {
+          const dp = dangerPulses[dIdx];
+          const dxD = p.x - dp.x;
+          const dzD = p.z - dp.z;
+          if (dxD * dxD + dzD * dzD <= dp.radius * dp.radius) {
+            threatX = dp.x;
+            threatZ = dp.z;
+            triggered = true;
+            break;
+          }
         }
       }
-      targetX = toNode.x;
-      targetZ = toNode.z;
+      if (!triggered && hasTraffic) {
+        pedTrafficGrid.forEachIndexInRadius(p.x, p.z, 16, (cIdx) => {
+          const tc = trafficCars[cIdx];
+          if (tc.stunnedTimer > 0.35 && Math.hypot(tc.vx, tc.vz) > 3.5) {
+            const dxT = p.x - tc.x;
+            const dzT = p.z - tc.z;
+            if (dxT * dxT + dzT * dzT <= 16 * 16) {
+              threatX = tc.x;
+              threatZ = tc.z;
+              triggered = true;
+              return false;
+            }
+          }
+        });
+      }
+      if (triggered) {
+        const ax = p.x - threatX;
+        const az = p.z - threatZ;
+        const aLen = Math.hypot(ax, az);
+        const baseAngle = aLen > 0.05 ? Math.atan2(ax, az) : p.yaw;
+        const spread = ((p.id % 7) - 3) * 0.14;
+        p.fleeDirX = Math.sin(baseAngle + spread);
+        p.fleeDirZ = Math.cos(baseAngle + spread);
+        p.behaviorMode = 'flee';
+        p.behaviorTimer = 3.0 + (p.id % 5) * 0.35;
+      }
+    }
+
+    // 4b. Handle FLEE state (sprint away from danger, then reattach to nearest sidewalk!)
+    let targetX = p.x;
+    let targetZ = p.z;
+    let modeSpeedMul = 1.0;
+
+    if (p.behaviorMode === 'flee') {
+      p.behaviorTimer -= safeDt;
+      if (p.behaviorTimer <= 0) {
+        p.behaviorMode = 'stroll';
+        p.behaviorTimer = 0;
+        if (!usingCustomWaypoints) {
+          reattachPedToNearestEdge(p, graph);
+        }
+      } else {
+        targetX = p.x + p.fleeDirX * 14;
+        targetZ = p.z + p.fleeDirZ * 14;
+        modeSpeedMul = Math.max(2.1, 3.6 / Math.max(0.8, p.speed));
+      }
+    }
+
+    // 4c. Handle IDLE_POI state (stand naturally facing café/storefront/bench/ocean, then resume stroll)
+    if (p.behaviorMode === 'idle_poi') {
+      p.behaviorTimer -= safeDt;
+      p.vx = 0;
+      p.vz = 0;
+      p.actualSpeed = lerp(p.actualSpeed, 0, clamp(safeDt * 10, 0, 1));
+      p.yaw = lerpAngle(p.yaw, p.lookTargetYaw, clamp(safeDt * 5.0, 0, 1));
+      if (p.behaviorTimer <= 0) {
+        p.behaviorMode = 'stroll';
+        p.behaviorTimer = 0;
+      }
+      continue;
+    }
+
+    // 4d. Handle WAIT_CROSSWALK state (wait politely at curb until Walk phase + traffic gap clears!)
+    if (p.behaviorMode === 'wait_crosswalk' && !usingCustomWaypoints) {
+      p.behaviorTimer += safeDt;
+      const waitEdge = graph.edges[p.navEdgeId];
+      if (!waitEdge || waitEdge.kind !== 'crosswalk') {
+        p.behaviorMode = 'stroll';
+        p.behaviorTimer = 0;
+      } else if (isCrosswalkSafeToEnter(waitEdge, graph, signals, elapsed, vehicles, trafficCars)) {
+        p.behaviorMode = 'crossing';
+        p.behaviorTimer = 0;
+      } else if (p.behaviorTimer > 22) {
+        // Impatience fallback: turn along an adjacent sidewalk instead of waiting indefinitely
+        const corner = graph.nodes[waitEdge.fromNode];
+        const altId = corner?.edges.find((eid) => graph.edges[eid].kind !== 'crosswalk');
+        if (altId !== undefined) {
+          const alt = graph.edges[altId];
+          p.navEdgeId = alt.id;
+          p.navFromNode = alt.fromNode;
+          p.navToNode = alt.toNode;
+        }
+        p.behaviorMode = 'stroll';
+        p.behaviorTimer = 0;
+      } else {
+        p.vx = 0;
+        p.vz = 0;
+        p.actualSpeed = lerp(p.actualSpeed, 0, clamp(safeDt * 10, 0, 1));
+        p.yaw = lerpAngle(p.yaw, p.lookTargetYaw, clamp(safeDt * 5.5, 0, 1));
+        continue;
+      }
+    }
+
+    // 4e. Determine normal/crossing navigation goal when not fleeing
+    if (p.behaviorMode !== 'flee') {
+      if (usingCustomWaypoints) {
+        const target = p.waypoints[p.wpIndex];
+        targetX = target.x;
+        targetZ = target.z;
+        const dist = Math.hypot(targetX - p.x, targetZ - p.z);
+        if (dist < 2.2) {
+          let next = p.wpIndex + p.dir;
+          if (next >= p.waypoints.length || next < 0) {
+            p.dir = p.dir === 1 ? -1 : 1;
+            next = clamp(p.wpIndex + p.dir, 0, p.waypoints.length - 1);
+          }
+          p.wpIndex = next;
+          targetX = p.waypoints[p.wpIndex].x;
+          targetZ = p.waypoints[p.wpIndex].z;
+        }
+      } else {
+        let curEdge = graph.edges[p.navEdgeId];
+        if (!curEdge) {
+          curEdge = graph.edges[0];
+          p.navEdgeId = curEdge.id;
+          p.navFromNode = curEdge.fromNode;
+          p.navToNode = curEdge.toNode;
+        }
+        let toNode = graph.nodes[p.navToNode];
+        const distToNode = Math.hypot(toNode.x - p.x, toNode.z - p.z);
+
+        // Smart-Object POI pauses along sidewalks & overlooks (casual strollers pause to admire storefronts/views!)
+        if (
+          p.behaviorMode === 'stroll' &&
+          curEdge.kind !== 'crosswalk' &&
+          p.speed < 2.05 &&
+          isNearFocus &&
+          poiHash
+        ) {
+          p.poiCooldown = Math.max(0, p.poiCooldown - safeDt);
+          if (p.poiCooldown <= 0) {
+            poiHash.queryRadius(p.x, p.z, 2.5, queryPoiBuf);
+            if (queryPoiBuf.length > 0) {
+              const poi = queryPoiBuf[0];
+              const dPoiSq = (poi.x - p.x) * (poi.x - p.x) + (poi.z - p.z) * (poi.z - p.z);
+              if (dPoiSq <= 2.4 * 2.4) {
+                p.behaviorMode = 'idle_poi';
+                p.behaviorTimer = 2.8 + ((p.id * 19 + Math.floor(elapsed)) % 35) * 0.1;
+                p.poiCooldown = 24 + ((p.id * 11) % 18);
+                p.lookTargetYaw = yawFromDir(poi.lookX - p.x, poi.lookZ - p.z);
+                p.vx = 0;
+                p.vz = 0;
+                p.actualSpeed = lerp(p.actualSpeed, 0, clamp(safeDt * 10, 0, 1));
+                continue;
+              }
+            }
+          }
+        }
+
+        if (distToNode < 1.9) {
+          // Finished crossing -> back to stroll!
+          if (p.behaviorMode === 'crossing') {
+            p.behaviorMode = 'stroll';
+          }
+          const nextEdge = pickNextSidewalkEdge(p, graph, p.navToNode, p.navFromNode);
+          if (nextEdge) {
+            p.navEdgeId = nextEdge.id;
+            p.navFromNode = nextEdge.fromNode;
+            p.navToNode = nextEdge.toNode;
+            toNode = graph.nodes[nextEdge.toNode];
+
+            if (nextEdge.kind === 'crosswalk') {
+              p.lookTargetYaw = yawFromDir(toNode.x - p.x, toNode.z - p.z);
+              if (isCrosswalkSafeToEnter(nextEdge, graph, signals, elapsed, vehicles, trafficCars)) {
+                p.behaviorMode = 'crossing';
+                p.behaviorTimer = 0;
+              } else {
+                p.behaviorMode = 'wait_crosswalk';
+                p.behaviorTimer = 0;
+                p.vx = 0;
+                p.vz = 0;
+                p.actualSpeed = lerp(p.actualSpeed, 0, clamp(safeDt * 10, 0, 1));
+                continue;
+              }
+            }
+          }
+        }
+        if (p.behaviorMode === 'crossing') {
+          modeSpeedMul = 1.18; // Brisk crosswalk pace — never freeze mid-road!
+        }
+        targetX = toNode.x;
+        targetZ = toNode.z;
+      }
     }
 
     let dx = targetX - p.x;
@@ -941,7 +1208,7 @@ export function stepPedestrians(
       dx /= len;
       dz /= len;
 
-      const curSpeed = p.speed * speedBoost;
+      const curSpeed = p.speed * speedBoost * modeSpeedMul;
       let nextX = p.x + dx * curSpeed * safeDt;
       let nextZ = p.z + dz * curSpeed * safeDt;
 
