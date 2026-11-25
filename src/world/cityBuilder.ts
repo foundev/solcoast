@@ -1,7 +1,13 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clamp } from '../core/math';
-import type { CarModelKind, InteriorPropKind, InteriorTextureMap, LoadedGameAssets } from './assets';
+import type {
+  BuildingKitKind,
+  CarModelKind,
+  InteriorPropKind,
+  InteriorTextureMap,
+  LoadedGameAssets,
+} from './assets';
 import {
   AIRFIELD_BOUNDS,
   BOARDWALK_HEIGHT,
@@ -64,6 +70,10 @@ export interface CitySceneHandles {
   yachts: { group: THREE.Group; baseY: number; phase: number }[];
   palmCrowns: { group: THREE.Group; phase: number }[];
   applyPhotoTextures: (textures: LoadedGameAssets['textures']) => void;
+  attachBuildingKit: (
+    kitMap: Map<BuildingKitKind, THREE.Group>,
+    interiorTexMap: InteriorTextureMap,
+  ) => void;
   attachGltfFountains: (propsMap: Map<InteriorPropKind, THREE.Group>) => void;
   attachShowcaseBuildings: (propsMap: Map<InteriorPropKind, THREE.Group>) => void;
   attachWorldProps: (propsMap: Map<InteriorPropKind, THREE.Group>) => void;
@@ -460,6 +470,7 @@ function buildIslandLinkBridge(
 }
 
 interface BuiltBuildingLod {
+  spec: BuildingSpec;
   group: THREE.Group;
   detailGroup: THREE.Group;
   shadowMeshes: THREE.Mesh[];
@@ -2389,6 +2400,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       b.style === 'skyscraper' || b.style === 'resort-tower' || b.style === 'stadium' || b.id === 'south-pier-lighthouse';
     const maxDist = isTallSkyline ? 720 : 460;
     buildingLods.push({
+      spec: b,
       group: built.group,
       detailGroup: built.detailGroup,
       shadowMeshes: built.shadowMeshes,
@@ -2699,6 +2711,230 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     obj.traverse((o) => {
       if (o instanceof THREE.Mesh) o.geometry.dispose();
     });
+  };
+
+  const attachBuildingKit = (
+    kitMap: Map<BuildingKitKind, THREE.Group>,
+    interiorTexMap: InteriorTextureMap,
+  ) => {
+    if (kitMap.size === 0) return;
+
+    const STYLE_KIT_MAP: Partial<Record<BuildingSpec['style'], BuildingKitKind[]>> = {
+      'art-deco': ['kit_artdeco_ziggurat', 'kit_artdeco_streamline', 'kit_artdeco_tripartite'],
+      skyscraper: ['kit_skyscraper_stepped', 'kit_skyscraper_slanted', 'kit_skyscraper_cantilever'],
+      'resort-tower': ['kit_resort_wave', 'kit_resort_terrace'],
+      mediterranean: ['kit_med_courtyard', 'kit_med_belvedere'],
+      villa: ['kit_villa_modern', 'kit_villa_terrace'],
+      'neon-club': ['kit_club_lounge'],
+      'warehouse-mural': ['kit_wynwood_gallery'],
+    };
+
+    // Shared PBR material cache so all 160+ modular buildings reuse a compact pool of GPU shaders & Poly Haven maps!
+    const matPool = new Map<string, THREE.Material>();
+
+    const makeTexturedStd = (
+      texKey: keyof InteriorTextureMap,
+      colorHex: number,
+      roughness: number,
+      metalness = 0.04,
+      normalStrength = 0.85,
+    ): THREE.MeshStandardMaterial => {
+      const pbr = interiorTexMap[texKey];
+      return new THREE.MeshStandardMaterial({
+        color: colorHex,
+        map: pbr?.map ?? null,
+        normalMap: pbr?.normalMap ?? null,
+        normalScale: new THREE.Vector2(normalStrength, normalStrength),
+        roughnessMap: pbr?.roughnessMap ?? null,
+        roughness,
+        metalness,
+      });
+    };
+
+    // Architectural window glass materials (registered in windowMaterials for live day/night emissive lighting!)
+    const darkGlassMat = new THREE.MeshPhysicalMaterial({
+      color: 0x152b3d,
+      roughness: 0.06,
+      metalness: 0.48,
+      clearcoat: 1.0,
+      envMapIntensity: 2.0,
+    });
+    const litWarmGlassMat = new THREE.MeshStandardMaterial({
+      color: 0x3b4d5c,
+      roughness: 0.08,
+      metalness: 0.25,
+      emissive: new THREE.Color(0xffd28e),
+      emissiveIntensity: 0.25,
+      envMapIntensity: 1.5,
+    });
+    const litCoolGlassMat = new THREE.MeshStandardMaterial({
+      color: 0x344e62,
+      roughness: 0.08,
+      metalness: 0.28,
+      emissive: new THREE.Color(0xbce6ff),
+      emissiveIntensity: 0.25,
+      envMapIntensity: 1.55,
+    });
+    const storefrontGlassMat = new THREE.MeshStandardMaterial({
+      color: 0x243848,
+      roughness: 0.06,
+      metalness: 0.34,
+      emissive: new THREE.Color(0xffcf88),
+      emissiveIntensity: 0.32,
+      envMapIntensity: 1.75,
+    });
+    windowMaterials.push(litWarmGlassMat, litCoolGlassMat, storefrontGlassMat);
+
+    const plasterTrimMat = makeTexturedStd('plaster', 0xf4efe5, 0.86, 0.03, 0.65);
+    const concreteBaseMat = makeTexturedStd('concrete', 0xb6bac2, 0.92, 0.06, 0.85);
+    const marbleTrimMat = makeTexturedStd('marble', 0xf6f3ec, 0.44, 0.06, 0.5);
+    const cedarWoodMat = makeTexturedStd('wood_panel', 0xb87b4a, 0.74, 0.04, 0.75);
+
+    const resolveSemanticMaterial = (semName: string, spec: BuildingSpec): THREE.Material => {
+      switch (semName) {
+        case 'PBR_Plaster_Wall': {
+          const k = `plaster_${spec.wallColor}`;
+          let m = matPool.get(k);
+          if (!m) {
+            m = makeTexturedStd('plaster', spec.wallColor, 0.9, 0.03, 0.72);
+            matPool.set(k, m);
+          }
+          return m;
+        }
+        case 'PBR_Plaster_Trim':
+          return plasterTrimMat;
+        case 'PBR_Accent_Trim': {
+          const k = `accent_${spec.accentColor}`;
+          let m = matPool.get(k);
+          if (!m) {
+            m = makeTexturedStd('plaster', spec.accentColor, 0.74, 0.06, 0.55);
+            matPool.set(k, m);
+          }
+          return m;
+        }
+        case 'PBR_Concrete_Base':
+          return concreteBaseMat;
+        case 'PBR_Concrete_Dark': {
+          const k = `darkconc_${spec.wallColor}`;
+          let m = matPool.get(k);
+          if (!m) {
+            const c = new THREE.Color(spec.wallColor).lerp(new THREE.Color(0x283242), 0.52);
+            m = makeTexturedStd('concrete', c.getHex(), 0.62, 0.24, 0.7);
+            matPool.set(k, m);
+          }
+          return m;
+        }
+        case 'PBR_Brick_Wall': {
+          const k = `brick_${spec.wallColor}`;
+          let m = matPool.get(k);
+          if (!m) {
+            const c = new THREE.Color(spec.wallColor).lerp(new THREE.Color(0xc8a496), 0.35);
+            m = makeTexturedStd('brick', c.getHex(), 0.92, 0.04, 0.95);
+            matPool.set(k, m);
+          }
+          return m;
+        }
+        case 'PBR_Terracotta_Roof':
+          return sharedBuildingMats.terracottaTileMat;
+        case 'PBR_Marble_Trim':
+          return marbleTrimMat;
+        case 'PBR_Wood_Cedar':
+          return cedarWoodMat;
+        case 'Roof_Membrane':
+          return sharedBuildingMats.roofMembraneMat;
+        case 'Metal_Dark':
+          return sharedBuildingMats.darkMetalMat;
+        case 'Metal_Hvac':
+          return hvacMat;
+        case 'Glass_Window_Dark':
+          return darkGlassMat;
+        case 'Glass_Window_Lit':
+          return litWarmGlassMat;
+        case 'Glass_Window_CoolLit':
+          return litCoolGlassMat;
+        case 'Glass_Storefront':
+          return storefrontGlassMat;
+        case 'Glass_Balcony':
+          return sharedBuildingMats.balconyGlassMat;
+        case 'Pool_Water':
+          return sharedBuildingMats.villaPoolMat;
+        case 'Neon_Accent': {
+          if (spec.neonColor === undefined) return sharedBuildingMats.darkMetalMat;
+          let nm = sharedBuildingMats.neonCache.get(spec.neonColor);
+          if (!nm) {
+            nm = new THREE.MeshStandardMaterial({
+              color: spec.neonColor,
+              emissive: spec.neonColor,
+              emissiveIntensity: 1.5,
+              roughness: 0.2,
+            });
+            sharedBuildingMats.neonCache.set(spec.neonColor, nm);
+            neonMaterials.push(nm);
+          }
+          return nm;
+        }
+        default:
+          return plasterTrimMat;
+      }
+    };
+
+    const buildingKitRoot = new THREE.Group();
+    root.add(buildingKitRoot);
+
+    for (let i = 0; i < buildingLods.length; i++) {
+      const bl = buildingLods[i];
+      const b = bl.spec;
+      if (bl.isShowcase || b.id === 'south-pier-lighthouse') continue;
+
+      const variants = STYLE_KIT_MAP[b.style];
+      if (!variants || variants.length === 0) continue;
+
+      let seed = 0;
+      for (let c = 0; c < b.id.length; c++) seed = (seed * 31 + b.id.charCodeAt(c)) >>> 0;
+      const kind = variants[seed % variants.length];
+      const src = kitMap.get(kind);
+      if (!src) continue;
+
+      const metaNode = src.children[0];
+      const nativeW = Number(metaNode?.userData?.nativeWidth) || 18;
+      const nativeH = Number(metaNode?.userData?.nativeHeight) || 18;
+      const nativeD = Number(metaNode?.userData?.nativeDepth) || 18;
+
+      const inst = src.clone(true);
+      inst.position.set(b.x, b.baseY, b.z);
+      inst.scale.set(b.width / nativeW, b.height / nativeH, b.depth / nativeD);
+      // Rotate square-footprint buildings in 90-degree increments for extra skyline variety (exact collider preservation!)
+      if (Math.abs(b.width - b.depth) < 1.2) {
+        inst.rotation.y = ((seed >> 2) % 4) * (Math.PI * 0.5);
+      } else if ((seed & 4) !== 0) {
+        inst.rotation.y = Math.PI;
+      }
+
+      const kitShadows: THREE.Mesh[] = [];
+      inst.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        const rawMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+        const semName = (rawMat && 'name' in rawMat ? rawMat.name : '') || obj.name;
+        obj.material = resolveSemanticMaterial(semName, b);
+        const isPrimaryShell =
+          semName === 'PBR_Plaster_Wall' ||
+          semName === 'PBR_Concrete_Dark' ||
+          semName === 'PBR_Concrete_Base' ||
+          semName === 'PBR_Brick_Wall' ||
+          semName === 'PBR_Plaster_Trim' ||
+          semName === 'PBR_Terracotta_Roof';
+        obj.castShadow = isPrimaryShell;
+        obj.receiveShadow = true;
+        if (isPrimaryShell) kitShadows.push(obj);
+      });
+
+      // Hide procedural fallback & wire the 3D GLB kit instance directly into distance/shadow LOD tracking!
+      bl.group.visible = false;
+      buildingKitRoot.add(inst);
+      bl.group = inst;
+      bl.detailGroup = new THREE.Group(); // Keep full GLB silhouette visible up to maxDistSq (460m / 720m)
+      bl.shadowMeshes = kitShadows;
+    }
   };
 
   const attachGltfFountains = (propsMap: Map<InteriorPropKind, THREE.Group>) => {
@@ -3081,6 +3317,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     yachts,
     palmCrowns,
     applyPhotoTextures,
+    attachBuildingKit,
     attachGltfFountains,
     attachShowcaseBuildings,
     attachWorldProps,

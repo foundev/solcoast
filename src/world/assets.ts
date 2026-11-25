@@ -111,6 +111,39 @@ export type InteriorPropKind =
 
 export type NpcUniformKind = 'concierge' | 'bellhop' | 'maid' | 'bartender' | 'waiter' | 'security';
 
+export type BuildingKitKind =
+  | 'kit_artdeco_ziggurat'
+  | 'kit_artdeco_streamline'
+  | 'kit_artdeco_tripartite'
+  | 'kit_skyscraper_stepped'
+  | 'kit_skyscraper_slanted'
+  | 'kit_skyscraper_cantilever'
+  | 'kit_resort_wave'
+  | 'kit_resort_terrace'
+  | 'kit_med_courtyard'
+  | 'kit_med_belvedere'
+  | 'kit_villa_modern'
+  | 'kit_villa_terrace'
+  | 'kit_club_lounge'
+  | 'kit_wynwood_gallery';
+
+export const BUILDING_KIT_KINDS: BuildingKitKind[] = [
+  'kit_artdeco_ziggurat',
+  'kit_artdeco_streamline',
+  'kit_artdeco_tripartite',
+  'kit_skyscraper_stepped',
+  'kit_skyscraper_slanted',
+  'kit_skyscraper_cantilever',
+  'kit_resort_wave',
+  'kit_resort_terrace',
+  'kit_med_courtyard',
+  'kit_med_belvedere',
+  'kit_villa_modern',
+  'kit_villa_terrace',
+  'kit_club_lounge',
+  'kit_wynwood_gallery',
+];
+
 export const INTERIOR_PROP_KINDS: InteriorPropKind[] = [
   'sofa_luxury',
   'sofa_club',
@@ -1220,6 +1253,45 @@ export async function loadInteriorPropAssets(
   if (ownsDraco) dracoLoader.dispose();
 
   const map = new Map<InteriorPropKind, THREE.Group>();
+  for (const [kind, scene] of entries) {
+    if (scene) map.set(kind, scene);
+  }
+  return map;
+}
+
+/**
+ * Loads all 14 modular 3D architectural building kit GLBs (`public/assets/buildings/*.glb`) in parallel.
+ */
+export async function loadBuildingKitAssets(
+  onItemLoaded?: AssetProgressCallback,
+  sharedDracoLoader?: DRACOLoader,
+): Promise<Map<BuildingKitKind, THREE.Group>> {
+  const gltfLoader = new GLTFLoader();
+  const ownsDraco = !sharedDracoLoader;
+  const dracoLoader = sharedDracoLoader ?? createSharedDracoLoader();
+  gltfLoader.setDRACOLoader(dracoLoader);
+
+  const loadOne = (kind: BuildingKitKind): Promise<[BuildingKitKind, THREE.Group | null]> =>
+    new Promise((resolve) => {
+      gltfLoader.load(
+        `/assets/buildings/${kind}.glb`,
+        (gltf) => {
+          onItemLoaded?.('Constructing 3D architectural skyline…');
+          resolve([kind, gltf.scene]);
+        },
+        undefined,
+        (err) => {
+          console.warn(`[SolCoast] Could not load building kit ${kind}.glb:`, err);
+          onItemLoaded?.('Constructing 3D architectural skyline…');
+          resolve([kind, null]);
+        },
+      );
+    });
+
+  const entries = await Promise.all(BUILDING_KIT_KINDS.map(loadOne));
+  if (ownsDraco) dracoLoader.dispose();
+
+  const map = new Map<BuildingKitKind, THREE.Group>();
   for (const [kind, scene] of entries) {
     if (scene) map.set(kind, scene);
   }

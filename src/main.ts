@@ -71,9 +71,11 @@ import { MinimapRenderer } from './ui/minimap';
 import { NpcDialogueController, type DialogueOption } from './ui/npcDialogue';
 import { QuestJournalController } from './ui/questJournal';
 import {
+  BUILDING_KIT_KINDS,
   INTERIOR_PROP_KINDS,
   INTERIOR_TEXTURE_KEYS,
   createSharedDracoLoader,
+  loadBuildingKitAssets,
   loadGameAssets,
   loadInteriorPropAssets,
   loadInteriorTextures,
@@ -127,8 +129,9 @@ async function bootstrap(): Promise<void> {
     loadingTip.textContent = tips[Math.floor(Math.random() * tips.length)];
   }
 
-  // Total real tracked asset items: 47 core game assets (incl. 6 Blender combat clips) + Blender/CC0 props + 8 interior PBR sets + world build + GPU warm-up
-  const totalSteps = 47 + INTERIOR_PROP_KINDS.length + INTERIOR_TEXTURE_KEYS.length + 3;
+  // Total real tracked asset items: 47 core game assets (incl. 6 Blender combat clips) + Blender/CC0 props + 14 building kit GLBs + 8 interior PBR sets + world build + GPU warm-up
+  const totalSteps =
+    47 + INTERIOR_PROP_KINDS.length + BUILDING_KIT_KINDS.length + INTERIOR_TEXTURE_KEYS.length + 3;
   let completedSteps = 0;
   const advanceLoading = (label?: string, count = 1) => {
     completedSteps = Math.min(totalSteps, completedSteps + count);
@@ -264,12 +267,13 @@ async function bootstrap(): Promise<void> {
   const coastalBoats = createCoastalBoatFleet();
   const boatMeshes = createCoastalBoatMeshes(coastalBoats, scene, () => cityHandles.hideFallbackYachts());
 
-  // Wait for ALL real 3D GLB models, Blender props, HDRI skies & PBR textures behind the loading screen
-  // using ONE shared Draco WASM worker pool (avoids 2 competing worker pools during startup)!
+  // Wait for ALL real 3D GLB models, Blender props, modular building kit, HDRI skies & PBR textures behind the
+  // loading screen using ONE shared Draco WASM worker pool (avoids competing worker pools during startup)!
   const sharedDraco = createSharedDracoLoader();
-  const [assets, propsMap, interiorTexMap] = await Promise.all([
+  const [assets, propsMap, buildingKitMap, interiorTexMap] = await Promise.all([
     loadGameAssets(renderer, (label) => advanceLoading(label), sharedDraco),
     loadInteriorPropAssets((label) => advanceLoading(label), sharedDraco),
+    loadBuildingKitAssets((label) => advanceLoading(label), sharedDraco),
     loadInteriorTextures((label) => advanceLoading(label)),
   ]);
   sharedDraco.dispose();
@@ -335,6 +339,9 @@ async function bootstrap(): Promise<void> {
     cityHandles.attachWorldProps(propsMap);
     streetProps.attachGltfProps(propsMap);
     worldActivityVisuals.attachProps(propsMap);
+  }
+  if (buildingKitMap.size > 0) {
+    cityHandles.attachBuildingKit(buildingKitMap, interiorTexMap);
   }
   interiorSystem.applyPbrTextures(interiorTexMap);
   cityHandles.applyShowcaseTextures(interiorTexMap);
