@@ -179,9 +179,9 @@ async function bootstrap(): Promise<void> {
   composer.addPass(new RenderPass(scene, camera));
   const bloomPass = new UnrealBloomPass(
     new THREE.Vector2(window.innerWidth, window.innerHeight),
-    0.2,
-    0.42,
-    0.92,
+    0.14,
+    0.38,
+    0.96,
   );
   composer.addPass(bloomPass);
   composer.addPass(new OutputPass());
@@ -191,7 +191,7 @@ async function bootstrap(): Promise<void> {
   let lastNightFactor = 0.15;
   const renderFrame = (nightFactor: number, speedNorm = 0) => {
     lastNightFactor = nightFactor;
-    bloomPass.strength = 0.16 + nightFactor * 0.34;
+    bloomPass.strength = 0.12 + nightFactor * 0.24;
     cinematicPass.uniforms.uNightFactor.value = nightFactor;
     cinematicPass.uniforms.uSpeedNorm.value = speedNorm;
     composer.render();

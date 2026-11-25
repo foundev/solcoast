@@ -725,7 +725,8 @@ export function buildRebootedParks(
   const courtMat = new THREE.MeshStandardMaterial({
     map: courtPbr.map,
     roughnessMap: courtPbr.roughnessMap,
-    roughness: 0.78,
+    color: 0xd6dce0,
+    roughness: 0.82,
     metalness: 0.04,
   });
   const courtMesh = new THREE.Mesh(new THREE.BoxGeometry(17.6, 0.06, 30.8), courtMat);
@@ -1070,6 +1071,24 @@ export function buildRebootedParks(
       limestoneMat.roughnessMap = textures.sidewalk.roughnessMap;
       limestoneMat.color.setHex(0xd6d0c4);
       limestoneMat.needsUpdate = true;
+    }
+    if (textures.sand) {
+      const gMap = textures.sand.map.clone();
+      gMap.repeat.set(1, 1);
+      gMap.needsUpdate = true;
+      const gNor = textures.sand.normalMap.clone();
+      gNor.repeat.set(1, 1);
+      gNor.needsUpdate = true;
+      const gRough = textures.sand.roughnessMap.clone();
+      gRough.repeat.set(1, 1);
+      gRough.needsUpdate = true;
+      gravelMat.map = gMap;
+      gravelMat.normalMap = gNor;
+      gravelMat.normalScale.set(1.15, 1.15);
+      gravelMat.roughnessMap = gRough;
+      gravelMat.roughness = 0.94;
+      gravelMat.color.setHex(0xc8beac);
+      gravelMat.needsUpdate = true;
     }
     if (textures.bark) {
       barkMat.map = textures.bark.map;
