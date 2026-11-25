@@ -2828,8 +2828,8 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           const k = `brick_${spec.wallColor}`;
           let m = matPool.get(k);
           if (!m) {
-            const c = new THREE.Color(spec.wallColor).lerp(new THREE.Color(0xc8a496), 0.35);
-            m = makeTexturedStd('brick', c.getHex(), 0.92, 0.04, 0.95);
+            const c = new THREE.Color(spec.wallColor).lerp(new THREE.Color(0xf6ebe4), 0.58);
+            m = makeTexturedStd('brick', c.getHex(), 0.9, 0.04, 0.95);
             matPool.set(k, m);
           }
           return m;

@@ -552,6 +552,26 @@ class BuildingBuilder {
     wg.translate(0, baseY, 0);
     this.push('Glass_Window_Dark', wg);
 
+    // Architectural dark steel curtain-wall mullions framing the slanted glass crown
+    const nCols = 5;
+    for (let i = 0; i <= nCols; i++) {
+      const u = -hw + (w * i) / nCols;
+      this.box('Metal_Dark', 0.24, ty(1), 0.28, u, baseY + ty(1) * 0.5, hd + 0.04);
+      this.box('Metal_Dark', 0.24, ty(-1), 0.28, u, baseY + ty(-1) * 0.5, -hd - 0.04);
+    }
+    const nSide = 4;
+    for (let i = 1; i < nSide; i++) {
+      const t = i / nSide;
+      const zPos = hd - d * t;
+      const colH = h + (hLow - h) * t;
+      this.box('Metal_Dark', 0.28, colH, 0.24, hw + 0.04, baseY + colH * 0.5, zPos);
+      this.box('Metal_Dark', 0.28, colH, 0.24, -hw - 0.04, baseY + colH * 0.5, zPos);
+    }
+    // Horizontal crown spandrel band on front tall glass face
+    this.box('Metal_Dark', w + 0.16, 0.26, 0.28, 0, baseY + h * 0.5, hd + 0.04);
+    // Crisp dark steel fascia along upper front crest
+    this.box('Metal_Dark', w + 0.28, 0.34, 0.34, 0, baseY + h - 0.1, hd);
+
     // Slanted roof membrane cap
     const rPos = [];
     const rUv = [];

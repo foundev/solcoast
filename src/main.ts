@@ -360,6 +360,7 @@ async function bootstrap(): Promise<void> {
   let bustedModalOpen = false;
   let elapsed = 0;
   let autoSaveTimer = 0;
+  let inspectOverride: { cx: number; cy: number; cz: number; tx: number; ty: number; tz: number } | null = null;
   let lastDistrictId: DistrictId = getDistrictAt(player.x, player.z).id;
   let activeInterior: InteriorDef | null = null;
   let interiorTransitionCooldown = 0;
@@ -2279,6 +2280,11 @@ async function bootstrap(): Promise<void> {
     cameraCtrl.update(camera, dt, player, activeVehicle);
     missionNpcRenderer.update(dt, elapsed, camera, player.x, player.z, missions, null, false);
 
+    if (inspectOverride) {
+      camera.position.set(inspectOverride.cx, inspectOverride.cy, inspectOverride.cz);
+      camera.lookAt(inspectOverride.tx, inspectOverride.ty, inspectOverride.tz);
+    }
+
     if (activeVehicle) {
       const driftAmt = activeVehicle.drifting ? clamp(Math.abs(activeVehicle.lateralSpeed) / 10, 0.25, 1) : 0;
       if (activeVehicle.lastShiftKind !== 'none') {
@@ -2431,6 +2437,34 @@ async function bootstrap(): Promise<void> {
   if (loadingScreen) {
     loadingScreen.classList.add('fade-out');
     window.setTimeout(() => loadingScreen.classList.add('hidden'), 520);
+  }
+
+  // Optional visual-inspection camera hook (active ONLY when `?inspect=1` is passed in the URL!)
+  if (new URLSearchParams(window.location.search).get('inspect') === '1') {
+    if (hudEl) hudEl.style.display = 'none';
+    if (loadingScreen) loadingScreen.style.display = 'none';
+    const w = window as unknown as Record<string, unknown>;
+    w.__solcoastReady = true;
+    w.__solcoastInspect = {
+      setView(cx: number, cy: number, cz: number, tx: number, ty: number, tz: number, todHours = 16.6) {
+        paused = true;
+        timeOfDayHours = todHours;
+        inspectOverride = { cx, cy, cz, tx, ty, tz };
+        focusVec.set(tx, ty, tz);
+        const s = sky.update(timeOfDayHours, 0, focusVec);
+        cityHandles.updateAnimation(0, s.nightFactor, s.sunDirection, s.sunColor, s.fogColor, cx, cz);
+        streetProps.update(0, s.nightFactor, cx, cz);
+        interiorSystem.update(0, 0.016, null, cx, cz);
+        camera.position.set(cx, cy, cz);
+        camera.lookAt(tx, ty, tz);
+        camera.updateMatrixWorld(true);
+        renderer.render(scene, camera);
+        return {
+          drawCalls: renderer.info.render.calls,
+          triangles: renderer.info.render.triangles,
+        };
+      },
+    };
   }
 
   // Warm the Rapier3D chunk in idle time after the first real frame so the
