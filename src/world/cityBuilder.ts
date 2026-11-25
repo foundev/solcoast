@@ -26,6 +26,7 @@ import {
   FACADE_TILE_METRICS,
   appendRooftopParapetAndMechanicals,
   appendStreetLevelStorefrontDetails,
+  createHippedTileRoofGeometry,
   createMetricBuildingBox,
   createMetricStorefrontBox,
   createSlantedCrownGeometry,
@@ -533,7 +534,6 @@ function buildBuildingMesh(
   neonMaterials: THREE.MeshStandardMaterial[],
   windowMaterials: THREE.MeshStandardMaterial[],
   lobbyGlassMat: THREE.MeshPhysicalMaterial,
-  lobbyInteriorMat: THREE.MeshStandardMaterial,
   hvacMat: THREE.MeshStandardMaterial,
   shared: SharedBuildingMaterials,
 ): { group: THREE.Group; detailGroup: THREE.Group; shadowMeshes: THREE.Mesh[] } {
@@ -975,66 +975,167 @@ function buildBuildingMesh(
       );
     }
   } else if (b.style === 'villa') {
-    // Sleek cantilevered modernist coastal villa roof + panoramic glass + turquoise pool!
+    // Authentic luxury Miami Modernist Coastal Villa: white stucco, warm cedar soffits & privacy louvers, glass terraces, framed infinity pool!
+    const lowerH = b.height * 0.52;
+    const upperH = b.height * 0.44;
+    const upperW = b.width * 0.84;
+    const upperD = b.depth * 0.82;
+
+    // Ground-floor panoramic villa glass openings framed by dark bronze mullions
+    const lowerGlass = new THREE.Mesh(
+      createMetricStorefrontBox(b.width * 0.78, lowerH - 0.35, b.depth + 0.08, 12.0),
+      [shared.storefrontMat, shared.roofMembraneMat],
+    );
+    lowerGlass.position.y = lowerH * 0.5;
+    detailGroup.add(lowerGlass);
+
+    // Cantilevered mid-floor terrace slab + warm cedar underside soffit + frameless glass terrace railing!
+    const midSlab = new THREE.Mesh(
+      new THREE.BoxGeometry(b.width + 2.2, 0.38, b.depth + 2.2),
+      shared.villaMidSlabMat,
+    );
+    midSlab.position.y = lowerH;
+    midSlab.castShadow = true;
+    group.add(midSlab);
+    pushMergedBox(cedarDetailGeos, b.width + 1.9, 0.12, b.depth + 1.9, 0, lowerH - 0.22, 0);
+    pushMergedBox(glassDetailGeos, b.width + 2.0, 1.0, b.depth + 2.0, 0, lowerH + 0.68, 0);
+    pushMergedBox(darkMetalDetailGeos, b.width + 2.02, 0.06, b.depth + 2.02, 0, lowerH + 1.18, 0);
+
+    // Upper luxury suite volume (panoramic glazing + textured stucco corner shear walls + vertical cedar louver screen)
+    const upperSuite = new THREE.Mesh(
+      createMetricStorefrontBox(upperW, upperH, upperD, 12.0),
+      [shared.storefrontMat, shared.roofMembraneMat],
+    );
+    upperSuite.position.y = lowerH + upperH * 0.5 + 0.16;
+    upperSuite.castShadow = true;
+    group.add(upperSuite);
+    shadowMeshes.push(upperSuite);
+
+    // Architectural stucco wing walls & warm vertical cedar privacy louvers on upper balcony
+    pushMergedBox(trimDetailGeos, 0.65, upperH + 0.2, upperD * 0.62, -upperW * 0.5 - 0.2, lowerH + upperH * 0.5 + 0.15, 0);
+    pushMergedBox(trimDetailGeos, upperW * 0.45, upperH + 0.2, 0.55, upperW * 0.26, lowerH + upperH * 0.5 + 0.15, -upperD * 0.5 - 0.18);
+    for (let s = 0; s < 7; s++) {
+      const lx = upperW * 0.15 + s * 0.42;
+      if (lx < upperW * 0.5 - 0.2) {
+        pushMergedBox(cedarDetailGeos, 0.1, upperH, 0.28, lx, lowerH + upperH * 0.5 + 0.16, upperD * 0.5 + 0.18);
+      }
+    }
+
+    // Deep cantilevered flat roof canopy with warm cedar wood soffit & low perimeter parapet
     const roof = new THREE.Mesh(
-      new THREE.BoxGeometry(b.width + 2.8, 0.65, b.depth + 2.8),
+      new THREE.BoxGeometry(b.width + 2.8, 0.52, b.depth + 2.8),
       shared.villaRoofMat,
     );
-    roof.position.y = b.height + 0.32;
+    roof.position.y = b.height + 0.26;
     roof.castShadow = true;
     group.add(roof);
     shadowMeshes.push(roof);
+    pushMergedBox(cedarDetailGeos, b.width + 2.5, 0.12, b.depth + 2.5, 0, b.height - 0.04, 0);
+    pushMergedBox(darkMetalDetailGeos, b.width + 2.84, 0.14, b.depth + 2.84, 0, b.height + 0.55, 0);
 
-    const midSlab = new THREE.Mesh(
-      new THREE.BoxGeometry(b.width + 1.8, 0.42, b.depth + 1.8),
-      shared.villaMidSlabMat,
-    );
-    midSlab.position.y = b.height * 0.52;
-    detailGroup.add(midSlab);
-
-    const upperH = b.height * 0.44;
-    const villaCore = new THREE.Mesh(
-      new THREE.BoxGeometry(Math.max(1.8, b.width - 2.4), upperH - 0.08, Math.max(1.8, b.depth - 2.4)),
-      lobbyInteriorMat,
-    );
-    villaCore.position.y = b.height * 0.75;
-    group.add(villaCore);
-
-    pushMergedBox(glassDetailGeos, b.width + 0.12, upperH, b.depth + 0.12, 0, b.height * 0.75, 0);
-
-    // Backyard infinity pool deck
-    const pool = new THREE.Mesh(
-      new THREE.BoxGeometry(b.width * 0.55, 0.16, 4.4),
-      shared.villaPoolMat,
-    );
-    pool.position.set(0, 0.08, b.depth * 0.5 + 3.2);
+    // Travertine-coped backyard infinity pool deck
+    const poolW = b.width * 0.56;
+    const poolD = 4.4;
+    const poolZ = b.depth * 0.5 + 3.2;
+    pushMergedBox(trimDetailGeos, poolW + 1.2, 0.22, poolD + 1.2, 0, 0.09, poolZ);
+    const pool = new THREE.Mesh(new THREE.BoxGeometry(poolW, 0.26, poolD), shared.villaPoolMat);
+    pool.position.set(0, 0.11, poolZ);
     detailGroup.add(pool);
   } else if (b.style === 'warehouse-mural') {
-    // Wynwood industrial art gallery sawtooth skylight roof (merged into 1 draw call!)
-    const ridgeCount = Math.max(2, Math.round(b.depth / 8));
-    const ridgeDepth = b.depth / ridgeCount;
+    // Wynwood Arts District industrial gallery warehouse: concrete framing pilasters, steel roll-up doors & sawtooth skylights!
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        pushMergedBox(
+          trimDetailGeos,
+          0.72,
+          b.height + 0.8,
+          0.72,
+          sx * (b.width * 0.5 + 0.04),
+          (b.height + 0.8) * 0.5,
+          sz * (b.depth * 0.5 + 0.04),
+        );
+      }
+    }
+    // Industrial dark-metal corrugated roll-up gallery loading doors on street facades
+    const doorW = Math.min(4.6, b.width * 0.34);
+    const doorH = 3.2;
+    for (const zSign of [-1, 1]) {
+      pushMergedBox(darkMetalDetailGeos, doorW + 0.34, doorH + 0.24, 0.22, 0, doorH * 0.5, zSign * (b.depth * 0.5 + 0.06));
+      for (let ry = 0.55; ry < doorH - 0.2; ry += 0.52) {
+        pushMergedBox(hvacDetailGeos, doorW - 0.1, 0.1, 0.28, 0, ry, zSign * (b.depth * 0.5 + 0.08));
+      }
+      // Steel gallery entrance overhang awning
+      pushMergedBox(darkMetalDetailGeos, doorW + 1.2, 0.14, 1.3, 0, doorH + 0.22, zSign * (b.depth * 0.5 + 0.65));
+    }
+
+    // Authentic industrial sawtooth skylight roof bays (sloped metal roof + vertical clerestory glazing!)
+    const ridgeCount = Math.max(2, Math.round(b.depth / 8.5));
+    const ridgeDepth = (b.depth - 1.4) / ridgeCount;
     for (let r = 0; r < ridgeCount; r++) {
-      pushMergedBox(
-        hvacDetailGeos,
-        b.width * 0.94,
-        1.5,
-        ridgeDepth * 0.55,
-        0,
-        b.height + 0.65,
-        -b.depth * 0.5 + (r + 0.5) * ridgeDepth,
-        0.28,
-      );
+      const rz = -(b.depth - 1.4) * 0.5 + (r + 0.5) * ridgeDepth;
+      pushMergedBox(hvacDetailGeos, b.width - 1.2, 0.35, ridgeDepth * 0.78, 0, b.height + 1.05, rz, 0.32);
+      pushMergedBox(glassDetailGeos, b.width - 1.4, 1.15, 0.14, 0, b.height + 0.82, rz - ridgeDepth * 0.36);
+      pushMergedBox(darkMetalDetailGeos, b.width - 1.1, 0.14, 0.22, 0, b.height + 1.45, rz - ridgeDepth * 0.36);
     }
   } else if (b.style === 'mediterranean') {
-    // Coral Heights / Little Havana hipped terracotta clay-tile roof + shaded stucco eaves
-    const roofRadius = Math.hypot(b.width, b.depth) * 0.54;
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(roofRadius, 3.6, 4), accentMat);
-    roof.rotation.y = Math.PI * 0.25;
-    roof.scale.set(b.width / Math.max(b.width, b.depth), 1, b.depth / Math.max(b.width, b.depth));
-    roof.position.y = b.height + 1.8;
-    group.add(roof);
+    // Authentic Coral Heights / Coral Gables Spanish Revival: overhanging hipped Spanish barrel-tile roof, stone quoins & Juliet balconies!
+    const roofH = clamp(Math.min(b.width, b.depth) * 0.18, 2.6, 4.4);
+    const hippedRoof = new THREE.Mesh(
+      createHippedTileRoofGeometry(b.width, b.depth, roofH, 0.95, 4.2),
+      shared.terracottaTileMat,
+    );
+    hippedRoof.position.y = b.height;
+    hippedRoof.castShadow = true;
+    hippedRoof.receiveShadow = true;
+    group.add(hippedRoof);
+    shadowMeshes.push(hippedRoof);
 
-    pushMergedBox(accentDetailGeos, b.width + 1.6, 0.35, b.depth + 1.6, 0, b.height + 0.08, 0);
+    // Carved limestone roof cornice frieze & corner pilasters
+    pushMergedBox(trimDetailGeos, b.width + 0.85, 0.42, b.depth + 0.85, 0, b.height - 0.16, 0);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        pushMergedBox(
+          trimDetailGeos,
+          0.62,
+          b.height,
+          0.62,
+          sx * (b.width * 0.5 - 0.08),
+          b.height * 0.5,
+          sz * (b.depth * 0.5 - 0.08),
+        );
+      }
+    }
+
+    // Projecting 3D wrought-iron Juliet balconies on upper story facades
+    if (b.height > 8.5) {
+      const balY = 7.3;
+      for (const side of [-1, 1]) {
+        pushMergedBox(trimDetailGeos, b.width * 0.52, 0.22, 0.72, 0, balY, side * (b.depth * 0.5 + 0.32));
+        pushMergedBox(darkMetalDetailGeos, b.width * 0.5, 0.88, 0.08, 0, balY + 0.52, side * (b.depth * 0.5 + 0.64));
+        pushMergedBox(trimDetailGeos, 0.72, 0.22, b.depth * 0.52, side * (b.width * 0.5 + 0.32), balY, 0);
+        pushMergedBox(darkMetalDetailGeos, 0.08, 0.88, b.depth * 0.5, side * (b.width * 0.5 + 0.64), balY + 0.52, 0);
+      }
+    }
+
+    // Optional Coral Gables corner belvedere tower on taller Mediterranean buildings
+    if (b.height > 12 && bSeed % 3 === 0) {
+      const tw = Math.min(b.width, b.depth) * 0.34;
+      const th = 3.2;
+      const tx = b.width * 0.5 - tw * 0.5 - 0.4;
+      const tz = b.depth * 0.5 - tw * 0.5 - 0.4;
+      const turret = new THREE.Mesh(
+        createMetricBuildingBox(tw, th, tw, metric.tileW, metric.tileH),
+        [wallMat, shared.roofMembraneMat],
+      );
+      turret.position.set(tx, b.height + th * 0.5, tz);
+      group.add(turret);
+      const tRoof = new THREE.Mesh(
+        createHippedTileRoofGeometry(tw, tw, 1.8, 0.55, 3.6),
+        shared.terracottaTileMat,
+      );
+      tRoof.position.set(tx, b.height + th, tz);
+      group.add(tRoof);
+    }
   } else if (b.style === 'resort-tower') {
     // North Beach / Sunny Isles oceanfront luxury condo: sculpted wave balconies + glass balustrades + rooftop pool deck!
     const storyStep = 3.6;
@@ -1086,8 +1187,25 @@ function buildBuildingMesh(
       pushMergedBox(cedarDetailGeos, b.width * 0.34, 0.14, 0.16, b.width * 0.24, b.height + 2.8, s * 1.1 - b.depth * 0.22);
     }
   } else if (b.style === 'neon-club') {
-    // Rooftop HVAC box
-    pushMergedBox(hvacDetailGeos, 3.5, 1.8, 2.8, 0, b.height + 0.9, 0);
+    // Midtown architectural lounge & club: dark charcoal facade piers, VIP cantilevered entry portico & acoustic screen!
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        pushMergedBox(
+          darkMetalDetailGeos,
+          0.78,
+          b.height + 0.9,
+          0.78,
+          sx * (b.width * 0.5 + 0.06),
+          (b.height + 0.9) * 0.5,
+          sz * (b.depth * 0.5 + 0.06),
+        );
+      }
+    }
+    // Deep cantilevered VIP entry portico canopy + recessed warm soffit
+    const portW = Math.min(b.width * 0.58, 9.5);
+    pushMergedBox(darkMetalDetailGeos, portW, 0.36, 2.2, 0, 3.7, b.depth * 0.5 + 1.05);
+    pushMergedBox(darkMetalDetailGeos, portW, 0.36, 2.2, 0, 3.7, -b.depth * 0.5 - 1.05);
+    pushMergedBox(hvacDetailGeos, b.width * 0.48, 2.0, b.depth * 0.36, 0, b.height + 1.0, 0);
   }
 
   // Tasteful slender architectural LED/neon tube coves (0.14m crisp light tubes instead of thick glowing blocks!)
@@ -2107,13 +2225,6 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     envMapIntensity: 2.0,
     depthWrite: false,
   });
-  const lobbyInteriorMat = new THREE.MeshStandardMaterial({
-    color: 0xf6e3c4,
-    emissive: 0xffb86c,
-    emissiveIntensity: 0.42,
-    roughness: 0.65,
-  });
-  windowMaterials.push(lobbyInteriorMat);
   const hvacMat = new THREE.MeshStandardMaterial({ color: 0x7e8796, roughness: 0.75, metalness: 0.35 });
 
   const roofMembranePbr = createRoofMembranePbr();
@@ -2237,7 +2348,6 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       neonMaterials,
       windowMaterials,
       lobbyGlassMat,
-      lobbyInteriorMat,
       hvacMat,
       sharedBuildingMats,
     );
