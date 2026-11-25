@@ -2381,9 +2381,50 @@ export function createCityBlueprint(): CityBlueprint {
     propObbs.push({ cx: sl.x, cz: sl.z, halfW: 0.16, halfD: 0.16, rotY: 0 });
   }
 
-  // 10k. Coral Park Basketball Hoop Stanchions (-335, 25 ± 14.4)
+  // 10k. Coral Park Basketball Hoop Stanchions, Bleachers, Backstop Fences, & Park Architecture/Trees!
   for (const side of [-1, 1]) {
     propObbs.push({ cx: -335, cz: 25 + side * 14.4, halfW: 0.18, halfD: 0.18, rotY: 0 });
+  }
+  // Coral Park bleachers, court floodlight poles, baseline backstop fences, & NW Mediterranean pergola columns
+  propObbs.push(
+    { cx: -347.5, cz: 25, halfW: 1.45, halfD: 6.0, rotY: 0 },
+    { cx: -335, cz: 8.4, halfW: 8.6, halfD: 0.16, rotY: 0 },
+    { cx: -335, cz: 41.6, halfW: 8.6, halfD: 0.16, rotY: 0 },
+    { cx: -344.2, cz: 9.2, halfW: 0.22, halfD: 0.22, rotY: 0 },
+    { cx: -325.8, cz: 9.2, halfW: 0.22, halfD: 0.22, rotY: 0 },
+    { cx: -344.2, cz: 40.8, halfW: 0.22, halfD: 0.22, rotY: 0 },
+    { cx: -325.8, cz: 40.8, halfW: 0.22, halfD: 0.22, rotY: 0 },
+  );
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      // Coral Park NW Pergola columns (-356, 7)
+      propObbs.push({ cx: -356 + sx * 3.6, cz: 7 + sz * 2.6, halfW: 0.28, halfD: 0.28, rotY: 0 });
+      // Palm Plaza NW Art Deco Shade Pergola columns (7.5, 7.5)
+      propObbs.push({ cx: 7.5 + sx * 4.1, cz: 7.5 + sz * 3.1, halfW: 0.3, halfD: 0.3, rotY: 0 });
+    }
+  }
+  // Palm Plaza SW Chess Tables (5.5, 42.5) & (9.5, 42.5)
+  propObbs.push(
+    { cx: 5.5, cz: 42.5, halfW: 0.65, halfD: 0.65, rotY: 0 },
+    { cx: 9.5, cz: 42.5, halfW: 0.65, halfD: 0.65, rotY: 0 },
+  );
+  // Grove Botanical Park North Overlook Conservatory planter & Koi Pond boulder banks (-515, -65)
+  propObbs.push(
+    { cx: -515, cz: -86, halfW: 1.1, halfD: 1.1, rotY: 0 },
+    { cx: -515, cz: -72.5, halfW: 3.6, halfD: 1.2, rotY: 0 },
+    { cx: -515, cz: -57.5, halfW: 3.6, halfD: 1.2, rotY: 0 },
+  );
+  // Park Live Oak & Royal Poinciana shade tree trunk colliders across all 3 rebooted parks
+  for (const [tx, tz] of [
+    // Palm Plaza shade trees (keeping East mission walkway @ (40,25) completely clear!)
+    [12, 13], [38, 12], [44, 15], [12, 37], [39, 38], [45, 43], [3, 19], [47, 33],
+    // Coral Park shade trees
+    [-358, 19], [-358, 34], [-355, 46], [-346, 48], [-322, 47], [-312, 42], [-312, 8], [-324, 3],
+    // Grove Botanical Park hillside arboretum trees
+    [-535, -82], [-530, -72], [-536, -56], [-530, -45], [-520, -44], [-505, -45],
+    [-496, -55], [-494, -68], [-498, -81], [-506, -90], [-525, -90], [-540, -67],
+  ] as const) {
+    propObbs.push({ cx: tx, cz: tz, halfW: 0.32, halfD: 0.32, rotY: 0 });
   }
 
   // 10l. South Pier Wooden Railing Bollards

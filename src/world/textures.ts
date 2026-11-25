@@ -1738,3 +1738,350 @@ export function createSmokePuffTexture(): THREE.CanvasTexture {
   ctx.fillRect(0, 0, size, size);
   return new THREE.CanvasTexture(canvas);
 }
+
+/**
+ * Rich, natural Miami St. Augustine park turf PBR texture set:
+ * organic olive/emerald/warm-clover color mottling, subtle stadium-style mowing bands,
+ * fine grass-blade height normal map, and matte botanical roughness (zero flat neon green!).
+ */
+export function createParkGrassPbr(repeatX = 10, repeatY = 10): PbrTextureSet {
+  const size = 512;
+  const dCanvas = document.createElement('canvas');
+  dCanvas.width = size;
+  dCanvas.height = size;
+  const dCtx = dCanvas.getContext('2d')!;
+
+  const rCanvas = document.createElement('canvas');
+  rCanvas.width = size;
+  rCanvas.height = size;
+  const rCtx = rCanvas.getContext('2d')!;
+
+  const height = new Float32Array(size * size);
+  const dImg = dCtx.createImageData(size, size);
+  const rImg = rCtx.createImageData(size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      // Multi-scale organic turf variation (broad warm/cool patches + fine blade grain)
+      const p1 = Math.sin(x * 0.0245 + Math.cos(y * 0.0245) * 1.6) * 0.5 + 0.5;
+      const p2 = Math.cos(y * 0.049 - x * 0.0245) * 0.5 + 0.5;
+      const patch = p1 * 0.6 + p2 * 0.4;
+      const mowStripe = Math.sin((x / size) * Math.PI * 8) * 0.045;
+      const blade = hash2(x, y) * 0.65 + hash2(Math.floor(x / 2), Math.floor(y / 2)) * 0.35;
+      const drySpeck = hash2(x * 1.7 + 19, y * 1.7 + 7) > 0.94 ? 1 : 0;
+
+      // Natural warm subtropical grass tones (olive-emerald, NEVER artificial saturated neon!)
+      let r = 64 + patch * 24 + blade * 18 + mowStripe * 42 + drySpeck * 28;
+      let g = 104 + patch * 26 + blade * 24 + mowStripe * 50 + drySpeck * 18;
+      let b = 46 + patch * 12 + blade * 12 + mowStripe * 20 + drySpeck * 6;
+
+      const idx = (y * size + x) * 4;
+      dImg.data[idx] = Math.min(255, Math.max(0, Math.round(r)));
+      dImg.data[idx + 1] = Math.min(255, Math.max(0, Math.round(g)));
+      dImg.data[idx + 2] = Math.min(255, Math.max(0, Math.round(b)));
+      dImg.data[idx + 3] = 255;
+
+      const rough = Math.round((0.84 + (1 - blade) * 0.13) * 255);
+      rImg.data[idx] = rough;
+      rImg.data[idx + 1] = rough;
+      rImg.data[idx + 2] = rough;
+      rImg.data[idx + 3] = 255;
+
+      height[y * size + x] = blade * 0.78 + patch * 0.22;
+    }
+  }
+  dCtx.putImageData(dImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+
+  const map = new THREE.CanvasTexture(dCanvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(repeatX, repeatY);
+  map.anisotropy = 8;
+  map.colorSpace = THREE.SRGBColorSpace;
+
+  const roughnessMap = new THREE.CanvasTexture(rCanvas);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.repeat.set(repeatX, repeatY);
+
+  const normalMap = heightToNormalTexture(height, size, 2.2, repeatX, repeatY);
+  return { map, normalMap, roughnessMap };
+}
+
+/**
+ * Warm Miami Coral Stone / travertine brick park walkway paver PBR set
+ * with staggered stone blocks, recessed mortar joints, and stone-grain roughness.
+ */
+export function createParkPaverPbr(
+  style: 'travertine' | 'terracotta' | 'gravel' = 'travertine',
+  repeatX = 1,
+  repeatY = 1,
+): PbrTextureSet {
+  const size = 512;
+  const dCanvas = document.createElement('canvas');
+  dCanvas.width = size;
+  dCanvas.height = size;
+  const dCtx = dCanvas.getContext('2d')!;
+
+  const rCanvas = document.createElement('canvas');
+  rCanvas.width = size;
+  rCanvas.height = size;
+  const rCtx = rCanvas.getContext('2d')!;
+
+  const height = new Float32Array(size * size);
+  const dImg = dCtx.createImageData(size, size);
+  const rImg = rCtx.createImageData(size, size);
+
+  const cols = style === 'terracotta' ? 8 : 6;
+  const rows = style === 'terracotta' ? 16 : 12;
+  const cw = size / cols;
+  const rh = size / rows;
+
+  for (let y = 0; y < size; y++) {
+    const row = Math.floor(y / rh);
+    const ly = y - row * rh;
+    for (let x = 0; x < size; x++) {
+      const idx = (y * size + x) * 4;
+      if (style === 'gravel') {
+        const g1 = hash2(Math.floor(x / 2), Math.floor(y / 2));
+        const g2 = hash2(x, y);
+        const pebble = g1 * 0.65 + g2 * 0.35;
+        dImg.data[idx] = Math.round(182 + pebble * 42);
+        dImg.data[idx + 1] = Math.round(170 + pebble * 38);
+        dImg.data[idx + 2] = Math.round(148 + pebble * 34);
+        dImg.data[idx + 3] = 255;
+        const rv = Math.round((0.88 - pebble * 0.14) * 255);
+        rImg.data[idx] = rv;
+        rImg.data[idx + 1] = rv;
+        rImg.data[idx + 2] = rv;
+        rImg.data[idx + 3] = 255;
+        height[y * size + x] = pebble;
+        continue;
+      }
+
+      const xShift = (row % 2) * (cw * 0.5);
+      const sx = (x + xShift) % size;
+      const col = Math.floor(sx / cw);
+      const lx = sx - col * cw;
+
+      const isJoint = lx < 3.5 || lx > cw - 3.5 || ly < 3.0 || ly > rh - 3.0;
+      const tileSeed = hash2(col + 13, row + 29);
+      const grain = hash2(x, y) * 0.5 + hash2(Math.floor(x / 3), Math.floor(y / 3)) * 0.5;
+
+      let r: number;
+      let g: number;
+      let b: number;
+      if (isJoint) {
+        r = 128 + grain * 18;
+        g = 122 + grain * 16;
+        b = 112 + grain * 14;
+      } else if (style === 'terracotta') {
+        r = 178 + tileSeed * 34 + grain * 16;
+        g = 112 + tileSeed * 24 + grain * 14;
+        b = 84 + tileSeed * 18 + grain * 12;
+      } else {
+        r = 212 + tileSeed * 22 + grain * 12;
+        g = 200 + tileSeed * 20 + grain * 12;
+        b = 180 + tileSeed * 18 + grain * 10;
+      }
+      dImg.data[idx] = Math.min(255, Math.round(r));
+      dImg.data[idx + 1] = Math.min(255, Math.round(g));
+      dImg.data[idx + 2] = Math.min(255, Math.round(b));
+      dImg.data[idx + 3] = 255;
+
+      const rv = Math.round((isJoint ? 0.94 : 0.72 + grain * 0.16) * 255);
+      rImg.data[idx] = rv;
+      rImg.data[idx + 1] = rv;
+      rImg.data[idx + 2] = rv;
+      rImg.data[idx + 3] = 255;
+      height[y * size + x] = isJoint ? 0.12 : 0.76 + grain * 0.22;
+    }
+  }
+  dCtx.putImageData(dImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+
+  const map = new THREE.CanvasTexture(dCanvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(repeatX, repeatY);
+  map.anisotropy = 8;
+  map.colorSpace = THREE.SRGBColorSpace;
+
+  const roughnessMap = new THREE.CanvasTexture(rCanvas);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.repeat.set(repeatX, repeatY);
+
+  const normalMap = heightToNormalTexture(height, size, 2.0, repeatX, repeatY);
+  return { map, normalMap, roughnessMap };
+}
+
+/**
+ * Full regulation Miami coastal acrylic basketball court PBR texture (1024x1024):
+ * weathered painted concrete grain, deep oceanic teal court apron, rich sunset-coral keys
+ * and center circle, crisp white sidelines, baselines, 3-point arcs, free-throw lanes & hash marks!
+ */
+export function createBasketballCourtPbr(): PbrTextureSet {
+  const w = 512;
+  const h = 1024;
+  const dCanvas = document.createElement('canvas');
+  dCanvas.width = w;
+  dCanvas.height = h;
+  const ctx = dCanvas.getContext('2d')!;
+
+  const rCanvas = document.createElement('canvas');
+  rCanvas.width = w;
+  rCanvas.height = h;
+  const rCtx = rCanvas.getContext('2d')!;
+
+  // 1. Out-of-bounds concrete apron (warm slate-coastal teal)
+  ctx.fillStyle = '#2d4b57';
+  ctx.fillRect(0, 0, w, h);
+
+  // 2. Main playing court surface (deep Miami turquoise-teal acrylic)
+  const padX = 44;
+  const padY = 48;
+  const cw = w - padX * 2;
+  const ch = h - padY * 2;
+  ctx.fillStyle = '#1c6d7d';
+  ctx.fillRect(padX, padY, cw, ch);
+
+  // 3. Painted sunset-coral keys & center jump circle
+  const keyW = cw * 0.34;
+  const keyH = ch * 0.19;
+  const keyX = (w - keyW) * 0.5;
+  ctx.fillStyle = '#d45a6e';
+  ctx.fillRect(keyX, padY, keyW, keyH);
+  ctx.fillRect(keyX, h - padY - keyH, keyW, keyH);
+
+  ctx.beginPath();
+  ctx.arc(w * 0.5, h * 0.5, cw * 0.135, 0, Math.PI * 2);
+  ctx.fillStyle = '#d45a6e';
+  ctx.fill();
+
+  // 4. Crisp regulation white court markings
+  ctx.strokeStyle = '#f2f5f7';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(padX, padY, cw, ch);
+
+  // Half-court line & center circle
+  ctx.beginPath();
+  ctx.moveTo(padX, h * 0.5);
+  ctx.lineTo(w - padX, h * 0.5);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(w * 0.5, h * 0.5, cw * 0.135, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Both ends: free-throw lane, free-throw circle, restricted arc, & 3-point arc!
+  const drawEndMarkings = (isTop: boolean) => {
+    const baseY = isTop ? padY : h - padY;
+    const dir = isTop ? 1 : -1;
+    const ftY = baseY + dir * keyH;
+    const hoopY = baseY + dir * (ch * 0.055);
+
+    // Key box
+    ctx.strokeRect(keyX, isTop ? baseY : ftY, keyW, keyH);
+
+    // Free-throw circle
+    ctx.beginPath();
+    ctx.arc(w * 0.5, ftY, keyW * 0.5, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 3-point corner lines + arc
+    const cornerInset = cw * 0.085;
+    const arcR = cw * 0.415;
+    const cornerLen = ch * 0.095;
+    ctx.beginPath();
+    ctx.moveTo(padX + cornerInset, baseY);
+    ctx.lineTo(padX + cornerInset, baseY + dir * cornerLen);
+    ctx.moveTo(w - padX - cornerInset, baseY);
+    ctx.lineTo(w - padX - cornerInset, baseY + dir * cornerLen);
+    ctx.stroke();
+
+    ctx.beginPath();
+    if (isTop) {
+      ctx.arc(w * 0.5, hoopY, arcR, 0.12 * Math.PI, 0.88 * Math.PI);
+    } else {
+      ctx.arc(w * 0.5, hoopY, arcR, 1.12 * Math.PI, 1.88 * Math.PI);
+    }
+    ctx.stroke();
+
+    // Lane hash ticks
+    for (let k = 1; k <= 4; k++) {
+      const ty = baseY + dir * (keyH * (0.28 + k * 0.16));
+      ctx.beginPath();
+      ctx.moveTo(keyX - 10, ty);
+      ctx.lineTo(keyX, ty);
+      ctx.moveTo(keyX + keyW, ty);
+      ctx.lineTo(keyX + keyW + 10, ty);
+      ctx.stroke();
+    }
+  };
+  drawEndMarkings(true);
+  drawEndMarkings(false);
+
+  // 5. Realistic concrete micro-grain & subtle shoe-scuff wear overlay
+  const dImg = ctx.getImageData(0, 0, w, h);
+  const rImg = rCtx.createImageData(w, h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const n = (hash2(x, y) - 0.5) * 16;
+      const idx = (y * w + x) * 4;
+      dImg.data[idx] = Math.min(255, Math.max(0, Math.round(dImg.data[idx] + n)));
+      dImg.data[idx + 1] = Math.min(255, Math.max(0, Math.round(dImg.data[idx + 1] + n)));
+      dImg.data[idx + 2] = Math.min(255, Math.max(0, Math.round(dImg.data[idx + 2] + n)));
+      const rv = Math.round((0.66 + (hash2(x + 7, y + 13) - 0.5) * 0.16) * 255);
+      rImg.data[idx] = rv;
+      rImg.data[idx + 1] = rv;
+      rImg.data[idx + 2] = rv;
+      rImg.data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(dImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+
+  const map = new THREE.CanvasTexture(dCanvas);
+  map.anisotropy = 8;
+  map.colorSpace = THREE.SRGBColorSpace;
+  const roughnessMap = new THREE.CanvasTexture(rCanvas);
+  const normalMap = roughnessMap;
+  return { map, normalMap, roughnessMap };
+}
+
+/**
+ * Tileable diamond chain-link fence alpha texture for authentic park athletic court backstops.
+ */
+export function createChainLinkTexture(repeatX = 14, repeatY = 4): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  ctx.strokeStyle = 'rgba(195, 206, 218, 0.85)';
+  ctx.lineWidth = 4;
+  const step = 32;
+  for (let i = -size; i <= size * 2; i += step) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i + size, size);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(i + size, 0);
+    ctx.lineTo(i, size);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = 4;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
