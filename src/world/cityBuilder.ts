@@ -557,24 +557,24 @@ function buildBuildingMesh(
   // Special Landmark: Circular Ribbed Sol Coast Stadium / Arena!
   if (b.style === 'stadium') {
     const outerR = b.width * 0.48;
-    const bowlMat = new THREE.MeshStandardMaterial({ color: 0xe6edf5, roughness: 0.42, metalness: 0.18 });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x182436, roughness: 0.35, metalness: 0.55 });
+    const bowlMat = shared.stuccoTrimMat;
+    const darkMat = shared.darkMetalMat;
     const neonCyan = new THREE.MeshStandardMaterial({
       color: 0x00f0ff,
       emissive: 0x00f0ff,
-      emissiveIntensity: 1.8,
+      emissiveIntensity: 1.6,
       roughness: 0.2,
     });
     const neonPink = new THREE.MeshStandardMaterial({
       color: 0xff2e93,
       emissive: 0xff2e93,
-      emissiveIntensity: 1.6,
+      emissiveIntensity: 1.5,
       roughness: 0.2,
     });
     neonMaterials.push(neonCyan, neonPink);
 
     const bowl = new THREE.Mesh(
-      new THREE.CylinderGeometry(outerR * 1.04, outerR * 0.92, b.height * 0.72, 28),
+      new THREE.CylinderGeometry(outerR * 1.04, outerR * 0.92, b.height * 0.72, 32),
       bowlMat,
     );
     bowl.position.y = b.height * 0.36;
@@ -583,46 +583,58 @@ function buildBuildingMesh(
     group.add(bowl);
     shadowMeshes.push(bowl);
 
-    // Panoramic dark concourse glass band
+    // Textured ground-level ticket & entry concourse ring + upper panoramic club glass band
+    const baseConcourse = new THREE.Mesh(
+      new THREE.CylinderGeometry(outerR * 0.96, outerR * 0.95, 4.2, 32),
+      shared.storefrontMat,
+    );
+    baseConcourse.position.y = 2.1;
+    group.add(baseConcourse);
+
     const concourse = new THREE.Mesh(
-      new THREE.CylinderGeometry(outerR * 1.055, outerR * 0.98, 4.6, 28),
+      new THREE.CylinderGeometry(outerR * 1.055, outerR * 0.99, 3.8, 32),
       lobbyGlassMat,
     );
-    concourse.position.y = 4.2;
+    concourse.position.y = 8.4;
     detailGroup.add(concourse);
 
-    // Iconic cantilevered halo roof canopy + glowing neon stadium crown
-    const roofRim = new THREE.Mesh(new THREE.TorusGeometry(outerR * 0.94, 2.3, 12, 32), bowlMat);
+    // Cantilevered halo roof canopy + dark structural oculus truss ring + slender neon arena crown
+    const roofRim = new THREE.Mesh(new THREE.TorusGeometry(outerR * 0.94, 2.2, 12, 36), bowlMat);
     roofRim.rotation.x = Math.PI * 0.5;
     roofRim.position.y = b.height * 0.78;
     roofRim.castShadow = true;
     group.add(roofRim);
     shadowMeshes.push(roofRim);
 
+    const oculusTruss = new THREE.Mesh(new THREE.TorusGeometry(outerR * 0.68, 0.7, 10, 32), darkMat);
+    oculusTruss.rotation.x = Math.PI * 0.5;
+    oculusTruss.position.y = b.height * 0.91;
+    group.add(oculusTruss);
+
     const innerDome = new THREE.Mesh(
-      new THREE.CylinderGeometry(outerR * 0.68, outerR * 0.94, 3.8, 28),
-      darkMat,
+      new THREE.CylinderGeometry(outerR * 0.68, outerR * 0.94, 3.6, 32),
+      shared.roofMembraneMat,
     );
     innerDome.position.y = b.height * 0.85;
     group.add(innerDome);
 
-    const crownGlow = new THREE.Mesh(new THREE.TorusGeometry(outerR * 1.05, 0.42, 8, 36), neonCyan);
+    const crownGlow = new THREE.Mesh(new THREE.TorusGeometry(outerR * 1.045, 0.22, 8, 40), neonCyan);
     crownGlow.rotation.x = Math.PI * 0.5;
     crownGlow.position.y = b.height * 0.78;
     group.add(crownGlow);
 
-    const lowerGlow = new THREE.Mesh(new THREE.TorusGeometry(outerR * 1.03, 0.3, 8, 36), neonPink);
+    const lowerGlow = new THREE.Mesh(new THREE.TorusGeometry(outerR * 1.025, 0.16, 8, 40), neonPink);
     lowerGlow.rotation.x = Math.PI * 0.5;
-    lowerGlow.position.y = 7.0;
+    lowerGlow.position.y = 6.3;
     detailGroup.add(lowerGlow);
 
-    // Architectural radial exterior ribs merged into 1 draw call!
+    // 24 sculptural radial exterior buttress ribs merged into 1 draw call!
     const ribGeos: THREE.BufferGeometry[] = [];
-    for (let i = 0; i < 16; i++) {
-      const ang = (i / 16) * Math.PI * 2;
-      const g = new THREE.BoxGeometry(0.85, b.height * 0.76, 1.8);
+    for (let i = 0; i < 24; i++) {
+      const ang = (i / 24) * Math.PI * 2;
+      const g = new THREE.BoxGeometry(0.68, b.height * 0.78, 1.9);
       g.rotateY(-ang);
-      g.translate(Math.cos(ang) * outerR * 1.01, b.height * 0.38, Math.sin(ang) * outerR * 1.01);
+      g.translate(Math.cos(ang) * outerR * 1.01, b.height * 0.39, Math.sin(ang) * outerR * 1.01);
       ribGeos.push(g);
     }
     addMergedGroup(detailGroup, ribGeos, bowlMat);
@@ -2555,11 +2567,11 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     const lotDz = -64 - focusZ;
     lotGroup.visible = lotDx * lotDx + lotDz * lotDz < 220 * 220;
 
-    const neonIntensity = 0.65 + nightFactor * 2.1;
+    const neonIntensity = 0.28 + Math.pow(nightFactor, 1.15) * 2.15;
     for (const mat of neonMaterials) {
       mat.emissiveIntensity = neonIntensity;
     }
-    const winIntensity = 0.08 + nightFactor * 1.25;
+    const winIntensity = 0.02 + Math.pow(nightFactor, 1.35) * 1.35;
     for (const mat of windowMaterials) {
       mat.emissiveIntensity = winIntensity;
     }

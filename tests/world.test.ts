@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { resolveCircleAABB, resolveCircleOBB } from '../src/core/math';
+import {
+  FACADE_TILE_METRICS,
+  appendRooftopParapetAndMechanicals,
+  appendStreetLevelStorefrontDetails,
+  createHippedTileRoofGeometry,
+  createMetricBuildingBox,
+  createSlantedCrownGeometry,
+} from '../src/world/buildingGeometry';
 import { MISSIONS } from '../src/systems/missions';
 import {
   AIRFIELD_BOUNDS,
@@ -249,6 +257,58 @@ describe('Sol Coast World Blueprint', () => {
           `mission ${m.id} start overlapping outdoor prop OBB at (${obb.cx}, ${obb.cz})`,
         ).toBe(false);
       }
+    }
+  });
+
+  it('builds metric-UV architectural building boxes with dedicated roof material groups, sloped crowns, hipped tile roofs, storefronts & rooftop mechanicals', () => {
+    // 1. Metric UV box assigns walls (+X,-X,+Z,-Z) to materialIndex 0 and roof/bottom (+Y,-Y) to materialIndex 1
+    const box = createMetricBuildingBox(24, 37, 12, 16, 29.6, 8);
+    expect(box.groups.length).toBe(6);
+    expect(box.groups[0].materialIndex).toBe(0); // +X wall
+    expect(box.groups[1].materialIndex).toBe(0); // -X wall
+    expect(box.groups[2].materialIndex).toBe(1); // +Y roof (never windows!)
+    expect(box.groups[3].materialIndex).toBe(1); // -Y underside
+    expect(box.groups[4].materialIndex).toBe(0); // +Z wall
+    expect(box.groups[5].materialIndex).toBe(0); // -Z wall
+
+    // Verify metric UVs: +X face width=12 -> maxU = 12/16 = 0.75; +Z face width=24 -> maxU = 24/16 = 1.5 (zero stretch!)
+    const uv = box.attributes.uv;
+    let maxUX = 0;
+    for (let i = 0; i < 4; i++) maxUX = Math.max(maxUX, uv.getX(i));
+    let maxUZ = 0;
+    for (let i = 16; i < 20; i++) maxUZ = Math.max(maxUZ, uv.getX(i));
+    expect(maxUX).toBeCloseTo(12 / 16, 4);
+    expect(maxUZ).toBeCloseTo(24 / 16, 4);
+
+    // 2. Slanted glass skyscraper crown & 4-slope overhanging Spanish barrel-tile hipped roof generate valid normals/UVs
+    const slanted = createSlantedCrownGeometry(20, 10, 16, 16, 29.6, false);
+    expect(slanted.groups.length).toBe(2);
+    expect(slanted.groups[0].materialIndex).toBe(0);
+    expect(slanted.groups[1].materialIndex).toBe(1);
+    expect(slanted.attributes.normal.count).toBe(slanted.attributes.position.count);
+
+    const hipped = createHippedTileRoofGeometry(22, 14, 3.4, 0.95, 4.2);
+    expect(hipped.attributes.position.count).toBeGreaterThanOrEqual(16);
+    expect(hipped.attributes.normal.count).toBe(hipped.attributes.position.count);
+
+    // 3. Every building style has valid metric tile definitions & batched storefront/rooftop detail generators work
+    for (const b of blueprint.buildings) {
+      const m = FACADE_TILE_METRICS[b.style];
+      expect(m.tileW).toBeGreaterThan(0);
+      expect(m.tileH).toBeGreaterThan(0);
+    }
+
+    const trim: import('three').BufferGeometry[] = [];
+    const dark: import('three').BufferGeometry[] = [];
+    const canopy: import('three').BufferGeometry[] = [];
+    const hvac: import('three').BufferGeometry[] = [];
+    appendStreetLevelStorefrontDetails(22, 18, 3.8, trim, dark, canopy, true);
+    appendRooftopParapetAndMechanicals(22, 18, 24, 7, trim, hvac, dark);
+    expect(trim.length).toBeGreaterThan(10);
+    expect(dark.length).toBeGreaterThan(8);
+    expect(hvac.length).toBeGreaterThanOrEqual(2);
+    for (const g of [...trim, ...dark, ...canopy, ...hvac, box, slanted, hipped]) {
+      g.dispose();
     }
   });
 });
