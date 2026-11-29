@@ -6,6 +6,20 @@ import {
   speedToMph,
   type VehicleState,
 } from '../entities/vehicle';
+import {
+  createPresetSettings,
+  matchPresetName,
+  type DrawDistanceLevel,
+  type GraphicsPresetId,
+  type GraphicsSettings,
+  type HardwareProfile,
+  type MinimapMode,
+  type OceanQuality,
+  type PostProcessingMode,
+  type ReflectionsQuality,
+  type ShadowQuality,
+  type WindowPeekMode,
+} from '../systems/graphicsSettings';
 import { MISSIONS, type MissionManager } from '../systems/missions';
 import { computePlayerRank } from '../systems/persistence';
 import { CASH_STASHES } from '../systems/worldActivities';
@@ -33,6 +47,9 @@ export class HudController {
   private readonly bustedChargesList = document.getElementById('busted-charges-list');
   private readonly bustedFineEl = document.getElementById('busted-fine');
   public readonly btnBustedContinue = document.getElementById('btn-busted-continue');
+  private readonly perfEl = document.getElementById('hud-perf')!;
+  private readonly minimapPanel = document.getElementById('minimap-panel')!;
+  public readonly btnHudMenu = document.getElementById('btn-hud-menu')!;
 
   private readonly missionPanel = document.getElementById('mission-panel')!;
   private readonly missionCatEl = document.getElementById('mission-category')!;
@@ -64,11 +81,52 @@ export class HudController {
 
   public readonly pauseOverlay = document.getElementById('pause-overlay')!;
   private readonly pauseMissionList = document.getElementById('pause-mission-list')!;
+  private readonly tabBtnPerf = document.getElementById('tab-btn-perf')!;
+  private readonly tabBtnWorld = document.getElementById('tab-btn-world')!;
+  private readonly tabPanelPerf = document.getElementById('tab-panel-perf')!;
+  private readonly tabPanelWorld = document.getElementById('tab-panel-world')!;
+  private readonly gfxHwSummaryEl = document.getElementById('gfx-hardware-summary')!;
+  private readonly gfxLiveMetricsEl = document.getElementById('gfx-live-metrics')!;
+  private readonly gfxReloadBanner = document.getElementById('gfx-reload-banner')!;
+  public readonly btnReloadNow = document.getElementById('btn-reload-now')!;
+  private readonly presetCustomBadge = document.getElementById('preset-custom-badge')!;
+  private readonly presetBtns: Record<'auto' | GraphicsPresetId, HTMLButtonElement> = {
+    auto: document.getElementById('preset-auto') as HTMLButtonElement,
+    low: document.getElementById('preset-low') as HTMLButtonElement,
+    medium: document.getElementById('preset-medium') as HTMLButtonElement,
+    high: document.getElementById('preset-high') as HTMLButtonElement,
+    ultra: document.getElementById('preset-ultra') as HTMLButtonElement,
+  };
+  private readonly selResScale = document.getElementById('gfx-res-scale') as HTMLSelectElement;
+  private readonly selFpsLimit = document.getElementById('gfx-fps-limit') as HTMLSelectElement;
+  private readonly selShadows = document.getElementById('gfx-shadows') as HTMLSelectElement;
+  private readonly selPostFx = document.getElementById('gfx-postfx') as HTMLSelectElement;
+  private readonly selReflections = document.getElementById('gfx-reflections') as HTMLSelectElement;
+  private readonly selOcean = document.getElementById('gfx-ocean') as HTMLSelectElement;
+  private readonly selInteriorLights = document.getElementById('gfx-interior-lights') as HTMLSelectElement;
+  private readonly selAnisotropy = document.getElementById('gfx-anisotropy') as HTMLSelectElement;
+  private readonly selDrawDist = document.getElementById('gfx-draw-dist') as HTMLSelectElement;
+  private readonly selTraffic = document.getElementById('gfx-traffic') as HTMLSelectElement;
+  private readonly selPeds = document.getElementById('gfx-peds') as HTMLSelectElement;
+  private readonly selWindowPeek = document.getElementById('gfx-window-peek') as HTMLSelectElement;
+  private readonly selMinimap = document.getElementById('gfx-minimap') as HTMLSelectElement;
+  private readonly chkDynamicRes = document.getElementById('gfx-dynamic-res') as HTMLInputElement;
+  private readonly chkAntialias = document.getElementById('gfx-antialias') as HTMLInputElement;
+  private readonly chkStreetProps = document.getElementById('gfx-street-props') as HTMLInputElement;
+  private readonly chkPalms = document.getElementById('gfx-palms') as HTMLInputElement;
+  private readonly chkBoats = document.getElementById('gfx-boats') as HTMLInputElement;
+  private readonly chkFountains = document.getElementById('gfx-fountains') as HTMLInputElement;
+  private readonly chkParticles = document.getElementById('gfx-particles') as HTMLInputElement;
+  private readonly chkRagdolls = document.getElementById('gfx-ragdolls') as HTMLInputElement;
+  private readonly chkPerfHud = document.getElementById('gfx-perf-hud') as HTMLInputElement;
   public readonly btnResume = document.getElementById('btn-resume')!;
   public readonly btnSave = document.getElementById('btn-save')!;
   public readonly btnExport = document.getElementById('btn-export')!;
   public readonly btnAudio = document.getElementById('btn-audio')!;
   public readonly btnReset = document.getElementById('btn-reset')!;
+
+  private initialAntialias = true;
+  private currentSettings: GraphicsSettings | null = null;
 
   private bannerTimer: number | null = null;
   private comboTimer: number | null = null;
@@ -147,6 +205,207 @@ export class HudController {
     this.btnAudio.textContent = `Audio: ${enabled ? 'ON' : 'OFF'}`;
   }
 
+  public setPauseTab(tab: 'perf' | 'world'): void {
+    const isPerf = tab === 'perf';
+    this.tabBtnPerf.classList.toggle('active', isPerf);
+    this.tabBtnWorld.classList.toggle('active', !isPerf);
+    this.tabBtnPerf.setAttribute('aria-selected', String(isPerf));
+    this.tabBtnWorld.setAttribute('aria-selected', String(!isPerf));
+    this.tabPanelPerf.classList.toggle('hidden', !isPerf);
+    this.tabPanelWorld.classList.toggle('hidden', isPerf);
+  }
+
+  public initGraphicsControls(
+    hw: HardwareProfile,
+    initialSettings: GraphicsSettings,
+    activeWebGLAntialias: boolean,
+    onChange: (next: GraphicsSettings) => void,
+  ): void {
+    this.initialAntialias = activeWebGLAntialias;
+    this.gfxHwSummaryEl.textContent = `Detected: ${hw.summary}`;
+    this.syncGraphicsControls(initialSettings);
+
+    this.tabBtnPerf.addEventListener('click', () => this.setPauseTab('perf'));
+    this.tabBtnWorld.addEventListener('click', () => this.setPauseTab('world'));
+    this.btnReloadNow.addEventListener('click', () => window.location.reload());
+
+    const applyUpdate = (mutator: (draft: GraphicsSettings) => void) => {
+      if (!this.currentSettings) return;
+      const next: GraphicsSettings = { ...this.currentSettings };
+      mutator(next);
+      next.preset = matchPresetName(next);
+      this.syncGraphicsControls(next);
+      onChange(next);
+    };
+
+    const applyPreset = (id: GraphicsPresetId) => {
+      const prevPerfHud = this.currentSettings?.showPerfOverlay ?? true;
+      const next = createPresetSettings(id);
+      next.showPerfOverlay = prevPerfHud;
+      this.syncGraphicsControls(next);
+      onChange(next);
+    };
+
+    this.presetBtns.auto.addEventListener('click', () => applyPreset(hw.recommendedPreset));
+    this.presetBtns.low.addEventListener('click', () => applyPreset('low'));
+    this.presetBtns.medium.addEventListener('click', () => applyPreset('medium'));
+    this.presetBtns.high.addEventListener('click', () => applyPreset('high'));
+    this.presetBtns.ultra.addEventListener('click', () => applyPreset('ultra'));
+
+    this.selResScale.addEventListener('change', () =>
+      applyUpdate((d) => {
+        d.resolutionScale = Number(this.selResScale.value);
+      }),
+    );
+    this.selFpsLimit.addEventListener('change', () =>
+      applyUpdate((d) => {
+        d.fpsLimit = Number(this.selFpsLimit.value) as 0 | 30 | 60;
+      }),
+    );
+    this.selShadows.addEventListener('change', () =>
+      applyUpdate((d) => {
+        d.shadows = this.selShadows.value as ShadowQuality;
+      }),
+    );
+    this.selPostFx.addEventListener('change', () =>
+      applyUpdate((d) => {
+        d.postProcessing = this.selPostFx.value as PostProcessingMode;
+      }),
+    );
+    this.selReflections.addEventListener('change', () =>
+      applyUpdate((d) => {
+        d.reflections = this.selReflections.value as ReflectionsQuality;
+      }),
+    );
+    this.selOcean.addEventListener('change', () =>
+      applyUpdate((d) => {
+        d.oceanQuality = this.selOcean.value as OceanQuality;
+      }),
+    );
+    this.selInteriorLights.addEventListener('change', () =>
+      applyUpdate((d) => {
+        d.interiorLightBudget = Number(this.selInteriorLights.value) as 2 | 4 | 8;
+      }),
+    );
+    this.selAnisotropy.addEventListener('change', () =>
+      applyUpdate((d) => {
+        d.anisotropy = Number(this.selAnisotropy.value) as 1 | 2 | 4 | 8;
+      }),
+    );
+    this.selDrawDist.addEventListener('change', () =>
+      applyUpdate((d) => {
+        d.drawDistance = this.selDrawDist.value as DrawDistanceLevel;
+      }),
+    );
+    this.selTraffic.addEventListener('change', () =>
+      applyUpdate((d) => {
+        d.trafficDensity = Number(this.selTraffic.value);
+      }),
+    );
+    this.selPeds.addEventListener('change', () =>
+      applyUpdate((d) => {
+        d.pedestrianDensity = Number(this.selPeds.value);
+      }),
+    );
+    this.selWindowPeek.addEventListener('change', () =>
+      applyUpdate((d) => {
+        d.windowPeek = this.selWindowPeek.value as WindowPeekMode;
+      }),
+    );
+    this.selMinimap.addEventListener('change', () =>
+      applyUpdate((d) => {
+        d.minimap = this.selMinimap.value as MinimapMode;
+      }),
+    );
+
+    this.chkDynamicRes.addEventListener('change', () =>
+      applyUpdate((d) => {
+        d.dynamicResolution = this.chkDynamicRes.checked;
+      }),
+    );
+    this.chkAntialias.addEventListener('change', () =>
+      applyUpdate((d) => {
+        d.antialias = this.chkAntialias.checked;
+      }),
+    );
+    this.chkStreetProps.addEventListener('change', () =>
+      applyUpdate((d) => {
+        d.streetProps = this.chkStreetProps.checked;
+      }),
+    );
+    this.chkPalms.addEventListener('change', () =>
+      applyUpdate((d) => {
+        d.palmTrees = this.chkPalms.checked;
+      }),
+    );
+    this.chkBoats.addEventListener('change', () =>
+      applyUpdate((d) => {
+        d.boats = this.chkBoats.checked;
+      }),
+    );
+    this.chkFountains.addEventListener('change', () =>
+      applyUpdate((d) => {
+        d.fountainsAndBirds = this.chkFountains.checked;
+      }),
+    );
+    this.chkParticles.addEventListener('change', () =>
+      applyUpdate((d) => {
+        d.particlesAndSkids = this.chkParticles.checked;
+      }),
+    );
+    this.chkRagdolls.addEventListener('change', () =>
+      applyUpdate((d) => {
+        d.rapierRagdolls = this.chkRagdolls.checked;
+      }),
+    );
+    this.chkPerfHud.addEventListener('change', () =>
+      applyUpdate((d) => {
+        d.showPerfOverlay = this.chkPerfHud.checked;
+      }),
+    );
+  }
+
+  public syncGraphicsControls(s: GraphicsSettings): void {
+    this.currentSettings = { ...s };
+    for (const id of ['low', 'medium', 'high', 'ultra'] as const) {
+      this.presetBtns[id].classList.toggle('active', s.preset === id);
+    }
+    this.presetBtns.auto.classList.remove('active');
+    this.presetCustomBadge.classList.toggle('hidden', s.preset !== 'custom');
+    this.gfxReloadBanner.classList.toggle('hidden', s.antialias === this.initialAntialias);
+
+    this.selResScale.value = String(s.resolutionScale);
+    this.selFpsLimit.value = String(s.fpsLimit);
+    this.selShadows.value = s.shadows;
+    this.selPostFx.value = s.postProcessing;
+    this.selReflections.value = s.reflections;
+    this.selOcean.value = s.oceanQuality;
+    this.selInteriorLights.value = String(s.interiorLightBudget);
+    this.selAnisotropy.value = String(s.anisotropy);
+    this.selDrawDist.value = s.drawDistance;
+    this.selTraffic.value = String(s.trafficDensity);
+    this.selPeds.value = String(s.pedestrianDensity);
+    this.selWindowPeek.value = s.windowPeek;
+    this.selMinimap.value = s.minimap;
+
+    this.chkDynamicRes.checked = s.dynamicResolution;
+    this.chkAntialias.checked = s.antialias;
+    this.chkStreetProps.checked = s.streetProps;
+    this.chkPalms.checked = s.palmTrees;
+    this.chkBoats.checked = s.boats;
+    this.chkFountains.checked = s.fountainsAndBirds;
+    this.chkParticles.checked = s.particlesAndSkids;
+    this.chkRagdolls.checked = s.rapierRagdolls;
+    this.chkPerfHud.checked = s.showPerfOverlay;
+
+    this.setHidden(this.minimapPanel, s.minimap === 'off');
+    this.setHidden(this.perfEl, !s.showPerfOverlay);
+  }
+
+  public updatePerfMetrics(summary: string): void {
+    this.setText(this.gfxLiveMetricsEl, summary);
+  }
+
   public setPauseMenu(
     open: boolean,
     missions: MissionManager,
@@ -209,7 +468,13 @@ export class HudController {
     collectedStashCount?: number;
     activeInteriorId?: InteriorId | null;
     fps?: number;
+    frameMs?: number;
     drawCalls?: number;
+    triangles?: number;
+    renderWidth?: number;
+    renderHeight?: number;
+    effectiveScale?: number;
+    showPerfOverlay?: boolean;
   }): void {
     const {
       timeLabel,
@@ -229,7 +494,13 @@ export class HudController {
       collectedStashCount = 0,
       activeInteriorId = null,
       fps,
+      frameMs,
       drawCalls,
+      triangles,
+      renderWidth,
+      renderHeight,
+      effectiveScale,
+      showPerfOverlay = true,
     } = params;
 
     this.setText(this.clockEl, timeLabel);
@@ -271,11 +542,25 @@ export class HudController {
         this.arrestBarFill.style.width = `${Math.round(arrestProgress * 100)}%`;
       }
     }
-    const perfStr = fps !== undefined ? ` · ${fps} FPS (${drawCalls ?? 0} draws)` : '';
     this.setText(
       this.progressEl,
-      `Missions ${missions.completedIds.size}/${MISSIONS.length} · Districts ${discoveredCount}/${ALL_DISTRICT_IDS.length} · Stashes ${collectedStashCount}/${CASH_STASHES.length}${perfStr}`,
+      `Missions ${missions.completedIds.size}/${MISSIONS.length} · Districts ${discoveredCount}/${ALL_DISTRICT_IDS.length} · Stashes ${collectedStashCount}/${CASH_STASHES.length}`,
     );
+    const trisK = triangles !== undefined ? `${Math.round(triangles / 1000)}k tris` : '';
+    const resStr =
+      renderWidth !== undefined && renderHeight !== undefined
+        ? `${renderWidth}×${renderHeight}${effectiveScale !== undefined ? ` (${effectiveScale.toFixed(2)}×)` : ''}`
+        : '';
+    const msStr = frameMs !== undefined ? `${frameMs.toFixed(1)}ms` : '';
+    const perfLine =
+      fps !== undefined
+        ? `${fps} FPS${msStr ? ` · ${msStr}` : ''} · ${drawCalls ?? 0} draws${trisK ? ` · ${trisK}` : ''}${resStr ? ` · ${resStr}` : ''}`
+        : '';
+    this.setHidden(this.perfEl, !showPerfOverlay || perfLine.length === 0);
+    if (perfLine) {
+      this.setText(this.perfEl, perfLine);
+      this.setText(this.gfxLiveMetricsEl, perfLine);
+    }
 
     // Mission panel
     if (missions.active) {

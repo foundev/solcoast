@@ -208,8 +208,8 @@ export class DynamicPointGrid {
     return ((Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663)) & this.tableMask);
   }
 
-  public rebuild(items: readonly { x: number; z: number }[]): void {
-    const n = items.length;
+  public rebuild(items: readonly { x: number; z: number }[], count = items.length): void {
+    const n = Math.min(items.length, Math.max(0, count));
     if (this.next.length < n) {
       this.next = new Int32Array(n);
       this.cellX = new Int32Array(n);

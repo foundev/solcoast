@@ -20,7 +20,8 @@ export interface BoatState {
 export interface BoatFleetRenderer {
   root: THREE.Group;
   attachGltfBoats: (cloneBoat: (kind: BoatModelKind) => THREE.Group | null) => void;
-  update: (elapsed: number, dt: number, nightFactor: number) => void;
+  applyGraphicsOptions: (opts: { enabled: boolean; renderDist: number }) => void;
+  update: (elapsed: number, dt: number, nightFactor: number, focusX?: number, focusZ?: number) => void;
 }
 
 export function createCoastalBoatFleet(): BoatState[] {
@@ -308,8 +309,18 @@ export function createCoastalBoatMeshes(
     handles.push({ state: b, root, wake, emissiveMats: [] });
   }
 
+  let gfxEnabled = true;
+  let gfxRenderDistSq = 1100 * 1100;
+  let hasAttached = false;
+  let lastNight = -999;
+
   return {
     root: container,
+    applyGraphicsOptions(opts: { enabled: boolean; renderDist: number }) {
+      gfxEnabled = opts.enabled;
+      gfxRenderDistSq = opts.renderDist * opts.renderDist;
+      container.visible = opts.enabled;
+    },
     attachGltfBoats(cloneBoat) {
       let attachedAny = false;
       for (const h of handles) {
@@ -336,24 +347,37 @@ export function createCoastalBoatMeshes(
         h.root.add(model);
         h.root.visible = true;
       }
-      if (attachedAny && onReadyHideFallback) {
-        onReadyHideFallback();
+      if (attachedAny) {
+        hasAttached = true;
+        if (onReadyHideFallback) onReadyHideFallback();
       }
     },
 
-    update(elapsed: number, dt: number, nightFactor: number) {
+    update(elapsed: number, dt: number, nightFactor: number, focusX?: number, focusZ?: number) {
+      if (!gfxEnabled || !hasAttached) return;
       stepBoats(boats, dt);
+      const nightChanged = Math.abs(nightFactor - lastNight) > 0.004;
+      if (nightChanged) lastNight = nightFactor;
       for (const h of handles) {
-        if (!h.root.visible) continue;
         const b = h.state;
+        if (focusX !== undefined && focusZ !== undefined) {
+          const dx = b.x - focusX;
+          const dz = b.z - focusZ;
+          const maxSq = b.kind === 'cruiseship' ? Math.max(gfxRenderDistSq, 850 * 850) : gfxRenderDistSq;
+          const vis = dx * dx + dz * dz <= maxSq;
+          h.root.visible = vis;
+          if (!vis) continue;
+        }
         const bobAmp = b.kind === 'cruiseship' ? 0.08 : 0.14;
         const rollAmp = b.kind === 'cruiseship' ? 0.006 : b.kind === 'sailboat' ? 0.045 : 0.028;
         h.root.position.set(b.x, b.baseY + Math.sin(elapsed * 1.25 + b.phase) * bobAmp, b.z);
         h.root.rotation.y = -b.yaw;
         h.root.rotation.z = Math.sin(elapsed * 0.9 + b.phase) * rollAmp;
         h.root.rotation.x = Math.cos(elapsed * 1.1 + b.phase) * (rollAmp * 0.45);
-        for (const em of h.emissiveMats) {
-          em.emissiveIntensity = 0.08 + nightFactor * 1.45;
+        if (nightChanged) {
+          for (const em of h.emissiveMats) {
+            em.emissiveIntensity = 0.08 + nightFactor * 1.45;
+          }
         }
       }
     },

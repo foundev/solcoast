@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, lerp } from '../core/math';
+import type { ReflectionsQuality, ShadowQuality } from '../systems/graphicsSettings';
 import type { LoadedHdriSet } from './assets';
 
 export interface TimePreset {
@@ -174,6 +175,10 @@ export class SkySystem {
   private lastEnvHour = -999;
   private hdriSet: Partial<LoadedHdriSet> = {};
   private activeHdriKey: keyof LoadedHdriSet | null = null;
+  private reflectionsQuality: ReflectionsQuality = 'full';
+  private fogScale = 1.0;
+  private shadowTexelSize = SHADOW_TEXEL_SIZE;
+  private interiorMode = false;
 
   private readonly tmpSunDir = new THREE.Vector3();
   private readonly tmpClampedSunDir = new THREE.Vector3();
@@ -264,14 +269,49 @@ export class SkySystem {
     this.activeHdriKey = null; // Force immediate refresh on next update
   }
 
+  public applyGraphicsOptions(opts: {
+    shadows: ShadowQuality;
+    reflections: ReflectionsQuality;
+    fogScale: number;
+  }): void {
+    this.reflectionsQuality = opts.reflections;
+    this.fogScale = opts.fogScale;
+    this.activeHdriKey = null; // Re-apply environment & background state cleanly on next update
+
+    const shadowEnabled = opts.shadows !== 'off';
+    this.sunLight.castShadow = shadowEnabled;
+    if (shadowEnabled) {
+      const mapSize = opts.shadows === 'high' ? 2048 : opts.shadows === 'medium' ? 1024 : 512;
+      const d = opts.shadows === 'high' ? 92 : opts.shadows === 'medium' ? 70 : 48;
+      this.shadowTexelSize = (d * 2) / mapSize;
+      const cam = this.sunLight.shadow.camera;
+      cam.left = -d;
+      cam.right = d;
+      cam.top = d;
+      cam.bottom = -d;
+      cam.updateProjectionMatrix();
+      if (this.sunLight.shadow.mapSize.x !== mapSize) {
+        this.sunLight.shadow.mapSize.set(mapSize, mapSize);
+        if (this.sunLight.shadow.map) {
+          this.sunLight.shadow.map.dispose();
+          this.sunLight.shadow.map = null;
+        }
+      }
+    }
+    if (opts.reflections === 'off') {
+      this.scene.environment = null;
+    }
+  }
+
   public setInteriorMode(active: boolean): void {
+    this.interiorMode = active;
     if (active) {
       this.skyMesh.visible = false;
       this.sunLight.visible = false;
       this.hemiLight.visible = false;
       this.scene.fog = null;
       this.scene.background = INTERIOR_BG;
-      this.scene.environmentIntensity = 0.42;
+      this.scene.environmentIntensity = this.reflectionsQuality === 'off' ? 0 : 0.42;
     } else {
       this.sunLight.visible = true;
       this.hemiLight.visible = true;
@@ -320,47 +360,61 @@ export class SkySystem {
     if (loadedHdri) {
       if (this.activeHdriKey !== desiredKey) {
         this.activeHdriKey = desiredKey;
-        this.scene.environment = loadedHdri.env;
+        this.scene.environment = this.reflectionsQuality === 'off' ? null : loadedHdri.env;
         this.scene.background = loadedHdri.bg;
         this.scene.backgroundBlurriness = 0;
         this.skyMesh.visible = false;
       }
-      this.scene.environmentIntensity = lerp(0.68, 0.30, nightFactor);
+      const envScale = this.reflectionsQuality === 'full' ? 1.0 : this.reflectionsQuality === 'standard' ? 0.65 : 0.0;
+      this.scene.environmentIntensity = lerp(0.68, 0.30, nightFactor) * envScale;
       this.scene.backgroundIntensity = lerp(0.90, 0.42, nightFactor);
     } else {
-      this.skyMesh.visible = true;
-      const hourDiff = Math.abs(h - this.lastEnvHour);
-      if (hourDiff > 0.18 || this.envRenderTarget === null) {
-        this.ensureProceduralPmrem();
-        this.lastEnvHour = h;
-        const nextRT = this.pmrem!.fromScene(this.envScene!, 0.035);
-        this.scene.environment = nextRT.texture;
-        this.scene.environmentIntensity = lerp(0.68, 0.30, nightFactor);
-        this.envRenderTarget?.dispose();
-        this.envRenderTarget = nextRT;
+      this.skyMesh.visible = !this.interiorMode;
+      if (this.reflectionsQuality === 'off') {
+        this.scene.environment = null;
+      } else {
+        const hourDiff = Math.abs(h - this.lastEnvHour);
+        if (hourDiff > 0.18 || this.envRenderTarget === null) {
+          this.ensureProceduralPmrem();
+          this.lastEnvHour = h;
+          const nextRT = this.pmrem!.fromScene(this.envScene!, 0.035);
+          this.scene.environment = nextRT.texture;
+          const envScale = this.reflectionsQuality === 'full' ? 1.0 : 0.65;
+          this.scene.environmentIntensity = lerp(0.68, 0.30, nightFactor) * envScale;
+          this.envRenderTarget?.dispose();
+          this.envRenderTarget = nextRT;
+        }
       }
     }
 
     // Texel-snap shadow camera target to prevent sub-texel shadow edge shimmer during movement
-    this.tmpSnappedFocus.set(
-      Math.round(focusPos.x / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE,
-      Math.round(focusPos.y / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE,
-      Math.round(focusPos.z / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE,
-    );
-    this.sunLight.position.copy(this.tmpSnappedFocus).addScaledVector(this.tmpClampedSunDir, 145);
-    this.sunLight.target.position.copy(this.tmpSnappedFocus);
-    this.sunLight.target.updateMatrixWorld();
+    if (this.sunLight.castShadow) {
+      const texel = this.shadowTexelSize;
+      this.tmpSnappedFocus.set(
+        Math.round(focusPos.x / texel) * texel,
+        Math.round(focusPos.y / texel) * texel,
+        Math.round(focusPos.z / texel) * texel,
+      );
+      this.sunLight.position.copy(this.tmpSnappedFocus).addScaledVector(this.tmpClampedSunDir, 145);
+      this.sunLight.target.position.copy(this.tmpSnappedFocus);
+      this.sunLight.target.updateMatrixWorld();
+    } else {
+      this.sunLight.position.copy(focusPos).addScaledVector(this.tmpClampedSunDir, 145);
+      this.sunLight.target.position.copy(focusPos);
+      this.sunLight.target.updateMatrixWorld();
+    }
     this.sunLight.color.copy(this.tmpSunColor);
-    // High-contrast crisp sunlight vs cool ambient shadow depth (eliminates flat washed-out cartoon look!)
-    this.sunLight.intensity = lerp(2.95, 0.42, nightFactor) - sunsetBand * 0.12;
+    // High-contrast crisp sunlight vs cool ambient shadow depth; gently boost fill when IBL is disabled
+    const noIblBoost = this.reflectionsQuality === 'off' ? 1.18 : 1.0;
+    this.sunLight.intensity = (lerp(2.95, 0.42, nightFactor) - sunsetBand * 0.12) * noIblBoost;
 
     this.hemiLight.color.copy(this.tmpHorizon).lerp(DAY_HEMI_SKY_TINT, 0.35);
     this.hemiLight.groundColor.setHex(0x282930).lerp(NIGHT_HEMI_GROUND, nightFactor);
-    this.hemiLight.intensity = lerp(0.36, 0.22, nightFactor);
+    this.hemiLight.intensity = lerp(0.36, 0.22, nightFactor) * (this.reflectionsQuality === 'off' ? 1.75 : 1.0);
 
     this.fog.color.copy(this.tmpHorizon).lerp(this.tmpZenith, 0.32);
-    // Subtle realistic coastal atmospheric perspective so distant towers sit naturally in the skyline
-    this.fog.density = lerp(0.00046, 0.00072, nightFactor) + sunsetBand * 0.00008;
+    // Subtle realistic coastal atmospheric perspective, scaled slightly for shorter draw distances
+    this.fog.density = (lerp(0.00046, 0.00072, nightFactor) + sunsetBand * 0.00008) * this.fogScale;
 
     this.updateResult.nightFactor = nightFactor;
     this.updateResult.timeLabel = formatTimeLabel(h);

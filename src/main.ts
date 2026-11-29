@@ -52,6 +52,14 @@ import {
 } from './entities/vehicle';
 import { CameraController } from './systems/camera';
 import { CrashEffectsSystem } from './systems/crashEffects';
+import {
+  DRAW_DISTANCE_PROFILES,
+  detectHardwareProfile,
+  loadGraphicsSettings,
+  probeGpuRendererString,
+  saveGraphicsSettings,
+  type GraphicsSettings,
+} from './systems/graphicsSettings';
 import { MissionManager, createMissionBeacons, type MissionDef } from './systems/missions';
 import { createMissionNpcRenderer } from './systems/missionNpcs';
 import {
@@ -152,29 +160,53 @@ async function bootstrap(): Promise<void> {
   );
   advanceLoading('Building Sol Coast metropolis…', 1);
 
+  // Detect host device tier (powerful Mac/PC vs Samsung tablet / mobile) and load persisted graphics preferences
+  const initialProbeGpu = probeGpuRendererString();
+  const initialHwProfile = detectHardwareProfile({ gpuRenderer: initialProbeGpu });
+  let graphicsSettings: GraphicsSettings = loadGraphicsSettings(initialHwProfile.recommendedPreset);
+  const activeWebGLAntialias = graphicsSettings.antialias;
+
   const renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: true,
+    antialias: activeWebGLAntialias,
     powerPreference: 'high-performance',
   });
-  // Cap DPR at 1.5 for razor-sharp Retina visuals at a fraction of 2x Retina pixel fillrate
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  const hwProfile = detectHardwareProfile({
+    gpuRenderer: probeGpuRendererString(renderer.getContext()) || initialProbeGpu,
+  });
+  const computeTargetPixelRatio = (scale: number) =>
+    Math.min(Math.max(window.devicePixelRatio || 1, 1), Math.max(0.5, scale));
+
+  let effectivePixelRatio = computeTargetPixelRatio(graphicsSettings.resolutionScale);
+  renderer.setPixelRatio(effectivePixelRatio);
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.enabled = graphicsSettings.shadows !== 'off';
+  renderer.shadowMap.type =
+    graphicsSettings.shadows === 'low'
+      ? THREE.BasicShadowMap
+      : graphicsSettings.shadows === 'high'
+        ? THREE.PCFSoftShadowMap
+        : THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.94;
 
+  const initialDrawProf = DRAW_DISTANCE_PROFILES[graphicsSettings.drawDistance];
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.25, 1250);
+  const camera = new THREE.PerspectiveCamera(
+    62,
+    window.innerWidth / window.innerHeight,
+    0.25,
+    initialDrawProf.cameraFar,
+  );
 
-  // Modern WebGL2 MSAA Post-Processing Pipeline: RenderPass -> subtle physical UnrealBloom -> Filmic Color Grade -> OutputPass
+  // Modern WebGL2 Post-Processing Pipeline: RenderPass -> subtle physical UnrealBloom -> OutputPass -> Filmic Color Grade.
+  // Dynamically bypassed (direct renderer.render) when Post-FX is set to 'off' for huge mobile/tablet GPU savings!
   const renderTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
     type: THREE.HalfFloatType,
-    samples: 4,
+    samples: activeWebGLAntialias ? 4 : 0,
   });
   const composer = new EffectComposer(renderer, renderTarget);
-  composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  composer.setPixelRatio(effectivePixelRatio);
   composer.setSize(window.innerWidth, window.innerHeight);
   composer.addPass(new RenderPass(scene, camera));
   const bloomPass = new UnrealBloomPass(
@@ -191,7 +223,15 @@ async function bootstrap(): Promise<void> {
   let lastNightFactor = 0.15;
   const renderFrame = (nightFactor: number, speedNorm = 0) => {
     lastNightFactor = nightFactor;
-    bloomPass.strength = 0.12 + nightFactor * 0.24;
+    if (graphicsSettings.postProcessing === 'off') {
+      renderer.render(scene, camera);
+      return;
+    }
+    const useBloom = graphicsSettings.postProcessing === 'full';
+    bloomPass.enabled = useBloom;
+    if (useBloom) {
+      bloomPass.strength = 0.12 + nightFactor * 0.24;
+    }
     cinematicPass.uniforms.uNightFactor.value = nightFactor;
     cinematicPass.uniforms.uSpeedNorm.value = speedNorm;
     composer.render();
@@ -392,6 +432,7 @@ async function bootstrap(): Promise<void> {
   const crashEffects = new CrashEffectsSystem(scene);
 
   let paused = false;
+  let pausedRenderedOnce = false;
   let bustedModalOpen = false;
   let elapsed = 0;
   let autoSaveTimer = 0;
@@ -415,9 +456,138 @@ async function bootstrap(): Promise<void> {
     return clamp(Math.max(eastBeach, southMarina, keySol), 0, 1);
   };
 
+  let activeTrafficCount = Math.round(trafficCars.length * graphicsSettings.trafficDensity);
+  let activePedCount = Math.round(pedestrians.length * graphicsSettings.pedestrianDensity);
+  let currentAnisotropy = -1;
+  const maxHardwareAniso = Math.max(1, renderer.capabilities.getMaxAnisotropy());
+
+  const applyTextureAnisotropy = (aniso: number) => {
+    const clamped = Math.min(maxHardwareAniso, Math.max(1, aniso));
+    if (clamped === currentAnisotropy) return;
+    currentAnisotropy = clamped;
+    const seen = new Set<THREE.Texture>();
+    const updateTex = (t: THREE.Texture | null | undefined) => {
+      if (!t || seen.has(t)) return;
+      seen.add(t);
+      if (t.anisotropy !== clamped) {
+        t.anisotropy = clamped;
+        t.needsUpdate = true;
+      }
+    };
+    scene.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!m) continue;
+        const std = m as THREE.MeshStandardMaterial;
+        updateTex(std.map);
+        updateTex(std.normalMap);
+        updateTex(std.roughnessMap);
+        updateTex(std.emissiveMap);
+      }
+    });
+  };
+
+  const applyGraphicsSettings = (next: GraphicsSettings, persist = true) => {
+    graphicsSettings = { ...next };
+    if (persist) saveGraphicsSettings(graphicsSettings);
+
+    activeTrafficCount = Math.round(trafficCars.length * graphicsSettings.trafficDensity);
+    activePedCount = Math.round(pedestrians.length * graphicsSettings.pedestrianDensity);
+    const drawProf = DRAW_DISTANCE_PROFILES[graphicsSettings.drawDistance];
+
+    effectivePixelRatio = computeTargetPixelRatio(graphicsSettings.resolutionScale);
+    renderer.setPixelRatio(effectivePixelRatio);
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    composer.setPixelRatio(effectivePixelRatio);
+    composer.setSize(window.innerWidth, window.innerHeight);
+
+    camera.far = drawProf.cameraFar;
+    camera.updateProjectionMatrix();
+
+    const wantShadowEnabled = graphicsSettings.shadows !== 'off';
+    const wantShadowType =
+      graphicsSettings.shadows === 'low'
+        ? THREE.BasicShadowMap
+        : graphicsSettings.shadows === 'high'
+          ? THREE.PCFSoftShadowMap
+          : THREE.PCFShadowMap;
+    const shadowModeChanged =
+      renderer.shadowMap.enabled !== wantShadowEnabled || renderer.shadowMap.type !== wantShadowType;
+    renderer.shadowMap.enabled = wantShadowEnabled;
+    renderer.shadowMap.type = wantShadowType;
+    renderer.shadowMap.needsUpdate = true;
+    if (shadowModeChanged) {
+      scene.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (m) m.needsUpdate = true;
+        }
+      });
+    }
+
+    sky.applyGraphicsOptions({
+      shadows: graphicsSettings.shadows,
+      reflections: graphicsSettings.reflections,
+      fogScale: drawProf.fogScale,
+    });
+    cityHandles.applyGraphicsOptions({
+      oceanQuality: graphicsSettings.oceanQuality,
+      shadows: graphicsSettings.shadows,
+      reflections: graphicsSettings.reflections,
+      buildingScale: drawProf.buildingScale,
+      buildingDetailDist: drawProf.buildingDetailDist,
+      propScale: drawProf.propScale,
+      palmTrees: graphicsSettings.palmTrees,
+      streetProps: graphicsSettings.streetProps,
+      fountainsAndBirds: graphicsSettings.fountainsAndBirds,
+    });
+    streetProps.applyGraphicsOptions({
+      propScale: drawProf.propScale,
+      streetProps: graphicsSettings.streetProps,
+      fountainsAndBirds: graphicsSettings.fountainsAndBirds,
+    });
+    interiorSystem.applyGraphicsOptions({
+      lightBudget: graphicsSettings.interiorLightBudget,
+      windowPeek: graphicsSettings.windowPeek,
+      buildingScale: drawProf.buildingScale,
+      fountainsAndBirds: graphicsSettings.fountainsAndBirds,
+    });
+    trafficMeshes.applyGraphicsOptions({
+      renderDist: drawProf.trafficRenderDist,
+      activeCount: activeTrafficCount,
+      reflections: graphicsSettings.reflections,
+    });
+    pedestrianMeshes.applyGraphicsOptions({
+      renderDist: drawProf.pedRenderDist,
+      activeCount: activePedCount,
+    });
+    boatMeshes.applyGraphicsOptions({
+      enabled: graphicsSettings.boats,
+      renderDist: drawProf.boatRenderDist,
+    });
+    for (const vm of vehicleMeshes.values()) {
+      vm.applyGraphicsOptions({
+        renderDist: drawProf.vehicleRenderDist,
+        shadows: graphicsSettings.shadows,
+        reflections: graphicsSettings.reflections,
+        particlesAndSkids: graphicsSettings.particlesAndSkids,
+      });
+    }
+    minimap.setMode(graphicsSettings.minimap);
+    applyTextureAnisotropy(graphicsSettings.anisotropy);
+    if (paused) pausedRenderedOnce = false;
+  };
+
+  hud.initGraphicsControls(hwProfile, graphicsSettings, activeWebGLAntialias, (next) => {
+    applyGraphicsSettings(next, true);
+  });
+  applyGraphicsSettings(graphicsSettings, false);
+
   const findNearestPassingTrafficAudio = (lx: number, lz: number, lYaw: number) => {
     let best: { gain: number; pan: number; speedMps: number } | null = null;
-    for (let i = 0; i < trafficCars.length; i++) {
+    for (let i = 0; i < activeTrafficCount; i++) {
       const tc = trafficCars[i];
       if (tc.speed < 1.8) continue;
       const sample = computeSpatialPanGain(lx, lz, lYaw, tc.x, tc.z, 38);
@@ -484,7 +654,6 @@ async function bootstrap(): Promise<void> {
   window.addEventListener('keydown', unlockAudioOnce);
   window.addEventListener('mousedown', unlockAudioOnce);
 
-  let pausedRenderedOnce = false;
   const setPaused = (next: boolean) => {
     paused = next;
     pausedRenderedOnce = false;
@@ -502,6 +671,10 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  hud.btnHudMenu.addEventListener('click', () => {
+    hud.setPauseTab('perf');
+    setPaused(true);
+  });
   hud.btnResume.addEventListener('click', () => setPaused(false));
   hud.btnSave.addEventListener('click', () => {
     persistNow(true);
@@ -563,7 +736,10 @@ async function bootstrap(): Promise<void> {
     const h = window.innerHeight;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    effectivePixelRatio = computeTargetPixelRatio(graphicsSettings.resolutionScale);
+    renderer.setPixelRatio(effectivePixelRatio);
     renderer.setSize(w, h);
+    composer.setPixelRatio(effectivePixelRatio);
     composer.setSize(w, h);
     if (paused) pausedRenderedOnce = false;
   });
@@ -571,7 +747,10 @@ async function bootstrap(): Promise<void> {
   if (restoredSave) {
     hud.showToast('Welcome back to Sol Coast — persistent world restored.', 'success');
   } else {
-    hud.showToast('Welcome to Sol Coast! Talk to [!] contacts ([E]), open [J] Quest Journal, or [LMB/G] melee on foot.', 'info');
+    hud.showToast(
+      `Welcome to Sol Coast (${graphicsSettings.preset.toUpperCase()} graphics) — [E] talk, [J] Journal, ⚙ Settings anytime!`,
+      'info',
+    );
   }
 
   // ─── UNIFIED RPG NPC CONVERSATION & QUEST BRIEFING BUILDERS ──────────────────
@@ -1060,14 +1239,28 @@ async function bootstrap(): Promise<void> {
   };
 
   let lastTime = performance.now();
+  let lastRenderTime = lastTime;
   let fpsFrames = 0;
   let fpsTimer = 0;
   let currentFps = 60;
+  let currentFrameMs = 16.6;
   let lastDrawCalls = 0;
+  let lastTriangles = 0;
+  let dynResTimer = 0;
   const focusVec = new THREE.Vector3();
 
   const tick = (now: number) => {
     requestAnimationFrame(tick);
+
+    // Optional FPS cap (e.g. 30 or 60 FPS) to keep tablets cool and frame-paced without stutter
+    if (!paused && graphicsSettings.fpsLimit > 0) {
+      const minIntervalMs = 1000 / graphicsSettings.fpsLimit - 1.25;
+      if (now - lastRenderTime < minIntervalMs) {
+        return;
+      }
+    }
+    lastRenderTime = now;
+
     const rawDt = (now - lastTime) / 1000;
     const dt = clamp(rawDt, 0.001, 0.05);
     lastTime = now;
@@ -1076,8 +1269,35 @@ async function bootstrap(): Promise<void> {
     fpsTimer += rawDt;
     if (fpsTimer >= 0.5) {
       currentFps = Math.round(fpsFrames / fpsTimer);
+      currentFrameMs = (fpsTimer / fpsFrames) * 1000;
       fpsFrames = 0;
       fpsTimer = 0;
+
+      // Optional dynamic resolution scaling: gently drops pixel ratio if FPS dips, restores when smooth
+      if (!paused && graphicsSettings.dynamicResolution) {
+        dynResTimer += 0.5;
+        if (dynResTimer >= 1.5) {
+          dynResTimer = 0;
+          const maxScale = computeTargetPixelRatio(graphicsSettings.resolutionScale);
+          const lowThreshold = graphicsSettings.fpsLimit === 30 ? 24 : 30;
+          const highThreshold = graphicsSettings.fpsLimit === 30 ? 29 : 48;
+          let nextScale = effectivePixelRatio;
+          if (currentFps < lowThreshold && effectivePixelRatio > 0.5) {
+            nextScale = Math.max(0.5, Number((effectivePixelRatio - 0.1).toFixed(2)));
+          } else if (currentFps >= highThreshold && effectivePixelRatio < maxScale) {
+            nextScale = Math.min(maxScale, Number((effectivePixelRatio + 0.05).toFixed(2)));
+          }
+          if (Math.abs(nextScale - effectivePixelRatio) >= 0.02) {
+            effectivePixelRatio = nextScale;
+            renderer.setPixelRatio(effectivePixelRatio);
+            renderer.setSize(window.innerWidth, window.innerHeight, false);
+            composer.setPixelRatio(effectivePixelRatio);
+            composer.setSize(window.innerWidth, window.innerHeight);
+          }
+        }
+      } else {
+        dynResTimer = 0;
+      }
     }
 
     const snap = input.poll();
@@ -1124,9 +1344,15 @@ async function bootstrap(): Promise<void> {
     }
 
     if (paused) {
-      // Avoid burning GPU/battery at 60-120 FPS while frozen on the pause menu
+      // Avoid burning GPU/battery at 60-120 FPS while frozen on the pause menu;
+      // re-render a single preview frame whenever a graphics setting is toggled!
       if (!pausedRenderedOnce) {
         renderFrame(lastNightFactor, 0);
+        lastDrawCalls = renderer.info.render.calls;
+        lastTriangles = renderer.info.render.triangles;
+        hud.updatePerfMetrics(
+          `${currentFps} FPS · ${currentFrameMs.toFixed(1)}ms · ${lastDrawCalls} draws · ${Math.round(lastTriangles / 1000)}k tris · ${renderer.domElement.width}×${renderer.domElement.height} (${effectivePixelRatio.toFixed(2)}×)`,
+        );
         pausedRenderedOnce = true;
       }
       return;
@@ -1368,7 +1594,7 @@ async function bootstrap(): Promise<void> {
           player.grounded = true;
           cameraCtrl.yaw = def.outdoorExitYaw;
           cameraCtrl.snap();
-          camera.far = 1250;
+          camera.far = DRAW_DISTANCE_PROFILES[graphicsSettings.drawDistance].cameraFar;
           camera.updateProjectionMatrix();
           sound.playDoorLatch('room');
           hud.showToast(`Stepped back out onto ${def.districtLabel}`, 'info');
@@ -1438,29 +1664,45 @@ async function bootstrap(): Promise<void> {
 
         // Keep the live outdoor world (sky, sun, ocean waves, traffic cars, pedestrians & cruising boats)
         // stepping and visible right outside every hotel suite, penthouse, café & gallery window!
-        stepTraffic(
-          trafficCars,
-          blueprint.trafficNodes,
-          vehicles,
-          dt,
-          blueprint.colliders,
-          blueprint.propObbs,
-          pWorld.x,
-          pWorld.z,
-          pedestrians,
-          { elapsed, signals: trafficSignals, laneGraph },
-        );
-        stepPedestrians(
-          pedestrians,
-          vehicles,
-          dt,
-          trafficCars,
-          blueprint.colliders,
-          pWorld.x,
-          pWorld.z,
-          blueprint.propObbs,
-          { elapsed, signals: trafficSignals, sidewalkGraph },
-        );
+        if (activeTrafficCount > 0) {
+          stepTraffic(
+            trafficCars,
+            blueprint.trafficNodes,
+            vehicles,
+            dt,
+            blueprint.colliders,
+            blueprint.propObbs,
+            pWorld.x,
+            pWorld.z,
+            pedestrians,
+            {
+              elapsed,
+              signals: trafficSignals,
+              laneGraph,
+              activeCount: activeTrafficCount,
+              activePedCount,
+            },
+          );
+        }
+        if (activePedCount > 0) {
+          stepPedestrians(
+            pedestrians,
+            vehicles,
+            dt,
+            trafficCars,
+            blueprint.colliders,
+            pWorld.x,
+            pWorld.z,
+            blueprint.propObbs,
+            {
+              elapsed,
+              signals: trafficSignals,
+              sidewalkGraph,
+              activeCount: activePedCount,
+              activeTrafficCount,
+            },
+          );
+        }
         focusVec.set(pWorld.x, pWorld.y, pWorld.z);
         const skyRes = sky.update(timeOfDayHours, elapsed, focusVec);
         cityHandles.updateAnimation(
@@ -1479,7 +1721,7 @@ async function bootstrap(): Promise<void> {
         activeHeadlights.sync(null, skyRes.nightFactor);
         trafficMeshes.syncFromState(trafficCars, skyRes.nightFactor, pWorld.x, pWorld.z, elapsed);
         pedestrianMeshes.syncFromState(pedestrians, dt, pWorld.x, pWorld.z, ragdollWorld);
-        boatMeshes.update(elapsed, dt, skyRes.nightFactor);
+        boatMeshes.update(elapsed, dt, skyRes.nightFactor, pWorld.x, pWorld.z);
         beaconRenderer.update(elapsed, missions, activeInterior.id);
         const indoorAutoEv = missions.update(dt, player.x, player.z, null, {
           activeInteriorId: activeInterior.id,
@@ -1588,7 +1830,13 @@ async function bootstrap(): Promise<void> {
           collectedStashCount: worldActivities.collectedStashes.size,
           activeInteriorId: activeInterior.id,
           fps: currentFps,
+          frameMs: currentFrameMs,
           drawCalls: lastDrawCalls,
+          triangles: lastTriangles,
+          renderWidth: renderer.domElement.width,
+          renderHeight: renderer.domElement.height,
+          effectiveScale: effectivePixelRatio,
+          showPerfOverlay: graphicsSettings.showPerfOverlay,
         });
         minimap.render(
           blueprint,
@@ -1601,10 +1849,14 @@ async function bootstrap(): Promise<void> {
           ownedKeycards,
           worldActivities.collectedStashes,
           pursuit.cruisers,
+          pursuit.patrolCruisers,
+          pursuit.officers,
+          activeTrafficCount,
         );
 
         renderFrame(skyRes.nightFactor, 0);
         lastDrawCalls = renderer.info.render.calls;
+        lastTriangles = renderer.info.render.triangles;
         return;
       }
     }
@@ -1640,7 +1892,10 @@ async function bootstrap(): Promise<void> {
     const nearbyEntrance =
       !activeVehicle && !player.rapierControlled ? findNearbyBuildingEntrance(player.x, player.z) : null;
     const nearbyCar = activeVehicle ? null : findNearestVehicle(player.x, player.z, vehicles);
-    const nearbyTraffic = activeVehicle ? null : findNearestTrafficCar(player.x, player.z, trafficCars, 5.8);
+    const nearbyTraffic =
+      activeVehicle || activeTrafficCount === 0
+        ? null
+        : findNearestTrafficCar(player.x, player.z, trafficCars, 5.8, activeTrafficCount);
     const preferTraffic =
       nearbyTraffic !== null && (nearbyCar === null || nearbyTraffic.dist < nearbyCar.dist);
 
@@ -1751,7 +2006,7 @@ async function bootstrap(): Promise<void> {
         player.fallRoll = 0;
         cameraCtrl.yaw = nearbyEntrance.spawnYaw;
         cameraCtrl.snap();
-        camera.far = 1250;
+        camera.far = DRAW_DISTANCE_PROFILES[graphicsSettings.drawDistance].cameraFar;
         camera.updateProjectionMatrix();
         sound.playDoorLatch('room');
         hud.showDistrictBanner(nearbyEntrance.name);
@@ -1787,9 +2042,15 @@ async function bootstrap(): Promise<void> {
           nearbyEntrance,
           openDoorIds,
           ownedKeycards,
+          worldActivities.collectedStashes,
+          pursuit.cruisers,
+          pursuit.patrolCruisers,
+          pursuit.officers,
+          activeTrafficCount,
         );
         renderFrame(lastNightFactor, 0);
         lastDrawCalls = renderer.info.render.calls;
+        lastTriangles = renderer.info.render.triangles;
         return;
       } else if (activeVehicle) {
         if (Math.abs(activeVehicle.speed) < 10) {
@@ -1841,6 +2102,13 @@ async function bootstrap(): Promise<void> {
         if (carModel) {
           meshHandle.attachGltfCar(carModel, tc.modelKind === 'ferrari');
         }
+        const curDrawProf = DRAW_DISTANCE_PROFILES[graphicsSettings.drawDistance];
+        meshHandle.applyGraphicsOptions({
+          renderDist: curDrawProf.vehicleRenderDist,
+          shadows: graphicsSettings.shadows,
+          reflections: graphicsSettings.reflections,
+          particlesAndSkids: graphicsSettings.particlesAndSkids,
+        });
         vehicles.push(promoted);
         vehicleMeshes.set(promoted.id, meshHandle);
 
@@ -1917,25 +2185,29 @@ async function bootstrap(): Promise<void> {
       }
     }
 
-    // 2. Resolve exact SAT rigid-body collisions between ALL fleet vehicles & ALL AI traffic cars FIRST!
+    // 2. Resolve exact SAT rigid-body collisions between ALL fleet vehicles & active AI traffic cars FIRST!
     resolveVehiclePairCollisions(vehicles);
-    stepTraffic(
-      trafficCars,
-      blueprint.trafficNodes,
-      vehicles,
-      dt,
-      blueprint.colliders,
-      blueprint.propObbs,
-      player.x,
-      player.z,
-      pedestrians,
-      {
-        elapsed,
-        signals: trafficSignals,
-        laneGraph,
-        playerPos: activeVehicle ? null : { x: player.x, z: player.z, onFoot: true },
-      },
-    );
+    if (activeTrafficCount > 0) {
+      stepTraffic(
+        trafficCars,
+        blueprint.trafficNodes,
+        vehicles,
+        dt,
+        blueprint.colliders,
+        blueprint.propObbs,
+        player.x,
+        player.z,
+        pedestrians,
+        {
+          elapsed,
+          signals: trafficSignals,
+          laneGraph,
+          playerPos: activeVehicle ? null : { x: player.x, z: player.z, onFoot: true },
+          activeCount: activeTrafficCount,
+          activePedCount,
+        },
+      );
+    }
 
     // 3. Now step player (using up-to-date car positions so traffic can NEVER move onto/through the player!)
     if (activeVehicle) {
@@ -1960,6 +2232,8 @@ async function bootstrap(): Promise<void> {
         trafficCars,
         pedestrians,
         blueprint.propObbs,
+        activeTrafficCount,
+        activePedCount,
       );
 
       // 3-Hit Blender Skeletal Melee Combat (Left Jab -> Right Cross -> Power Kick KO) + Guard [Q / RMB]
@@ -2001,51 +2275,74 @@ async function bootstrap(): Promise<void> {
     }
 
     // Collect live panic/flee danger pulses (crashes, honking car horn, struck pedestrians) for nearby crowd reactions!
-    const dangerPulses: Array<{ x: number; z: number; radius: number }> = [];
-    if (activeVehicle && snap.horn) {
-      dangerPulses.push({ x: activeVehicle.x, z: activeVehicle.z, radius: 14 });
-    }
-    for (let vIdx = 0; vIdx < vehicles.length; vIdx++) {
-      if (vehicles[vIdx].lastCollisionImpact > 4.0) {
-        dangerPulses.push({ x: vehicles[vIdx].x, z: vehicles[vIdx].z, radius: 22 });
+    if (activePedCount > 0) {
+      const dangerPulses: Array<{ x: number; z: number; radius: number }> = [];
+      if (activeVehicle && snap.horn) {
+        dangerPulses.push({ x: activeVehicle.x, z: activeVehicle.z, radius: 14 });
       }
-    }
-    for (let tIdx = 0; tIdx < trafficCars.length; tIdx++) {
-      if (trafficCars[tIdx].lastImpactSpeed > 4.2) {
-        dangerPulses.push({ x: trafficCars[tIdx].x, z: trafficCars[tIdx].z, radius: 20 });
+      for (let vIdx = 0; vIdx < vehicles.length; vIdx++) {
+        if (vehicles[vIdx].lastCollisionImpact > 4.0) {
+          dangerPulses.push({ x: vehicles[vIdx].x, z: vehicles[vIdx].z, radius: 22 });
+        }
       }
-    }
-    for (let pIdx = 0; pIdx < pedestrians.length; pIdx++) {
-      const ped = pedestrians[pIdx];
-      if (ped.ragdollMode === 'airborne' && ped.vy > 1.5) {
-        dangerPulses.push({ x: ped.x, z: ped.z, radius: 16 });
+      for (let tIdx = 0; tIdx < activeTrafficCount; tIdx++) {
+        if (trafficCars[tIdx].lastImpactSpeed > 4.2) {
+          dangerPulses.push({ x: trafficCars[tIdx].x, z: trafficCars[tIdx].z, radius: 20 });
+        }
       }
+      for (let pIdx = 0; pIdx < activePedCount; pIdx++) {
+        const ped = pedestrians[pIdx];
+        if (ped.ragdollMode === 'airborne' && ped.vy > 1.5) {
+          dangerPulses.push({ x: ped.x, z: ped.z, radius: 16 });
+        }
+      }
+
+      stepPedestrians(
+        pedestrians,
+        vehicles,
+        dt,
+        trafficCars,
+        blueprint.colliders,
+        player.x,
+        player.z,
+        blueprint.propObbs,
+        {
+          elapsed,
+          signals: trafficSignals,
+          sidewalkGraph,
+          dangerPulses,
+          activeCount: activePedCount,
+          activeTrafficCount,
+        },
+      );
     }
 
-    stepPedestrians(
-      pedestrians,
-      vehicles,
-      dt,
-      trafficCars,
-      blueprint.colliders,
-      player.x,
-      player.z,
-      blueprint.propObbs,
-      { elapsed, signals: trafficSignals, sidewalkGraph, dangerPulses },
-    );
+    // Fetch & step Rapier3D articulated ragdolls ONLY when enabled AND active/pending (zero idle WASM overhead!)
+    let needsRagdollWorld = player.pendingRagdollImpact !== null;
+    if (!needsRagdollWorld && activePedCount > 0) {
+      for (let i = 0; i < activePedCount; i++) {
+        if (pedestrians[i].pendingRagdollImpact !== null) {
+          needsRagdollWorld = true;
+          break;
+        }
+      }
+    }
+    if (!graphicsSettings.rapierRagdolls) {
+      // Lightweight kinematic fallback mode: clear pending Rapier triggers so built-in kinematic tumble runs directly
+      player.pendingRagdollImpact = null;
+      for (let i = 0; i < activePedCount; i++) {
+        pedestrians[i].pendingRagdollImpact = null;
+      }
+    } else if (!ragdollWorld && needsRagdollWorld) {
+      void ensureRagdollWorld();
+    }
 
-    // Fetch the Rapier3D chunk on the first pending ragdoll impact.
-    const needsRagdollWorld =
-      player.pendingRagdollImpact !== null ||
-      pedestrians.some((p) => p.pendingRagdollImpact !== null);
-    if (!ragdollWorld && needsRagdollWorld) void ensureRagdollWorld();
-
-    // Step real Rapier3D WASM 11-limb articulated ragdolls & 3-stage physical get-ups!
-    if (ragdollWorld) {
+    // Step real Rapier3D WASM 11-limb articulated ragdolls & 3-stage physical get-ups only when needed!
+    if (ragdollWorld && (ragdollWorld.hasActiveRagdolls() || (graphicsSettings.rapierRagdolls && needsRagdollWorld))) {
       ragdollWorld.syncVehicles(vehicles, trafficCars, player.x, player.z);
 
       // Spawn player Rapier3D ragdoll if knocked by oncoming traffic while on foot
-      if (player.vehicleId === null && player.pendingRagdollImpact) {
+      if (graphicsSettings.rapierRagdolls && player.vehicleId === null && player.pendingRagdollImpact) {
         const pImpact = player.pendingRagdollImpact;
         player.pendingRagdollImpact = null;
         const pAvatar = playerMesh.getAvatarRoot();
@@ -2062,7 +2359,9 @@ async function bootstrap(): Promise<void> {
         }
       }
 
-      pedestrianMeshes.spawnPendingRagdolls(pedestrians, ragdollWorld, player.x, player.z);
+      if (graphicsSettings.rapierRagdolls) {
+        pedestrianMeshes.spawnPendingRagdolls(pedestrians, ragdollWorld, player.x, player.z);
+      }
       ragdollWorld.step(dt);
 
       if (player.rapierControlled) {
@@ -2087,28 +2386,31 @@ async function bootstrap(): Promise<void> {
     }
 
     // Trigger realistic crash audio, metallic impact sparks, and camera shake!
-    for (const v of vehicles) {
-      if (v.lastCollisionImpact > 3.8) {
-        crashEffects.spawnSparks(
-          v.lastImpactX,
-          v.y,
-          v.lastImpactZ,
-          v.lastImpactNx,
-          v.lastImpactNz,
-          v.lastCollisionImpact,
-        );
+    if (graphicsSettings.particlesAndSkids) {
+      for (const v of vehicles) {
+        if (v.lastCollisionImpact > 3.8) {
+          crashEffects.spawnSparks(
+            v.lastImpactX,
+            v.y,
+            v.lastImpactZ,
+            v.lastImpactNx,
+            v.lastImpactNz,
+            v.lastCollisionImpact,
+          );
+        }
       }
-    }
-    for (const tc of trafficCars) {
-      if (tc.lastImpactSpeed > 4.2) {
-        crashEffects.spawnSparks(
-          tc.lastImpactX,
-          tc.y,
-          tc.lastImpactZ,
-          tc.lastImpactNx,
-          tc.lastImpactNz,
-          tc.lastImpactSpeed,
-        );
+      for (let i = 0; i < activeTrafficCount; i++) {
+        const tc = trafficCars[i];
+        if (tc.lastImpactSpeed > 4.2) {
+          crashEffects.spawnSparks(
+            tc.lastImpactX,
+            tc.y,
+            tc.lastImpactZ,
+            tc.lastImpactNx,
+            tc.lastImpactNz,
+            tc.lastImpactSpeed,
+          );
+        }
       }
     }
     crashEffects.update(dt);
@@ -2300,7 +2602,7 @@ async function bootstrap(): Promise<void> {
     );
     trafficMeshes.syncFromState(trafficCars, skyRes.nightFactor, player.x, player.z, elapsed);
     pedestrianMeshes.syncFromState(pedestrians, dt, player.x, player.z, ragdollWorld);
-    boatMeshes.update(elapsed, dt, skyRes.nightFactor);
+    boatMeshes.update(elapsed, dt, skyRes.nightFactor, player.x, player.z);
     beaconRenderer.update(elapsed, missions, null);
     worldActivityVisuals.update(elapsed, worldActivities, player.x, player.z);
     pursuitRenderer.sync(pursuit, elapsed, dt);
@@ -2360,7 +2662,7 @@ async function bootstrap(): Promise<void> {
       prevPlayerVy = player.vy;
 
       // Spatialized stereo-panned footsteps for nearby strolling pedestrians (louder as they pass, fading away!)
-      for (let i = 0; i < pedestrians.length; i++) {
+      for (let i = 0; i < activePedCount; i++) {
         const ped = pedestrians[i];
         const pStep = Math.floor(ped.walkPhase / Math.PI);
         const prevStep = pedStepIndices.get(ped.id);
@@ -2412,7 +2714,13 @@ async function bootstrap(): Promise<void> {
       collectedStashCount: worldActivities.collectedStashes.size,
       activeInteriorId: null,
       fps: currentFps,
+      frameMs: currentFrameMs,
       drawCalls: lastDrawCalls,
+      triangles: lastTriangles,
+      renderWidth: renderer.domElement.width,
+      renderHeight: renderer.domElement.height,
+      effectiveScale: effectivePixelRatio,
+      showPerfOverlay: graphicsSettings.showPerfOverlay,
     });
     minimap.render(
       blueprint,
@@ -2427,6 +2735,7 @@ async function bootstrap(): Promise<void> {
       pursuit.cruisers,
       pursuit.patrolCruisers,
       pursuit.officers,
+      activeTrafficCount,
     );
 
     const speedNorm = activeVehicle
@@ -2434,6 +2743,7 @@ async function bootstrap(): Promise<void> {
       : 0;
     renderFrame(skyRes.nightFactor, speedNorm);
     lastDrawCalls = renderer.info.render.calls;
+    lastTriangles = renderer.info.render.triangles;
   };
 
   // Render the initial fully-loaded HD frame behind the loading screen so GPU shaders compile & textures upload
@@ -2462,14 +2772,29 @@ async function bootstrap(): Promise<void> {
   playerMesh.syncFromState(player, 0, 0.016, initVehicle, initBodyGroup, false);
   trafficMeshes.syncFromState(trafficCars, initSky.nightFactor, player.x, player.z);
   pedestrianMeshes.syncFromState(pedestrians, 0.016, player.x, player.z, ragdollWorld);
-  boatMeshes.update(0, 0.016, initSky.nightFactor);
+  boatMeshes.update(0, 0.016, initSky.nightFactor, player.x, player.z);
   beaconRenderer.update(0, missions);
   interiorSystem.update(0, 0.016, null, player.x, player.z);
   cameraCtrl.snap();
   cameraCtrl.update(camera, 0.016, player, initVehicle);
-  minimap.render(blueprint, player, vehicles, trafficCars, missions);
+  minimap.render(
+    blueprint,
+    player,
+    vehicles,
+    trafficCars,
+    missions,
+    null,
+    openDoorIds,
+    ownedKeycards,
+    worldActivities.collectedStashes,
+    pursuit.cruisers,
+    pursuit.patrolCruisers,
+    pursuit.officers,
+    activeTrafficCount,
+  );
   renderFrame(initSky.nightFactor, 0);
   lastDrawCalls = renderer.info.render.calls;
+  lastTriangles = renderer.info.render.triangles;
 
   advanceLoading('Welcome to Sol Coast!', totalSteps - completedSteps);
   if (hudEl) hudEl.classList.remove('hud-loading');
@@ -2506,15 +2831,16 @@ async function bootstrap(): Promise<void> {
     };
   }
 
-  // Warm the Rapier3D chunk in idle time after the first real frame so the
-  // first ragdoll is usually instant, without it ever blocking startup.
-  const idleWindow = window as Window & {
-    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-  };
-  if (idleWindow.requestIdleCallback) {
-    idleWindow.requestIdleCallback(() => void ensureRagdollWorld(), { timeout: 3000 });
-  } else {
-    window.setTimeout(() => void ensureRagdollWorld(), 3000);
+  // Warm the Rapier3D chunk in idle time ONLY when Rapier3D ragdolls are enabled (saves 4.3 MB WASM on tablets!)
+  if (graphicsSettings.rapierRagdolls) {
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    };
+    if (idleWindow.requestIdleCallback) {
+      idleWindow.requestIdleCallback(() => void ensureRagdollWorld(), { timeout: 3000 });
+    } else {
+      window.setTimeout(() => void ensureRagdollWorld(), 3000);
+    }
   }
 
   lastTime = performance.now();

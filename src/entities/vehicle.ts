@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { ReflectionsQuality, ShadowQuality } from '../systems/graphicsSettings';
 import {
   clamp,
   forwardFromYaw,
@@ -868,6 +869,7 @@ export interface ActiveHeadlightRig {
 /** Single shared SpotLight rig attached dynamically to whichever car the player is driving (1 SpotLight total!) */
 export function createActiveHeadlightRig(scene: THREE.Scene): ActiveHeadlightRig {
   const spot = new THREE.SpotLight(0xe8f9ff, 0, 62, Math.PI * 0.26, 0.52, 1.2);
+  spot.visible = false;
   const target = new THREE.Object3D();
   spot.target = target;
   scene.add(spot);
@@ -879,8 +881,10 @@ export function createActiveHeadlightRig(scene: THREE.Scene): ActiveHeadlightRig
     sync(activeVehicle, nightFactor) {
       if (!activeVehicle || !activeVehicle.headlightsOn || nightFactor <= 0.08) {
         spot.intensity = 0;
+        spot.visible = false;
         return;
       }
+      spot.visible = true;
       const fwd = forwardFromYaw(activeVehicle.yaw);
       spot.position.set(
         activeVehicle.x + fwd.x * 2.35,
@@ -898,6 +902,13 @@ export function createActiveHeadlightRig(scene: THREE.Scene): ActiveHeadlightRig
   };
 }
 
+export interface VehicleGraphicsOptions {
+  renderDist: number;
+  shadows: ShadowQuality;
+  reflections: ReflectionsQuality;
+  particlesAndSkids: boolean;
+}
+
 export interface VehicleMeshHandles {
   root: THREE.Group;
   bodyGroup: THREE.Group;
@@ -908,6 +919,7 @@ export interface VehicleMeshHandles {
   headlightMaterial: THREE.MeshStandardMaterial;
   wheelMeshes: THREE.Object3D[];
   frontWheelPivots: THREE.Object3D[];
+  applyGraphicsOptions: (opts: VehicleGraphicsOptions) => void;
   syncFromState: (
     state: VehicleState,
     nightFactor: number,
@@ -1312,6 +1324,41 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
     caliperMaterial.color.setHex(p.caliperHex);
   };
 
+  let gfxRenderDistSq = 225 * 225;
+  let gfxShadowDistSq = 96 * 96;
+  let gfxShadowsEnabled = true;
+  let gfxParticlesEnabled = true;
+
+  const applyGraphicsOptions = (opts: VehicleGraphicsOptions) => {
+    gfxRenderDistSq = opts.renderDist * opts.renderDist;
+    gfxShadowsEnabled = opts.shadows !== 'off';
+    const shDist = opts.shadows === 'high' ? 96 : opts.shadows === 'medium' ? 72 : 48;
+    gfxShadowDistSq = shDist * shDist;
+    gfxParticlesEnabled = opts.particlesAndSkids;
+
+    const wantClearcoat = opts.reflections === 'full' ? 1.0 : 0.0;
+    if (paintMaterial.clearcoat !== wantClearcoat) {
+      paintMaterial.clearcoat = wantClearcoat;
+      paintMaterial.needsUpdate = true;
+    }
+    if (glassMat.clearcoat !== wantClearcoat) {
+      glassMat.clearcoat = wantClearcoat;
+      glassMat.needsUpdate = true;
+    }
+    if (!gfxShadowsEnabled && lastCastShadow) {
+      lastCastShadow = false;
+      for (let i = 0; i < shadowCasterMeshes.length; i++) {
+        shadowCasterMeshes[i].castShadow = false;
+      }
+    }
+    if (!gfxParticlesEnabled) {
+      if (skidInst) skidInst.visible = false;
+      for (const p of smokePool) p.sprite.visible = false;
+    } else if (skidInst) {
+      skidInst.visible = true;
+    }
+  };
+
   const syncFromState = (
     s: VehicleState,
     nightFactor: number,
@@ -1320,15 +1367,15 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
     focusX?: number,
     focusZ?: number,
   ) => {
-    // Distance-cull far unoccupied fleet/VIP cars (>225m) and shadow-cull outside the 92m shadow box!
+    // Distance-cull far unoccupied fleet/VIP cars and shadow-cull outside active shadow box!
     if (!isOccupied && focusX !== undefined && focusZ !== undefined) {
       const dx = s.x - focusX;
       const dz = s.z - focusZ;
       const dSq = dx * dx + dz * dz;
-      const vis = dSq <= 225 * 225;
+      const vis = dSq <= gfxRenderDistSq;
       root.visible = vis;
       if (!vis) return;
-      const wantShadow = dSq <= 96 * 96;
+      const wantShadow = gfxShadowsEnabled && dSq <= gfxShadowDistSq;
       if (wantShadow !== lastCastShadow) {
         lastCastShadow = wantShadow;
         for (let i = 0; i < shadowCasterMeshes.length; i++) {
@@ -1337,10 +1384,11 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
       }
     } else if (isOccupied) {
       root.visible = true;
-      if (!lastCastShadow) {
-        lastCastShadow = true;
+      const wantShadow = gfxShadowsEnabled;
+      if (wantShadow !== lastCastShadow) {
+        lastCastShadow = wantShadow;
         for (let i = 0; i < shadowCasterMeshes.length; i++) {
-          shadowCasterMeshes[i].castShadow = true;
+          shadowCasterMeshes[i].castShadow = wantShadow;
         }
       }
     }
@@ -1374,7 +1422,7 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
     }
 
     // Drift tire smoke (recycled pool) & instanced asphalt skid marks (1 draw call!)
-    if (s.drifting) {
+    if (s.drifting && gfxParticlesEnabled) {
       const fwd = forwardFromYaw(s.yaw);
       const right = rightFromYaw(s.yaw);
 
@@ -1603,6 +1651,7 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
     headlightMaterial,
     wheelMeshes,
     frontWheelPivots,
+    applyGraphicsOptions,
     syncFromState,
     applyPaint,
     attachGltfSupercar,

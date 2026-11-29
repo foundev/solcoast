@@ -50,6 +50,8 @@ export interface PedestrianStepContext {
   sidewalkGraph?: SidewalkGraph | null;
   propObbs?: readonly OBB2D[];
   dangerPulses?: readonly PedestrianDangerPulse[];
+  activeCount?: number;
+  activeTrafficCount?: number;
 }
 
 export interface PedestrianState extends HumanBodyPhysics {
@@ -770,6 +772,11 @@ export function stepPedestrians(
   propObbs: OBB2D[] = [],
   context?: PedestrianStepContext,
 ): void {
+  const count =
+    context?.activeCount !== undefined
+      ? Math.min(peds.length, Math.max(0, context.activeCount))
+      : peds.length;
+  if (count === 0) return;
   const safeDt = clamp(dt, 0.001, 0.05);
   const pedRadius = 0.44;
   const recycleSq = PED_RECYCLE_DIST * PED_RECYCLE_DIST;
@@ -783,14 +790,16 @@ export function stepPedestrians(
   const effectiveObbs = context?.propObbs ?? propObbs;
   const poiHash = getPedPoiHash(graph);
 
-  // Build spatial grids once per tick to eliminate O(N^2) ped-ped, ped-traffic, and TTC crowd scans!
-  pedGrid.rebuild(peds);
-  const hasTraffic = trafficCars.length > 0;
-  if (hasTraffic) {
-    pedTrafficGrid.rebuild(trafficCars);
-  }
+  // Build spatial grids once per tick to eliminate O(N^2) ped-ped, ped-traffic, and TTC crowd scans (active slots only!)
+  pedGrid.rebuild(peds, count);
+  const tCount =
+    context?.activeTrafficCount !== undefined
+      ? Math.min(trafficCars.length, Math.max(0, context.activeTrafficCount))
+      : trafficCars.length;
+  const hasTraffic = tCount > 0;
+  pedTrafficGrid.rebuild(trafficCars, tCount);
 
-  for (let i = 0; i < peds.length; i++) {
+  for (let i = 0; i < count; i++) {
     const p = peds[i];
     p.lastImpactSpeed = 0;
     p.lastImpactKind = 'none';
@@ -1262,6 +1271,7 @@ export function stepPedestrians(
 export interface PedestrianRenderer {
   root: THREE.Group;
   attachGltfPeople: (clonePerson: (variantIndex: number) => ClonedPerson | null) => void;
+  applyGraphicsOptions: (opts: { renderDist: number; activeCount: number }) => void;
   spawnPendingRagdolls: (peds: PedestrianState[], ragdollWorld: RagdollPhysicsWorld, focusX: number, focusZ: number) => void;
   syncFromState: (
     peds: PedestrianState[],
@@ -1315,9 +1325,18 @@ export function createPedestrianMeshes(peds: PedestrianState[], scene: THREE.Sce
 
   let elapsedAccum = 0;
   let frameCount = 0;
+  let gfxRenderDist = PED_RENDER_DIST;
+  let gfxActiveCount = instances.length;
 
   return {
     root: container,
+    applyGraphicsOptions(opts: { renderDist: number; activeCount: number }) {
+      gfxRenderDist = Math.max(20, opts.renderDist);
+      gfxActiveCount = Math.min(instances.length, Math.max(0, Math.round(opts.activeCount)));
+      for (let i = gfxActiveCount; i < instances.length; i++) {
+        instances[i].root.visible = false;
+      }
+    },
     attachGltfPeople(clonePerson) {
       for (let i = 0; i < instances.length; i++) {
         const inst = instances[i];
@@ -1387,9 +1406,11 @@ export function createPedestrianMeshes(peds: PedestrianState[], scene: THREE.Sce
     ) {
       elapsedAccum += dt;
       frameCount++;
-      const renderDistSq = PED_RENDER_DIST * PED_RENDER_DIST;
-      const halfRateSq = 68 * 68;
-      for (let i = 0; i < statePeds.length && i < instances.length; i++) {
+      const renderDistSq = gfxRenderDist * gfxRenderDist;
+      const halfRateDist = Math.min(68, gfxRenderDist * 0.62);
+      const halfRateSq = halfRateDist * halfRateDist;
+      const activeLim = Math.min(statePeds.length, instances.length, gfxActiveCount);
+      for (let i = 0; i < activeLim; i++) {
         const p = statePeds[i];
         const inst = instances[i];
         if (!inst.rig) continue;

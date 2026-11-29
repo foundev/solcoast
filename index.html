@@ -44,6 +44,9 @@
         <div class="brand-row">
           <span class="brand-title">SOL COAST</span>
           <span id="hud-clock" class="pill pill-time">17:30 GOLDEN HOUR</span>
+          <button id="btn-hud-menu" class="hud-menu-btn" type="button" title="Menu &amp; Performance Settings (Esc)">
+            ⚙ Settings
+          </button>
         </div>
         <div id="hud-district" class="district-name">OCEAN DRIVE</div>
         <div class="stats-row">
@@ -64,6 +67,7 @@
             <div class="wanted-evade-track"><div id="wanted-evade-fill" class="wanted-evade-fill"></div></div>
           </div>
         </div>
+        <div id="hud-perf" class="perf-sub"></div>
       </div>
 
       <!-- Top Center: Active Mission / Objective -->
@@ -82,7 +86,7 @@
       </div>
 
       <!-- Top Right: Live Minimap -->
-      <div class="hud-panel top-right minimap-wrap">
+      <div id="minimap-panel" class="hud-panel top-right minimap-wrap">
         <canvas id="minimap-canvas" width="210" height="210"></canvas>
         <div class="minimap-legend">
           <span><i class="dot dot-car"></i>Car</span>
@@ -146,30 +150,204 @@
     <!-- Pause / World Menu Overlay -->
     <div id="pause-overlay" class="pause-overlay hidden">
       <div class="pause-card">
-        <div class="pause-header">
-          <h1>SOL COAST</h1>
-          <p>Persistent Open-World Miami Sandbox</p>
+        <div class="pause-header-row">
+          <div class="pause-header">
+            <h1>SOL COAST</h1>
+            <p>Persistent Open-World Miami Sandbox</p>
+          </div>
+          <div class="pause-tabs" role="tablist">
+            <button id="tab-btn-perf" class="tab-btn active" type="button" role="tab" aria-selected="true">
+              ⚡ Performance &amp; Features
+            </button>
+            <button id="tab-btn-world" class="tab-btn" type="button" role="tab" aria-selected="false">
+              🎮 Controls &amp; Missions
+            </button>
+          </div>
         </div>
 
-        <div class="pause-grid">
-          <div class="pause-section">
-            <h3>Controls</h3>
-            <ul>
-              <li><kbd>W A S D</kbd> Drive / Move on foot</li>
-              <li><kbd>Space</kbd> Handbrake Drift (car) / Jump (foot)</li>
-              <li><kbd>Shift</kbd> Sprint · <kbd>LMB</kbd>/<kbd>G</kbd> 3-Hit Melee · <kbd>Q</kbd>/<kbd>RMB</kbd> Block</li>
-              <li><kbd>E</kbd> Talk to NPC / Enter Venue / Enter-Exit Car</li>
-              <li><kbd>J</kbd> Open Mission Journal · <kbd>M</kbd> Track nearest contact</li>
-              <li><kbd>Mouse</kbd> Orbit camera (click canvas or drag) · Scroll zoom</li>
-              <li><kbd>C</kbd> Cycle camera angle · <kbd>L</kbd> Headlights</li>
-              <li><kbd>P</kbd> Repaint current car · <kbd>H</kbd> Horn</li>
-              <li><kbd>T</kbd> Cycle Time of Day · <kbd>U</kbd> Audio · <kbd>F5</kbd> Quick Save</li>
-            </ul>
+        <!-- Tab 1: Performance & Feature Toggles -->
+        <div id="tab-panel-perf" class="tab-panel">
+          <div class="perf-banner">
+            <div class="perf-banner-info">
+              <div id="gfx-hardware-summary" class="gfx-hw-summary">Detecting hardware…</div>
+              <div id="gfx-live-metrics" class="gfx-live-metrics">60 FPS · 0 draws</div>
+            </div>
+            <div class="preset-bar" role="group" aria-label="Graphics Presets">
+              <button id="preset-auto" class="preset-btn" type="button">Auto</button>
+              <button id="preset-low" class="preset-btn" type="button">Low (Max FPS)</button>
+              <button id="preset-medium" class="preset-btn" type="button">Medium (Tablet)</button>
+              <button id="preset-high" class="preset-btn" type="button">High</button>
+              <button id="preset-ultra" class="preset-btn" type="button">Ultra (Mac)</button>
+              <span id="preset-custom-badge" class="pill pill-mission hidden">CUSTOM</span>
+            </div>
           </div>
 
-          <div class="pause-section">
-            <h3>Missions</h3>
-            <div id="pause-mission-list" class="pause-mission-list"></div>
+          <div id="gfx-reload-banner" class="reload-banner hidden">
+            <span>Antialiasing (MSAA) changes take effect after reloading the page.</span>
+            <button id="btn-reload-now" class="btn btn-sm btn-primary" type="button">Reload Now</button>
+          </div>
+
+          <div class="gfx-grid">
+            <div class="gfx-group">
+              <h3>Display &amp; Lighting</h3>
+              <label class="gfx-row">
+                <span>Resolution Scale</span>
+                <select id="gfx-res-scale">
+                  <option value="0.5">0.5× (Fastest)</option>
+                  <option value="0.65">0.65× (Battery)</option>
+                  <option value="0.75">0.75× (Tablet Smooth)</option>
+                  <option value="0.85">0.85× (Tablet Crisp)</option>
+                  <option value="1">1.0× (Native 1×)</option>
+                  <option value="1.25">1.25× (Sharp)</option>
+                  <option value="1.5">1.5× (Retina Mac)</option>
+                </select>
+              </label>
+              <label class="gfx-row">
+                <span>FPS Limit</span>
+                <select id="gfx-fps-limit">
+                  <option value="0">Unlimited</option>
+                  <option value="60">60 FPS</option>
+                  <option value="30">30 FPS (Cooler / Battery)</option>
+                </select>
+              </label>
+              <label class="gfx-row">
+                <span>Sun Shadows</span>
+                <select id="gfx-shadows">
+                  <option value="off">Off (Huge FPS Boost)</option>
+                  <option value="low">Low (512 Basic)</option>
+                  <option value="medium">Medium (1024 PCF)</option>
+                  <option value="high">High (2048 PCF + Palms)</option>
+                </select>
+              </label>
+              <label class="gfx-row">
+                <span>Post-FX &amp; Bloom</span>
+                <select id="gfx-postfx">
+                  <option value="off">Off (Direct Render — Fastest)</option>
+                  <option value="filmic">Filmic Grade Only</option>
+                  <option value="full">Full Bloom + Filmic</option>
+                </select>
+              </label>
+              <label class="gfx-row">
+                <span>Reflections &amp; Clearcoat</span>
+                <select id="gfx-reflections">
+                  <option value="off">Off (No IBL / Clearcoat)</option>
+                  <option value="standard">Standard (IBL Only)</option>
+                  <option value="full">Full (IBL + Clearcoat)</option>
+                </select>
+              </label>
+              <label class="gfx-row">
+                <span>Ocean Water Shader</span>
+                <select id="gfx-ocean">
+                  <option value="simple">Simple (Fast Mobile)</option>
+                  <option value="standard">Standard (1-Octave Surf)</option>
+                  <option value="ultra">Ultra (Multi-Octave SSS)</option>
+                </select>
+              </label>
+              <label class="gfx-row">
+                <span>Interior Light Budget</span>
+                <select id="gfx-interior-lights">
+                  <option value="2">2 Lights (Fast)</option>
+                  <option value="4">4 Lights (Balanced)</option>
+                  <option value="8">8 Lights (Full)</option>
+                </select>
+              </label>
+              <label class="gfx-row">
+                <span>Texture Anisotropy</span>
+                <select id="gfx-anisotropy">
+                  <option value="1">1× (Fastest)</option>
+                  <option value="2">2×</option>
+                  <option value="4">4×</option>
+                  <option value="8">8× (Crisp)</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="gfx-group">
+              <h3>World &amp; Density</h3>
+              <label class="gfx-row">
+                <span>Draw Distance</span>
+                <select id="gfx-draw-dist">
+                  <option value="near">Near (Fastest)</option>
+                  <option value="medium">Medium</option>
+                  <option value="far">Far</option>
+                  <option value="ultra">Ultra (Full Horizon)</option>
+                </select>
+              </label>
+              <label class="gfx-row">
+                <span>AI Traffic Density</span>
+                <select id="gfx-traffic">
+                  <option value="0">Off (0 Cars)</option>
+                  <option value="0.25">Low (25%)</option>
+                  <option value="0.5">Medium (50%)</option>
+                  <option value="0.75">High (75%)</option>
+                  <option value="1">Full (100%)</option>
+                </select>
+              </label>
+              <label class="gfx-row">
+                <span>Pedestrian Crowd</span>
+                <select id="gfx-peds">
+                  <option value="0">Off (0 Walkers)</option>
+                  <option value="0.2">Low (20%)</option>
+                  <option value="0.45">Medium (45%)</option>
+                  <option value="0.75">High (75%)</option>
+                  <option value="1">Full (100%)</option>
+                </select>
+              </label>
+              <label class="gfx-row">
+                <span>Interior Window Peek</span>
+                <select id="gfx-window-peek">
+                  <option value="inside-only">Inside Only (Fastest)</option>
+                  <option value="nearby">Nearby (Ground Floor)</option>
+                  <option value="full">Full (All Floors)</option>
+                </select>
+              </label>
+              <label class="gfx-row">
+                <span>Live Minimap</span>
+                <select id="gfx-minimap">
+                  <option value="live">Live (30 Hz)</option>
+                  <option value="throttled">Throttled (12 Hz)</option>
+                  <option value="off">Off (Hidden)</option>
+                </select>
+              </label>
+
+              <h3 class="gfx-subhead">Feature Toggles</h3>
+              <div class="gfx-toggles">
+                <label class="gfx-check"><input id="gfx-dynamic-res" type="checkbox" /><span>Auto Dynamic Res</span></label>
+                <label class="gfx-check"><input id="gfx-antialias" type="checkbox" /><span>Antialiasing (Reload)</span></label>
+                <label class="gfx-check"><input id="gfx-street-props" type="checkbox" /><span>Street Props &amp; Cafés</span></label>
+                <label class="gfx-check"><input id="gfx-palms" type="checkbox" /><span>Palm Trees &amp; Grass</span></label>
+                <label class="gfx-check"><input id="gfx-boats" type="checkbox" /><span>Coastal Boats &amp; Liner</span></label>
+                <label class="gfx-check"><input id="gfx-fountains" type="checkbox" /><span>Fountains &amp; Seagulls</span></label>
+                <label class="gfx-check"><input id="gfx-particles" type="checkbox" /><span>Smoke, Skids &amp; Sparks</span></label>
+                <label class="gfx-check"><input id="gfx-ragdolls" type="checkbox" /><span>Rapier3D Ragdolls</span></label>
+                <label class="gfx-check"><input id="gfx-perf-hud" type="checkbox" /><span>FPS / Stats in HUD</span></label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Controls & Missions -->
+        <div id="tab-panel-world" class="tab-panel hidden">
+          <div class="pause-grid">
+            <div class="pause-section">
+              <h3>Controls</h3>
+              <ul>
+                <li><kbd>W A S D</kbd> Drive / Move on foot</li>
+                <li><kbd>Space</kbd> Handbrake Drift (car) / Jump (foot)</li>
+                <li><kbd>Shift</kbd> Sprint · <kbd>LMB</kbd>/<kbd>G</kbd> 3-Hit Melee · <kbd>Q</kbd>/<kbd>RMB</kbd> Block</li>
+                <li><kbd>E</kbd> Talk to NPC / Enter Venue / Enter-Exit Car</li>
+                <li><kbd>J</kbd> Open Mission Journal · <kbd>M</kbd> Track nearest contact</li>
+                <li><kbd>Mouse</kbd> Orbit camera (click canvas or drag) · Scroll zoom</li>
+                <li><kbd>C</kbd> Cycle camera angle · <kbd>L</kbd> Headlights</li>
+                <li><kbd>P</kbd> Repaint current car · <kbd>H</kbd> Horn</li>
+                <li><kbd>T</kbd> Cycle Time of Day · <kbd>U</kbd> Audio · <kbd>F5</kbd> Quick Save</li>
+              </ul>
+            </div>
+
+            <div class="pause-section">
+              <h3>Missions</h3>
+              <div id="pause-mission-list" class="pause-mission-list"></div>
+            </div>
           </div>
         </div>
 

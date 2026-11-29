@@ -22,10 +22,17 @@ import { evaluateSignalPhase } from './trafficSignals';
 import type { InteriorPropKind, LoadedGameAssets } from './assets';
 import type { CityBlueprint } from './types';
 
+export interface StreetPropsGraphicsOptions {
+  propScale: number;
+  streetProps: boolean;
+  fountainsAndBirds: boolean;
+}
+
 export interface StreetPropsHandles {
   root: THREE.Group;
   applyPhotoTextures: (textures: LoadedGameAssets['textures']) => void;
   attachGltfProps: (propsMap: Map<InteriorPropKind, THREE.Group>) => void;
+  applyGraphicsOptions: (opts: StreetPropsGraphicsOptions) => void;
   update: (elapsed: number, nightFactor: number, focusX?: number, focusZ?: number) => void;
 }
 
@@ -920,6 +927,11 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
     return count;
   };
 
+  let gfxPropScaleSq = 1.0;
+  let gfxStreetPropsEnabled = true;
+  let gfxBirdsEnabled = true;
+  let lastSignNight = -999;
+
   return {
     root,
     applyPhotoTextures(textures: LoadedGameAssets['textures']) {
@@ -953,6 +965,27 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
         med.roughness = 0.94;
         med.color.setHex(0xd4c8b6);
         med.needsUpdate = true;
+      }
+    },
+    applyGraphicsOptions(opts: StreetPropsGraphicsOptions) {
+      gfxPropScaleSq = opts.propScale * opts.propScale;
+      gfxStreetPropsEnabled = opts.streetProps;
+      gfxBirdsEnabled = opts.fountainsAndBirds;
+
+      gltfStreetPropsRoot.visible = opts.streetProps;
+      fallbackSignalsRoot.visible = opts.streetProps;
+      fallbackCafesRoot.visible = opts.streetProps;
+      fallbackPlantersRoot.visible = opts.streetProps;
+      fallbackBenchesRoot.visible = opts.streetProps;
+      fallbackHydrantsRoot.visible = opts.streetProps;
+      fallbackLoungersRoot.visible = opts.streetProps;
+      bollardInst.visible = opts.streetProps;
+      haloPoints.visible = opts.streetProps;
+
+      if (!opts.fountainsAndBirds) {
+        for (const gull of seagulls) {
+          gull.group.visible = false;
+        }
       }
     },
     attachGltfProps(propsMap: Map<InteriorPropKind, THREE.Group>) {
@@ -1130,52 +1163,62 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
     },
     update(elapsed: number, nightFactor: number, focusX = 0, focusZ = 0) {
       // Distance-cull small street furniture & distant traffic signals beyond visual detail range!
-      for (let i = 0; i < culledProps.length; i++) {
-        const cp = culledProps[i];
-        const dx = cp.x - focusX;
-        const dz = cp.z - focusZ;
-        cp.obj.visible = dx * dx + dz * dz < cp.maxDistSq;
-      }
+      if (gfxStreetPropsEnabled) {
+        for (let i = 0; i < culledProps.length; i++) {
+          const cp = culledProps[i];
+          const dx = cp.x - focusX;
+          const dz = cp.z - focusZ;
+          cp.obj.visible = dx * dx + dz * dz < cp.maxDistSq * gfxPropScaleSq;
+        }
 
-      // Live 4-phase traffic signal cycle synchronized with TrafficSignalController (N-S vs E-W + All-Red!)
-      const boost = 1.4 + nightFactor * 1.6;
-      for (const sig of signals) {
-        if (!sig.group.visible) continue;
-        const phase = evaluateSignalPhase(elapsed, sig.phaseOffset);
-        sig.nsGreenMat.emissiveIntensity = phase.nsLight === 'green' ? boost : 0.05;
-        sig.nsAmberMat.emissiveIntensity = phase.nsLight === 'yellow' ? boost : 0.05;
-        sig.nsRedMat.emissiveIntensity = phase.nsLight === 'red' ? boost : 0.05;
-        sig.ewGreenMat.emissiveIntensity = phase.ewLight === 'green' ? boost : 0.05;
-        sig.ewAmberMat.emissiveIntensity = phase.ewLight === 'yellow' ? boost : 0.05;
-        sig.ewRedMat.emissiveIntensity = phase.ewLight === 'red' ? boost : 0.05;
+        // Live 4-phase traffic signal cycle synchronized with TrafficSignalController (N-S vs E-W + All-Red!)
+        const boost = 1.4 + nightFactor * 1.6;
+        for (const sig of signals) {
+          if (!sig.group.visible) continue;
+          const phase = evaluateSignalPhase(elapsed, sig.phaseOffset);
+          sig.nsGreenMat.emissiveIntensity = phase.nsLight === 'green' ? boost : 0.05;
+          sig.nsAmberMat.emissiveIntensity = phase.nsLight === 'yellow' ? boost : 0.05;
+          sig.nsRedMat.emissiveIntensity = phase.nsLight === 'red' ? boost : 0.05;
+          sig.ewGreenMat.emissiveIntensity = phase.ewLight === 'green' ? boost : 0.05;
+          sig.ewAmberMat.emissiveIntensity = phase.ewLight === 'yellow' ? boost : 0.05;
+          sig.ewRedMat.emissiveIntensity = phase.ewLight === 'red' ? boost : 0.05;
+        }
       }
 
       // Brighten neon hotel marquees, billboards & single-draw streetlamp halos dramatically at dusk/night
-      const signGlow = 0.35 + nightFactor * 1.15;
-      for (const sm of signMaterials) {
-        sm.emissiveIntensity = signGlow;
+      if (Math.abs(nightFactor - lastSignNight) > 0.002) {
+        lastSignNight = nightFactor;
+        const signGlow = 0.35 + nightFactor * 1.15;
+        for (const sm of signMaterials) {
+          sm.emissiveIntensity = signGlow;
+        }
       }
-      haloPointsMat.opacity = 0.14 + nightFactor * 0.65;
-      haloPointsMat.size = 4.2 + nightFactor * 4.8;
+      haloPoints.visible = gfxStreetPropsEnabled && nightFactor > 0.05;
+      if (haloPoints.visible) {
+        haloPointsMat.opacity = 0.14 + nightFactor * 0.65;
+        haloPointsMat.size = 4.2 + nightFactor * 4.8;
+      }
 
-      // Animate nearby circling coastal seagulls (distance-culled beyond 280m!)
-      const GULL_DIST_SQ = 280 * 280;
-      for (const gull of seagulls) {
-        const dx = gull.centerX - focusX;
-        const dz = gull.centerZ - focusZ;
-        const vis = dx * dx + dz * dz < GULL_DIST_SQ;
-        gull.group.visible = vis;
-        if (!vis) continue;
-        const ang = elapsed * gull.speed + gull.phase;
-        const x = gull.centerX + Math.cos(ang) * gull.radius;
-        const z = gull.centerZ + Math.sin(ang) * gull.radius;
-        const y = gull.altitude + Math.sin(elapsed * 0.9 + gull.phase) * 1.6;
-        gull.group.position.set(x, y, z);
-        gull.group.rotation.y = -ang;
-        gull.group.rotation.z = 0.18;
-        const flap = Math.sin(elapsed * 5.2 + gull.phase * 3) * 0.38;
-        gull.leftWing.rotation.z = flap;
-        gull.rightWing.rotation.z = -flap;
+      // Animate nearby circling coastal seagulls (distance-culled & toggleable!)
+      if (gfxBirdsEnabled) {
+        const GULL_DIST_SQ = 280 * 280 * gfxPropScaleSq;
+        for (const gull of seagulls) {
+          const dx = gull.centerX - focusX;
+          const dz = gull.centerZ - focusZ;
+          const vis = dx * dx + dz * dz < GULL_DIST_SQ;
+          gull.group.visible = vis;
+          if (!vis) continue;
+          const ang = elapsed * gull.speed + gull.phase;
+          const x = gull.centerX + Math.cos(ang) * gull.radius;
+          const z = gull.centerZ + Math.sin(ang) * gull.radius;
+          const y = gull.altitude + Math.sin(elapsed * 0.9 + gull.phase) * 1.6;
+          gull.group.position.set(x, y, z);
+          gull.group.rotation.y = -ang;
+          gull.group.rotation.z = 0.18;
+          const flap = Math.sin(elapsed * 5.2 + gull.phase * 3) * 0.38;
+          gull.leftWing.rotation.z = flap;
+          gull.rightWing.rotation.z = -flap;
+        }
       }
     },
   };

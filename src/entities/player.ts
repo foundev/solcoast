@@ -174,6 +174,8 @@ export function stepPlayerOnFoot(
   trafficCars: TrafficCarState[] = [],
   pedestrians: PedestrianState[] = [],
   propObbs: OBB2D[] = [],
+  activeTrafficCount?: number,
+  activePedCount?: number,
 ): void {
   const safeDt = clamp(dt, 0.001, 0.05);
   p.lastImpactSpeed = 0;
@@ -260,7 +262,11 @@ export function stepPlayerOnFoot(
       }
     }
 
-    for (let ti = 0; ti < trafficCars.length; ti++) {
+    const trafficLim =
+      activeTrafficCount !== undefined
+        ? Math.min(trafficCars.length, Math.max(0, activeTrafficCount))
+        : trafficCars.length;
+    for (let ti = 0; ti < trafficLim; ti++) {
       const tc = trafficCars[ti];
       const dxt = p.x - tc.x;
       const dzt = p.z - tc.z;
@@ -295,9 +301,14 @@ export function stepPlayerOnFoot(
     });
   }
 
-  // Solid shoulder-to-shoulder & sprint-tackle collisions with ALL sidewalk pedestrians!
+  // Solid shoulder-to-shoulder & sprint-tackle collisions with ALL active sidewalk pedestrians!
   const pedMinDist = 0.86;
-  for (const ped of pedestrians) {
+  const pedLim =
+    activePedCount !== undefined
+      ? Math.min(pedestrians.length, Math.max(0, activePedCount))
+      : pedestrians.length;
+  for (let pi = 0; pi < pedLim; pi++) {
+    const ped = pedestrians[pi];
     if (ped.ragdollMode === 'airborne' && ped.y > p.y + 1.4) continue;
     const dx = p.x - ped.x;
     const dz = p.z - ped.z;

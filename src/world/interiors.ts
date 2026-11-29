@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { WindowPeekMode } from '../systems/graphicsSettings';
 import {
   clamp,
   distXZ,
@@ -5352,6 +5353,13 @@ const sharedShowerGlassMat = new THREE.MeshPhysicalMaterial({
 const sharedShowerChromeMat = new THREE.MeshStandardMaterial({ color: 0xd8e0e8, metalness: 0.94, roughness: 0.16 });
 const sharedShowerMarbleMat = new THREE.MeshStandardMaterial({ color: 0xeee9e0, roughness: 0.2 });
 
+export interface InteriorGraphicsOptions {
+  lightBudget: 2 | 4 | 8;
+  windowPeek: WindowPeekMode;
+  buildingScale: number;
+  fountainsAndBirds: boolean;
+}
+
 export interface InteriorSystemHandles {
   outdoorMarkersRoot: THREE.Group;
   attachGltfNpcs: (
@@ -5360,6 +5368,7 @@ export interface InteriorSystemHandles {
   attachGltfProps: (propsMap: Map<InteriorPropKind, THREE.Group>) => void;
   applyPbrTextures: (texMap: InteriorTextureMap) => void;
   setActiveInterior: (id: InteriorId | null) => void;
+  applyGraphicsOptions: (opts: InteriorGraphicsOptions) => void;
   update: (
     elapsed: number,
     dt: number,
@@ -7080,17 +7089,24 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
   const outdoorMarkersRoot = new THREE.Group();
   const storefronts: OutdoorStorefrontHandle[] = [];
 
-  // Shared fixed-size pool of 8 PointLights + 1 interior HemisphereLight so WebGL compiles a tiny
-  // constant light loop (8 instead of 38!) with zero shader recompiles & 100% floor-locked stability!
+  // Shared fixed-size pool of 8 PointLights + 1 interior HemisphereLight.
+  // Inactive lights are toggled `visible = false` so Three.js compiles a 0-PointLight PBR shader outdoors!
   const LIGHT_POOL_SIZE = 8;
   const lightPool: THREE.PointLight[] = [];
   for (let i = 0; i < LIGHT_POOL_SIZE; i++) {
     const pt = new THREE.PointLight(0xfff1dc, 0, 28, 1.35);
+    pt.visible = false;
     scene.add(pt);
     lightPool.push(pt);
   }
   const interiorHemi = new THREE.HemisphereLight(0xfff1dc, 0x2a2834, 0);
+  interiorHemi.visible = false;
   scene.add(interiorHemi);
+
+  let gfxLightBudget: 2 | 4 | 8 = 8;
+  let gfxWindowPeek: WindowPeekMode = 'full';
+  let gfxBuildingScaleSq = 1.0;
+  let gfxFountainsEnabled = true;
 
   for (let i = 0; i < INTERIORS.length; i++) {
     const def = INTERIORS[i];
@@ -7116,6 +7132,13 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
 
   return {
     outdoorMarkersRoot,
+
+    applyGraphicsOptions(opts: InteriorGraphicsOptions) {
+      gfxLightBudget = opts.lightBudget;
+      gfxWindowPeek = opts.windowPeek;
+      gfxBuildingScaleSq = opts.buildingScale * opts.buildingScale;
+      gfxFountainsEnabled = opts.fountainsAndBirds;
+    },
 
     attachGltfNpcs(clonePedestrian) {
       for (const venue of venues.values()) {
@@ -7268,25 +7291,29 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
         const edz = pWorldZ - venue.def.entranceZ;
         const distSq = edx * edx + edz * edz;
 
-        // Keep architectural exterior shells visible up to 460m, while culling dense indoor GLB props,
-        // rigged staff NPCs, and animated fountains beyond 75m outdoors!
-        const showShell = isActive || distSq < 460 * 460;
-        const showInside = isActive || distSq < 75 * 75;
+        // Keep architectural exterior shells visible up to scaled building range, while gating dense
+        // indoor GLB props, rigged staff NPCs, and animated fountains by windowPeek setting!
+        const showShell = isActive || distSq < 460 * 460 * gfxBuildingScaleSq;
+        const outdoorPeekDistSq = gfxWindowPeek === 'full' ? 75 * 75 : gfxWindowPeek === 'nearby' ? 42 * 42 : 0;
+        const showInside = isActive || (outdoorPeekDistSq > 0 && distSq < outdoorPeekDistSq);
+        const outdoorGroundFloorOnly = !isActive && gfxWindowPeek === 'nearby';
         venue.group.visible = showShell;
         venue.propsRoot.visible = showInside;
 
         if (showInside) {
-          // When indoors in a multi-story venue (Hotel Solaire), cull non-active floors' dense furniture & NPCs;
-          // when outdoors within 75m, show all floors so windows look furnished from Ocean Drive!
+          // When indoors, cull non-active floors' dense furniture & NPCs; when outdoors in 'nearby' peek
+          // mode, show only ground-floor lobby props visible through street-level windows!
           for (const [fl, fGroup] of venue.propsByFloor) {
-            fGroup.visible = !isActive || fl === activeFloor;
+            fGroup.visible = isActive ? fl === activeFloor : !outdoorGroundFloorOnly || fl === 0;
           }
           for (let i = 0; i < venue.npcs.length; i++) {
             const h = venue.npcs[i];
-            h.root.visible = !isActive || (h.def.floor ?? 0) === activeFloor;
+            const npcFl = h.def.floor ?? 0;
+            h.root.visible = isActive ? npcFl === activeFloor : !outdoorGroundFloorOnly || npcFl === 0;
           }
           for (let i = 0; i < venue.fountainEffects.length; i++) {
-            venue.fountainEffects[i].group.visible = !isActive || venue.fountainFloors[i] === activeFloor;
+            venue.fountainEffects[i].group.visible =
+              gfxFountainsEnabled && (isActive ? venue.fountainFloors[i] === activeFloor : !outdoorGroundFloorOnly || venue.fountainFloors[i] === 0);
           }
         } else {
           for (let i = 0; i < venue.npcs.length; i++) {
@@ -7297,7 +7324,7 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
           }
         }
 
-        if (activeId === null && distSq < closestOutdoorDist * closestOutdoorDist) {
+        if (activeId === null && gfxWindowPeek !== 'inside-only' && distSq < closestOutdoorDist * closestOutdoorDist) {
           closestOutdoorDist = Math.sqrt(distSq);
           closestOutdoorVenue = venue;
         }
@@ -7415,25 +7442,35 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
         }
       }
 
-      // Assign the fixed 8-light pool in deterministic floor-locked order (zero per-frame sorting or allocations!)
+      // Assign the fixed light pool in deterministic floor-locked order.
+      // Outdoors away from venues (or in inside-only mode), hide ALL point lights & interior hemi
+      // so Three.js runs a zero-PointLight PBR fragment shader across the entire city!
       let assignedSpecs: RoomLightSpec[] = EMPTY_ROOM_LIGHTS;
       let lightFade = 1.0;
       if (activeVenue) {
         assignedSpecs = activeVenue.roomLightsByFloor.get(activeFloor) ?? EMPTY_ROOM_LIGHTS;
-      } else if (closestOutdoorVenue) {
+      } else if (closestOutdoorVenue && gfxWindowPeek !== 'inside-only') {
         assignedSpecs = closestOutdoorVenue.roomLightsByFloor.get(0) ?? EMPTY_ROOM_LIGHTS;
         // Smooth distance fade (1.0 within 28m -> 0.0 at 48m) so approaching storefronts never snaps
         const t = clamp((48 - closestOutdoorDist) / 20, 0, 1);
         lightFade = t * t * (3 - 2 * t);
+      } else {
+        lightFade = 0;
       }
+
+      const lightsActive = assignedSpecs.length > 0 && lightFade > 0.005;
+      const budget = gfxLightBudget;
+      const budgetBoost = budget === 2 ? 1.35 : budget === 4 ? 1.15 : 1.0;
 
       for (let i = 0; i < LIGHT_POOL_SIZE; i++) {
         const pt = lightPool[i];
-        const spec = assignedSpecs[i];
-        if (spec && lightFade > 0.005) {
+        const enabledSlot = lightsActive && i < budget;
+        pt.visible = enabledSlot;
+        const spec = enabledSlot ? assignedSpecs[i] : undefined;
+        if (spec) {
           pt.position.set(spec.worldX, spec.worldY, spec.worldZ);
           pt.color.setHex(spec.color);
-          pt.intensity = spec.intensity * lightFade;
+          pt.intensity = spec.intensity * lightFade * budgetBoost;
           pt.distance = spec.distance;
         } else {
           pt.intensity = 0;
@@ -7441,9 +7478,11 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
       }
       if (activeVenue) {
         const pr = activeVenue.def.rooms[0];
+        interiorHemi.visible = true;
         interiorHemi.color.setHex(pr.lightColor);
-        interiorHemi.intensity = pr.ambientIntensity;
+        interiorHemi.intensity = pr.ambientIntensity * (budget === 2 ? 1.45 : budget === 4 ? 1.2 : 1.0);
       } else {
+        interiorHemi.visible = false;
         interiorHemi.intensity = 0;
       }
     },

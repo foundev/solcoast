@@ -21,6 +21,7 @@ import {
   type InteriorDef,
 } from '../world/interiors';
 import type { CityBlueprint } from '../world/types';
+import type { MinimapMode } from '../systems/graphicsSettings';
 import { MISSIONS, type MissionManager } from '../systems/missions';
 import type { PoliceOfficer, PursuitCruiser } from '../systems/pursuit';
 import { CASH_STASHES, RESPRAY_BAYS } from '../systems/worldActivities';
@@ -36,10 +37,15 @@ export class MinimapRenderer {
   private readonly size: number;
   private staticMapCanvas: HTMLCanvasElement | null = null;
   private frameSkip = 0;
+  private mode: MinimapMode = 'live';
 
   constructor(canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
     this.size = canvas.width;
+  }
+
+  public setMode(mode: MinimapMode): void {
+    this.mode = mode;
   }
 
   private ensureStaticMap(blueprint: CityBlueprint): HTMLCanvasElement {
@@ -189,9 +195,12 @@ export class MinimapRenderer {
     pursuitCruisers?: readonly PursuitCruiser[],
     patrolCruisers?: readonly PursuitCruiser[],
     policeOfficers?: readonly PoliceOfficer[],
+    activeTrafficCount?: number,
   ): void {
-    // Throttle 2D minimap redraws to every 2nd frame (~30 Hz) for near-zero CPU overhead
-    this.frameSkip = (this.frameSkip + 1) % 2;
+    if (this.mode === 'off') return;
+    // Throttle 2D minimap redraws (live = every 2nd frame ~30Hz, throttled = every 5th frame ~12Hz)
+    const skipMod = this.mode === 'throttled' ? 5 : 2;
+    this.frameSkip = (this.frameSkip + 1) % skipMod;
     if (this.frameSkip !== 0 && this.staticMapCanvas && !activeInterior) return;
 
     const ctx = this.ctx;
@@ -372,7 +381,12 @@ export class MinimapRenderer {
     ctx.drawImage(staticCanvas, destX, destY, staticCanvas.width * ratio, staticCanvas.height * ratio);
 
     ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
-    for (const t of traffic) {
+    const trafficLim =
+      activeTrafficCount !== undefined
+        ? Math.min(traffic.length, Math.max(0, activeTrafficCount))
+        : traffic.length;
+    for (let i = 0; i < trafficLim; i++) {
+      const t = traffic[i];
       const tp = toMap(t.x, t.z);
       ctx.fillRect(tp.mx - 1.5, tp.my - 1.5, 3, 3);
     }

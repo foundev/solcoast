@@ -230,6 +230,10 @@ export class RagdollPhysicsWorld {
     return this.ragdolls.has(id);
   }
 
+  public hasActiveRagdolls(): boolean {
+    return this.ragdolls.size > 0;
+  }
+
   public getStatus(id: string): RagdollStatus | null {
     const r = this.ragdolls.get(id);
     if (!r) return null;

@@ -12,6 +12,7 @@ import {
 } from '../core/math';
 import { resolveCarVsBuildingSAT, resolveCarVsCarSAT, resolveCarVsObbSAT } from '../core/physics';
 import { DynamicPointGrid, forEachNearbyAABB, forEachNearbyOBB } from '../core/spatialGrid';
+import type { ReflectionsQuality } from '../systems/graphicsSettings';
 import type { CarModelKind } from '../world/assets';
 import { getGroundHeight, isDeepWater } from '../world/cityData';
 import {
@@ -83,6 +84,8 @@ export interface TrafficStepContext {
   signals?: TrafficSignalController | null;
   laneGraph?: LaneGraph | null;
   playerPos?: { x: number; z: number; onFoot: boolean } | null;
+  activeCount?: number;
+  activePedCount?: number;
 }
 
 const TRAFFIC_MODELS: CarModelKind[] = ['taxi', 'suv', 'ev', 'coupe', 'gt', 'jdm', 'spyder'];
@@ -264,10 +267,13 @@ export function findNearestTrafficCar(
   z: number,
   cars: TrafficCarState[],
   maxRange = 5.8,
+  activeCount = cars.length,
 ): { car: TrafficCarState; dist: number } | null {
   let best: TrafficCarState | null = null;
   let bestDist = maxRange;
-  for (const c of cars) {
+  const lim = Math.min(cars.length, Math.max(0, activeCount));
+  for (let i = 0; i < lim; i++) {
+    const c = cars[i];
     const d = distXZ(x, z, c.x, c.z);
     if (d <= bestDist) {
       bestDist = d;
@@ -498,6 +504,11 @@ export function stepTraffic(
   pedestrians?: ReadonlyArray<{ x: number; z: number; ragdollMode: string }>,
   context?: TrafficStepContext,
 ): void {
+  const count =
+    context?.activeCount !== undefined
+      ? Math.min(cars.length, Math.max(0, context.activeCount))
+      : cars.length;
+  if (count === 0) return;
   const safeDt = clamp(dt, 0.001, 0.05);
   const recycleSq = TRAFFIC_RECYCLE_DIST * TRAFFIC_RECYCLE_DIST;
   const renderDistSq = TRAFFIC_RENDER_DIST * TRAFFIC_RENDER_DIST;
@@ -508,14 +519,19 @@ export function stepTraffic(
   const elapsed = context?.elapsed ?? 0;
   const playerPos = context?.playerPos ?? null;
 
-  // Build O(N) spatial hashes once per tick for fast neighbor/pedestrian/SAT lookups!
-  trafficGrid.rebuild(cars);
-  if (pedestrians && pedestrians.length > 0) {
-    trafficPedGrid.rebuild(pedestrians);
+  const pedLim =
+    pedestrians && context?.activePedCount !== undefined
+      ? Math.min(pedestrians.length, Math.max(0, context.activePedCount))
+      : (pedestrians?.length ?? 0);
+
+  // Build O(N) spatial hashes once per tick for active neighbor/pedestrian/SAT lookups!
+  trafficGrid.rebuild(cars, count);
+  if (pedestrians && pedLim > 0) {
+    trafficPedGrid.rebuild(pedestrians, pedLim);
   }
 
   // 1. Advance either IDM+PurePursuit lane-graph AI or free-skidding post-crash rigid-body physics
-  for (let i = 0; i < cars.length; i++) {
+  for (let i = 0; i < count; i++) {
     const car = cars[i];
     car.lastImpactSpeed = 0;
 
@@ -806,8 +822,8 @@ export function stepTraffic(
       }
     }
 
-    // 1e. Yield calmly for pedestrians AND the on-foot player crossing directly in front of our bumper
-    if (pedestrians && pedestrians.length > 0) {
+    // 1e. Yield calmly for active pedestrians AND the on-foot player crossing directly in front of our bumper
+    if (pedestrians && pedLim > 0) {
       trafficPedGrid.forEachIndexInRadius(car.x, car.z, 13.0, (pIdx) => {
         const ped = pedestrians[pIdx];
         if (ped.ragdollMode !== 'normal') return;
@@ -1013,10 +1029,10 @@ export function stepTraffic(
     }
   }
 
-  // Rebuild grid after motion so SAT collision queries see current-frame car positions
-  trafficGrid.rebuild(cars);
+  // Rebuild grid after motion so SAT collision queries see current-frame active car positions
+  trafficGrid.rebuild(cars, count);
 
-  // 2. Exact 2D SAT rigid-body collisions: ALL player vehicles (active & parked!) <-> nearby AI traffic cars!
+  // 2. Exact 2D SAT rigid-body collisions: ALL player vehicles (active & parked!) <-> nearby active AI traffic cars!
   for (let pvi = 0; pvi < playerVehicles.length; pvi++) {
     const pv = playerVehicles[pvi];
     trafficGrid.forEachIndexInRadius(pv.x, pv.z, 6.5, (ci) => {
@@ -1056,8 +1072,8 @@ export function stepTraffic(
     });
   }
 
-  // 3. Controlled SAT collisions between nearby AI traffic cars via spatial hash!
-  for (let i = 0; i < cars.length; i++) {
+  // 3. Controlled SAT collisions between nearby active AI traffic cars via spatial hash!
+  for (let i = 0; i < count; i++) {
     const a = cars[i];
     trafficGrid.forEachIndexInRadius(a.x, a.z, 6.2, (j) => {
       if (j <= i) return;
@@ -1104,6 +1120,7 @@ export function stepTraffic(
 export interface TrafficRenderer {
   root: THREE.Group;
   attachGltfCars: (cloneCar: (kind: CarModelKind) => THREE.Group | null) => void;
+  applyGraphicsOptions: (opts: { renderDist: number; activeCount: number; reflections: ReflectionsQuality }) => void;
   syncFromState: (
     cars: TrafficCarState[],
     nightFactor: number,
@@ -1173,7 +1190,7 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
   const groups: THREE.Group[] = [];
   const proceduralShells: (THREE.Group | null)[] = [];
   const paintMats: THREE.MeshPhysicalMaterial[] = [];
-  // Cache traffic clearcoat paint materials by hex color (68 -> 15 materials!)
+  // Cache traffic clearcoat paint materials by hex color (reuses ~14 materials across all traffic cars)
   const paintMatByColor = new Map<number, THREE.MeshPhysicalMaterial>();
   const brakeLamps: THREE.Group[] = [];
   const leftBlinkers: THREE.Group[] = [];
@@ -1265,7 +1282,7 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
     g.add(rBlink);
     rightBlinkers.push(rBlink);
 
-    // Subtle additive headlight glare halo at night
+    // Subtle additive headlight glare halo at night (single shared SpriteMaterial across all traffic cars)
     const hGlow = new THREE.Sprite(sharedHeadGlowMat);
     hGlow.position.set(0, isSuv ? 0.68 : 0.56, -2.35);
     hGlow.scale.set(2.0, 0.9, 1);
@@ -1280,8 +1297,31 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
 
   scene.add(root);
 
+  let gfxRenderDist = TRAFFIC_RENDER_DIST;
+  let gfxActiveCount = groups.length;
+  let lastNight = -999;
+
   return {
     root,
+    applyGraphicsOptions(opts: { renderDist: number; activeCount: number; reflections: ReflectionsQuality }) {
+      gfxRenderDist = Math.max(40, opts.renderDist);
+      gfxActiveCount = Math.min(groups.length, Math.max(0, Math.round(opts.activeCount)));
+      for (let i = gfxActiveCount; i < groups.length; i++) {
+        groups[i].visible = false;
+      }
+      const wantClearcoat = opts.reflections === 'full' ? 0.95 : 0.0;
+      const wantGlassCc = opts.reflections === 'full' ? 1.0 : 0.0;
+      if (glassMat.clearcoat !== wantGlassCc) {
+        glassMat.clearcoat = wantGlassCc;
+        glassMat.needsUpdate = true;
+      }
+      for (const pm of paintMatByColor.values()) {
+        if (pm.clearcoat !== wantClearcoat) {
+          pm.clearcoat = wantClearcoat;
+          pm.needsUpdate = true;
+        }
+      }
+    },
     attachGltfCars(cloneCar) {
       let replacedAll = true;
       for (let i = 0; i < cars.length && i < groups.length; i++) {
@@ -1340,17 +1380,23 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
       focusZ?: number,
       elapsed = 0,
     ) {
-      headMat.emissiveIntensity = 0.6 + nightFactor * 2.5;
-      tailMat.emissiveIntensity = 0.7 + nightFactor * 2.1;
-      sharedHeadGlowMat.opacity = 0.08 + nightFactor * 0.45;
-      const renderSq = TRAFFIC_RENDER_DIST * TRAFFIC_RENDER_DIST;
+      if (Math.abs(nightFactor - lastNight) > 0.004) {
+        lastNight = nightFactor;
+        headMat.emissiveIntensity = 0.6 + nightFactor * 2.5;
+        tailMat.emissiveIntensity = 0.7 + nightFactor * 2.1;
+        sharedHeadGlowMat.opacity = 0.08 + nightFactor * 0.45;
+      }
       const blinkClock = Math.floor(elapsed * 2.6);
-      for (let i = 0; i < stateCars.length && i < groups.length; i++) {
+      const renderSq = gfxRenderDist * gfxRenderDist;
+      const lim = Math.min(stateCars.length, groups.length, gfxActiveCount);
+      for (let i = 0; i < lim; i++) {
         const c = stateCars[i];
         if (focusX !== undefined && focusZ !== undefined) {
           const dSq = (c.x - focusX) * (c.x - focusX) + (c.z - focusZ) * (c.z - focusZ);
           groups[i].visible = dSq <= renderSq;
           if (!groups[i].visible) continue;
+        } else {
+          groups[i].visible = true;
         }
         groups[i].position.set(c.x, c.y + c.suspOffset, c.z);
         groups[i].rotation.set(c.pitchTilt, -c.yaw, c.rollTilt);

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clamp } from '../core/math';
+import type { OceanQuality, ReflectionsQuality, ShadowQuality } from '../systems/graphicsSettings';
 import type {
   BuildingKitKind,
   CarModelKind,
@@ -55,6 +56,18 @@ import {
 } from './textures';
 import type { BuildingSpec, CityBlueprint } from './types';
 
+export interface CityGraphicsOptions {
+  oceanQuality: OceanQuality;
+  shadows: ShadowQuality;
+  reflections: ReflectionsQuality;
+  buildingScale: number;
+  buildingDetailDist: number;
+  propScale: number;
+  palmTrees: boolean;
+  streetProps: boolean;
+  fountainsAndBirds: boolean;
+}
+
 export interface CitySceneHandles {
   root: THREE.Group;
   waterUniforms: {
@@ -63,6 +76,7 @@ export interface CitySceneHandles {
     uSunColor: { value: THREE.Color };
     uFogColor: { value: THREE.Color };
     uNightFactor: { value: number };
+    uQuality: { value: number };
   };
   neonMaterials: THREE.MeshStandardMaterial[];
   windowMaterials: THREE.MeshStandardMaterial[];
@@ -82,6 +96,7 @@ export interface CitySceneHandles {
   applyShowcaseTextures: (texMap: InteriorTextureMap) => void;
   setActiveInteriorBuilding: (interiorId: string | null) => void;
   hideFallbackYachts: () => void;
+  applyGraphicsOptions: (opts: CityGraphicsOptions) => void;
   updateAnimation: (
     elapsed: number,
     nightFactor: number,
@@ -117,6 +132,7 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uSunColor;
   uniform vec3 uFogColor;
   uniform float uNightFactor;
+  uniform float uQuality; // 0 = simple (tablet/mobile), 1 = standard, 2 = ultra
 
   varying vec3 vWorldPos;
   varying float vWave;
@@ -139,11 +155,12 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
   }
 
   float waveHeight(vec2 p, float detailWeight) {
-    float h = 0.0;
-    h += noise(p * 0.16 + vec2(uTime * 0.42, -uTime * 0.28)) * 0.55;
-    h += noise(p * 0.42 + vec2(-uTime * 0.65, uTime * 0.52)) * 0.28;
-    if (detailWeight > 0.02) {
-      h += noise(p * 1.05 + vec2(uTime * 0.9, uTime * 0.7)) * (0.14 * detailWeight);
+    float h = noise(p * 0.16 + vec2(uTime * 0.42, -uTime * 0.28)) * 0.55;
+    if (uQuality > 1.5) {
+      h += noise(p * 0.42 + vec2(-uTime * 0.65, uTime * 0.52)) * 0.28;
+      if (detailWeight > 0.02) {
+        h += noise(p * 1.05 + vec2(uTime * 0.9, uTime * 0.7)) * (0.14 * detailWeight);
+      }
     }
     return h;
   }
@@ -153,13 +170,21 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     float dist = length(toCam);
     vec3 viewDir = toCam / max(dist, 0.001);
 
-    // Distance-LOD multi-octave wave normal (drops 3rd octave beyond 145m to save ALU & prevent distant shimmer)
-    float detailWeight = 1.0 - smoothstep(80.0, 145.0, dist);
-    float eps = 0.35;
-    float hC = waveHeight(vWorldPos.xz, detailWeight);
-    float hX = waveHeight(vWorldPos.xz + vec2(eps, 0.0), detailWeight);
-    float hZ = waveHeight(vWorldPos.xz + vec2(0.0, eps), detailWeight);
-    vec3 normal = normalize(vec3((hC - hX) * 0.58, 1.0, (hC - hZ) * 0.58));
+    vec3 normal;
+    if (uQuality < 0.5) {
+      // Ultra-fast analytic wave normal (zero per-pixel procedural noise loops for mobile GPUs!)
+      float nx = cos(vWorldPos.x * 0.12 + uTime * 1.15) * 0.12 + sin(vWorldPos.z * 0.18 - uTime * 0.85) * 0.08;
+      float nz = sin(vWorldPos.z * 0.13 - uTime * 0.95) * 0.12 + cos(vWorldPos.x * 0.16 + uTime * 0.72) * 0.08;
+      normal = normalize(vec3(nx, 1.0, nz));
+    } else {
+      // Distance-LOD wave normal (standard = 1 octave, ultra = 2-3 octaves)
+      float detailWeight = uQuality > 1.5 ? (1.0 - smoothstep(80.0, 145.0, dist)) : 0.0;
+      float eps = 0.35;
+      float hC = waveHeight(vWorldPos.xz, detailWeight);
+      float hX = waveHeight(vWorldPos.xz + vec2(eps, 0.0), detailWeight);
+      float hZ = waveHeight(vWorldPos.xz + vec2(0.0, eps), detailWeight);
+      normal = normalize(vec3((hC - hX) * 0.58, 1.0, (hC - hZ) * 0.58));
+    }
 
     // Realistic coastal ocean depth transition around ALL 4 sides of the mainland + Key Sol
     // (eliminates flat electric-cyan west/north horizons!)
@@ -177,11 +202,13 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     vec3 baseNight = vec3(0.008, 0.028, 0.068);
     vec3 waterCol = mix(baseDay, baseNight, uNightFactor);
 
-    // Subtle sunlit subsurface scattering through wave crests
+    // Subtle sunlit subsurface scattering through wave crests (ultra ocean only)
     vec3 sunDir = normalize(uSunDir);
-    float sssDot = max(dot(viewDir, -sunDir + normal * 0.6), 0.0);
-    float sss = sssDot * sssDot * sssDot * clamp(vWave + 0.35, 0.0, 1.0);
-    waterCol += vec3(0.03, 0.24, 0.28) * sss * (1.0 - uNightFactor * 0.85) * 0.45;
+    if (uQuality > 1.5) {
+      float sssDot = max(dot(viewDir, -sunDir + normal * 0.6), 0.0);
+      float sss = sssDot * sssDot * sssDot * clamp(vWave + 0.35, 0.0, 1.0);
+      waterCol += vec3(0.03, 0.24, 0.28) * sss * (1.0 - uNightFactor * 0.85) * 0.45;
+    }
 
     // Physically inspired Schlick Fresnel sky/horizon reflection
     float cosTheta = max(dot(viewDir, normal), 0.0);
@@ -197,17 +224,19 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     vec3 halfVec = normalize(sunDir + viewDir);
     float ndh = max(dot(normal, halfVec), 0.0);
     float specTight = ndh > 0.72 ? pow(ndh, 240.0) * 2.2 : 0.0;
-    float specBroad = ndh > 0.35 ? pow(ndh, 28.0) * 0.25 : 0.0;
+    float specBroad = (uQuality > 0.5 && ndh > 0.35) ? pow(ndh, 28.0) * 0.25 : 0.0;
     waterCol += uSunColor * (specTight + specBroad) * mix(1.25, 0.28, uNightFactor);
 
-    // Organic frothy shoreline surf hugging the curved Sol Beach coves (skipped on 95% offshore ocean pixels!)
-    float beachZMask = smoothstep(-194.0, -180.0, vWorldPos.z) * smoothstep(198.0, 184.0, vWorldPos.z);
-    float shoreBand = beachZMask * smoothstep(shoreX + 20.0, shoreX + 1.5, vWorldPos.x) * smoothstep(shoreX - 10.0, shoreX - 1.5, vWorldPos.x);
-    if (shoreBand > 0.001) {
-      float foamNoise = noise(vWorldPos.xz * 0.38 + vec2(-uTime * 0.85, uTime * 0.2));
-      float surfWave = sin((vWorldPos.x - shoreX) * 0.42 - uTime * 2.4 + foamNoise * 3.0) * 0.5 + 0.5;
-      float foam = shoreBand * smoothstep(0.42, 0.80, surfWave * 0.65 + foamNoise * 0.55);
-      waterCol = mix(waterCol, vec3(0.94, 0.98, 1.0), foam * 0.72 * (1.0 - uNightFactor * 0.55));
+    // Organic frothy shoreline surf hugging the curved Sol Beach coves (skipped on simple mode & offshore pixels!)
+    if (uQuality > 0.5) {
+      float beachZMask = smoothstep(-194.0, -180.0, vWorldPos.z) * smoothstep(198.0, 184.0, vWorldPos.z);
+      float shoreBand = beachZMask * smoothstep(shoreX + 20.0, shoreX + 1.5, vWorldPos.x) * smoothstep(shoreX - 10.0, shoreX - 1.5, vWorldPos.x);
+      if (shoreBand > 0.001) {
+        float foamNoise = noise(vWorldPos.xz * 0.38 + vec2(-uTime * 0.85, uTime * 0.2));
+        float surfWave = sin((vWorldPos.x - shoreX) * 0.42 - uTime * 2.4 + foamNoise * 3.0) * 0.5 + 0.5;
+        float foam = shoreBand * smoothstep(0.42, 0.80, surfWave * 0.65 + foamNoise * 0.55);
+        waterCol = mix(waterCol, vec3(0.94, 0.98, 1.0), foam * 0.72 * (1.0 - uNightFactor * 0.55));
+      }
     }
 
     // Crisp distant horizon fog matching scene FogExp2
@@ -1401,6 +1430,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     uSunColor: { value: new THREE.Color(0xffb870) },
     uFogColor: { value: new THREE.Color(0xd78f8c) },
     uNightFactor: { value: 0.15 },
+    uQuality: { value: 2.0 },
   };
   const oceanGeo = new THREE.PlaneGeometry(6600, 6600, 72, 72);
   oceanGeo.rotateX(-Math.PI * 0.5);
@@ -2484,6 +2514,55 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
 
   scene.add(root);
 
+  let gfxBuildingScaleSq = 1.0;
+  let gfxDetailDistSq = 148 * 148;
+  let gfxShadowDistSq = 108 * 108;
+  let gfxShadowsEnabled = true;
+  let gfxPropScaleSq = 1.0;
+  let gfxStreetPropsEnabled = true;
+  let gfxFountainsEnabled = true;
+  let lastNightApplied = -999;
+
+  const applyGraphicsOptions = (opts: CityGraphicsOptions) => {
+    waterUniforms.uQuality.value =
+      opts.oceanQuality === 'ultra' ? 2.0 : opts.oceanQuality === 'standard' ? 1.0 : 0.0;
+    gfxBuildingScaleSq = opts.buildingScale * opts.buildingScale;
+    gfxDetailDistSq = opts.buildingDetailDist * opts.buildingDetailDist;
+    gfxShadowsEnabled = opts.shadows !== 'off';
+    const shDist = opts.shadows === 'high' ? 108 : opts.shadows === 'medium' ? 80 : 54;
+    gfxShadowDistSq = shDist * shDist;
+    gfxPropScaleSq = opts.propScale * opts.propScale;
+    gfxStreetPropsEnabled = opts.streetProps;
+    gfxFountainsEnabled = opts.fountainsAndBirds;
+
+    // Palm trees & dune grass toggle + palm trunk shadow casting (only on High shadows)
+    trunkInst.visible = opts.palmTrees;
+    crownInst.visible = opts.palmTrees;
+    duneGrassInst.visible = opts.palmTrees;
+    trunkInst.castShadow = opts.shadows === 'high';
+    deckMesh.castShadow = gfxShadowsEnabled;
+
+    // Toggle clearcoat BRDF lobe on physical materials (major mobile fragment speedup when off!)
+    const wantClearcoat = opts.reflections === 'full' ? 1.0 : 0.0;
+    for (const mat of [lobbyGlassMat, sharedBuildingMats.villaPoolMat, fountainWaterMat]) {
+      if (mat.clearcoat !== wantClearcoat) {
+        mat.clearcoat = wantClearcoat;
+        mat.needsUpdate = true;
+      }
+    }
+
+    if (!gfxFountainsEnabled) {
+      for (let i = 0; i < animatedOutdoorFountains.length; i++) {
+        animatedOutdoorFountains[i].fx.group.visible = false;
+      }
+    }
+    if (!gfxStreetPropsEnabled) {
+      for (let i = 0; i < culledWorldProps.length; i++) {
+        culledWorldProps[i].obj.visible = false;
+      }
+    }
+  };
+
   const updateAnimation = (
     elapsed: number,
     nightFactor: number,
@@ -2500,8 +2579,8 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     waterUniforms.uNightFactor.value = nightFactor;
 
     // Dynamic building distance & LOD culling (~80% fewer draw calls & shadow checks across the 9x9 metropolis!)
-    const DETAIL_DIST_SQ = 148 * 148;
-    const SHADOW_DIST_SQ = 108 * 108;
+    const DETAIL_DIST_SQ = gfxDetailDistSq;
+    const SHADOW_DIST_SQ = gfxShadowDistSq;
     for (let i = 0; i < buildingLods.length; i++) {
       const bl = buildingLods[i];
       if (bl.isShowcase) continue;
@@ -2511,32 +2590,35 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       const dx = bl.x - focusX;
       const dz = bl.z - focusZ;
       const dSq = dx * dx + dz * dz;
-      const visible = dSq < bl.maxDistSq;
+      const visible = dSq < bl.maxDistSq * gfxBuildingScaleSq;
       bl.group.visible = visible;
       if (visible) {
         bl.detailGroup.visible = dSq < DETAIL_DIST_SQ;
-        const castSh = dSq < SHADOW_DIST_SQ;
+        const castSh = gfxShadowsEnabled && dSq < SHADOW_DIST_SQ;
         for (let s = 0; s < bl.shadowMeshes.length; s++) {
           bl.shadowMeshes[s].castShadow = castSh;
         }
       }
     }
-    // Distance-cull Club Neon's rear VIP parking lot signage, wheel stops, & parked cars beyond 220m
+    // Distance-cull Club Neon's rear VIP parking lot signage, wheel stops, & parked cars
     const lotDx = 42 - focusX;
     const lotDz = -64 - focusZ;
-    lotGroup.visible = lotDx * lotDx + lotDz * lotDz < 220 * 220;
+    lotGroup.visible = lotDx * lotDx + lotDz * lotDz < 220 * 220 * gfxBuildingScaleSq;
 
-    const neonIntensity = 0.28 + Math.pow(nightFactor, 1.15) * 2.15;
-    for (const mat of neonMaterials) {
-      mat.emissiveIntensity = neonIntensity;
-    }
-    const winIntensity = 0.02 + Math.pow(nightFactor, 1.35) * 1.35;
-    for (const mat of windowMaterials) {
-      mat.emissiveIntensity = winIntensity;
-    }
-    const lampIntensity = 0.3 + nightFactor * 2.6;
-    for (const mat of streetLampMaterials) {
-      mat.emissiveIntensity = lampIntensity;
+    if (Math.abs(nightFactor - lastNightApplied) > 0.002) {
+      lastNightApplied = nightFactor;
+      const neonIntensity = 0.28 + Math.pow(nightFactor, 1.15) * 2.15;
+      for (const mat of neonMaterials) {
+        mat.emissiveIntensity = neonIntensity;
+      }
+      const winIntensity = 0.02 + Math.pow(nightFactor, 1.35) * 1.35;
+      for (const mat of windowMaterials) {
+        mat.emissiveIntensity = winIntensity;
+      }
+      const lampIntensity = 0.3 + nightFactor * 2.6;
+      for (const mat of streetLampMaterials) {
+        mat.emissiveIntensity = lampIntensity;
+      }
     }
 
     lighthouseBeacon.rotation.y = elapsed * 1.6;
@@ -2554,22 +2636,26 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     }
 
     // Distance-cull beach umbrellas, lifeguards, and hoops beyond detail range
-    for (let i = 0; i < culledWorldProps.length; i++) {
-      const cp = culledWorldProps[i];
-      const dx = cp.x - focusX;
-      const dz = cp.z - focusZ;
-      cp.obj.visible = dx * dx + dz * dz < cp.maxDistSq;
+    if (gfxStreetPropsEnabled) {
+      for (let i = 0; i < culledWorldProps.length; i++) {
+        const cp = culledWorldProps[i];
+        const dx = cp.x - focusX;
+        const dz = cp.z - focusZ;
+        cp.obj.visible = dx * dx + dz * dz < cp.maxDistSq * gfxPropScaleSq;
+      }
     }
 
-    // Distance-cull & animate outdoor city fountains (only update visible fountains within 175m!)
-    const FOUNTAIN_DIST_SQ = 175 * 175;
-    for (let i = 0; i < animatedOutdoorFountains.length; i++) {
-      const entry = animatedOutdoorFountains[i];
-      const dx = entry.x - focusX;
-      const dz = entry.z - focusZ;
-      const vis = dx * dx + dz * dz < FOUNTAIN_DIST_SQ;
-      entry.fx.group.visible = vis;
-      if (vis) entry.fx.update(elapsed);
+    // Distance-cull & animate outdoor city fountains (only update visible fountains within range!)
+    if (gfxFountainsEnabled) {
+      const FOUNTAIN_DIST_SQ = 175 * 175 * gfxPropScaleSq;
+      for (let i = 0; i < animatedOutdoorFountains.length; i++) {
+        const entry = animatedOutdoorFountains[i];
+        const dx = entry.x - focusX;
+        const dz = entry.z - focusZ;
+        const vis = dx * dx + dz * dz < FOUNTAIN_DIST_SQ;
+        entry.fx.group.visible = vis;
+        if (vis) entry.fx.update(elapsed);
+      }
     }
   };
 
@@ -3277,6 +3363,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     applyShowcaseTextures,
     setActiveInteriorBuilding,
     hideFallbackYachts,
+    applyGraphicsOptions,
     updateAnimation,
   };
 }
