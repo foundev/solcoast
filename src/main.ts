@@ -182,11 +182,7 @@ async function bootstrap(): Promise<void> {
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = graphicsSettings.shadows !== 'off';
   renderer.shadowMap.type =
-    graphicsSettings.shadows === 'low'
-      ? THREE.BasicShadowMap
-      : graphicsSettings.shadows === 'high'
-        ? THREE.PCFSoftShadowMap
-        : THREE.PCFShadowMap;
+    graphicsSettings.shadows === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.94;
 
@@ -199,26 +195,36 @@ async function bootstrap(): Promise<void> {
     initialDrawProf.cameraFar,
   );
 
-  // Modern WebGL2 Post-Processing Pipeline: RenderPass -> subtle physical UnrealBloom -> OutputPass -> Filmic Color Grade.
-  // Dynamically bypassed (direct renderer.render) when Post-FX is set to 'off' for huge mobile/tablet GPU savings!
-  const renderTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
-    type: THREE.HalfFloatType,
-    samples: activeWebGLAntialias ? 4 : 0,
-  });
-  const composer = new EffectComposer(renderer, renderTarget);
-  composer.setPixelRatio(effectivePixelRatio);
-  composer.setSize(window.innerWidth, window.innerHeight);
-  composer.addPass(new RenderPass(scene, camera));
-  const bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(window.innerWidth, window.innerHeight),
-    0.14,
-    0.38,
-    0.96,
-  );
-  composer.addPass(bloomPass);
-  composer.addPass(new OutputPass());
-  const cinematicPass = createCinematicGradePass();
-  composer.addPass(cinematicPass);
+  // Lazily-allocated Post-Processing Pipeline (RenderPass -> UnrealBloom -> OutputPass -> Filmic Color Grade).
+  // When Post-FX is 'off', skips allocating the offscreen HalfFloat MSAA FBO entirely (saves ~40-80MB VRAM + bandwidth on tablets!).
+  let composer: EffectComposer | null = null;
+  let bloomPass: UnrealBloomPass | null = null;
+  let cinematicPass: ReturnType<typeof createCinematicGradePass> | null = null;
+  const ensureComposer = () => {
+    if (composer) return;
+    const fboSamples = activeWebGLAntialias ? (hwProfile.isMobileOrTablet ? 2 : 4) : 0;
+    const renderTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
+      type: THREE.HalfFloatType,
+      samples: fboSamples,
+    });
+    composer = new EffectComposer(renderer, renderTarget);
+    composer.setPixelRatio(effectivePixelRatio);
+    composer.setSize(window.innerWidth, window.innerHeight);
+    composer.addPass(new RenderPass(scene, camera));
+    bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.14,
+      0.38,
+      0.96,
+    );
+    composer.addPass(bloomPass);
+    composer.addPass(new OutputPass());
+    cinematicPass = createCinematicGradePass();
+    composer.addPass(cinematicPass);
+  };
+  if (graphicsSettings.postProcessing !== 'off') {
+    ensureComposer();
+  }
 
   let lastNightFactor = 0.15;
   const renderFrame = (nightFactor: number, speedNorm = 0) => {
@@ -227,14 +233,19 @@ async function bootstrap(): Promise<void> {
       renderer.render(scene, camera);
       return;
     }
+    ensureComposer();
     const useBloom = graphicsSettings.postProcessing === 'full';
-    bloomPass.enabled = useBloom;
-    if (useBloom) {
-      bloomPass.strength = 0.12 + nightFactor * 0.24;
+    if (bloomPass) {
+      bloomPass.enabled = useBloom;
+      if (useBloom) {
+        bloomPass.strength = 0.12 + nightFactor * 0.24;
+      }
     }
-    cinematicPass.uniforms.uNightFactor.value = nightFactor;
-    cinematicPass.uniforms.uSpeedNorm.value = speedNorm;
-    composer.render();
+    if (cinematicPass) {
+      cinematicPass.uniforms.uNightFactor.value = nightFactor;
+      cinematicPass.uniforms.uSpeedNorm.value = speedNorm;
+    }
+    composer!.render();
   };
 
   // Build deterministic coastal Miami world + live PMREM reflections + street props
@@ -499,19 +510,20 @@ async function bootstrap(): Promise<void> {
     effectivePixelRatio = computeTargetPixelRatio(graphicsSettings.resolutionScale);
     renderer.setPixelRatio(effectivePixelRatio);
     renderer.setSize(window.innerWidth, window.innerHeight, false);
-    composer.setPixelRatio(effectivePixelRatio);
-    composer.setSize(window.innerWidth, window.innerHeight);
+    if (graphicsSettings.postProcessing !== 'off') {
+      ensureComposer();
+    }
+    if (composer) {
+      composer.setPixelRatio(effectivePixelRatio);
+      composer.setSize(window.innerWidth, window.innerHeight);
+    }
 
     camera.far = drawProf.cameraFar;
     camera.updateProjectionMatrix();
 
     const wantShadowEnabled = graphicsSettings.shadows !== 'off';
     const wantShadowType =
-      graphicsSettings.shadows === 'low'
-        ? THREE.BasicShadowMap
-        : graphicsSettings.shadows === 'high'
-          ? THREE.PCFSoftShadowMap
-          : THREE.PCFShadowMap;
+      graphicsSettings.shadows === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     const shadowModeChanged =
       renderer.shadowMap.enabled !== wantShadowEnabled || renderer.shadowMap.type !== wantShadowType;
     renderer.shadowMap.enabled = wantShadowEnabled;
@@ -739,8 +751,10 @@ async function bootstrap(): Promise<void> {
     effectivePixelRatio = computeTargetPixelRatio(graphicsSettings.resolutionScale);
     renderer.setPixelRatio(effectivePixelRatio);
     renderer.setSize(w, h);
-    composer.setPixelRatio(effectivePixelRatio);
-    composer.setSize(w, h);
+    if (composer) {
+      composer.setPixelRatio(effectivePixelRatio);
+      composer.setSize(w, h);
+    }
     if (paused) pausedRenderedOnce = false;
   });
 
@@ -1291,8 +1305,10 @@ async function bootstrap(): Promise<void> {
             effectivePixelRatio = nextScale;
             renderer.setPixelRatio(effectivePixelRatio);
             renderer.setSize(window.innerWidth, window.innerHeight, false);
-            composer.setPixelRatio(effectivePixelRatio);
-            composer.setSize(window.innerWidth, window.innerHeight);
+            if (composer) {
+              composer.setPixelRatio(effectivePixelRatio);
+              composer.setSize(window.innerWidth, window.innerHeight);
+            }
           }
         }
       } else {

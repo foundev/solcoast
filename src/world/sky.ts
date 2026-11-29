@@ -281,8 +281,8 @@ export class SkySystem {
     const shadowEnabled = opts.shadows !== 'off';
     this.sunLight.castShadow = shadowEnabled;
     if (shadowEnabled) {
-      const mapSize = opts.shadows === 'high' ? 2048 : opts.shadows === 'medium' ? 1024 : 512;
-      const d = opts.shadows === 'high' ? 92 : opts.shadows === 'medium' ? 70 : 48;
+      const mapSize = opts.shadows === 'high' ? 2048 : opts.shadows === 'medium' ? 1024 : 768;
+      const d = opts.shadows === 'high' ? 78 : opts.shadows === 'medium' ? 66 : 48;
       this.shadowTexelSize = (d * 2) / mapSize;
       const cam = this.sunLight.shadow.camera;
       cam.left = -d;
@@ -365,7 +365,7 @@ export class SkySystem {
         this.scene.backgroundBlurriness = 0;
         this.skyMesh.visible = false;
       }
-      const envScale = this.reflectionsQuality === 'full' ? 1.0 : this.reflectionsQuality === 'standard' ? 0.65 : 0.0;
+      const envScale = this.reflectionsQuality === 'full' ? 1.0 : this.reflectionsQuality === 'standard' ? 0.88 : 0.0;
       this.scene.environmentIntensity = lerp(0.68, 0.30, nightFactor) * envScale;
       this.scene.backgroundIntensity = lerp(0.90, 0.42, nightFactor);
     } else {
@@ -379,7 +379,7 @@ export class SkySystem {
           this.lastEnvHour = h;
           const nextRT = this.pmrem!.fromScene(this.envScene!, 0.035);
           this.scene.environment = nextRT.texture;
-          const envScale = this.reflectionsQuality === 'full' ? 1.0 : 0.65;
+          const envScale = this.reflectionsQuality === 'full' ? 1.0 : 0.88;
           this.scene.environmentIntensity = lerp(0.68, 0.30, nightFactor) * envScale;
           this.envRenderTarget?.dispose();
           this.envRenderTarget = nextRT;

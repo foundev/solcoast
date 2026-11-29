@@ -46,7 +46,17 @@ describe('Graphics Settings & Hardware Auto-Detection', () => {
       gpuRenderer: 'Adreno (TM) 619',
     });
     expect(samsungMidTab.isMobileOrTablet).toBe(true);
-    expect(samsungMidTab.recommendedPreset).toBe('low');
+    expect(samsungMidTab.recommendedPreset).toBe('medium');
+
+    const olderLowEndTab = detectHardwareProfile({
+      userAgent: 'Mozilla/5.0 (Linux; Android 11; SM-T220) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
+      maxTouchPoints: 10,
+      hardwareConcurrency: 4,
+      deviceMemory: 3,
+      gpuRenderer: 'PowerVR GE8320',
+    });
+    expect(olderLowEndTab.isMobileOrTablet).toBe(true);
+    expect(olderLowEndTab.recommendedPreset).toBe('low');
 
     const samsungFlagshipTab = detectHardwareProfile({
       userAgent: 'Mozilla/5.0 (Linux; Android 14; SM-X910) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36',

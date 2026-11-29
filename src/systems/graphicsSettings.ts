@@ -1,7 +1,7 @@
 import type { StorageLike } from './persistence';
 
-export const GRAPHICS_STORAGE_KEY = 'solcoast_graphics_settings_v1';
-export const GRAPHICS_SETTINGS_VERSION = 1;
+export const GRAPHICS_STORAGE_KEY = 'solcoast_graphics_settings_v2';
+export const GRAPHICS_SETTINGS_VERSION = 2;
 
 export type GraphicsPresetId = 'ultra' | 'high' | 'medium' | 'low';
 export type GraphicsPreset = GraphicsPresetId | 'custom';
@@ -190,17 +190,17 @@ export const GRAPHICS_PRESETS: Record<GraphicsPresetId, GraphicsSettings> = {
   medium: {
     version: GRAPHICS_SETTINGS_VERSION,
     preset: 'medium',
-    resolutionScale: 0.85,
+    resolutionScale: 1.0,
     dynamicResolution: false,
-    antialias: false,
+    antialias: true,
     fpsLimit: 0,
-    shadows: 'low',
+    shadows: 'medium',
     postProcessing: 'off',
     reflections: 'standard',
     oceanQuality: 'standard',
     interiorLightBudget: 4,
-    anisotropy: 2,
-    drawDistance: 'medium',
+    anisotropy: 4,
+    drawDistance: 'far',
     trafficDensity: 0.5,
     pedestrianDensity: 0.45,
     windowPeek: 'inside-only',
@@ -216,24 +216,24 @@ export const GRAPHICS_PRESETS: Record<GraphicsPresetId, GraphicsSettings> = {
   low: {
     version: GRAPHICS_SETTINGS_VERSION,
     preset: 'low',
-    resolutionScale: 0.65,
-    dynamicResolution: true,
+    resolutionScale: 0.85,
+    dynamicResolution: false,
     antialias: false,
     fpsLimit: 0,
-    shadows: 'off',
+    shadows: 'low',
     postProcessing: 'off',
-    reflections: 'off',
-    oceanQuality: 'simple',
+    reflections: 'standard',
+    oceanQuality: 'standard',
     interiorLightBudget: 2,
-    anisotropy: 1,
-    drawDistance: 'near',
+    anisotropy: 2,
+    drawDistance: 'medium',
     trafficDensity: 0.25,
     pedestrianDensity: 0.2,
     windowPeek: 'inside-only',
-    streetProps: false,
+    streetProps: true,
     palmTrees: true,
-    boats: false,
-    fountainsAndBirds: false,
+    boats: true,
+    fountainsAndBirds: true,
     particlesAndSkids: false,
     rapierRagdolls: false,
     minimap: 'throttled',
@@ -303,21 +303,19 @@ export function detectHardwareProfile(input?: HardwareDetectionInput): HardwareP
       gpuRenderer,
     );
   const isSoftwareRenderer = /SwiftShader|llvmpipe|Software Rasterizer|Microsoft Basic Render/i.test(gpuRenderer);
-  const isFlagshipMobileGpu =
-    /Adreno \(TM\) [78]\d{2}|Xclipse 9[456]\d|Immortalis-G7[2-9]|Immortalis-G9|Apple M\d/i.test(gpuRenderer);
+  const isVeryLowEndMobile =
+    (memoryGb > 0 && memoryGb <= 3) ||
+    cores <= 4 ||
+    /Adreno \(TM\) [345]\d{2}|Mali-T\d|Mali-G5[12]|PowerVR GE/i.test(gpuRenderer);
 
   let recommendedPreset: GraphicsPresetId;
   if (isSoftwareRenderer) {
     recommendedPreset = 'low';
   } else if (isMobileOrTablet) {
-    if (isFlagshipMobileGpu && (memoryGb === 0 || memoryGb >= 6) && cores >= 6) {
-      recommendedPreset = 'medium';
-    } else {
-      recommendedPreset = 'low';
-    }
+    recommendedPreset = isVeryLowEndMobile ? 'low' : 'medium';
   } else if (isHighEndDesktopGpu || (/Macintosh/i.test(ua) && cores >= 8)) {
     recommendedPreset = 'ultra';
-  } else if (cores <= 4 && (memoryGb > 0 && memoryGb <= 4)) {
+  } else if (cores <= 4 && memoryGb > 0 && memoryGb <= 4) {
     recommendedPreset = 'medium';
   } else {
     recommendedPreset = 'high';
