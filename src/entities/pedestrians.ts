@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PED_MAX_HP, type HumanAttackKind } from '../core/health';
 import {
   clamp,
   createRng,
@@ -32,11 +33,15 @@ import {
 import { createContactShadowTexture } from '../world/textures';
 import type { TrafficSignalController } from '../world/trafficSignals';
 import type { RagdollPhysicsWorld } from '../systems/ragdollWorld';
-import { createHumanRigController, type HumanRigController } from './humanRig';
+import {
+  applyCombatPoseOverlay,
+  createHumanRigController,
+  type HumanRigController,
+} from './humanRig';
 import type { TrafficCarState } from './traffic';
 import type { VehicleState } from './vehicle';
 
-export type PedestrianBehaviorMode = 'stroll' | 'wait_crosswalk' | 'crossing' | 'idle_poi' | 'flee';
+export type PedestrianBehaviorMode = 'stroll' | 'wait_crosswalk' | 'crossing' | 'idle_poi' | 'flee' | 'fight';
 
 export interface PedestrianDangerPulse {
   x: number;
@@ -52,6 +57,7 @@ export interface PedestrianStepContext {
   dangerPulses?: readonly PedestrianDangerPulse[];
   activeCount?: number;
   activeTrafficCount?: number;
+  playerTarget?: { x: number; z: number; onFoot: boolean; alive: boolean } | null;
 }
 
 export interface PedestrianState extends HumanBodyPhysics {
@@ -96,6 +102,17 @@ export interface PedestrianState extends HumanBodyPhysics {
   lastImpactKind: 'none' | 'bump' | 'body';
   /** Triggers Blender HitReact skeletal flinch animation when struck in melee */
   pendingHitReact?: boolean;
+  hp: number;
+  maxHp: number;
+  knockedOut: boolean;
+  koTimer: number;
+  hostile: boolean;
+  attackKind: HumanAttackKind;
+  attackTimer: number;
+  attackDuration: number;
+  attackHitTriggered: boolean;
+  attackCooldown: number;
+  hitFlinchTimer: number;
 }
 
 // 38 scenic pedestrian stroll corridors spanning ALL 14 Sol Coast districts (retained for compatibility & reference!)
@@ -669,6 +686,17 @@ export function createPedestrians(count = 144, sidewalkGraph?: SidewalkGraph): P
       lastImpactKind: 'none',
       pendingRagdollImpact: null,
       rapierControlled: false,
+      hp: PED_MAX_HP,
+      maxHp: PED_MAX_HP,
+      knockedOut: false,
+      koTimer: 0,
+      hostile: i % 5 < 2,
+      attackKind: 'none',
+      attackTimer: 0,
+      attackDuration: 0,
+      attackHitTriggered: false,
+      attackCooldown: 0,
+      hitFlinchTimer: 0,
     });
   }
 
@@ -744,6 +772,15 @@ function recyclePedestrianNearFocus(
       p.vx = Math.sin(p.yaw) * p.speed;
       p.vz = -Math.cos(p.yaw) * p.speed;
       p.actualSpeed = p.speed;
+      p.hp = p.maxHp;
+      p.knockedOut = false;
+      p.koTimer = 0;
+      p.attackKind = 'none';
+      p.attackTimer = 0;
+      p.attackDuration = 0;
+      p.attackHitTriggered = false;
+      p.attackCooldown = 0;
+      p.hitFlinchTimer = 0;
       return;
     }
   }
@@ -866,6 +903,23 @@ export function stepPedestrians(
       });
     }
 
+    if (p.knockedOut) {
+      p.koTimer = Math.max(0, p.koTimer - safeDt);
+      if (p.ragdollMode === 'downed' && p.koTimer > 0) {
+        p.ragdollTimer = Math.max(p.ragdollTimer, 0.25);
+      }
+      if (p.koTimer <= 0) {
+        p.knockedOut = false;
+        p.hp = Math.round(p.maxHp * 0.55);
+        p.ragdollMode = 'recovering';
+        p.ragdollTimer = 0.65;
+        p.behaviorMode = 'flee';
+        p.behaviorTimer = 4.0;
+        p.fleeDirX = Math.sin(p.yaw);
+        p.fleeDirZ = -Math.cos(p.yaw);
+      }
+    }
+
     // 2. When Rapier3D articulated ragdoll or 3-stage physical get-up owns this pedestrian, skip strolling!
     if (p.rapierControlled) {
       p.actualSpeed = 0;
@@ -878,11 +932,21 @@ export function stepPedestrians(
       continue;
     }
 
-    // 4. City-Life Behavioral FSM: panic/flee reaction -> crosswalk waiting/crossing -> Smart-Object POI pauses -> strolling
+    if (p.knockedOut) {
+      p.ragdollMode = 'downed';
+      p.ragdollTimer = 0.25;
+      p.fallPitch = -Math.PI * 0.5;
+      p.vx = 0;
+      p.vz = 0;
+      p.actualSpeed = 0;
+      continue;
+    }
+
+    // 4. City-Life Behavioral FSM: fight -> panic/flee -> crosswalk waiting/crossing -> Smart-Object POI -> strolling
     const usingCustomWaypoints = p.waypoints !== STROLL_ROUTES[p.routeIndex] || p.navEdgeId < 0;
 
     // 4a. Check nearby danger pulses (crashes, horns, struck pedestrians) & out-of-control skidding traffic cars!
-    if (isNearFocus && p.behaviorMode !== 'flee') {
+    if (isNearFocus && p.behaviorMode !== 'flee' && p.behaviorMode !== 'fight') {
       let threatX = 0;
       let threatZ = 0;
       let triggered = false;
@@ -927,10 +991,33 @@ export function stepPedestrians(
       }
     }
 
-    // 4b. Handle FLEE state (sprint away from danger, then reattach to nearest sidewalk!)
+    // 4b. Handle FIGHT or FLEE state
     let targetX = p.x;
     let targetZ = p.z;
     let modeSpeedMul = 1.0;
+
+    if (p.behaviorMode === 'fight') {
+      p.behaviorTimer -= safeDt;
+      const pt = context?.playerTarget;
+      const dToPlayer = pt ? Math.hypot(pt.x - p.x, pt.z - p.z) : Infinity;
+      if (!pt || !pt.onFoot || !pt.alive || p.behaviorTimer <= 0 || dToPlayer > 28) {
+        p.behaviorMode = 'stroll';
+        p.behaviorTimer = 0;
+        if (!usingCustomWaypoints) {
+          reattachPedToNearestEdge(p, graph);
+        }
+      } else if (dToPlayer <= 1.38 || p.attackTimer > 0) {
+        p.vx = 0;
+        p.vz = 0;
+        p.actualSpeed = lerp(p.actualSpeed, 0, clamp(safeDt * 12, 0, 1));
+        p.yaw = lerpAngle(p.yaw, yawFromDir(pt.x - p.x, pt.z - p.z), clamp(safeDt * 14, 0, 1));
+        continue;
+      } else {
+        targetX = pt.x;
+        targetZ = pt.z;
+        modeSpeedMul = Math.max(2.2, 4.3 / Math.max(0.8, p.speed));
+      }
+    }
 
     if (p.behaviorMode === 'flee') {
       p.behaviorTimer -= safeDt;
@@ -992,8 +1079,8 @@ export function stepPedestrians(
       }
     }
 
-    // 4e. Determine normal/crossing navigation goal when not fleeing
-    if (p.behaviorMode !== 'flee') {
+    // 4e. Determine normal/crossing navigation goal when not fleeing or fighting
+    if (p.behaviorMode !== 'flee' && p.behaviorMode !== 'fight') {
       if (usingCustomWaypoints) {
         const target = p.waypoints[p.wpIndex];
         targetX = target.x;
@@ -1128,6 +1215,7 @@ export function stepPedestrians(
       // Proactive tangential sidestep around outdoor street furniture (cafés, palms, benches, planters, bollards!)
       if (effectiveObbs.length > 0) {
         forEachNearbyOBB(effectiveObbs, p.x, p.z, 2.8, (obb) => {
+          if (obb.disabled) return;
           const ox = p.x - obb.cx;
           const oz = p.z - obb.cz;
           const effR = Math.hypot(obb.halfW, obb.halfD) + pedRadius + 0.75;
@@ -1451,7 +1539,7 @@ export function createPedestrianMeshes(peds: PedestrianState[], scene: THREE.Sce
         inst.tumblePivot.position.y = computeTumblePivotY(p.fallPitch, p.fallRoll, p.ragdollMode);
         inst.tumblePivot.rotation.set(p.fallPitch, 0, p.fallRoll);
 
-        if (dSq > halfRateSq && ((i + frameCount) & 1) === 1) {
+        if (dSq > halfRateSq && ((i + frameCount) & 1) === 1 && p.behaviorMode !== 'fight' && p.hitFlinchTimer <= 0) {
           continue;
         }
         if (p.pendingHitReact) {
@@ -1459,7 +1547,7 @@ export function createPedestrianMeshes(peds: PedestrianState[], scene: THREE.Sce
           inst.rig.playCombatAction('hitReact');
         }
         const rigDt = dSq > halfRateSq ? dt * 2 : dt;
-        const ragdollFrozen = p.ragdollMode === 'airborne' || p.ragdollMode === 'downed';
+        const ragdollFrozen = p.knockedOut || p.ragdollMode === 'airborne' || p.ragdollMode === 'downed';
         // Drive mocap Idle/Walk/Run & playback speed from ACTUAL ground velocity (zero moonwalking!)
         const isJogging = p.actualSpeed > 2.05;
         const animSpeed =
@@ -1469,6 +1557,14 @@ export function createPedestrianMeshes(peds: PedestrianState[], scene: THREE.Sce
               ? 0.1
               : 1.0;
         inst.rig.update(rigDt, animSpeed, isJogging, p.ragdollMode !== 'airborne', elapsedAccum + i, ragdollFrozen);
+        if (
+          inst.avatarRoot &&
+          !ragdollFrozen &&
+          p.ragdollMode === 'normal' &&
+          inst.rig.getActiveMode() !== 'hitReact'
+        ) {
+          applyCombatPoseOverlay(inst.avatarRoot, p);
+        }
       }
     },
   };

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BOAT_MAX_HP_TABLE } from '../core/health';
 import { clamp, lerpAngle, yawFromDir } from '../core/math';
 import type { BoatModelKind } from '../world/assets';
 
@@ -15,6 +16,9 @@ export interface BoatState {
   moored: boolean;
   waypoints?: { x: number; z: number }[];
   wpIndex: number;
+  hp: number;
+  maxHp: number;
+  wrecked: boolean;
 }
 
 export interface BoatFleetRenderer {
@@ -25,7 +29,7 @@ export interface BoatFleetRenderer {
 }
 
 export function createCoastalBoatFleet(): BoatState[] {
-  return [
+  const specs: Array<Omit<BoatState, 'hp' | 'maxHp' | 'wrecked'>> = [
     // 6 Moored Marina Cove boats right beside the wooden slips
     {
       id: 'marina-cruiser-1',
@@ -243,12 +247,16 @@ export function createCoastalBoatFleet(): BoatState[] {
       wpIndex: 1,
     },
   ];
+  return specs.map((b) => {
+    const maxHp = BOAT_MAX_HP_TABLE[b.kind];
+    return { ...b, hp: maxHp, maxHp, wrecked: false };
+  });
 }
 
 export function stepBoats(boats: BoatState[], dt: number): void {
   const safeDt = clamp(dt, 0.001, 0.05);
   for (const b of boats) {
-    if (b.moored || !b.waypoints || b.waypoints.length === 0 || b.speed <= 0) continue;
+    if (b.wrecked || b.moored || !b.waypoints || b.waypoints.length === 0 || b.speed <= 0) continue;
     const wp = b.waypoints[b.wpIndex];
     const dx = wp.x - b.x;
     const dz = wp.z - b.z;
@@ -370,9 +378,11 @@ export function createCoastalBoatMeshes(
         }
         const bobAmp = b.kind === 'cruiseship' ? 0.08 : 0.14;
         const rollAmp = b.kind === 'cruiseship' ? 0.006 : b.kind === 'sailboat' ? 0.045 : 0.028;
-        h.root.position.set(b.x, b.baseY + Math.sin(elapsed * 1.25 + b.phase) * bobAmp, b.z);
+        const sinkY = b.wrecked ? -0.55 : 0;
+        const listRoll = b.wrecked ? 0.32 : 0;
+        h.root.position.set(b.x, b.baseY + sinkY + Math.sin(elapsed * 1.25 + b.phase) * bobAmp, b.z);
         h.root.rotation.y = -b.yaw;
-        h.root.rotation.z = Math.sin(elapsed * 0.9 + b.phase) * rollAmp;
+        h.root.rotation.z = listRoll + Math.sin(elapsed * 0.9 + b.phase) * rollAmp;
         h.root.rotation.x = Math.cos(elapsed * 1.1 + b.phase) * (rollAmp * 0.45);
         if (nightChanged) {
           for (const em of h.emissiveMats) {

@@ -11,7 +11,7 @@ import {
   detectOutdoorFootstepSurface,
 } from './core/audio';
 import { InputManager } from './core/input';
-import { clamp, distXZ } from './core/math';
+import { clamp, distXZ, forwardFromYaw } from './core/math';
 import { createCoastalBoatFleet, createCoastalBoatMeshes } from './entities/boats';
 import {
   createPedestrianMeshes,
@@ -23,10 +23,7 @@ import {
   createInitialPlayerState,
   createPlayerMesh,
   findNearestVehicle,
-  stepPlayerCombat,
   stepPlayerOnFoot,
-  triggerPlayerMeleeAttack,
-  type MeleeCombatEvent,
   type PlayerState,
 } from './entities/player';
 import {
@@ -51,6 +48,15 @@ import {
   type VehicleState,
 } from './entities/vehicle';
 import { CameraController } from './systems/camera';
+import { healHealth } from './core/health';
+import {
+  createDestructibleProps,
+  respawnKnockedOutPlayer,
+  startPlayerAttack,
+  stepCombatSystem,
+  type CombatEvent,
+  type CombatTargetInfo,
+} from './systems/combat';
 import { CrashEffectsSystem } from './systems/crashEffects';
 import {
   DRAW_DISTANCE_PROFILES,
@@ -101,6 +107,7 @@ import {
 } from './world/cityData';
 import {
   FLOOR_STRIDE_Y,
+  INTERIORS,
   INTERIOR_ORIGIN_Y,
   createInteriorSystem,
   findNearbyBuildingEntrance,
@@ -313,6 +320,13 @@ async function bootstrap(): Promise<void> {
           ((Math.trunc(sv.paintIndex) % PAINT_FINISHES.length) + PAINT_FINISHES.length) %
           PAINT_FINISHES.length;
         target.odometerMeters = sv.odometerMeters;
+        if (sv.hp !== undefined) {
+          target.hp = clamp(sv.hp, 0, target.maxHp);
+          target.wrecked = target.hp <= 0;
+          if (target.wrecked) {
+            target.headlightsOn = false;
+          }
+        }
         if (target.config.customColorHex === undefined || target.paintIndex !== target.config.defaultPaintIndex) {
           vehicleMeshes.get(target.id)?.applyPaint(target.paintIndex);
         }
@@ -325,8 +339,12 @@ async function bootstrap(): Promise<void> {
       player.z = saved.player.z;
       player.yaw = saved.player.yaw;
     }
+    if (saved.player.hp !== undefined) {
+      player.hp = clamp(saved.player.hp, 25, player.maxHp);
+    }
     player.vehicleId =
-      saved.player.vehicleId && vehicles.some((v) => v.id === saved.player.vehicleId)
+      saved.player.vehicleId &&
+      vehicles.some((v) => v.id === saved.player.vehicleId && !v.wrecked)
         ? saved.player.vehicleId
         : null;
     player.walkedMeters = saved.player.walkedMeters;
@@ -441,6 +459,157 @@ async function bootstrap(): Promise<void> {
   const questJournal = new QuestJournalController();
   const sound = new SoundEngine();
   const crashEffects = new CrashEffectsSystem(scene);
+  const propRegistry = createDestructibleProps(blueprint);
+  let activeTargetInfo: CombatTargetInfo | null = null;
+
+  const getNearestSafeRespawnSpot = (refX: number, refZ: number): { x: number; z: number; yaw: number } => {
+    let bestX = DEFAULT_VEHICLES[0].spawnX - 4;
+    let bestZ = DEFAULT_VEHICLES[0].spawnZ;
+    let bestYaw = 0;
+    let bestDistSq = Infinity;
+    for (const ent of INTERIORS) {
+      const dx = ent.entranceX - refX;
+      const dz = ent.entranceZ - refZ;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestX = ent.entranceX;
+        bestZ = ent.entranceZ;
+        bestYaw = ent.outdoorExitYaw;
+      }
+    }
+    return { x: bestX, z: bestZ, yaw: bestYaw };
+  };
+
+  const handleCombatEvents = (events: CombatEvent[], indoorDef: InteriorDef | null): void => {
+    const floor = indoorDef ? getFloorFromPlayerY(player.y, indoorDef) : 0;
+    for (const ev of events) {
+      if (ev.targetLabel !== undefined) {
+        activeTargetInfo = {
+          label: ev.targetLabel,
+          hp: ev.targetHp ?? 0,
+          maxHp: ev.targetMaxHp ?? 100,
+          kind: ev.targetKind ?? 'person',
+          dead: ev.targetHp !== undefined ? ev.targetHp <= 0 : false,
+          timer: 3.6,
+        };
+      }
+      const worldPt = indoorDef
+        ? interiorLocalToWorld(indoorDef, ev.x, ev.y, ev.z, floor)
+        : null;
+      const ex = worldPt ? worldPt.x : ev.x;
+      const ey = worldPt ? worldPt.y : ev.y;
+      const ez = worldPt ? worldPt.z : ev.z;
+
+      switch (ev.kind) {
+        case 'swing':
+          sound.playPunchSwing(Boolean(ev.heavy));
+          break;
+        case 'hit':
+        case 'ko': {
+          const mat = ev.hitMaterial ?? 'flesh';
+          sound.playPunchHit(mat, Boolean(ev.heavy || ev.kind === 'ko'));
+          if (graphicsSettings.particlesAndSkids) {
+            crashEffects.spawnHitBurst(ex, ey, ez, ev.nx ?? 0, ev.nz ?? 1, mat);
+          }
+          if (ev.kind === 'hit' && ev.intensity >= 0.7) {
+            cameraCtrl.addImpactShake(0.14);
+          } else if (ev.kind === 'ko') {
+            cameraCtrl.addImpactShake(0.24);
+          }
+          if (!indoorDef && ev.targetKind === 'person') {
+            reportLawOffense('assault');
+            if (ev.kind === 'ko') {
+              hud.showCombatCombo(ev.heavy ? 'POWER KICK KNOCKOUT!' : 'KNOCKOUT!');
+            } else if (ev.heavy) {
+              hud.showCombatCombo('HEAVY STRIKE!');
+            } else if (player.attackKind === 'jab') {
+              hud.showCombatCombo('LEFT JAB!');
+            } else if (player.attackKind === 'cross') {
+              hud.showCombatCombo('RIGHT CROSS ×2!');
+            } else if (player.attackKind === 'hook') {
+              hud.showCombatCombo('POWER HOOK ×3!');
+            }
+          }
+          if (ev.cashReward) {
+            cash += ev.cashReward;
+          }
+          break;
+        }
+        case 'explosion':
+          sound.playExplosion();
+          if (graphicsSettings.particlesAndSkids) {
+            crashEffects.spawnExplosion(ex, ey, ez);
+          }
+          cameraCtrl.addImpactShake(0.62);
+          hud.showToast('Vehicle destroyed!', 'warn');
+          if (!indoorDef) {
+            reportLawOffense('reckless-driving');
+          }
+          break;
+        case 'prop-damage':
+          sound.playPunchHit(ev.hitMaterial ?? 'wood', Boolean(ev.heavy));
+          if (graphicsSettings.particlesAndSkids) {
+            crashEffects.spawnHitBurst(ex, ey, ez, ev.nx ?? 0, ev.nz ?? 1, ev.hitMaterial ?? 'wood');
+          }
+          break;
+        case 'prop-break':
+          sound.playPunchHit(ev.hitMaterial ?? 'wood', true);
+          if (graphicsSettings.particlesAndSkids) {
+            crashEffects.spawnHitBurst(ex, ey, ez, ev.nx ?? 0, ev.nz ?? 1, ev.hitMaterial ?? 'wood');
+          }
+          cameraCtrl.addImpactShake(0.18);
+          if (ev.propKind !== undefined && ev.propIndex !== undefined) {
+            streetProps.markPropBroken(
+              ev.propKind,
+              ev.propIndex,
+              ev.propX ?? ev.x,
+              ev.propY ?? ev.y,
+              ev.propZ ?? ev.z,
+              ev.propYaw ?? 0,
+              ev.nx,
+              ev.nz,
+            );
+          }
+          if (ev.cashReward) {
+            cash += ev.cashReward;
+          }
+          break;
+        case 'hydrant-burst':
+          sound.playHydrantSpray();
+          sound.playPunchHit('metal', true);
+          cameraCtrl.addImpactShake(0.24);
+          if (graphicsSettings.particlesAndSkids) {
+            crashEffects.spawnHydrantGeyser(ex, (ev.propY ?? ev.y) + 0.35, ez);
+          }
+          if (ev.propKind !== undefined && ev.propIndex !== undefined) {
+            streetProps.markPropBroken(
+              ev.propKind,
+              ev.propIndex,
+              ev.propX ?? ev.x,
+              ev.propY ?? ev.y,
+              ev.propZ ?? ev.z,
+              ev.propYaw ?? 0,
+              ev.nx,
+              ev.nz,
+            );
+          }
+          break;
+        case 'player-hurt':
+          sound.playPunchHit(ev.hitMaterial ?? 'flesh', ev.intensity > 0.7);
+          cameraCtrl.addImpactShake(
+            ev.hitMaterial === 'block' ? 0.08 : clamp(ev.intensity * 0.28, 0.1, 0.34),
+          );
+          break;
+        case 'player-ko':
+          sound.playPunchHit('flesh', true);
+          cameraCtrl.addImpactShake(0.45);
+          missions.cancelMission();
+          hud.showToast('Knocked out! Hang tight...', 'warn');
+          break;
+      }
+    }
+  };
 
   let paused = false;
   let pausedRenderedOnce = false;
@@ -981,14 +1150,17 @@ async function bootstrap(): Promise<void> {
           sublabel: pursuit.heatLevel > 0 ? 'Instantly drops City Heat to 0' : 'Saves all progress, cash & fleet',
           tone: 'service',
           onSelect: () => {
+            const healed = healHealth(player, player.maxHp);
+            const healNote = healed > 0 ? ` (+${Math.round(healed)} HP)` : '';
             if (pursuit.heatLevel > 0) {
               pursuit.clearHeat();
               sound.playChime('complete');
-              npcDialogue.setSpeech('You are off the grid now — City Heat cleared and progress saved.');
-              hud.showToast('Laid low at Key Sol Villa — City Heat cleared & world saved!', 'success');
+              npcDialogue.setSpeech(`You are off the grid now — City Heat cleared, full rest${healNote}, and progress saved.`);
+              hud.showToast(`Laid low at Key Sol Villa — Heat cleared${healNote}!`, 'success');
             } else {
               sound.playChime('checkpoint');
-              npcDialogue.setSpeech('Everything is logged and secured on the villa ops table.');
+              npcDialogue.setSpeech(`Everything is rested and secured on the villa ops table${healNote}.`);
+              if (healed > 0) hud.showToast(`Rested at Key Sol Villa${healNote}`, 'success');
             }
             persistNow(true);
           },
@@ -1053,10 +1225,12 @@ async function bootstrap(): Promise<void> {
           onSelect: () => {
             if (cash >= 35) {
               cash -= 35;
+              const healed = healHealth(player, 45);
               sprintBoostTimer = Math.max(sprintBoostTimer, 30);
               sound.playChime('complete');
-              npcDialogue.setSpeech('Electrolyte wellness boost complete — 30-second Sprint Boost active!');
-              hud.showToast('30s Electrolyte Sprint Boost active (-$35)!', 'success');
+              const healNote = healed > 0 ? ` (+${Math.round(healed)} HP)` : '';
+              npcDialogue.setSpeech(`Electrolyte wellness boost complete${healNote} — 30-second Sprint Boost active!`);
+              hud.showToast(`30s Electrolyte Boost${healNote} (-$35)!`, 'success');
               persistNow(false);
             } else {
               sound.playChime('fail');
@@ -1171,9 +1345,11 @@ async function bootstrap(): Promise<void> {
           onSelect: () => {
             if (cash >= npc.actionCost!) {
               cash -= npc.actionCost!;
+              const healed = healHealth(player, npc.actionCost! >= 30 ? 45 : 25);
+              const healNote = healed > 0 ? ` (+${Math.round(healed)} HP)` : '';
               sound.playChime('paint');
-              npcDialogue.setSpeech(npc.actionToast!);
-              hud.showToast(npc.actionToast!, 'success');
+              npcDialogue.setSpeech(`${npc.actionToast!}${healNote}`);
+              hud.showToast(`${npc.actionToast!}${healNote}`, 'success');
               persistNow(false);
             } else {
               sound.playChime('fail');
@@ -1474,10 +1650,47 @@ async function bootstrap(): Promise<void> {
     if (interiorTransitionCooldown > 0) {
       interiorTransitionCooldown = Math.max(0, interiorTransitionCooldown - dt);
     }
+    if (activeTargetInfo) {
+      activeTargetInfo.timer -= dt;
+      if (activeTargetInfo.timer <= 0) {
+        activeTargetInfo = null;
+      }
+    }
 
     let interactConsumed = false;
 
     // ─── INDOOR BUILDING INTERIOR LOOP ───────────────────────────────────────────
+    if (activeInterior) {
+      const def = activeInterior;
+      if (player.koTimer > 0) {
+        const prevKo = player.koTimer;
+        player.koTimer = Math.max(0, player.koTimer - dt);
+        if (prevKo > 0 && player.koTimer === 0) {
+          const fee = cash >= 100 ? 100 : cash;
+          cash -= fee;
+          missions.cancelMission();
+          activeInterior = null;
+          openDoorIds.clear();
+          interiorSystem.setActiveInterior(null);
+          cityHandles.setActiveInteriorBuilding(null);
+          setOutdoorVisible(true);
+          sky.setInteriorMode(false);
+          respawnKnockedOutPlayer(player, def.entranceX, def.entranceZ, def.outdoorExitYaw);
+          cameraCtrl.yaw = def.outdoorExitYaw;
+          cameraCtrl.snap();
+          camera.far = DRAW_DISTANCE_PROFILES[graphicsSettings.drawDistance].cameraFar;
+          camera.updateProjectionMatrix();
+          sound.playChime('checkpoint');
+          hud.showToast(
+            fee > 0
+              ? `Treated at Sol Coast Urgent Care (-$${fee})`
+              : 'Recovered outside at Sol Coast Urgent Care',
+            'warn',
+          );
+          persistNow(false);
+        }
+      }
+    }
     if (activeInterior) {
       const def = activeInterior;
       const currentFloor = getFloorFromPlayerY(player.y, def);
@@ -1580,7 +1793,7 @@ async function bootstrap(): Promise<void> {
         }
       }
 
-      if (snap.interactPressed && interiorTransitionCooldown <= 0) {
+      if (snap.interactPressed && interiorTransitionCooldown <= 0 && player.koTimer <= 0) {
         if (indoorMissionPrompt) {
           interactConsumed = true;
           const mEv = missions.update(0, player.x, player.z, null, {
@@ -1675,6 +1888,36 @@ async function bootstrap(): Promise<void> {
           openDoorIds,
         );
 
+        const indoorFloor = getFloorFromPlayerY(player.y, activeInterior);
+        const indoorEvents: CombatEvent[] = [];
+        if ((snap.punchPressed || snap.heavyAttackPressed) && player.koTimer <= 0) {
+          startPlayerAttack(
+            player,
+            snap.heavyAttackPressed,
+            {
+              interior: activeInterior,
+              currentFloor: indoorFloor,
+              cameraYaw: cameraCtrl.yaw,
+            },
+            indoorEvents,
+          );
+        }
+        const combatEvents = stepCombatSystem(dt, {
+          player,
+          blockHeld: snap.blockHeld,
+          vehicles,
+          activeVehicle: null,
+          trafficCars,
+          activeTrafficCount: 0,
+          pedestrians,
+          activePedCount: 0,
+          activeInterior,
+          openDoorIds,
+        });
+        if (indoorEvents.length > 0 || combatEvents.length > 0) {
+          handleCombatEvents([...indoorEvents, ...combatEvents], activeInterior);
+        }
+
         const updatedFloor = getFloorFromPlayerY(player.y, activeInterior);
         const pWorld = interiorLocalToWorld(activeInterior, player.x, player.y, player.z, updatedFloor);
 
@@ -1748,6 +1991,7 @@ async function bootstrap(): Promise<void> {
         pursuit.update(dt, activeInterior.entranceX, activeInterior.entranceZ, blueprint.trafficNodes, blueprint.colliders, true);
         pursuitRenderer.sync(pursuit, elapsed, dt);
         sound.updatePoliceSiren(false, elapsed, 0, 0, pursuit.heatLevel);
+        crashEffects.update(dt);
 
         interiorSystem.update(
           elapsed,
@@ -1853,6 +2097,7 @@ async function bootstrap(): Promise<void> {
           renderHeight: renderer.domElement.height,
           effectiveScale: effectivePixelRatio,
           showPerfOverlay: graphicsSettings.showPerfOverlay,
+          targetInfo: activeTargetInfo,
         });
         minimap.render(
           blueprint,
@@ -1877,7 +2122,33 @@ async function bootstrap(): Promise<void> {
       }
     }
 
+    if (player.koTimer > 0) {
+      const prevKo = player.koTimer;
+      player.koTimer = Math.max(0, player.koTimer - dt);
+      if (prevKo > 0 && player.koTimer === 0) {
+        const fee = cash >= 100 ? 100 : cash;
+        cash -= fee;
+        missions.cancelMission();
+        const spot = getNearestSafeRespawnSpot(player.x, player.z);
+        respawnKnockedOutPlayer(player, spot.x, spot.z, spot.yaw);
+        cameraCtrl.yaw = spot.yaw;
+        cameraCtrl.snap();
+        sound.playChime('checkpoint');
+        hud.showToast(
+          fee > 0
+            ? `Recovered at Sol Coast Urgent Care (-$${fee})`
+            : 'Recovered at Sol Coast Urgent Care',
+          'warn',
+        );
+        persistNow(false);
+      }
+    }
+
     let activeVehicle = getActiveVehicle();
+    if (activeVehicle && activeVehicle.wrecked) {
+      player.vehicleId = null;
+      activeVehicle = null;
+    }
 
     if (activeVehicle) {
       if (snap.paintCyclePressed) {
@@ -1893,27 +2164,40 @@ async function bootstrap(): Promise<void> {
       }
     }
 
-    const outdoorMissionPrompt = missions.getInteractPrompt(
-      player.x,
-      player.z,
-      player.vehicleId,
-      null,
-      pursuit.heatLevel,
-    );
-    const nearbyOutdoorGiver = !activeVehicle && !player.rapierControlled
-      ? missions.findNearbyOutdoorGiver(player.x, player.z)
-      : null;
-    const nearbyResprayBay = activeVehicle ? worldActivities.findNearbyResprayBay(activeVehicle.x, activeVehicle.z) : null;
-    const nearbyStation = !activeVehicle && !player.rapierControlled ? worldActivities.findNearbyStation(player.x, player.z) : null;
+    const outdoorMissionPrompt =
+      player.koTimer > 0
+        ? null
+        : missions.getInteractPrompt(
+            player.x,
+            player.z,
+            player.vehicleId,
+            null,
+            pursuit.heatLevel,
+          );
+    const nearbyOutdoorGiver =
+      !activeVehicle && !player.rapierControlled && player.koTimer <= 0
+        ? missions.findNearbyOutdoorGiver(player.x, player.z)
+        : null;
+    const nearbyResprayBay =
+      activeVehicle && player.koTimer <= 0
+        ? worldActivities.findNearbyResprayBay(activeVehicle.x, activeVehicle.z)
+        : null;
+    const nearbyStation =
+      !activeVehicle && !player.rapierControlled && player.koTimer <= 0
+        ? worldActivities.findNearbyStation(player.x, player.z)
+        : null;
     const nearbyEntrance =
-      !activeVehicle && !player.rapierControlled ? findNearbyBuildingEntrance(player.x, player.z) : null;
-    const nearbyCar = activeVehicle ? null : findNearestVehicle(player.x, player.z, vehicles);
+      !activeVehicle && !player.rapierControlled && player.koTimer <= 0
+        ? findNearbyBuildingEntrance(player.x, player.z)
+        : null;
+    const nearbyCar = activeVehicle || player.koTimer > 0 ? null : findNearestVehicle(player.x, player.z, vehicles);
     const nearbyTraffic =
-      activeVehicle || activeTrafficCount === 0
+      activeVehicle || activeTrafficCount === 0 || player.koTimer > 0
         ? null
         : findNearestTrafficCar(player.x, player.z, trafficCars, 5.8, activeTrafficCount);
+    const usableTraffic = nearbyTraffic && !nearbyTraffic.car.wrecked ? nearbyTraffic : null;
     const preferTraffic =
-      nearbyTraffic !== null && (nearbyCar === null || nearbyTraffic.dist < nearbyCar.dist);
+      usableTraffic !== null && (nearbyCar === null || usableTraffic.dist < nearbyCar.dist);
 
     let promptText: string | null = null;
     if (outdoorMissionPrompt) {
@@ -1935,15 +2219,17 @@ async function bootstrap(): Promise<void> {
       promptText = indoorQuest
         ? `Enter ${nearbyEntrance.name} — [!] ${indoorQuest.giver.name} (${indoorQuest.title})`
         : `Enter ${nearbyEntrance.name}`;
-    } else if (!activeVehicle && preferTraffic && nearbyTraffic) {
-      promptText = `Take ${getModelDisplayName(nearbyTraffic.car.modelKind)}`;
+    } else if (!activeVehicle && preferTraffic && usableTraffic) {
+      promptText = `Take ${getModelDisplayName(usableTraffic.car.modelKind)}`;
     } else if (!activeVehicle && nearbyCar) {
-      promptText = `Enter ${nearbyCar.vehicle.name}`;
+      promptText = nearbyCar.vehicle.wrecked
+        ? `Repair ${nearbyCar.vehicle.name} (${cash >= 100 ? '$100' : 'Free'})`
+        : `Enter ${nearbyCar.vehicle.name}`;
     } else if (activeVehicle && Math.abs(activeVehicle.speed) < 3.5) {
       promptText = `Exit ${activeVehicle.name} (On Foot)`;
     }
 
-    if (snap.interactPressed && !interactConsumed) {
+    if (snap.interactPressed && !interactConsumed && player.koTimer <= 0) {
       if (outdoorMissionPrompt) {
         interactConsumed = true;
         const speedMph = activeVehicle ? speedToMph(activeVehicle.speed) : 0;
@@ -2092,9 +2378,9 @@ async function bootstrap(): Promise<void> {
         } else {
           hud.showToast('Slow down to exit the vehicle!', 'warn');
         }
-      } else if (preferTraffic && nearbyTraffic && !player.rapierControlled) {
+      } else if (preferTraffic && usableTraffic && !player.rapierControlled) {
         // Commandeer any roaming AI traffic car seamlessly into a full drivable VehicleState!
-        const tc = nearbyTraffic.car;
+        const tc = usableTraffic.car;
         const newId = `street-car-${++commandeeredCounter}`;
         const cfg = createVehicleConfigForModel(
           newId,
@@ -2112,6 +2398,9 @@ async function bootstrap(): Promise<void> {
         promoted.speed = tc.speed * 0.35;
         promoted.pitchTilt = tc.pitchTilt;
         promoted.rollTilt = tc.rollTilt;
+        if (tc.maxHp > 0 && tc.hp < tc.maxHp) {
+          promoted.hp = Math.max(25, (tc.hp / tc.maxHp) * promoted.maxHp);
+        }
 
         const meshHandle = createVehicleMesh(promoted, scene);
         const carModel = assets.cloneCarModel(tc.modelKind);
@@ -2153,6 +2442,22 @@ async function bootstrap(): Promise<void> {
         sound.playDoorLatch('car');
         hud.showToast(`Took ${promoted.name}!`, 'info');
         reportLawOffense('car-theft');
+        persistNow(false);
+      } else if (nearbyCar && nearbyCar.vehicle.wrecked) {
+        const repairCost = cash >= 100 ? 100 : 0;
+        cash -= repairCost;
+        nearbyCar.vehicle.hp = nearbyCar.vehicle.maxHp;
+        nearbyCar.vehicle.wrecked = false;
+        nearbyCar.vehicle.vx = 0;
+        nearbyCar.vehicle.vz = 0;
+        nearbyCar.vehicle.speed = 0;
+        sound.playChime('paint');
+        hud.showToast(
+          repairCost > 0
+            ? `Repaired ${nearbyCar.vehicle.name} (-$${repairCost})`
+            : `Repaired ${nearbyCar.vehicle.name}`,
+          'success',
+        );
         persistNow(false);
       } else if (nearbyCar && !player.rapierControlled) {
         player.vehicleId = nearbyCar.vehicle.id;
@@ -2226,6 +2531,7 @@ async function bootstrap(): Promise<void> {
     }
 
     // 3. Now step player (using up-to-date car positions so traffic can NEVER move onto/through the player!)
+    const outdoorSwingEvents: CombatEvent[] = [];
     if (activeVehicle) {
       player.x = activeVehicle.x;
       player.y = activeVehicle.y;
@@ -2251,19 +2557,25 @@ async function bootstrap(): Promise<void> {
         activeTrafficCount,
         activePedCount,
       );
-
-      // 3-Hit Blender Skeletal Melee Combat (Left Jab -> Right Cross -> Power Kick KO) + Guard [Q / RMB]
-      const handleMeleeEvent = (ev: MeleeCombatEvent | null) => {
-        if (!ev) return;
-        if (ev.type === 'whoosh') {
-          sound.playMeleeWhoosh(ev.move);
-          // Also check strikes against nearby uniformed Sol Coast Police Officers!
+      if ((snap.punchPressed || snap.heavyAttackPressed) && player.koTimer <= 0) {
+        const attacked = startPlayerAttack(
+          player,
+          snap.heavyAttackPressed,
+          {
+            pedestrians,
+            activePedCount,
+            cameraYaw: cameraCtrl.yaw,
+          },
+          outdoorSwingEvents,
+        );
+        if (attacked) {
+          const heavyHit = snap.heavyAttackPressed || player.attackKind === 'hook';
           const offHit = pursuit.strikePoliceOfficer(
             player.x,
             player.z,
             player.yaw,
-            ev.move === 'kick' ? 2.6 : 2.3,
-            ev.move === 'kick',
+            heavyHit ? 2.6 : 2.3,
+            heavyHit,
           );
           if (offHit) {
             sound.playMeleeHit(offHit.knockout);
@@ -2271,41 +2583,55 @@ async function bootstrap(): Promise<void> {
             hud.showCombatCombo(offHit.knockout ? 'OFFICER KNOCKED DOWN!' : 'OFFICER STRUCK!');
             reportLawOffense('assault-officer');
           }
-        } else if (ev.type === 'hit') {
-          sound.playMeleeHit(false);
-          cameraCtrl.addImpactShake(0.11);
-          hud.showCombatCombo(ev.comboStep === 1 ? 'LEFT JAB!' : 'RIGHT CROSS ×2!');
-          reportLawOffense('assault');
-        } else if (ev.type === 'knockout') {
-          sound.playMeleeHit(true);
-          cameraCtrl.addImpactShake(0.26);
-          hud.showCombatCombo('POWER KICK KNOCKOUT!');
-          reportLawOffense('assault');
         }
-      };
-
-      if (snap.attackPressed) {
-        handleMeleeEvent(triggerPlayerMeleeAttack(player, pedestrians));
       }
-      handleMeleeEvent(stepPlayerCombat(player, dt, snap.blocking, pedestrians, blueprint.colliders));
     }
 
-    // Collect live panic/flee danger pulses (crashes, honking car horn, struck pedestrians) for nearby crowd reactions!
+    // Collect live panic/flee danger pulses (crashes, honking car horn, explosions, struck pedestrians) for nearby crowd reactions!
+    const dangerPulses: Array<{ x: number; z: number; radius: number }> = [];
+    if (activeVehicle && snap.horn) {
+      dangerPulses.push({ x: activeVehicle.x, z: activeVehicle.z, radius: 14 });
+    }
+    for (let vIdx = 0; vIdx < vehicles.length; vIdx++) {
+      if (vehicles[vIdx].lastCollisionImpact > 4.0) {
+        dangerPulses.push({ x: vehicles[vIdx].x, z: vehicles[vIdx].z, radius: 22 });
+      }
+    }
+    for (let tIdx = 0; tIdx < activeTrafficCount; tIdx++) {
+      if (trafficCars[tIdx].lastImpactSpeed > 4.2) {
+        dangerPulses.push({ x: trafficCars[tIdx].x, z: trafficCars[tIdx].z, radius: 20 });
+      }
+    }
+
+    const combatEvents = stepCombatSystem(dt, {
+      player,
+      blockHeld: snap.blockHeld,
+      vehicles,
+      activeVehicle,
+      trafficCars,
+      activeTrafficCount,
+      pedestrians,
+      activePedCount,
+      boats: coastalBoats,
+      propRegistry,
+      dangerPulses,
+    });
+    if (outdoorSwingEvents.length > 0 || combatEvents.length > 0) {
+      handleCombatEvents([...outdoorSwingEvents, ...combatEvents], null);
+    }
+    if (activeVehicle && activeVehicle.wrecked) {
+      const exitPos = computeSafeExitPosition(activeVehicle, blueprint.colliders);
+      player.vehicleId = null;
+      player.x = exitPos.x;
+      player.y = exitPos.y;
+      player.z = exitPos.z;
+      player.yaw = activeVehicle.yaw;
+      player.vx = 0;
+      player.vz = 0;
+      activeVehicle = null;
+    }
+
     if (activePedCount > 0) {
-      const dangerPulses: Array<{ x: number; z: number; radius: number }> = [];
-      if (activeVehicle && snap.horn) {
-        dangerPulses.push({ x: activeVehicle.x, z: activeVehicle.z, radius: 14 });
-      }
-      for (let vIdx = 0; vIdx < vehicles.length; vIdx++) {
-        if (vehicles[vIdx].lastCollisionImpact > 4.0) {
-          dangerPulses.push({ x: vehicles[vIdx].x, z: vehicles[vIdx].z, radius: 22 });
-        }
-      }
-      for (let tIdx = 0; tIdx < activeTrafficCount; tIdx++) {
-        if (trafficCars[tIdx].lastImpactSpeed > 4.2) {
-          dangerPulses.push({ x: trafficCars[tIdx].x, z: trafficCars[tIdx].z, radius: 20 });
-        }
-      }
       for (let pIdx = 0; pIdx < activePedCount; pIdx++) {
         const ped = pedestrians[pIdx];
         if (ped.ragdollMode === 'airborne' && ped.vy > 1.5) {
@@ -2329,6 +2655,12 @@ async function bootstrap(): Promise<void> {
           dangerPulses,
           activeCount: activePedCount,
           activeTrafficCount,
+          playerTarget: {
+            x: player.x,
+            z: player.z,
+            onFoot: activeVehicle === null,
+            alive: player.hp > 0 && player.koTimer <= 0,
+          },
         },
       );
     }
@@ -2425,6 +2757,19 @@ async function bootstrap(): Promise<void> {
             tc.lastImpactNx,
             tc.lastImpactNz,
             tc.lastImpactSpeed,
+          );
+        }
+        if (
+          (tc.wrecked || tc.hp <= tc.maxHp * 0.6) &&
+          distXZ(tc.x, tc.z, player.x, player.z) < 70 &&
+          Math.random() < dt * (tc.wrecked ? 8.5 : 3.5)
+        ) {
+          const fwd = forwardFromYaw(tc.yaw);
+          crashEffects.spawnTrafficSmoke(
+            tc.x + fwd.x * 1.65,
+            tc.y + 0.9,
+            tc.z + fwd.z * 1.65,
+            tc.wrecked || tc.hp <= tc.maxHp * 0.28,
           );
         }
       }
@@ -2737,6 +3082,7 @@ async function bootstrap(): Promise<void> {
       renderHeight: renderer.domElement.height,
       effectiveScale: effectivePixelRatio,
       showPerfOverlay: graphicsSettings.showPerfOverlay,
+      targetInfo: activeTargetInfo,
     });
     minimap.render(
       blueprint,

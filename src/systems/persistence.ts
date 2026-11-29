@@ -33,6 +33,7 @@ export interface SavedVehicle {
   yaw: number;
   paintIndex: number;
   odometerMeters: number;
+  hp?: number;
 }
 
 export interface WorldSaveData {
@@ -47,6 +48,7 @@ export interface WorldSaveData {
     yaw: number;
     vehicleId: string | null;
     walkedMeters: number;
+    hp?: number;
   };
   vehicles: SavedVehicle[];
   completedMissions: string[];
@@ -110,6 +112,7 @@ export function serializeWorldState(params: {
       yaw: Number(params.player.yaw.toFixed(4)),
       vehicleId: params.player.vehicleId,
       walkedMeters: Number(params.player.walkedMeters.toFixed(1)),
+      hp: Number(params.player.hp.toFixed(1)),
     },
     vehicles: params.vehicles.map((v) => ({
       id: v.id,
@@ -118,6 +121,7 @@ export function serializeWorldState(params: {
       yaw: Number(v.yaw.toFixed(4)),
       paintIndex: v.paintIndex,
       odometerMeters: Number(v.odometerMeters.toFixed(1)),
+      hp: Number(v.hp.toFixed(1)),
     })),
     completedMissions: Array.from(params.missions.completedIds),
     bestTimes,
@@ -163,6 +167,7 @@ export function parseAndValidateSaveData(raw: string): WorldSaveData | null {
   const pz = asFiniteNumber(parsed.player.z, WORLD_MIN_Z, WORLD_MAX_Z);
   const pyaw = asFiniteNumber(parsed.player.yaw, -1000, 1000);
   const walkedMeters = asFiniteNumber(parsed.player.walkedMeters, 0, MAX_DISTANCE);
+  const playerHp = asFiniteNumber(parsed.player.hp, 0, 1000);
   if (px === null || py === null || pz === null || pyaw === null || walkedMeters === null) {
     return null;
   }
@@ -184,17 +189,22 @@ export function parseAndValidateSaveData(raw: string): WorldSaveData | null {
     const vyaw = asFiniteNumber(item.yaw, -1000, 1000);
     const paintRaw = asFiniteNumber(item.paintIndex, 0, 1000);
     const odo = asFiniteNumber(item.odometerMeters, 0, MAX_DISTANCE);
+    const vHp = asFiniteNumber(item.hp, 0, 5000);
     if (id === null || vx === null || vz === null || vyaw === null || paintRaw === null || odo === null) {
       continue;
     }
-    vehicles.push({
+    const savedVeh: SavedVehicle = {
       id,
       x: vx,
       z: vz,
       yaw: vyaw,
       paintIndex: Math.floor(paintRaw),
       odometerMeters: odo,
-    });
+    };
+    if (vHp !== null) {
+      savedVeh.hp = vHp;
+    }
+    vehicles.push(savedVeh);
   }
 
   const completedMissions: string[] = [];
@@ -266,19 +276,24 @@ export function parseAndValidateSaveData(raw: string): WorldSaveData | null {
   const savedAt =
     typeof parsed.savedAt === 'string' && parsed.savedAt.length <= 64 ? parsed.savedAt : '';
 
+  const playerSave: WorldSaveData['player'] = {
+    x: px,
+    y: py,
+    z: pz,
+    yaw: pyaw,
+    vehicleId,
+    walkedMeters,
+  };
+  if (playerHp !== null) {
+    playerSave.hp = playerHp;
+  }
+
   return {
     version: SAVE_VERSION,
     savedAt,
     cash,
     timeOfDayHours,
-    player: {
-      x: px,
-      y: py,
-      z: pz,
-      yaw: pyaw,
-      vehicleId,
-      walkedMeters,
-    },
+    player: playerSave,
     vehicles,
     completedMissions,
     bestTimes,

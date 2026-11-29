@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { VEHICLE_MAX_HP_TABLE } from '../core/health';
 import {
   clamp,
   createRng,
@@ -77,6 +78,10 @@ export interface TrafficCarState {
   lastImpactZ: number;
   lastImpactNx: number;
   lastImpactNz: number;
+  lastHitPropObb: OBB2D | null;
+  hp: number;
+  maxHp: number;
+  wrecked: boolean;
 }
 
 export interface TrafficStepContext {
@@ -220,6 +225,7 @@ export function createTrafficCars(nodes: TrafficNode[], count = 48): TrafficCarS
           ? 1720
           : 1520;
 
+    const maxHp = VEHICLE_MAX_HP_TABLE[modelKind];
     const car: TrafficCarState = {
       id: i,
       modelKind,
@@ -255,6 +261,10 @@ export function createTrafficCars(nodes: TrafficNode[], count = 48): TrafficCarS
       lastImpactZ: chosenPos.z,
       lastImpactNx: 0,
       lastImpactNz: 1,
+      lastHitPropObb: null,
+      hp: maxHp,
+      maxHp,
+      wrecked: false,
     };
     car.nextConnectorId = pickNextConnector(car, chosenLane, graph);
     cars.push(car);
@@ -340,6 +350,9 @@ export function relocateTrafficCarAway(
   car.braking = false;
   car.blockedTimer = 0;
   car.lateralOffset = 0;
+  car.hp = car.maxHp;
+  car.wrecked = false;
+  car.lastHitPropObb = null;
 }
 
 let trafficRecycleCursor = 0;
@@ -418,6 +431,9 @@ function recycleTrafficNearFocus(
     car.braking = false;
     car.blockedTimer = 0;
     car.lateralOffset = 0;
+    car.hp = car.maxHp;
+    car.wrecked = false;
+    car.lastHitPropObb = null;
     return;
   }
 }
@@ -534,14 +550,20 @@ export function stepTraffic(
   for (let i = 0; i < count; i++) {
     const car = cars[i];
     car.lastImpactSpeed = 0;
+    car.lastHitPropObb = null;
 
-    // Invisible horizon recycling keeps bustling traffic around the player across all 18 districts
+    // Invisible horizon recycling keeps bustling traffic around the player across all districts
     let distFocusSq = 0;
-    if (focusX !== undefined && focusZ !== undefined) {
+    if (
+      focusX !== undefined &&
+      focusZ !== undefined &&
+      (car.stunnedTimer <= 0 || car.wrecked) &&
+      recycledThisStep < 2
+    ) {
       const dfx = car.x - focusX;
       const dfz = car.z - focusZ;
       distFocusSq = dfx * dfx + dfz * dfz;
-      if (car.stunnedTimer <= 0 && recycledThisStep < 2 && distFocusSq > recycleSq) {
+      if (distFocusSq > recycleSq) {
         recycleTrafficNearFocus(car, cars, graph, playerVehicles, focusX, focusZ);
         recycledThisStep++;
         const nfx = car.x - focusX;
@@ -550,16 +572,17 @@ export function stepTraffic(
       }
     }
 
-    if (car.stunnedTimer > 0) {
+    if (car.stunnedTimer > 0 || car.wrecked) {
       // Free-skidding arcade crash physics: car spins & slides freely on its tires, then settles cleanly to a stop
       car.stunnedTimer = Math.max(0, car.stunnedTimer - safeDt);
-      car.braking = true;
+      car.braking = !car.wrecked;
       car.turnSignal = 0;
       const prevX = car.x;
       const prevZ = car.z;
 
-      car.vx *= Math.exp(-3.2 * safeDt);
-      car.vz *= Math.exp(-3.2 * safeDt);
+      const skidDecay = car.wrecked ? -4.2 : -3.2;
+      car.vx *= Math.exp(skidDecay * safeDt);
+      car.vz *= Math.exp(skidDecay * safeDt);
       car.yawRate *= Math.exp(-3.6 * safeDt);
       const spd = Math.hypot(car.vx, car.vz);
       if (spd > 28) {
@@ -583,9 +606,14 @@ export function stepTraffic(
           car.suspOffset = -0.09;
         }
       });
+      let bestPropImpact = 0;
       forEachNearbyOBB(propObbs, car.x, car.z, 4.0, (obb) => {
         const hit = resolveCarVsObbSAT(car, obb);
         if (hit.hit && hit.closingSpeed > 1.2) {
+          if (hit.closingSpeed > bestPropImpact) {
+            bestPropImpact = hit.closingSpeed;
+            car.lastHitPropObb = obb;
+          }
           car.lastImpactSpeed = Math.max(car.lastImpactSpeed, hit.closingSpeed);
           car.lastImpactX = hit.contactX;
           car.lastImpactZ = hit.contactZ;
@@ -607,7 +635,7 @@ export function stepTraffic(
       car.rollTilt = lerp(car.rollTilt, clamp(car.yawRate * 0.04, -0.1, 0.1), clamp(safeDt * 8, 0, 1));
       car.suspOffset = lerp(car.suspOffset, 0, clamp(safeDt * 9, 0, 1));
 
-      if (car.stunnedTimer <= 0) {
+      if (!car.wrecked && car.stunnedTimer <= 0) {
         if (car.speed > 1.8) {
           car.stunnedTimer = 0.25;
         } else {
@@ -1173,7 +1201,6 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-
   const sedanGeos = createSculptedTrafficBodyGeometry('sedan');
   const suvGeos = createSculptedTrafficBodyGeometry('suv');
   const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 16);
@@ -1192,9 +1219,17 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
   const paintMats: THREE.MeshPhysicalMaterial[] = [];
   // Cache traffic clearcoat paint materials by hex color (reuses ~14 materials across all traffic cars)
   const paintMatByColor = new Map<number, THREE.MeshPhysicalMaterial>();
+  const wreckedCharMat = new THREE.MeshStandardMaterial({
+    color: 0x1c1e22,
+    roughness: 0.94,
+    metalness: 0.14,
+  });
   const brakeLamps: THREE.Group[] = [];
   const leftBlinkers: THREE.Group[] = [];
   const rightBlinkers: THREE.Group[] = [];
+  const headGlowSprites: THREE.Sprite[] = [];
+  const paintMeshesByCar: THREE.Mesh[][] = [];
+  const wreckedApplied: boolean[] = [];
 
   for (const c of cars) {
     const isSuv = c.modelKind === 'suv';
@@ -1214,6 +1249,9 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
       paintMatByColor.set(c.color, paint);
     }
     paintMats.push(paint);
+    const carPaintMeshes: THREE.Mesh[] = [];
+    paintMeshesByCar.push(carPaintMeshes);
+    wreckedApplied.push(false);
 
     const shadow = new THREE.Mesh(shadowGeo, shadowMat);
     shadow.position.y = 0.04;
@@ -1224,6 +1262,7 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
     body.castShadow = false;
     body.receiveShadow = true;
     proc.add(body);
+    carPaintMeshes.push(body);
 
     const cabin = new THREE.Mesh(geos.cabin, glassMat);
     proc.add(cabin);
@@ -1287,6 +1326,7 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
     hGlow.position.set(0, isSuv ? 0.68 : 0.56, -2.35);
     hGlow.scale.set(2.0, 0.9, 1);
     g.add(hGlow);
+    headGlowSprites.push(hGlow);
 
     g.position.set(c.x, c.y, c.z);
     g.rotation.order = 'YXZ';
@@ -1343,6 +1383,7 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
             : (obj.material?.name ?? '').toLowerCase();
           if (matName === 'paint' || matName.startsWith('body paint')) {
             obj.material = paint;
+            paintMeshesByCar[i].push(obj);
           } else if (matName.startsWith('glass') || matName.includes('tinted glass')) {
             obj.material = glassMat;
           } else if (matName === 'redlens' || matName.includes('tail lamp')) {
@@ -1401,8 +1442,18 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
         groups[i].position.set(c.x, c.y + c.suspOffset, c.z);
         groups[i].rotation.set(c.pitchTilt, -c.yaw, c.rollTilt);
 
-        brakeLamps[i].visible = c.braking;
-        const blinkOn = ((blinkClock + c.id) & 1) === 0;
+        if (c.wrecked !== wreckedApplied[i]) {
+          wreckedApplied[i] = c.wrecked;
+          const targetMat = c.wrecked ? wreckedCharMat : paintMats[i];
+          const meshes = paintMeshesByCar[i];
+          for (let mIdx = 0; mIdx < meshes.length; mIdx++) {
+            meshes[mIdx].material = targetMat;
+          }
+        }
+
+        headGlowSprites[i].visible = !c.wrecked;
+        brakeLamps[i].visible = !c.wrecked && c.braking;
+        const blinkOn = !c.wrecked && ((blinkClock + c.id) & 1) === 0;
         leftBlinkers[i].visible = c.turnSignal === -1 && blinkOn;
         rightBlinkers[i].visible = c.turnSignal === 1 && blinkOn;
       }

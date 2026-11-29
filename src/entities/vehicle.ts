@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { VEHICLE_MAX_HP_TABLE } from '../core/health';
 import type { ReflectionsQuality, ShadowQuality } from '../systems/graphicsSettings';
 import {
   clamp,
@@ -83,6 +84,7 @@ export interface VehicleConfig {
   shiftDuration: number;
   torqueProfile: TorqueProfile;
   engineSound: EngineSoundProfile;
+  maxHp: number;
 }
 
 interface ModelPerfPreset {
@@ -268,6 +270,7 @@ export function createVehicleConfigForModel(
     shiftDuration: spec.shiftDuration,
     torqueProfile: spec.torqueProfile,
     engineSound: spec.engineSound,
+    maxHp: VEHICLE_MAX_HP_TABLE[modelKind],
   };
 }
 
@@ -330,6 +333,10 @@ export interface VehicleState {
   lastImpactZ: number;
   lastImpactNx: number;
   lastImpactNz: number;
+  lastHitPropObb: OBB2D | null;
+  hp: number;
+  maxHp: number;
+  wrecked: boolean;
   config: VehicleConfig;
 }
 
@@ -393,6 +400,10 @@ export function createVehicleState(cfg: VehicleConfig): VehicleState {
     lastImpactZ: cfg.spawnZ,
     lastImpactNx: 0,
     lastImpactNz: 1,
+    lastHitPropObb: null,
+    hp: cfg.maxHp,
+    maxHp: cfg.maxHp,
+    wrecked: false,
     config: cfg,
   };
 }
@@ -414,9 +425,14 @@ export function stepVehiclePhysics(
 ): void {
   const safeDt = clamp(dt, 0.001, 0.05);
   v.lastCollisionImpact = 0;
+  v.lastHitPropObb = null;
   v.lastShiftKind = 'none';
   if (v.shiftTimer > 0) {
     v.shiftTimer = Math.max(0, v.shiftTimer - safeDt);
+  }
+  if (v.wrecked) {
+    v.headlightsOn = false;
+    input = { throttle: 0, steer: 0, handbrake: true };
   }
 
   const fwd = forwardFromYaw(v.yaw);
@@ -577,10 +593,15 @@ export function stepVehiclePhysics(
       v.suspVel -= clamp(impact * 0.065, 0, 1.3);
     }
   });
+  let bestPropImpact = 0;
   forEachNearbyOBB(propObbs, v.x, v.z, 4.0, (obb) => {
     const contact = resolveCarVsObbSAT(v, obb);
     if (contact.hit && contact.closingSpeed > 0.1) {
       const impact = contact.closingSpeed;
+      if (impact > bestPropImpact) {
+        bestPropImpact = impact;
+        v.lastHitPropObb = obb;
+      }
       if (impact > v.lastCollisionImpact) {
         v.lastCollisionImpact = impact;
         v.lastImpactX = contact.contactX;
@@ -1313,7 +1334,10 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
   const shadowCasterMeshes: THREE.Mesh[] = [];
   let lastCastShadow = true;
   let smokeTimer = 0;
+  let damageSmokeTimer = 0;
   let skidTimer = 0;
+  let wreckedVisualApplied = false;
+  let activeClearcoat = 1.0;
 
   scene.add(root);
 
@@ -1322,6 +1346,40 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
     paintMaterial.color.setHex(p.hex);
     accentMaterial.color.setHex(p.accentHex);
     caliperMaterial.color.setHex(p.caliperHex);
+  };
+
+  const spawnSmokeSprite = (
+    x: number,
+    y: number,
+    z: number,
+    colorHex: number,
+    opacity: number,
+    scale: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    maxAge: number,
+  ) => {
+    if (!sharedSmokeTex) return;
+    let sp = freeSmokeSprites.pop();
+    if (!sp) {
+      const mat = new THREE.SpriteMaterial({
+        map: sharedSmokeTex,
+        color: colorHex,
+        transparent: true,
+        opacity,
+        depthWrite: false,
+      });
+      sp = new THREE.Sprite(mat);
+      scene.add(sp);
+    } else {
+      sp.visible = true;
+      sp.material.color.setHex(colorHex);
+      sp.material.opacity = opacity;
+    }
+    sp.position.set(x, y, z);
+    sp.scale.set(scale, scale, 1);
+    smokePool.push({ sprite: sp, vx, vy, vz, age: 0, maxAge });
   };
 
   let gfxRenderDistSq = 225 * 225;
@@ -1336,7 +1394,8 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
     gfxShadowDistSq = shDist * shDist;
     gfxParticlesEnabled = opts.particlesAndSkids;
 
-    const wantClearcoat = opts.reflections === 'full' ? 1.0 : 0.0;
+    activeClearcoat = opts.reflections === 'full' ? 1.0 : 0.0;
+    const wantClearcoat = wreckedVisualApplied ? 0.0 : activeClearcoat;
     if (paintMaterial.clearcoat !== wantClearcoat) {
       paintMaterial.clearcoat = wantClearcoat;
       paintMaterial.needsUpdate = true;
@@ -1408,21 +1467,73 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
       w.rotation.x = gltfWheelBaseRotX - s.wheelSpin;
     }
 
-    headlightMaterial.emissiveIntensity = s.headlightsOn ? 1.5 + nightFactor * 2.6 : 0.2;
-    brakeLightMaterial.emissiveIntensity = s.braking ? 4.4 : 0.95 + nightFactor * 1.15;
+    headlightMaterial.emissiveIntensity = !s.wrecked && s.headlightsOn ? 1.5 + nightFactor * 2.6 : 0.12;
+    brakeLightMaterial.emissiveIntensity = s.wrecked
+      ? 0.08
+      : s.braking
+        ? 4.4
+        : 0.95 + nightFactor * 1.15;
+
+    if (s.wrecked !== wreckedVisualApplied) {
+      wreckedVisualApplied = s.wrecked;
+      if (s.wrecked) {
+        paintMaterial.color.setHex(0x1c1e22);
+        paintMaterial.roughness = 0.94;
+        paintMaterial.metalness = 0.14;
+        paintMaterial.clearcoat = 0;
+        accentMaterial.color.setHex(0x282b32);
+        glassMat.clearcoat = 0;
+      } else {
+        applyPaint(s.paintIndex);
+        if (s.config.customColorHex !== undefined && s.paintIndex === s.config.defaultPaintIndex) {
+          paintMaterial.color.setHex(s.config.customColorHex);
+        }
+        paintMaterial.roughness = 0.14;
+        paintMaterial.metalness = 0.72;
+        paintMaterial.clearcoat = activeClearcoat;
+        glassMat.clearcoat = activeClearcoat;
+      }
+      paintMaterial.needsUpdate = true;
+      glassMat.needsUpdate = true;
+    }
 
     for (const sp of headGlowSprites) {
-      sp.visible = s.headlightsOn;
+      sp.visible = !s.wrecked && s.headlightsOn;
       sp.material.opacity = 0.22 + nightFactor * 0.62;
     }
     for (const sp of tailGlowSprites) {
+      sp.visible = !s.wrecked;
       sp.material.opacity = s.braking ? 0.78 : 0.16 + nightFactor * 0.44;
       const sc = s.braking ? 1.45 : 0.95;
       sp.scale.set(sc, sc * 0.65, 1);
     }
 
+    // Engine damage / wreck hood smoke
+    const hpRatio = s.maxHp > 0 ? s.hp / s.maxHp : 1;
+    if ((s.wrecked || hpRatio <= 0.6) && gfxParticlesEnabled) {
+      damageSmokeTimer += dt;
+      const interval = s.wrecked ? 0.08 : hpRatio <= 0.3 ? 0.11 : 0.2;
+      if (damageSmokeTimer >= interval) {
+        damageSmokeTimer = 0;
+        const fwd = forwardFromYaw(s.yaw);
+        const smokeHex = s.wrecked || hpRatio <= 0.3 ? 0x262a33 : 0x868e9c;
+        spawnSmokeSprite(
+          s.x + fwd.x * 1.48 + (Math.random() - 0.5) * 0.3,
+          s.y + 0.96,
+          s.z + fwd.z * 1.48 + (Math.random() - 0.5) * 0.3,
+          smokeHex,
+          s.wrecked ? 0.6 : 0.42,
+          s.wrecked ? 1.05 : 0.75,
+          (Math.random() - 0.5) * 0.45,
+          1.45 + Math.random() * 0.7,
+          (Math.random() - 0.5) * 0.45,
+          s.wrecked ? 1.15 : 0.85,
+        );
+      }
+    }
+
     // Drift tire smoke (recycled pool) & instanced asphalt skid marks (1 draw call!)
-    if (s.drifting && gfxParticlesEnabled) {
+    if (s.drifting && !s.wrecked && gfxParticlesEnabled) {
       const fwd = forwardFromYaw(s.yaw);
       const right = rightFromYaw(s.yaw);
 
@@ -1430,34 +1541,18 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
       if (smokeTimer >= 0.04 && sharedSmokeTex) {
         smokeTimer = 0;
         for (const side of [-0.96, 0.96]) {
-          let sp = freeSmokeSprites.pop();
-          if (!sp) {
-            const mat = new THREE.SpriteMaterial({
-              map: sharedSmokeTex,
-              transparent: true,
-              opacity: 0.45,
-              depthWrite: false,
-            });
-            sp = new THREE.Sprite(mat);
-            scene.add(sp);
-          } else {
-            sp.visible = true;
-            sp.material.opacity = 0.45;
-          }
-          sp.position.set(
+          spawnSmokeSprite(
             s.x - fwd.x * 1.45 + right.x * side,
             s.y + 0.22,
             s.z - fwd.z * 1.45 + right.z * side,
+            0xffffff,
+            0.45,
+            0.8,
+            (Math.random() - 0.5) * 1.1,
+            0.85 + Math.random() * 0.6,
+            (Math.random() - 0.5) * 1.1,
+            0.68 + Math.random() * 0.35,
           );
-          sp.scale.set(0.8, 0.8, 1);
-          smokePool.push({
-            sprite: sp,
-            vx: (Math.random() - 0.5) * 1.1,
-            vy: 0.85 + Math.random() * 0.6,
-            vz: (Math.random() - 0.5) * 1.1,
-            age: 0,
-            maxAge: 0.68 + Math.random() * 0.35,
-          });
         }
       }
 

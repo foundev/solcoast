@@ -67,6 +67,13 @@
             <div class="wanted-evade-track"><div id="wanted-evade-fill" class="wanted-evade-fill"></div></div>
           </div>
         </div>
+        <div id="hud-hp-row" class="hp-row">
+          <span class="hp-label">HP</span>
+          <div class="hp-track">
+            <div id="hp-bar-fill" class="hp-fill"></div>
+          </div>
+          <span id="hp-value" class="hp-value">100</span>
+        </div>
         <div id="hud-perf" class="perf-sub"></div>
       </div>
 
@@ -102,6 +109,20 @@
         <div class="arrest-bar-track"><div id="arrest-bar-fill" class="arrest-bar-fill"></div></div>
       </div>
       <div id="combat-combo-badge" class="combat-combo-badge hidden"></div>
+      <div id="target-hp-panel" class="target-hp-panel hidden">
+        <div class="target-hp-top">
+          <span id="target-hp-name" class="target-hp-name">TARGET</span>
+          <span id="target-hp-value" class="target-hp-value">100 / 100</span>
+        </div>
+        <div class="target-hp-track">
+          <div id="target-hp-fill" class="target-hp-fill"></div>
+        </div>
+      </div>
+      <div id="damage-flash" class="damage-flash hidden"></div>
+      <div id="ko-banner" class="ko-banner hidden">
+        <div class="ko-title">KNOCKED OUT</div>
+        <div id="ko-sub" class="ko-sub">Recovering nearby...</div>
+      </div>
       <div id="toast-container" class="toast-container"></div>
 
       <!-- Bottom Center: Context Prompt -->
@@ -112,7 +133,7 @@
 
       <!-- Bottom Left: Compact Controls Strip -->
       <div class="hud-panel bottom-left controls-strip">
-        <div><kbd>WASD</kbd> Drive / Walk · <kbd>Space</kbd> Drift / Jump · <kbd>LMB</kbd>/<kbd>G</kbd> Melee Combo · <kbd>Q</kbd> Block</div>
+        <div><kbd>WASD</kbd> Drive / Walk · <kbd>Space</kbd> Drift / Jump · <kbd>LMB</kbd>/<kbd>G</kbd> Punch · <kbd>R</kbd> Heavy · <kbd>Q</kbd>/<kbd>RMB</kbd> Block</div>
         <div><kbd>E</kbd> Talk / Enter · <kbd>J</kbd> Quest Journal · <kbd>M</kbd> GPS · <kbd>T</kbd> Time · <kbd>Esc</kbd> Menu</div>
       </div>
 
@@ -129,6 +150,13 @@
         </div>
         <div class="rpm-bar-track">
           <div id="rpm-bar-fill" class="rpm-bar-fill"></div>
+        </div>
+        <div id="veh-hp-row" class="veh-hp-row">
+          <span class="veh-hp-label">HULL</span>
+          <div class="veh-hp-track">
+            <div id="veh-hp-bar-fill" class="veh-hp-fill"></div>
+          </div>
+          <span id="veh-hp-value" class="veh-hp-value">100%</span>
         </div>
         <div id="vehicle-meta" class="vehicle-meta">
           <span id="paint-name">Sunset Coral</span>
@@ -334,8 +362,8 @@
               <ul>
                 <li><kbd>W A S D</kbd> Drive / Move on foot</li>
                 <li><kbd>Space</kbd> Handbrake Drift (car) / Jump (foot)</li>
-                <li><kbd>Shift</kbd> Sprint · <kbd>LMB</kbd>/<kbd>G</kbd> 3-Hit Melee · <kbd>Q</kbd>/<kbd>RMB</kbd> Block</li>
-                <li><kbd>E</kbd> Talk to NPC / Enter Venue / Enter-Exit Car</li>
+                <li><kbd>Shift</kbd> Sprint · <kbd>LMB</kbd>/<kbd>G</kbd> 3-Hit Punch · <kbd>R</kbd> Heavy Kick · <kbd>Q</kbd>/<kbd>RMB</kbd> Block</li>
+                <li><kbd>E</kbd> Talk to NPC / Enter Venue / Repair Car / Enter-Exit Car</li>
                 <li><kbd>J</kbd> Open Mission Journal · <kbd>M</kbd> Track nearest contact</li>
                 <li><kbd>Mouse</kbd> Orbit camera (click canvas or drag) · Scroll zoom</li>
                 <li><kbd>C</kbd> Cycle camera angle · <kbd>L</kbd> Headlights</li>

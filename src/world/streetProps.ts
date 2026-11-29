@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { DestructiblePropKind } from '../core/health';
 import { createRng } from '../core/math';
 import {
   AVENUE_XS,
@@ -33,6 +34,16 @@ export interface StreetPropsHandles {
   applyPhotoTextures: (textures: LoadedGameAssets['textures']) => void;
   attachGltfProps: (propsMap: Map<InteriorPropKind, THREE.Group>) => void;
   applyGraphicsOptions: (opts: StreetPropsGraphicsOptions) => void;
+  markPropBroken: (
+    kind: DestructiblePropKind,
+    index: number,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    nx?: number,
+    nz?: number,
+  ) => void;
   update: (elapsed: number, nightFactor: number, focusX?: number, focusZ?: number) => void;
 }
 
@@ -718,6 +729,16 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
   const fallbackHydrantsRoot = new THREE.Group();
   root.add(fallbackCafesRoot, fallbackPlantersRoot, fallbackBenchesRoot, fallbackHydrantsRoot);
 
+  const cafeGroups: THREE.Group[] = [];
+  const loungerGroups: THREE.Group[] = [];
+  const planterFallbackGroups: THREE.Group[] = [];
+  const benchFallbackGroups: THREE.Group[] = [];
+  const hydrantFallbackGroups: THREE.Group[] = [];
+  const hydrantInsts: THREE.InstancedMesh[] = [];
+  const benchInsts: THREE.InstancedMesh[] = [];
+  const planterInsts: THREE.InstancedMesh[] = [];
+  const bollardInsts: THREE.InstancedMesh[] = [bollardInst];
+
   for (const sc of blueprint.sidewalkCafes) {
     const cafe = new THREE.Group();
     cafe.position.set(sc.x, sc.y, sc.z);
@@ -740,6 +761,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
     umbTop.castShadow = true;
     cafe.add(umbTop);
     fallbackCafesRoot.add(cafe);
+    cafeGroups.push(cafe);
   }
 
   for (const pl of blueprint.planters) {
@@ -759,6 +781,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
       planter.add(flower);
     }
     fallbackPlantersRoot.add(planter);
+    planterFallbackGroups.push(planter);
   }
 
   // 6. Park Benches in Palm Plaza & along the Boardwalk + Fire Hydrants at street corners
@@ -779,6 +802,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
       bench.add(leg);
     }
     fallbackBenchesRoot.add(bench);
+    benchFallbackGroups.push(bench);
   }
 
   // Fire hydrants near avenue corners
@@ -792,6 +816,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
     cap.position.y = 0.74;
     hyd.add(cyl, cap);
     fallbackHydrantsRoot.add(hyd);
+    hydrantFallbackGroups.push(hyd);
   }
 
   // 6b. Beach Loungers & Colorful Towels resting flush on the sculpted Sol Beach dunes
@@ -818,6 +843,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
     backrest.rotation.x = 0.52;
     lounger.add(base, cushion, backrest);
     fallbackLoungersRoot.add(lounger);
+    loungerGroups.push(lounger);
   }
 
   // 7. Additive Streetlamp Light Halos (batched into 1 single THREE.Points draw call instead of 350+ Sprites!)
@@ -901,6 +927,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
   const instanceGltfProp = (
     src: THREE.Group,
     transforms: { x: number; y: number; z: number; yaw?: number }[],
+    outInsts?: THREE.InstancedMesh[],
   ): number => {
     if (transforms.length === 0) return 0;
     src.updateMatrixWorld(true);
@@ -922,6 +949,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
       }
       inst.instanceMatrix.needsUpdate = true;
       gltfStreetPropsRoot.add(inst);
+      outInsts?.push(inst);
       count++;
     });
     return count;
@@ -1003,6 +1031,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
 
       const loungerSrc = propsMap.get('prop_beach_lounger');
       if (loungerSrc) {
+        loungerGroups.length = 0;
         for (const lg of blueprint.loungers) {
           const inst = loungerSrc.clone(true);
           inst.position.set(lg.x, lg.y, lg.z);
@@ -1017,6 +1046,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
             }
           });
           gltfStreetPropsRoot.add(inst);
+          loungerGroups.push(inst);
           culledProps.push({ obj: inst, x: lg.x, z: lg.z, maxDistSq: 135 * 135 });
         }
         disposeSubtree(fallbackLoungersRoot);
@@ -1024,22 +1054,26 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
 
       // Batch all untinted street furniture (benches, fire hydrants, planters) into InstancedMeshes!
       const benchSrc = propsMap.get('prop_park_bench');
-      if (benchSrc && instanceGltfProp(benchSrc, blueprint.benches) > 0) {
+      if (benchSrc && instanceGltfProp(benchSrc, blueprint.benches, benchInsts) > 0) {
+        benchFallbackGroups.length = 0;
         disposeSubtree(fallbackBenchesRoot);
       }
 
       const hydrantSrc = propsMap.get('prop_fire_hydrant');
-      if (hydrantSrc && instanceGltfProp(hydrantSrc, blueprint.hydrants) > 0) {
+      if (hydrantSrc && instanceGltfProp(hydrantSrc, blueprint.hydrants, hydrantInsts) > 0) {
+        hydrantFallbackGroups.length = 0;
         disposeSubtree(fallbackHydrantsRoot);
       }
 
       const planterSrc = propsMap.get('prop_bougainvillea_planter');
-      if (planterSrc && instanceGltfProp(planterSrc, blueprint.planters) > 0) {
+      if (planterSrc && instanceGltfProp(planterSrc, blueprint.planters, planterInsts) > 0) {
+        planterFallbackGroups.length = 0;
         disposeSubtree(fallbackPlantersRoot);
       }
 
       const cafeSrc = propsMap.get('prop_sidewalk_cafe');
       if (cafeSrc) {
+        cafeGroups.length = 0;
         for (const sc of blueprint.sidewalkCafes) {
           const inst = cafeSrc.clone(true);
           inst.position.set(sc.x, sc.y, sc.z);
@@ -1056,6 +1090,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
             obj.material = Array.isArray(obj.material) ? cloned : cloned[0];
           });
           gltfStreetPropsRoot.add(inst);
+          cafeGroups.push(inst);
           culledProps.push({ obj: inst, x: sc.x, z: sc.z, maxDistSq: 145 * 145 });
         }
         disposeSubtree(fallbackCafesRoot);
@@ -1064,7 +1099,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
       const bollardSrc = propsMap.get('prop_bollard');
       if (bollardSrc && bollardMatrices.length > 0) {
         bollardSrc.updateMatrixWorld(true);
-        let attachedBollards = 0;
+        const newBollards: THREE.InstancedMesh[] = [];
         bollardSrc.traverse((obj) => {
           if (!(obj instanceof THREE.Mesh)) return;
           const geo = obj.geometry.clone();
@@ -1075,9 +1110,11 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
           bollardMatrices.forEach((m, i) => inst.setMatrixAt(i, m));
           inst.instanceMatrix.needsUpdate = true;
           gltfStreetPropsRoot.add(inst);
-          attachedBollards++;
+          newBollards.push(inst);
         });
-        if (attachedBollards > 0) {
+        if (newBollards.length > 0) {
+          bollardInsts.length = 0;
+          bollardInsts.push(...newBollards);
           disposeSubtree(bollardInst);
         }
       }
@@ -1159,6 +1196,64 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
           culledProps.push({ obj: cluster, x: sigSpec.x, z: sigSpec.z, maxDistSq: 175 * 175 });
         }
         disposeSubtree(fallbackSignalsRoot);
+      }
+    },
+    markPropBroken(
+      kind: DestructiblePropKind,
+      index: number,
+      x: number,
+      y: number,
+      z: number,
+      yaw: number,
+      nx = 0,
+      nz = 1,
+    ) {
+      const nLen = Math.hypot(nx, nz) || 1;
+      const ux = nx / nLen;
+      const uz = nz / nLen;
+
+      if (kind === 'hydrant') {
+        // Sheared fire hydrant stump
+        dummy.position.set(x, y, z);
+        dummy.rotation.set(0.22 * uz, yaw, -0.22 * ux);
+        dummy.scale.set(0.92, 0.36, 0.92);
+      } else {
+        // Tipped-over street furniture / bollard / cafe / lounger / planter
+        dummy.position.set(x + ux * 0.45, y + 0.14, z + uz * 0.45);
+        dummy.rotation.set(1.38 * uz, yaw, -1.38 * ux);
+        dummy.scale.set(kind === 'planter' ? 0.72 : 0.92, kind === 'planter' ? 0.52 : 0.92, 0.92);
+      }
+      dummy.updateMatrix();
+
+      const updateGroup = (groups: THREE.Group[]) => {
+        const g = groups[index];
+        if (!g) return;
+        g.position.copy(dummy.position);
+        g.rotation.copy(dummy.rotation);
+        g.scale.copy(dummy.scale);
+      };
+      const updateInsts = (insts: THREE.InstancedMesh[]) => {
+        for (const inst of insts) {
+          if (index >= 0 && index < inst.count) {
+            inst.setMatrixAt(index, dummy.matrix);
+            inst.instanceMatrix.needsUpdate = true;
+          }
+        }
+      };
+
+      if (kind === 'cafe') updateGroup(cafeGroups);
+      else if (kind === 'lounger') updateGroup(loungerGroups);
+      else if (kind === 'hydrant') {
+        if (hydrantInsts.length > 0) updateInsts(hydrantInsts);
+        else updateGroup(hydrantFallbackGroups);
+      } else if (kind === 'bench') {
+        if (benchInsts.length > 0) updateInsts(benchInsts);
+        else updateGroup(benchFallbackGroups);
+      } else if (kind === 'planter') {
+        if (planterInsts.length > 0) updateInsts(planterInsts);
+        else updateGroup(planterFallbackGroups);
+      } else if (kind === 'bollard') {
+        updateInsts(bollardInsts);
       }
     },
     update(elapsed: number, nightFactor: number, focusX = 0, focusZ = 0) {

@@ -25,6 +25,7 @@ export interface OBB2D {
   halfW: number;
   halfD: number;
   rotY: number;
+  disabled?: boolean;
 }
 
 export function clamp(v: number, lo: number, hi: number): number {
@@ -149,6 +150,7 @@ export function resolveCircleOBB(
   radius: number,
   obb: OBB2D,
 ): { hit: boolean; dx: number; dz: number } {
+  if (obb.disabled) return NO_CIRCLE_HIT;
   // Fast scalar broadphase reject (avoids Math.hypot on 99.9% of non-colliding OBBs!)
   const relX = px - obb.cx;
   const relZ = pz - obb.cz;

@@ -366,6 +366,7 @@ export function resolveCarVsBuildingSAT(car: RigidCarBody, box: AABB): CarCollis
  * (palms, streetlamps, benches, planters, lifeguard towers, hydrants, bollards, cafés!).
  */
 export function resolveCarVsObbSAT(car: RigidCarBody, obb: OBB2D): CarCollisionContact {
+  if (obb.disabled) return NO_CAR_HIT;
   const maxBound = (car.halfWidth ?? 1.06) + (car.halfLength ?? 2.28) + obb.halfW + obb.halfD;
   const dx = car.x - obb.cx;
   const dz = car.z - obb.cz;

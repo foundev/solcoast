@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import {
+  PED_MAX_HP,
+  PLAYER_MAX_HP,
+  applyHealthDamage,
+  type HumanAttackKind,
+} from '../core/health';
+import {
   clamp,
   distXZ,
   forwardFromYaw,
@@ -24,7 +30,15 @@ import {
 import { forEachNearbyAABB, forEachNearbyOBB } from '../core/spatialGrid';
 import { getGroundHeight, isDeepWater } from '../world/cityData';
 import { createContactShadowTexture } from '../world/textures';
-import { createHumanRigController, type CombatActionKind, type HumanRigController } from './humanRig';
+import {
+  AVATAR_POSE_BONES,
+  aimBoneInAvatarSpace,
+  applyCombatPoseOverlay,
+  createHumanRigController,
+  getAvatarBoneCache,
+  type CombatActionKind,
+  type HumanRigController,
+} from './humanRig';
 import type { PedestrianState } from './pedestrians';
 import type { TrafficCarState } from './traffic';
 import { DRIVER_SEAT_OFFSETS, type VehicleState } from './vehicle';
@@ -70,8 +84,21 @@ export interface PlayerState extends HumanBodyPhysics {
   combatComboStep: 0 | 1 | 2 | 3;
   combatComboResetTimer: number;
   combatStanceTimer: number;
-  blocking: boolean;
   pendingCombatAnim: CombatActionKind | null;
+  // Hit points & target-combat state
+  hp: number;
+  maxHp: number;
+  blocking: boolean;
+  attackKind: HumanAttackKind;
+  attackTimer: number;
+  attackDuration: number;
+  attackHitTriggered: boolean;
+  comboStep: 0 | 1 | 2;
+  comboResetTimer: number;
+  hitFlinchTimer: number;
+  hitFlashTimer: number;
+  koTimer: number;
+  invulnTimer: number;
 }
 
 export interface FootMoveInput {
@@ -122,8 +149,20 @@ export function createInitialPlayerState(startingVehicle: VehicleState | null): 
     combatComboStep: 0 as 0 | 1 | 2 | 3,
     combatComboResetTimer: 0,
     combatStanceTimer: 0,
-    blocking: false,
     pendingCombatAnim: null as CombatActionKind | null,
+    hp: PLAYER_MAX_HP,
+    maxHp: PLAYER_MAX_HP,
+    blocking: false,
+    attackKind: 'none' as HumanAttackKind,
+    attackTimer: 0,
+    attackDuration: 0,
+    attackHitTriggered: false,
+    comboStep: 0 as 0 | 1 | 2,
+    comboResetTimer: 0,
+    hitFlinchTimer: 0,
+    hitFlashTimer: 0,
+    koTimer: 0,
+    invulnTimer: 0,
   };
   if (startingVehicle) {
     return {
@@ -196,6 +235,19 @@ export function stepPlayerOnFoot(
     return;
   }
 
+  // Knocked-out player stays downed until recovery/respawn timer finishes
+  if (p.koTimer > 0 || p.hp <= 0) {
+    p.speed = 0;
+    p.vx *= Math.exp(-8 * safeDt);
+    p.vz *= Math.exp(-8 * safeDt);
+    p.sprinting = false;
+    p.blocking = false;
+    p.fallPitch = -Math.PI * 0.48;
+    p.y = getGroundHeight(p.x, p.z);
+    p.grounded = true;
+    return;
+  }
+
   const camFwd = forwardFromYaw(input.cameraYaw);
   const camRight = rightFromYaw(input.cameraYaw);
 
@@ -204,15 +256,20 @@ export function stepPlayerOnFoot(
   const moveLen = Math.hypot(moveX, moveZ);
 
   const stumbleDamp = p.ragdollMode === 'stumble' ? 0.55 : 1.0;
-  const combatDamp = p.combatMove !== 'none' ? 0.32 : p.blocking ? 0.45 : 1.0;
-  const maxSpeed = (input.sprint ? 12.2 : 6.4) * stumbleDamp * combatDamp;
-  p.sprinting = input.sprint && moveLen > 0.1 && p.ragdollMode === 'normal' && p.combatMove === 'none' && !p.blocking;
+  const isAttacking = p.attackTimer > 0 || p.combatMove !== 'none';
+  const blockDamp = p.blocking ? 0.5 : 1.0;
+  const attackDamp = isAttacking ? 0.52 : 1.0;
+  const allowSprint = input.sprint && !p.blocking && !isAttacking;
+  const maxSpeed = (allowSprint ? 12.2 : 6.4) * stumbleDamp * blockDamp * attackDamp;
+  p.sprinting = allowSprint && moveLen > 0.1 && p.ragdollMode === 'normal';
 
   if (moveLen > 0.05) {
     moveX /= moveLen;
     moveZ /= moveLen;
-    const targetYaw = yawFromDir(moveX, moveZ);
-    p.yaw = lerpAngle(p.yaw, targetYaw, clamp(safeDt * 13, 0, 1));
+    if (!isAttacking) {
+      const targetYaw = yawFromDir(moveX, moveZ);
+      p.yaw = lerpAngle(p.yaw, targetYaw, clamp(safeDt * 13, 0, 1));
+    }
     p.speed = lerp(p.speed, maxSpeed, clamp(safeDt * 12, 0, 1));
   } else {
     p.speed = lerp(p.speed, 0, clamp(safeDt * 14, 0, 1));
@@ -350,6 +407,17 @@ export function stepPlayerOnFoot(
           ped.lastImpactKind = 'body';
           p.speed *= 0.48;
           p.lastImpactKind = 'body';
+          if (typeof ped.hp === 'number') {
+            const { justZeroed } = applyHealthDamage(ped, 18);
+            if (justZeroed) {
+              ped.knockedOut = true;
+              ped.koTimer = 15;
+              ped.behaviorMode = 'stroll';
+            } else if (ped.hostile) {
+              ped.behaviorMode = 'fight';
+              ped.behaviorTimer = 12;
+            }
+          }
         } else {
           // Realistic shoulder bump / stumble recoil
           ped.vx = -nx * clamp(closing * 0.95, 2.2, 5.6);
@@ -362,6 +430,9 @@ export function stepPlayerOnFoot(
           ped.lastImpactKind = 'bump';
           p.speed *= 0.72;
           p.lastImpactKind = 'bump';
+          if (typeof ped.hp === 'number' && ped.hp <= 0) {
+            ped.hp = PED_MAX_HP;
+          }
         }
       }
     }
@@ -666,25 +737,74 @@ export function computeSafeExitPosition(
  *  - rotateX(-theta) on (0, -L, 0) swings the limb BACKWARD (+Z).
  *  - Therefore: knees ALWAYS bend backward (<= 0), elbows ALWAYS bend forward (>= 0).
  */
+function applyProceduralCombatPose(pose: CharacterPose, s: PlayerState): CharacterPose {
+  if (s.blocking) {
+    pose.leftShoulderX = 0.78;
+    pose.leftElbowX = 1.42;
+    pose.rightShoulderX = 0.78;
+    pose.rightElbowX = 1.42;
+    return pose;
+  }
+  if (s.attackKind !== 'none' && s.attackDuration > 0 && s.attackTimer > 0) {
+    const u = clamp(1 - s.attackTimer / s.attackDuration, 0, 1);
+    const pulse = u < 0.45 ? u / 0.45 : Math.max(0, 1 - (u - 0.45) / 0.55);
+    if (s.attackKind === 'jab') {
+      pose.leftShoulderX = lerp(0.65, 1.52, pulse);
+      pose.leftElbowX = lerp(1.2, 0.08, pulse);
+      pose.rightShoulderX = 0.72;
+      pose.rightElbowX = 1.38;
+      pose.torsoTwistY = -0.36 * pulse;
+    } else if (s.attackKind === 'cross') {
+      pose.rightShoulderX = lerp(0.65, 1.56, pulse);
+      pose.rightElbowX = lerp(1.2, 0.08, pulse);
+      pose.leftShoulderX = 0.72;
+      pose.leftElbowX = 1.38;
+      pose.torsoTwistY = 0.42 * pulse;
+    } else if (s.attackKind === 'hook') {
+      pose.leftShoulderX = lerp(0.45, 1.38, pulse);
+      pose.leftElbowX = lerp(1.15, 0.78, pulse);
+      pose.rightShoulderX = 0.68;
+      pose.rightElbowX = 1.35;
+      pose.torsoTwistY = -0.55 * pulse;
+    } else if (s.attackKind === 'heavy') {
+      pose.rightHipX = lerp(pose.rightHipX, 1.32, pulse);
+      pose.rightKneeX = lerp(pose.rightKneeX, -0.08, pulse);
+      pose.torsoPitchX = 0.16 * pulse;
+      pose.leftShoulderX = 0.65;
+      pose.leftElbowX = 1.28;
+      pose.rightShoulderX = 0.45;
+      pose.rightElbowX = 1.1;
+    }
+    pose.headCounterY = -pose.torsoTwistY * 0.65;
+  } else if (s.hitFlinchTimer > 0) {
+    const flinch = clamp(s.hitFlinchTimer / 0.22, 0, 1);
+    pose.torsoPitchX += 0.24 * flinch;
+  }
+  return pose;
+}
+
 export function computeCharacterPose(s: PlayerState, elapsed = 0): CharacterPose {
   // Mid-air athletic jump pose
   if (!s.grounded) {
-    return {
-      bodyOffsetY: 0,
-      torsoPitchX: -0.1,
-      torsoTwistY: 0,
-      headCounterY: 0,
-      leftHipX: 0.42,
-      leftKneeX: -0.68,
-      leftAnkleX: -0.18,
-      rightHipX: -0.18,
-      rightKneeX: -0.45,
-      rightAnkleX: -0.22,
-      leftShoulderX: 0.35,
-      leftElbowX: 0.72,
-      rightShoulderX: -0.12,
-      rightElbowX: 0.58,
-    };
+    return applyProceduralCombatPose(
+      {
+        bodyOffsetY: 0,
+        torsoPitchX: -0.1,
+        torsoTwistY: 0,
+        headCounterY: 0,
+        leftHipX: 0.42,
+        leftKneeX: -0.68,
+        leftAnkleX: -0.18,
+        rightHipX: -0.18,
+        rightKneeX: -0.45,
+        rightAnkleX: -0.22,
+        leftShoulderX: 0.35,
+        leftElbowX: 0.72,
+        rightShoulderX: -0.12,
+        rightElbowX: 0.58,
+      },
+      s,
+    );
   }
 
   const moveNorm = clamp(s.speed / 6.2, 0, 1);
@@ -693,22 +813,25 @@ export function computeCharacterPose(s: PlayerState, elapsed = 0): CharacterPose
   // Idle relaxed athletic stance with subtle breathing
   if (moveNorm < 0.03) {
     const breath = Math.sin(elapsed * 2.1);
-    return {
-      bodyOffsetY: breath * 0.008,
-      torsoPitchX: -0.015,
-      torsoTwistY: 0,
-      headCounterY: 0,
-      leftHipX: 0.02,
-      leftKneeX: -0.04,
-      leftAnkleX: 0.02,
-      rightHipX: -0.02,
-      rightKneeX: -0.04,
-      rightAnkleX: 0.02,
-      leftShoulderX: -0.03,
-      leftElbowX: 0.14 + breath * 0.02,
-      rightShoulderX: -0.03,
-      rightElbowX: 0.14 + breath * 0.02,
-    };
+    return applyProceduralCombatPose(
+      {
+        bodyOffsetY: breath * 0.008,
+        torsoPitchX: -0.015,
+        torsoTwistY: 0,
+        headCounterY: 0,
+        leftHipX: 0.02,
+        leftKneeX: -0.04,
+        leftAnkleX: 0.02,
+        rightHipX: -0.02,
+        rightKneeX: -0.04,
+        rightAnkleX: 0.02,
+        leftShoulderX: -0.03,
+        leftElbowX: 0.14 + breath * 0.02,
+        rightShoulderX: -0.03,
+        rightElbowX: 0.14 + breath * 0.02,
+      },
+      s,
+    );
   }
 
   const pL = s.walkPhase;
@@ -752,22 +875,25 @@ export function computeCharacterPose(s: PlayerState, elapsed = 0): CharacterPose
   const twist = -Math.sin(pL) * lerp(0.065, 0.13, runBlend) * moveNorm;
   const bounce = Math.abs(Math.sin(pL)) * lerp(0.028, 0.065, runBlend) * moveNorm;
 
-  return {
-    bodyOffsetY: bounce,
-    torsoPitchX: -lerp(0.04, 0.18, runBlend) * moveNorm,
-    torsoTwistY: twist,
-    headCounterY: -twist * 0.75,
-    leftHipX: legL.hipX,
-    leftKneeX: legL.kneeX,
-    leftAnkleX: legL.ankleX,
-    rightHipX: legR.hipX,
-    rightKneeX: legR.kneeX,
-    rightAnkleX: legR.ankleX,
-    leftShoulderX: armL.shoulderX,
-    leftElbowX: armL.elbowX,
-    rightShoulderX: armR.shoulderX,
-    rightElbowX: armR.elbowX,
-  };
+  return applyProceduralCombatPose(
+    {
+      bodyOffsetY: bounce,
+      torsoPitchX: -lerp(0.04, 0.18, runBlend) * moveNorm,
+      torsoTwistY: twist,
+      headCounterY: -twist * 0.75,
+      leftHipX: legL.hipX,
+      leftKneeX: legL.kneeX,
+      leftAnkleX: legL.ankleX,
+      rightHipX: legR.hipX,
+      rightKneeX: legR.kneeX,
+      rightAnkleX: legR.ankleX,
+      leftShoulderX: armL.shoulderX,
+      leftElbowX: armL.elbowX,
+      rightShoulderX: armR.shoulderX,
+      rightElbowX: armR.elbowX,
+    },
+    s,
+  );
 }
 
 export interface PlayerMeshHandles {
@@ -784,113 +910,11 @@ export interface PlayerMeshHandles {
   attachGltfCharacter: (model: THREE.Object3D, animations: THREE.AnimationClip[]) => void;
 }
 
-const SEATED_BONES = [
-  'Hips',
-  'Spine',
-  'Spine1',
-  'Spine2',
-  'Neck',
-  'Head',
-  'LeftShoulder',
-  'LeftArm',
-  'LeftForeArm',
-  'LeftHand',
-  'RightShoulder',
-  'RightArm',
-  'RightForeArm',
-  'RightHand',
-  'LeftUpLeg',
-  'LeftLeg',
-  'LeftFoot',
-  'RightUpLeg',
-  'RightLeg',
-  'RightFoot',
-] as const;
-
 const _seatPos = new THREE.Vector3();
 const _seatQuat = new THREE.Quaternion();
-const _aimP0 = new THREE.Vector3();
-const _aimP1 = new THREE.Vector3();
-const _aimCurDir = new THREE.Vector3();
-const _aimDesDir = new THREE.Vector3();
-const _aimDelta = new THREE.Quaternion();
-const _aimWorldQ = new THREE.Quaternion();
-const _aimParentQ = new THREE.Quaternion();
 const _seatReclineQ = new THREE.Quaternion();
 const _seatHeadTurnQ = new THREE.Quaternion();
 const _seatEul = new THREE.Euler(0, 0, 0, 'XYZ');
-
-interface SeatedBoneCache {
-  all: { name: string; bone: THREE.Object3D }[];
-  hips?: THREE.Object3D;
-  head?: THREE.Object3D;
-  lUpLeg?: THREE.Object3D;
-  lLeg?: THREE.Object3D;
-  lFoot?: THREE.Object3D;
-  rUpLeg?: THREE.Object3D;
-  rLeg?: THREE.Object3D;
-  rFoot?: THREE.Object3D;
-  lArm?: THREE.Object3D;
-  lFore?: THREE.Object3D;
-  lHand?: THREE.Object3D;
-  rArm?: THREE.Object3D;
-  rFore?: THREE.Object3D;
-  rHand?: THREE.Object3D;
-}
-
-const seatedBoneCache = new WeakMap<THREE.Object3D, SeatedBoneCache>();
-
-function getSeatedBoneCache(avatarRoot: THREE.Object3D): SeatedBoneCache {
-  let cache = seatedBoneCache.get(avatarRoot);
-  if (cache) return cache;
-  const all: { name: string; bone: THREE.Object3D }[] = [];
-  for (const name of SEATED_BONES) {
-    const bone = avatarRoot.getObjectByName(name);
-    if (bone) all.push({ name, bone });
-  }
-  cache = {
-    all,
-    hips: avatarRoot.getObjectByName('Hips') ?? undefined,
-    head: avatarRoot.getObjectByName('Head') ?? undefined,
-    lUpLeg: avatarRoot.getObjectByName('LeftUpLeg') ?? undefined,
-    lLeg: avatarRoot.getObjectByName('LeftLeg') ?? undefined,
-    lFoot: avatarRoot.getObjectByName('LeftFoot') ?? undefined,
-    rUpLeg: avatarRoot.getObjectByName('RightUpLeg') ?? undefined,
-    rLeg: avatarRoot.getObjectByName('RightLeg') ?? undefined,
-    rFoot: avatarRoot.getObjectByName('RightFoot') ?? undefined,
-    lArm: avatarRoot.getObjectByName('LeftArm') ?? undefined,
-    lFore: avatarRoot.getObjectByName('LeftForeArm') ?? undefined,
-    lHand: avatarRoot.getObjectByName('LeftHand') ?? undefined,
-    rArm: avatarRoot.getObjectByName('RightArm') ?? undefined,
-    rFore: avatarRoot.getObjectByName('RightForeArm') ?? undefined,
-    rHand: avatarRoot.getObjectByName('RightHand') ?? undefined,
-  };
-  seatedBoneCache.set(avatarRoot, cache);
-  return cache;
-}
-
-function aimBoneInAvatarSpace(
-  refWorldQuat: THREE.Quaternion,
-  bone: THREE.Object3D,
-  child: THREE.Object3D,
-  targetDirLocalToRoot: THREE.Vector3,
-): void {
-  if (!bone.parent) return;
-  bone.getWorldPosition(_aimP0);
-  child.getWorldPosition(_aimP1);
-  _aimCurDir.subVectors(_aimP1, _aimP0).normalize();
-
-  _aimDesDir.copy(targetDirLocalToRoot).normalize().applyQuaternion(refWorldQuat);
-
-  _aimDelta.setFromUnitVectors(_aimCurDir, _aimDesDir);
-  bone.getWorldQuaternion(_aimWorldQ);
-  _aimWorldQ.premultiply(_aimDelta);
-  bone.parent.getWorldQuaternion(_aimParentQ);
-  bone.quaternion.copy(_aimParentQ).invert().multiply(_aimWorldQ);
-  // Only update this bone and its direct descendants (instead of whole 70-bone avatar 8 times!)
-  bone.updateMatrixWorld(true);
-}
-
 const _seatRefWorldQ = new THREE.Quaternion();
 
 /**
@@ -903,7 +927,7 @@ export function applySeatedDrivingPose(
   restQuats: Map<string, THREE.Quaternion>,
   steerAngle: number,
 ): void {
-  const bones = getSeatedBoneCache(avatarRoot);
+  const bones = getAvatarBoneCache(avatarRoot);
 
   // Start from clean rest pose so AnimationMixer tracks don't fight or drift
   for (let i = 0; i < bones.all.length; i++) {
@@ -1241,7 +1265,7 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
       }
     });
     restBoneQuats.clear();
-    for (const name of SEATED_BONES) {
+    for (const name of AVATAR_POSE_BONES) {
       const b = model.getObjectByName(name);
       if (b) restBoneQuats.set(name, b.quaternion.clone());
     }
@@ -1317,16 +1341,30 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
     tumblePivot.position.y = computeTumblePivotY(s.fallPitch, s.fallRoll, s.ragdollMode);
     tumblePivot.rotation.set(s.fallPitch, 0, s.fallRoll);
 
-    const ragdollFrozen = s.ragdollMode === 'airborne' || s.ragdollMode === 'downed';
+    const ragdollFrozen = s.ragdollMode === 'airborne' || s.ragdollMode === 'downed' || s.koTimer > 0 || s.hp <= 0;
+    if (s.koTimer > 0 || s.hp <= 0) {
+      tumblePivot.position.y = computeTumblePivotY(-Math.PI * 0.48, 0, 'downed');
+      tumblePivot.rotation.set(-Math.PI * 0.48, 0, 0);
+    }
     if (humanRig) {
       if (s.pendingCombatAnim) {
         humanRig.playCombatAction(s.pendingCombatAnim);
         s.pendingCombatAnim = null;
       }
       humanRig.update(dt, s.speed, s.sprinting, s.grounded, elapsed, ragdollFrozen, {
-        combatStance: s.combatStanceTimer > 0,
+        combatStance: s.combatStanceTimer > 0 || s.attackTimer > 0,
         blocking: s.blocking,
       });
+      const mode = humanRig.getActiveMode();
+      const skeletalCombatActive =
+        mode === 'punchLeft' ||
+        mode === 'punchRight' ||
+        mode === 'kick' ||
+        mode === 'block' ||
+        mode === 'hitReact';
+      if (gltfAvatarRoot && !ragdollFrozen && s.ragdollMode === 'normal' && !skeletalCombatActive) {
+        applyCombatPoseOverlay(gltfAvatarRoot, s);
+      }
       return;
     }
 

@@ -22,6 +22,7 @@ import {
 } from '../systems/graphicsSettings';
 import { MISSIONS, type MissionManager } from '../systems/missions';
 import { computePlayerRank } from '../systems/persistence';
+import type { CombatTargetInfo } from '../systems/combat';
 import { CASH_STASHES } from '../systems/worldActivities';
 import { ALL_DISTRICT_IDS } from '../world/cityData';
 import type { InteriorId } from '../world/interiors';
@@ -34,6 +35,8 @@ export class HudController {
   private readonly rankEl = document.getElementById('hud-rank')!;
   private readonly modeEl = document.getElementById('hud-mode')!;
   private readonly heatEl = document.getElementById('hud-heat');
+  private readonly hpFillEl = document.getElementById('hp-bar-fill')!;
+  private readonly hpValueEl = document.getElementById('hp-value')!;
   private readonly progressEl = document.getElementById('hud-progress')!;
   private readonly wantedPanel = document.getElementById('wanted-panel');
   private readonly wantedStarsEl = document.getElementById('wanted-stars');
@@ -65,8 +68,18 @@ export class HudController {
   private readonly speedValEl = document.getElementById('speed-value')!;
   private readonly gearValEl = document.getElementById('gear-value')!;
   private readonly rpmFillEl = document.getElementById('rpm-bar-fill')!;
+  private readonly vehHpFillEl = document.getElementById('veh-hp-bar-fill')!;
+  private readonly vehHpValueEl = document.getElementById('veh-hp-value')!;
   private readonly paintNameEl = document.getElementById('paint-name')!;
   private readonly odoValEl = document.getElementById('odometer-value')!;
+
+  private readonly targetHpPanel = document.getElementById('target-hp-panel')!;
+  private readonly targetHpNameEl = document.getElementById('target-hp-name')!;
+  private readonly targetHpValueEl = document.getElementById('target-hp-value')!;
+  private readonly targetHpFillEl = document.getElementById('target-hp-fill')!;
+  private readonly damageFlashEl = document.getElementById('damage-flash')!;
+  private readonly koBannerEl = document.getElementById('ko-banner')!;
+  private readonly koSubEl = document.getElementById('ko-sub')!;
 
   private readonly onFootPanel = document.getElementById('onfoot-panel')!;
   private readonly onFootStatusEl = document.getElementById('onfoot-status')!;
@@ -134,6 +147,9 @@ export class HudController {
   private readonly textCache = new Map<HTMLElement, string>();
   private readonly hiddenCache = new Map<HTMLElement, boolean>();
   private lastRpmPct = -1;
+  private lastPlayerHpPct = -1;
+  private lastVehHpPct = -1;
+  private lastTargetHpPct = -1;
 
   private setText(el: HTMLElement, text: string): void {
     if (this.textCache.get(el) === text) return;
@@ -475,6 +491,7 @@ export class HudController {
     renderHeight?: number;
     effectiveScale?: number;
     showPerfOverlay?: boolean;
+    targetInfo?: CombatTargetInfo | null;
   }): void {
     const {
       timeLabel,
@@ -501,13 +518,23 @@ export class HudController {
       renderHeight,
       effectiveScale,
       showPerfOverlay = true,
+      targetInfo = null,
     } = params;
 
     this.setText(this.clockEl, timeLabel);
     this.setText(this.districtEl, district.name.toUpperCase());
     this.setText(this.cashEl, `$${cash.toLocaleString()}`);
     this.setText(this.rankEl, computePlayerRank(cash, missions.completedIds.size));
-    this.setText(this.modeEl, activeVehicle ? 'DRIVING' : activeInteriorId ? 'INDOORS' : 'ON FOOT');
+    this.setText(
+      this.modeEl,
+      activeVehicle
+        ? 'DRIVING'
+        : player.blocking
+          ? 'GUARDING'
+          : activeInteriorId
+            ? 'INDOORS'
+            : 'ON FOOT',
+    );
     if (this.heatEl) {
       this.setHidden(this.heatEl, heatLevel <= 0);
       if (heatLevel > 0) {
@@ -541,6 +568,41 @@ export class HudController {
       if (showArrest) {
         this.arrestBarFill.style.width = `${Math.round(arrestProgress * 100)}%`;
       }
+    }
+
+    const hpFrac = Math.min(1, Math.max(0, player.maxHp > 0 ? player.hp / player.maxHp : 1));
+    const hpPct = Math.round(hpFrac * 100);
+    if (hpPct !== this.lastPlayerHpPct) {
+      this.lastPlayerHpPct = hpPct;
+      this.hpFillEl.style.transform = `scaleX(${hpFrac.toFixed(3)})`;
+      this.hpFillEl.classList.toggle('low', hpFrac <= 0.25);
+      this.hpFillEl.classList.toggle('warn', hpFrac > 0.25 && hpFrac <= 0.55);
+    }
+    this.setText(this.hpValueEl, String(Math.max(0, Math.ceil(player.hp))));
+
+    this.setHidden(this.damageFlashEl, player.hitFlashTimer <= 0);
+    if (player.koTimer > 0) {
+      this.setHidden(this.koBannerEl, false);
+      this.setText(this.koSubEl, `Recovering in ${Math.max(1, Math.ceil(player.koTimer))}s...`);
+    } else {
+      this.setHidden(this.koBannerEl, true);
+    }
+
+    if (targetInfo && targetInfo.maxHp > 0) {
+      const tFrac = Math.min(1, Math.max(0, targetInfo.hp / targetInfo.maxHp));
+      const tPct = Math.round(tFrac * 100);
+      this.setHidden(this.targetHpPanel, false);
+      this.setText(this.targetHpNameEl, targetInfo.label);
+      this.setText(
+        this.targetHpValueEl,
+        targetInfo.hp <= 0 ? 'DESTROYED' : `${Math.ceil(targetInfo.hp)} / ${Math.round(targetInfo.maxHp)}`,
+      );
+      if (tPct !== this.lastTargetHpPct) {
+        this.lastTargetHpPct = tPct;
+        this.targetHpFillEl.style.transform = `scaleX(${tFrac.toFixed(3)})`;
+      }
+    } else {
+      this.setHidden(this.targetHpPanel, true);
     }
     this.setText(
       this.progressEl,
@@ -615,6 +677,18 @@ export class HudController {
         this.lastRpmPct = rpmPct;
         this.rpmFillEl.style.transform = `scaleX(${(rpmPct / 100).toFixed(2)})`;
       }
+      const vehHpFrac = Math.min(
+        1,
+        Math.max(0, activeVehicle.maxHp > 0 ? activeVehicle.hp / activeVehicle.maxHp : 1),
+      );
+      const vehHpPct = Math.round(vehHpFrac * 100);
+      if (vehHpPct !== this.lastVehHpPct) {
+        this.lastVehHpPct = vehHpPct;
+        this.vehHpFillEl.style.transform = `scaleX(${vehHpFrac.toFixed(3)})`;
+        this.vehHpFillEl.classList.toggle('low', vehHpFrac <= 0.25);
+        this.vehHpFillEl.classList.toggle('warn', vehHpFrac > 0.25 && vehHpFrac <= 0.6);
+      }
+      this.setText(this.vehHpValueEl, activeVehicle.wrecked ? 'WRECK' : `${vehHpPct}%`);
       const safePaintIdx =
         ((Math.trunc(activeVehicle.paintIndex) % PAINT_FINISHES.length) + PAINT_FINISHES.length) %
         PAINT_FINISHES.length;
@@ -624,20 +698,22 @@ export class HudController {
     } else {
       this.setHidden(this.speedoPanel, true);
       this.setHidden(this.onFootPanel, false);
-      this.setText(
-        this.onFootStatusEl,
-        player.blocking
-          ? 'High Guard — Blocking [Q / RMB]'
-          : player.combatMove !== 'none'
-            ? `Melee Strike — Combo ${player.combatComboStep}/3`
-            : player.combatStanceTimer > 0 && player.speed < 0.4
-              ? 'Combat Stance · [LMB/G] Strike · [Q] Block'
-              : player.sprinting
-                ? `Sprinting in ${district.name}`
-                : player.speed > 0.4
-                  ? `Walking in ${district.name}`
-                  : `Exploring ${district.name}`,
-      );
+      const activeCombo = player.combatComboStep > 0 ? player.combatComboStep : player.comboStep;
+      const footStateLabel =
+        player.koTimer > 0
+          ? `Knocked out in ${district.name}`
+          : player.blocking
+            ? 'High Guard — Blocking [Q / RMB]'
+            : player.attackTimer > 0 || player.combatMove !== 'none'
+              ? `${player.attackKind === 'heavy' ? 'Heavy Kick' : `Melee Strike (${activeCombo}/3)`} in ${district.name}`
+              : player.combatStanceTimer > 0 && player.speed < 0.4
+                ? 'Combat Stance · [LMB/G] Punch · [R] Heavy · [Q] Block'
+                : player.sprinting
+                  ? `Sprinting in ${district.name}`
+                  : player.speed > 0.4
+                    ? `Walking in ${district.name}`
+                    : `Exploring ${district.name}`;
+      this.setText(this.onFootStatusEl, footStateLabel);
       let minDistSq = Infinity;
       let nearestName = '';
       for (const v of vehicles) {

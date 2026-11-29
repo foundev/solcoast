@@ -11,6 +11,9 @@ export interface InputSnapshot {
   // Single-frame edge triggers
   interactPressed: boolean;
   attackPressed: boolean;
+  punchPressed: boolean;
+  heavyAttackPressed: boolean;
+  blockHeld: boolean;
   journalPressed: boolean;
   cameraCyclePressed: boolean;
   timeCyclePressed: boolean;
@@ -34,6 +37,7 @@ const GAME_CONTROL_CODES = new Set([
   'KeyG',
   'KeyJ',
   'KeyQ',
+  'KeyR',
   'KeyV',
   'KeyC',
   'KeyT',
@@ -62,12 +66,15 @@ export class InputManager {
   private mouseDY = 0;
   private wheelDelta = 0;
   private dragging = false;
-  private leftDownAt = 0;
-  private leftDragDist = 0;
   private rightMouseHeld = false;
-  private mouseAttackQueued = false;
   private lastX = 0;
   private lastY = 0;
+  private downX = 0;
+  private downY = 0;
+  private downTime = 0;
+  private downButton = -1;
+  private dragMoved = false;
+  private punchClickQueued = false;
   public pointerLocked = false;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
@@ -93,9 +100,9 @@ export class InputManager {
     this.justPressed.clear();
     this.dragging = false;
     this.rightMouseHeld = false;
-    this.mouseAttackQueued = false;
-    this.leftDownAt = 0;
-    this.leftDragDist = 0;
+    this.dragMoved = false;
+    this.downButton = -1;
+    this.punchClickQueued = false;
   }
 
   private syncModifierKeys(e: KeyboardEvent | MouseEvent): void {
@@ -158,45 +165,60 @@ export class InputManager {
 
   private onMouseDown = (e: MouseEvent): void => {
     this.syncModifierKeys(e);
-    if (document.activeElement instanceof HTMLElement && document.activeElement !== this.canvas) {
+    if (
+      typeof HTMLElement !== 'undefined' &&
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement !== this.canvas
+    ) {
       document.activeElement.blur();
     }
     if (e.button === 0) {
       if (this.pointerLocked) {
-        // When pointer-locked, left-click fires crisp melee immediately!
-        this.mouseAttackQueued = true;
-      } else {
-        this.dragging = true;
-        this.leftDownAt = performance.now();
-        this.leftDragDist = 0;
-        this.lastX = e.clientX;
-        this.lastY = e.clientY;
+        this.punchClickQueued = true;
+        return;
       }
+      this.dragging = true;
+      this.lastX = e.clientX;
+      this.lastY = e.clientY;
+      this.downX = e.clientX;
+      this.downY = e.clientY;
+      this.downTime = performance.now();
+      this.downButton = 0;
+      this.dragMoved = false;
     } else if (e.button === 2) {
       this.rightMouseHeld = true;
       if (!this.pointerLocked) {
         this.dragging = true;
         this.lastX = e.clientX;
         this.lastY = e.clientY;
+        this.downX = e.clientX;
+        this.downY = e.clientY;
+        this.downTime = performance.now();
+        this.downButton = 2;
+        this.dragMoved = false;
       }
     }
   };
 
   private onMouseUp = (e: MouseEvent): void => {
     this.syncModifierKeys(e);
-    if (e.button === 0 && !this.pointerLocked && this.leftDownAt > 0) {
-      const heldMs = performance.now() - this.leftDownAt;
-      // Quick click on canvas (not a camera orbit drag) triggers melee attack cleanly!
-      if (heldMs < 240 && this.leftDragDist < 8) {
-        this.mouseAttackQueued = true;
-      }
-      this.leftDownAt = 0;
-      this.leftDragDist = 0;
+    const releaseDist = Math.hypot(e.clientX - this.downX, e.clientY - this.downY);
+    if (
+      !this.pointerLocked &&
+      this.dragging &&
+      this.downButton === 0 &&
+      e.button === 0 &&
+      !this.dragMoved &&
+      releaseDist <= 6 &&
+      performance.now() - this.downTime < 300
+    ) {
+      this.punchClickQueued = true;
     }
     if (e.button === 2) {
       this.rightMouseHeld = false;
     }
     this.dragging = false;
+    this.downButton = -1;
   };
 
   private onMouseMove = (e: MouseEvent): void => {
@@ -205,11 +227,11 @@ export class InputManager {
       this.mouseDX += e.movementX;
       this.mouseDY += e.movementY;
     } else if (this.dragging) {
-      const dx = e.clientX - this.lastX;
-      const dy = e.clientY - this.lastY;
-      this.mouseDX += dx;
-      this.mouseDY += dy;
-      this.leftDragDist += Math.hypot(dx, dy);
+      if (!this.dragMoved && Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > 6) {
+        this.dragMoved = true;
+      }
+      this.mouseDX += e.clientX - this.lastX;
+      this.mouseDY += e.clientY - this.lastY;
       this.lastX = e.clientX;
       this.lastY = e.clientY;
     }
@@ -251,19 +273,27 @@ export class InputManager {
       (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
       (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
 
+    const attack =
+      this.punchClickQueued ||
+      this.justPressed.has('KeyG') ||
+      this.justPressed.has('KeyV');
+    const guard = this.keys.has('KeyQ') || (this.pointerLocked && this.rightMouseHeld);
+
     const snap: InputSnapshot = {
       forward: fwd,
       right,
       handbrakeOrJump: this.keys.has('Space'),
       sprint: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
       horn: this.keys.has('KeyH'),
-      blocking: this.keys.has('KeyQ') || (this.pointerLocked && this.rightMouseHeld),
+      blocking: guard,
       mouseDX: this.mouseDX,
       mouseDY: this.mouseDY,
       wheelDelta: this.wheelDelta,
       interactPressed: this.justPressed.has('KeyE') || this.justPressed.has('KeyF'),
-      attackPressed:
-        this.mouseAttackQueued || this.justPressed.has('KeyG') || this.justPressed.has('KeyV'),
+      attackPressed: attack,
+      punchPressed: attack,
+      heavyAttackPressed: this.justPressed.has('KeyR'),
+      blockHeld: guard,
       journalPressed: this.justPressed.has('KeyJ'),
       cameraCyclePressed: this.justPressed.has('KeyC'),
       timeCyclePressed: this.justPressed.has('KeyT'),
@@ -286,7 +316,7 @@ export class InputManager {
     };
 
     this.justPressed.clear();
-    this.mouseAttackQueued = false;
+    this.punchClickQueued = false;
     this.mouseDX = 0;
     this.mouseDY = 0;
     this.wheelDelta = 0;

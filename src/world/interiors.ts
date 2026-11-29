@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { PED_MAX_HP, SECURITY_MAX_HP, type HumanAttackKind } from '../core/health';
 import type { WindowPeekMode } from '../systems/graphicsSettings';
 import {
   clamp,
@@ -14,7 +15,11 @@ import {
   type AABB,
   type OBB2D,
 } from '../core/math';
-import { createHumanRigController, type HumanRigController } from '../entities/humanRig';
+import {
+  applyCombatPoseOverlay,
+  createHumanRigController,
+  type HumanRigController,
+} from '../entities/humanRig';
 import type { FootMoveInput, PlayerState } from '../entities/player';
 import type {
   ClonedPerson,
@@ -147,6 +152,33 @@ export interface InteriorNpcDef {
   patrol?: { x: number; z: number }[];
   patrolIndex?: number;
   patrolPause?: number;
+  hp?: number;
+  maxHp?: number;
+  knockedOut?: boolean;
+  koTimer?: number;
+  hostile?: boolean;
+  attackKind?: HumanAttackKind;
+  attackTimer?: number;
+  attackDuration?: number;
+  attackHitTriggered?: boolean;
+  attackCooldown?: number;
+  hitFlinchTimer?: number;
+  homeX?: number;
+  homeZ?: number;
+  homeYaw?: number;
+}
+
+export function ensureNpcHealth(npc: InteriorNpcDef): { hp: number; maxHp: number } {
+  if (npc.maxHp === undefined) {
+    npc.maxHp = npc.uniform === 'security' ? SECURITY_MAX_HP : PED_MAX_HP;
+  }
+  if (npc.hp === undefined) {
+    npc.hp = npc.maxHp;
+  }
+  if (npc.homeX === undefined) npc.homeX = npc.x;
+  if (npc.homeZ === undefined) npc.homeZ = npc.z;
+  if (npc.homeYaw === undefined) npc.homeYaw = npc.yaw;
+  return { hp: npc.hp, maxHp: npc.maxHp };
 }
 
 export interface InteriorDoorDef {
@@ -366,6 +398,7 @@ export function stepInteriorPatrols(
 ): void {
   const safeDt = clamp(dt, 0.001, 0.05);
   for (const npc of def.npcs) {
+    if (npc.knockedOut || npc.hostile) continue;
     if (!npc.patrol || npc.patrol.length < 2) continue;
     const npcFloor = npc.floor ?? 0;
     // Pause politely when a guest approaches on the same floor
@@ -4800,6 +4833,7 @@ export function findNearbyInteriorNpc(
   let bestDist = maxRange;
   for (const npc of def.npcs) {
     if ((npc.floor ?? 0) !== floor) continue;
+    if (npc.knockedOut || npc.hostile) continue;
     const d = distXZ(x, z, npc.x, npc.z);
     if (d <= bestDist) {
       bestDist = d;
@@ -4836,6 +4870,14 @@ export function stepPlayerInInterior(
   openDoorIds?: ReadonlySet<string>,
 ): void {
   const safeDt = clamp(dt, 0.001, 0.05);
+  if (p.koTimer > 0 || p.hp <= 0) {
+    p.speed = 0;
+    p.sprinting = false;
+    p.blocking = false;
+    p.fallPitch = -Math.PI * 0.48;
+    return;
+  }
+
   const camFwd = forwardFromYaw(input.cameraYaw);
   const camRight = rightFromYaw(input.cameraYaw);
 
@@ -4843,14 +4885,19 @@ export function stepPlayerInInterior(
   let moveZ = camFwd.z * input.forward + camRight.z * input.right;
   const moveLen = Math.hypot(moveX, moveZ);
 
-  const maxSpeed = input.sprint ? 7.6 : 4.6;
-  p.sprinting = input.sprint && moveLen > 0.1;
+  const allowSprint = input.sprint && !p.blocking && p.attackTimer <= 0;
+  const blockDamp = p.blocking ? 0.58 : 1.0;
+  const attackDamp = p.attackTimer > 0 ? 0.65 : 1.0;
+  const maxSpeed = (allowSprint ? 7.6 : 4.6) * blockDamp * attackDamp;
+  p.sprinting = allowSprint && moveLen > 0.1;
 
   if (moveLen > 0.05) {
     moveX /= moveLen;
     moveZ /= moveLen;
-    const targetYaw = yawFromDir(moveX, moveZ);
-    p.yaw = lerpAngle(p.yaw, targetYaw, clamp(safeDt * 13, 0, 1));
+    if (p.attackTimer <= 0) {
+      const targetYaw = yawFromDir(moveX, moveZ);
+      p.yaw = lerpAngle(p.yaw, targetYaw, clamp(safeDt * 13, 0, 1));
+    }
     p.speed = lerp(p.speed, maxSpeed, clamp(safeDt * 12, 0, 1));
   } else {
     p.speed = lerp(p.speed, 0, clamp(safeDt * 14, 0, 1));
@@ -4911,7 +4958,7 @@ export function stepPlayerInInterior(
   // Solid indoor NPC bodies on this floor (tight natural 60cm personal space)
   const npcMinDist = 0.6;
   for (const npc of def.npcs) {
-    if ((npc.floor ?? 0) !== floor) continue;
+    if ((npc.floor ?? 0) !== floor || npc.knockedOut) continue;
     const dx = nextX - npc.x;
     const dz = nextZ - npc.z;
     const d = Math.hypot(dx, dz);
@@ -5194,6 +5241,7 @@ function buildArchitecturalStorefront(def: InteriorDef, index: number): OutdoorS
 interface BuiltNpcHandle {
   def: InteriorNpcDef;
   root: THREE.Group;
+  avatarRoot: THREE.Object3D | null;
   rig: HumanRigController | null;
   prevX: number;
   prevZ: number;
@@ -7061,7 +7109,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     npcRoot.position.set(nDef.x, getVisualFloorBaseY(nDef.floor ?? 0), nDef.z);
     npcRoot.rotation.y = -nDef.yaw;
     group.add(npcRoot);
-    npcs.push({ def: nDef, root: npcRoot, rig: null, prevX: nDef.x, prevZ: nDef.z });
+    npcs.push({ def: nDef, root: npcRoot, avatarRoot: null, rig: null, prevX: nDef.x, prevZ: nDef.z });
   }
 
   return {
@@ -7155,6 +7203,7 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
           const shadow = new THREE.Mesh(shadowGeo, shadowMat);
           shadow.position.y = 0.036;
           handle.root.add(shadow, cloned.scene);
+          handle.avatarRoot = cloned.scene;
 
           const rig = createHumanRigController(cloned.scene, cloned.animations);
           rig.update(0.016, 0, false, true, i * 0.8);
@@ -7410,6 +7459,18 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
 
           handle.root.position.x = handle.def.x;
           handle.root.position.z = handle.def.z;
+          if (handle.def.knockedOut) {
+            handle.root.position.y = npcBaseY + 0.19;
+            handle.root.rotation.order = 'YXZ';
+            handle.root.rotation.set(-Math.PI * 0.48, -handle.def.yaw, 0);
+            if (handle.rig && handle.root.visible) {
+              handle.rig.update(dt, 0, false, true, elapsed + i, true);
+            }
+            continue;
+          }
+          handle.root.rotation.order = 'YXZ';
+          handle.root.rotation.x = 0;
+          handle.root.rotation.z = 0;
           if (!handle.def.dancing) {
             handle.root.position.y = npcBaseY;
           }
@@ -7423,21 +7484,30 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
           const dz = localPlayerZ - handle.def.z;
           const dSq = dx * dx + dz * dz;
           const targetYaw =
-            speedMps > 0.2
+            handle.def.hostile || speedMps > 0.2
               ? handle.def.yaw
               : npcFloor === playerFloor && dSq < 4.2 * 4.2
                 ? yawFromDir(dx, dz)
                 : handle.def.yaw;
           const curYaw = -handle.root.rotation.y;
-          const nextYaw = lerpAngle(curYaw, targetYaw, clamp(dt * 5.0, 0, 1));
+          const nextYaw = lerpAngle(curYaw, targetYaw, clamp(dt * (handle.def.hostile ? 12.0 : 5.0), 0, 1));
           handle.root.rotation.y = -nextYaw;
 
-          if (handle.def.dancing) {
+          if (handle.def.dancing && !handle.def.hostile) {
             handle.root.position.y = npcBaseY + Math.abs(Math.sin(elapsed * 5.4 + i * 1.1)) * 0.08;
             handle.root.rotation.z = Math.sin(elapsed * 2.7 + i * 0.9) * 0.055;
             handle.rig.update(dt, 0.1, false, true, elapsed + i);
           } else {
-            handle.rig.update(dt, speedMps > 0.15 ? 2.4 : 0, false, true, elapsed + i);
+            const animSpeed = handle.def.hostile && speedMps > 0.2 ? speedMps * 2.4 : speedMps > 0.15 ? 2.4 : 0;
+            handle.rig.update(dt, animSpeed, Boolean(handle.def.hostile && speedMps > 2.0), true, elapsed + i);
+          }
+          if (handle.avatarRoot && !handle.def.knockedOut) {
+            applyCombatPoseOverlay(handle.avatarRoot, {
+              attackKind: handle.def.attackKind ?? 'none',
+              attackTimer: handle.def.attackTimer ?? 0,
+              attackDuration: handle.def.attackDuration ?? 0,
+              hitFlinchTimer: handle.def.hitFlinchTimer ?? 0,
+            });
           }
         }
       }
