@@ -24,10 +24,20 @@ import {
 import { forEachNearbyAABB, forEachNearbyOBB } from '../core/spatialGrid';
 import { getGroundHeight, isDeepWater } from '../world/cityData';
 import { createContactShadowTexture } from '../world/textures';
-import { createHumanRigController, type HumanRigController } from './humanRig';
+import { createHumanRigController, type CombatActionKind, type HumanRigController } from './humanRig';
 import type { PedestrianState } from './pedestrians';
 import type { TrafficCarState } from './traffic';
 import { DRIVER_SEAT_OFFSETS, type VehicleState } from './vehicle';
+
+export type MeleeMoveKind = 'none' | 'punchLeft' | 'punchRight' | 'kick';
+
+export interface MeleeCombatEvent {
+  type: 'whoosh' | 'hit' | 'knockout';
+  move: Exclude<MeleeMoveKind, 'none'>;
+  comboStep: 1 | 2 | 3;
+  targetX?: number;
+  targetZ?: number;
+}
 
 export interface PlayerState extends HumanBodyPhysics {
   x: number;
@@ -52,6 +62,16 @@ export interface PlayerState extends HumanBodyPhysics {
   angVelYaw: number;
   lastImpactSpeed: number;
   lastImpactKind: 'none' | 'bump' | 'body';
+  // Melee combat state (driven by Blender 5.2 skeletal combat clips)
+  combatMove: MeleeMoveKind;
+  combatElapsed: number;
+  combatDuration: number;
+  combatHitApplied: boolean;
+  combatComboStep: 0 | 1 | 2 | 3;
+  combatComboResetTimer: number;
+  combatStanceTimer: number;
+  blocking: boolean;
+  pendingCombatAnim: CombatActionKind | null;
 }
 
 export interface FootMoveInput {
@@ -95,6 +115,15 @@ export function createInitialPlayerState(startingVehicle: VehicleState | null): 
     lastImpactKind: 'none' as const,
     pendingRagdollImpact: null,
     rapierControlled: false,
+    combatMove: 'none' as MeleeMoveKind,
+    combatElapsed: 0,
+    combatDuration: 0,
+    combatHitApplied: false,
+    combatComboStep: 0 as 0 | 1 | 2 | 3,
+    combatComboResetTimer: 0,
+    combatStanceTimer: 0,
+    blocking: false,
+    pendingCombatAnim: null as CombatActionKind | null,
   };
   if (startingVehicle) {
     return {
@@ -173,8 +202,9 @@ export function stepPlayerOnFoot(
   const moveLen = Math.hypot(moveX, moveZ);
 
   const stumbleDamp = p.ragdollMode === 'stumble' ? 0.55 : 1.0;
-  const maxSpeed = (input.sprint ? 12.2 : 6.4) * stumbleDamp;
-  p.sprinting = input.sprint && moveLen > 0.1 && p.ragdollMode === 'normal';
+  const combatDamp = p.combatMove !== 'none' ? 0.32 : p.blocking ? 0.45 : 1.0;
+  const maxSpeed = (input.sprint ? 12.2 : 6.4) * stumbleDamp * combatDamp;
+  p.sprinting = input.sprint && moveLen > 0.1 && p.ragdollMode === 'normal' && p.combatMove === 'none' && !p.blocking;
 
   if (moveLen > 0.05) {
     moveX /= moveLen;
@@ -369,6 +399,205 @@ export function stepPlayerOnFoot(
   if (p.speed > 0.2 && p.grounded) {
     p.walkPhase += p.speed * safeDt * 1.35;
   }
+}
+
+const MELEE_SPEC: Record<
+  Exclude<MeleeMoveKind, 'none'>,
+  { duration: number; hitTime: number; range: number; impulse: number; knockout: boolean }
+> = {
+  punchLeft: { duration: 0.42, hitTime: 0.15, range: 2.15, impulse: 3.4, knockout: false },
+  punchRight: { duration: 0.49, hitTime: 0.21, range: 2.3, impulse: 5.2, knockout: false },
+  kick: { duration: 0.62, hitTime: 0.26, range: 2.55, impulse: 9.2, knockout: true },
+};
+
+/**
+ * Initiates the next strike in the player's 3-hit melee combo (Left Jab -> Right Cross -> Power Kick).
+ * Soft-faces nearby pedestrians within 3.0m so strikes feel crisp and tactile.
+ */
+export function triggerPlayerMeleeAttack(
+  p: PlayerState,
+  pedestrians: PedestrianState[],
+): MeleeCombatEvent | null {
+  if (p.vehicleId !== null || p.rapierControlled || p.ragdollMode !== 'normal' || !p.grounded) {
+    return null;
+  }
+  // Allow snappy combo-chaining once 62% of the current strike has elapsed
+  if (p.combatMove !== 'none' && p.combatElapsed < p.combatDuration * 0.62) {
+    return null;
+  }
+
+  const nextStep = ((p.combatComboStep % 3) + 1) as 1 | 2 | 3;
+  const move: Exclude<MeleeMoveKind, 'none'> =
+    nextStep === 1 ? 'punchLeft' : nextStep === 2 ? 'punchRight' : 'kick';
+  const spec = MELEE_SPEC[move];
+
+  // Soft auto-aim toward the closest standing pedestrian within 3.1m
+  let nearest: PedestrianState | null = null;
+  let nearestDist = 3.1;
+  for (const ped of pedestrians) {
+    if (ped.ragdollMode === 'airborne' || ped.ragdollMode === 'downed') continue;
+    const d = distXZ(p.x, p.z, ped.x, ped.z);
+    if (d < nearestDist) {
+      nearestDist = d;
+      nearest = ped;
+    }
+  }
+  if (nearest) {
+    p.yaw = yawFromDir(nearest.x - p.x, nearest.z - p.z);
+  }
+
+  p.combatMove = move;
+  p.combatElapsed = 0;
+  p.combatDuration = spec.duration;
+  p.combatHitApplied = false;
+  p.combatComboStep = nextStep;
+  p.combatComboResetTimer = 1.15;
+  p.combatStanceTimer = 3.6;
+  p.blocking = false;
+  p.pendingCombatAnim = move;
+
+  return { type: 'whoosh', move, comboStep: nextStep };
+}
+
+/**
+ * Advances active melee attack timers, applies micro-lunge and hit-frame impact detection
+ * against nearby pedestrians (stagger + HitReact on hits 1-2, Rapier3D ragdoll knockout on hit 3!).
+ */
+export function stepPlayerCombat(
+  p: PlayerState,
+  dt: number,
+  blocking: boolean,
+  pedestrians: PedestrianState[],
+  colliders: AABB[] = [],
+): MeleeCombatEvent | null {
+  const safeDt = clamp(dt, 0.001, 0.05);
+
+  if (p.vehicleId !== null || p.rapierControlled || p.ragdollMode !== 'normal') {
+    p.combatMove = 'none';
+    p.combatElapsed = 0;
+    p.blocking = false;
+    return null;
+  }
+
+  p.blocking = blocking && p.combatMove === 'none' && p.grounded;
+  if (p.blocking) {
+    p.combatStanceTimer = Math.max(p.combatStanceTimer, 1.5);
+  }
+
+  if (p.combatStanceTimer > 0) {
+    p.combatStanceTimer = Math.max(0, p.combatStanceTimer - safeDt);
+  }
+  if (p.combatComboResetTimer > 0) {
+    p.combatComboResetTimer -= safeDt;
+    if (p.combatComboResetTimer <= 0 && p.combatMove === 'none') {
+      p.combatComboStep = 0;
+    }
+  }
+
+  if (p.combatMove === 'none') return null;
+
+  const move = p.combatMove;
+  const spec = MELEE_SPEC[move];
+  p.combatElapsed += safeDt;
+
+  // Athletic forward micro-lunge during strike acceleration (before hit frame)
+  if (p.combatElapsed < spec.hitTime * 1.1) {
+    const fwd = forwardFromYaw(p.yaw);
+    const lungeSpeed = move === 'kick' ? 2.6 : 1.9;
+    let nx = p.x + fwd.x * lungeSpeed * safeDt;
+    let nz = p.z + fwd.z * lungeSpeed * safeDt;
+    if (!isDeepWater(nx, nz)) {
+      forEachNearbyAABB(colliders, nx, nz, 0.85, (box) => {
+        const res = resolveCircleAABB(nx, nz, 0.34, box);
+        if (res.hit) {
+          nx += res.dx;
+          nz += res.dz;
+        }
+      });
+      p.x = nx;
+      p.z = nz;
+    }
+  }
+
+  let hitEvent: MeleeCombatEvent | null = null;
+  if (!p.combatHitApplied && p.combatElapsed >= spec.hitTime) {
+    p.combatHitApplied = true;
+    const fwd = forwardFromYaw(p.yaw);
+    let bestTarget: PedestrianState | null = null;
+    let bestDist = spec.range;
+    for (const ped of pedestrians) {
+      if (ped.ragdollMode === 'airborne' || ped.ragdollMode === 'downed') continue;
+      const dx = ped.x - p.x;
+      const dz = ped.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d > bestDist || d < 0.001) continue;
+      const dot = (dx / d) * fwd.x + (dz / d) * fwd.z;
+      if (dot > 0.25) {
+        bestDist = d;
+        bestTarget = ped;
+      }
+    }
+
+    if (bestTarget) {
+      const dx = bestTarget.x - p.x;
+      const dz = bestTarget.z - p.z;
+      const d = Math.hypot(dx, dz) || 1;
+      const nx = dx / d;
+      const nz = dz / d;
+      bestTarget.yaw = yawFromDir(-nx, -nz);
+
+      if (spec.knockout) {
+        // 3rd-hit Power Kick launches into real 11-limb Rapier3D articulated ragdoll!
+        bestTarget.vx = nx * spec.impulse;
+        bestTarget.vz = nz * spec.impulse;
+        bestTarget.vy = 2.9;
+        bestTarget.pendingRagdollImpact = {
+          vx: bestTarget.vx,
+          vy: bestTarget.vy,
+          vz: bestTarget.vz,
+          hitZone: 'body',
+          sideOffset: 0.12,
+        };
+        bestTarget.ragdollMode = 'airborne';
+        bestTarget.ragdollTimer = 1.65;
+        bestTarget.fallPitch = -0.7;
+        bestTarget.angVelPitch = -4.2;
+        bestTarget.lastImpactSpeed = spec.impulse;
+        bestTarget.lastImpactKind = 'body';
+        hitEvent = {
+          type: 'knockout',
+          move,
+          comboStep: p.combatComboStep as 1 | 2 | 3,
+          targetX: bestTarget.x,
+          targetZ: bestTarget.z,
+        };
+      } else {
+        // Hits 1 & 2 trigger crisp Blender HitReact stagger animation + knockback!
+        bestTarget.vx = nx * spec.impulse;
+        bestTarget.vz = nz * spec.impulse;
+        bestTarget.ragdollMode = 'stumble';
+        bestTarget.ragdollTimer = 0.45;
+        bestTarget.pendingHitReact = true;
+        bestTarget.lastImpactSpeed = spec.impulse;
+        bestTarget.lastImpactKind = 'bump';
+        hitEvent = {
+          type: 'hit',
+          move,
+          comboStep: p.combatComboStep as 1 | 2 | 3,
+          targetX: bestTarget.x,
+          targetZ: bestTarget.z,
+        };
+      }
+    }
+  }
+
+  if (p.combatElapsed >= p.combatDuration) {
+    p.combatMove = 'none';
+    p.combatElapsed = 0;
+    p.combatDuration = 0;
+  }
+
+  return hitEvent;
 }
 
 export function findNearestVehicle(
@@ -1079,7 +1308,14 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
 
     const ragdollFrozen = s.ragdollMode === 'airborne' || s.ragdollMode === 'downed';
     if (humanRig) {
-      humanRig.update(dt, s.speed, s.sprinting, s.grounded, elapsed, ragdollFrozen);
+      if (s.pendingCombatAnim) {
+        humanRig.playCombatAction(s.pendingCombatAnim);
+        s.pendingCombatAnim = null;
+      }
+      humanRig.update(dt, s.speed, s.sprinting, s.grounded, elapsed, ragdollFrozen, {
+        combatStance: s.combatStanceTimer > 0,
+        blocking: s.blocking,
+      });
       return;
     }
 

@@ -915,6 +915,12 @@ export async function loadGameAssets(
     animWalkF2,
     animRun,
     animJump,
+    animCombatIdle,
+    animPunchL,
+    animPunchR,
+    animKick,
+    animBlock,
+    animHitReact,
     sunset,
     midday,
     night,
@@ -957,6 +963,12 @@ export async function loadGameAssets(
     loadGltfSafe('/assets/animations/anim_walk_f2.glb', 'Loading motion-capture animations…'),
     loadGltfSafe('/assets/animations/anim_run.glb', 'Loading motion-capture animations…'),
     loadGltfSafe('/assets/animations/anim_jump.glb', 'Loading motion-capture animations…'),
+    loadGltfSafe('/assets/animations/anim_combat_idle.glb', 'Loading combat skeletal animations…'),
+    loadGltfSafe('/assets/animations/anim_punch_l.glb', 'Loading combat skeletal animations…'),
+    loadGltfSafe('/assets/animations/anim_punch_r.glb', 'Loading combat skeletal animations…'),
+    loadGltfSafe('/assets/animations/anim_kick.glb', 'Loading combat skeletal animations…'),
+    loadGltfSafe('/assets/animations/anim_block.glb', 'Loading combat skeletal animations…'),
+    loadGltfSafe('/assets/animations/anim_hit_react.glb', 'Loading combat skeletal animations…'),
     track(loadHdri(rgbeLoader, pmrem, '/assets/hdri/sunset.hdr'), 'Generating Miami sky reflections…'),
     track(loadHdri(rgbeLoader, pmrem, '/assets/hdri/midday.hdr'), 'Generating Miami sky reflections…'),
     track(loadHdri(rgbeLoader, pmrem, '/assets/hdri/night.hdr'), 'Generating Miami sky reflections…'),
@@ -1011,6 +1023,12 @@ export async function loadGameAssets(
   pushClip(animWalkF2, 'WalkF2');
   pushClip(animRun, 'Run');
   pushClip(animJump, 'Jump');
+  pushClip(animCombatIdle, 'CombatIdle');
+  pushClip(animPunchL, 'PunchLeft');
+  pushClip(animPunchR, 'PunchRight');
+  pushClip(animKick, 'Kick');
+  pushClip(animBlock, 'Block');
+  pushClip(animHitReact, 'HitReact');
 
   const walkVariants = ['Walk', 'Walk2', 'WalkF', 'WalkF2'].filter((n) =>
     mocapClips.some((c) => c.name === n),

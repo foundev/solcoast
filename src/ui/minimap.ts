@@ -387,10 +387,17 @@ export class MinimapRenderer {
       for (const m of MISSIONS) {
         const mp = toMap(m.startX, m.startZ);
         const done = missions.completedIds.has(m.id);
-        ctx.fillStyle = done ? '#46f7b4' : '#2cf3ff';
+        ctx.fillStyle = done ? '#46f7b4' : '#ffcf5c';
         ctx.beginPath();
-        ctx.arc(mp.mx, mp.my, 4.2, 0, Math.PI * 2);
+        ctx.arc(mp.mx, mp.my, 5.4, 0, Math.PI * 2);
         ctx.fill();
+        ctx.strokeStyle = '#090e1c';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.fillStyle = '#090e1c';
+        ctx.font = '900 8px system-ui';
+        ctx.textAlign = 'center';
+        ctx.fillText('!', mp.mx, mp.my + 2.8);
       }
     }
 

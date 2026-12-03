@@ -25,6 +25,7 @@ import {
   getTerrainHeight,
   isDeepWater,
   isOnRoad,
+  isPointOnRoad,
 } from '../src/world/cityData';
 import { INTERIORS, INTERIOR_ORIGIN_Y, interiorLocalToWorld } from '../src/world/interiors';
 
@@ -146,9 +147,21 @@ describe('Sol Coast World Blueprint', () => {
     expect(getDistrictAt(-110, -470).id).toBe('north-highlands');
   });
 
-  it('places every mission start beacon and step waypoint on dry, obstacle-free ground', () => {
+  it('places every mission giver off road asphalt on dry, obstacle-free sidewalks/plazas or inside real venues', () => {
     for (const m of MISSIONS) {
       expect(isDeepWater(m.startX, m.startZ), `mission ${m.id} start in water`).toBe(false);
+      expect(
+        isPointOnRoad(m.startX, m.startZ, blueprint.roads),
+        `mission ${m.id} giver (${m.giver.name}) should NOT stand on road asphalt (${m.startX}, ${m.startZ})`,
+      ).toBe(false);
+      if (m.giver.indoorVenueId) {
+        const venue = INTERIORS.find((v) => v.id === m.giver.indoorVenueId);
+        expect(venue, `mission ${m.id} indoor venue ${m.giver.indoorVenueId} exists`).toBeDefined();
+        expect(
+          venue!.npcs.some((n) => n.id === m.giver.npcId),
+          `mission ${m.id} indoor NPC ${m.giver.npcId} exists in ${venue!.id}`,
+        ).toBe(true);
+      }
       for (const box of blueprint.colliders) {
         expect(resolveCircleAABB(m.startX, m.startZ, 1.0, box).hit, `mission ${m.id} start inside collider`).toBe(false);
       }

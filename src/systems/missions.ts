@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { distXZ } from '../core/math';
+import type { NpcUniformKind } from '../world/assets';
 import { getGroundHeight } from '../world/cityData';
 import { INTERIORS, INTERIOR_ORIGIN_Y, interiorLocalToWorld, type InteriorId } from '../world/interiors';
 
@@ -12,6 +13,36 @@ export type MissionCategory =
   | 'CONTRACT'
   | 'PURSUIT'
   | 'SMUGGLER';
+
+export interface MissionGiverDef {
+  /** Unique NPC identifier; for indoor givers, matches the InteriorNpcDef.id inside that venue. */
+  npcId: string;
+  name: string;
+  role: string;
+  locationLabel: string;
+  /** Portrait accent color hex string (e.g. '#ffcf5c') for the RPG dialogue modal & nameplate. */
+  accentColor: string;
+  avatarIndex: number;
+  uniform?: NpcUniformKind;
+  /** If set, this contact lives inside an enterable venue instead of standing outdoors on the street. */
+  indoorVenueId?: InteriorId;
+  /** Facing yaw in radians for outdoor sidewalk/plaza Mission Givers. */
+  facingYaw: number;
+  /** Opening spoken greeting when the player initiates conversation. */
+  greeting: string;
+  /** Full RPG mission pitch / briefing paragraph shown in the Quest Offer card. */
+  briefing: string;
+  /** Optional follow-up dialogue question button label. */
+  intelPrompt: string;
+  /** Answer spoken when the player asks for local intel / tips. */
+  intelResponse: string;
+  /** Spoken line upon clicking Accept Mission. */
+  acceptLine: string;
+  /** Spoken line if talked to while this mission is already active. */
+  inProgressLine: string;
+  /** Spoken line when talked to after completing the mission (offering replay). */
+  replayGreeting: string;
+}
 
 export interface MissionStep {
   label: string;
@@ -27,6 +58,8 @@ export interface MissionStep {
   interiorX?: number;
   interiorZ?: number;
   interiorRadius?: number;
+  /** Optional NPC ID for indoor/outdoor turn-in marker (?) matching. */
+  targetNpcId?: string;
   /** If true, player must press [E] within radius instead of auto-triggering on proximity. */
   requireInteract?: boolean;
   interactPrompt?: string;
@@ -52,12 +85,15 @@ export interface MissionDef {
   title: string;
   district: string;
   category: MissionCategory;
+  difficulty: 1 | 2 | 3;
   description: string;
+  /** Sidewalk / plaza / venue-entrance coordinate (NEVER in the middle of a driving lane!). */
   startX: number;
   startZ: number;
   startRadius: number;
   timeLimitSec: number; // 0 = untimed
   rewardCash: number;
+  giver: MissionGiverDef;
   steps: MissionStep[];
 }
 
@@ -67,12 +103,31 @@ export const MISSIONS: MissionDef[] = [
     title: 'Ocean Drive Sprint',
     district: 'Ocean Drive',
     category: 'RACE',
+    difficulty: 1,
     description: 'Tear north up Ocean Drive, cross the Causeway to Key Sol, and race back.',
-    startX: 140,
+    startX: 154.5,
     startZ: 10,
-    startRadius: 11,
+    startRadius: 5.0,
     timeLimitSec: 110,
     rewardCash: 2500,
+    giver: {
+      npcId: 'giver-marco',
+      name: 'Marco "Apex" Reyes',
+      role: 'Street Race Promoter',
+      locationLabel: 'Ocean Drive Boardwalk Promenade',
+      accentColor: '#ff5e8e',
+      avatarIndex: 0,
+      facingYaw: -Math.PI * 0.5,
+      greeting: 'You brought clean tires to Ocean Drive? Good. The coastal grid opens in thirty seconds.',
+      briefing:
+        'We run a classic open-circuit sprint straight up Ocean Drive, across Key Sol Causeway, around the island villa loop, and back down the strip. Beat 110 seconds and the $2,500 purse is yours.',
+      intelPrompt: 'Any tips for the Key Sol loop?',
+      intelResponse:
+        'Feather the handbrake [Space] into the North Point hairpin — the palms hide the apex, and oncoming traffic loves the inner lane.',
+      acceptLine: 'Clock starts the second you roll out. Burn up Ocean Drive!',
+      inProgressLine: 'Clock is ticking, driver! Get back in your ride and hit the coastal checkpoints!',
+      replayGreeting: 'Back to beat your Ocean Drive record? The stopwatch is warm whenever you are.',
+    },
     steps: [
       { label: 'Blast North up Ocean Drive', x: 140, z: -110, radius: 13, requireInCar: true },
       { label: 'Hit the Key Sol Causeway entrance', x: 140, z: -200, radius: 13, requireInCar: true },
@@ -87,12 +142,31 @@ export const MISSIONS: MissionDef[] = [
     title: 'South Pier Drop',
     district: 'South Pier',
     category: 'COURIER',
+    difficulty: 1,
     description: 'Park at South Pier, run out on foot to the lighthouse, and deliver the case Downtown.',
-    startX: 140,
-    startZ: 130,
-    startRadius: 11,
+    startX: 154.5,
+    startZ: 132,
+    startRadius: 5.0,
     timeLimitSec: 120,
     rewardCash: 3200,
+    giver: {
+      npcId: 'giver-talia',
+      name: 'Talia Cruz',
+      role: 'Harbor Courier Dispatcher',
+      locationLabel: 'South Pier Boardwalk Entrance',
+      accentColor: '#2cf3ff',
+      avatarIndex: 2,
+      facingYaw: -Math.PI * 0.5,
+      greeting: 'Hey — I need reliable legs and a fast car before the ferry customs shift changes.',
+      briefing:
+        'A waterproof lockbox was left out at the South Pier Lighthouse Pavilion. Cars cannot clear the timber bollards, so park at the pier gate, sprint down the planks on foot, then run the case straight to Downtown Biscayne.',
+      intelPrompt: 'Why can’t we drive onto the pier?',
+      intelResponse:
+        'Timber deck is foot-only — hold [Shift] to sprint past the surf walkers and grab the box before the timer bleeds out.',
+      acceptLine: 'Perfect. Park by the pier gate, sprint to the lighthouse, and get that case Downtown!',
+      inProgressLine: 'Still waiting on that Biscayne drop — hurry before the harbor window closes!',
+      replayGreeting: 'Another offshore courier drop just hit the lighthouse if you want another $3,200.',
+    },
     steps: [
       { label: 'Drive to the South Pier entrance', x: 154, z: 160, radius: 12, requireInCar: true },
       { label: 'Exit car [E] and run on foot to the Lighthouse Pavilion', x: 268, z: 160, radius: 10, requireOnFoot: true },
@@ -104,12 +178,31 @@ export const MISSIONS: MissionDef[] = [
     title: 'Neon Strip Run',
     district: 'Neon Strip',
     category: 'COURIER',
+    difficulty: 1,
     description: 'Hit four electric Midtown club drops before the clock runs dry.',
-    startX: -20,
-    startZ: -20,
-    startRadius: 11,
+    startX: -9.5,
+    startZ: -34,
+    startRadius: 5.0,
     timeLimitSec: 90,
     rewardCash: 3000,
+    giver: {
+      npcId: 'giver-vex',
+      name: 'DJ Vex',
+      role: 'Nightlife Promoter',
+      locationLabel: 'Neon Blvd East Sidewalk',
+      accentColor: '#d874ff',
+      avatarIndex: 4,
+      facingYaw: -Math.PI * 0.5,
+      greeting: 'Yo! Half the Midtown promoters are still waiting on tonight’s VIP wristband crates.',
+      briefing:
+        'Hit four Midtown club drops in 90 seconds flat: Club Solaris up north, Brickell Velvet west, Midtown Arcade south, and finish at Collins Terrace. Fast corners, zero excuses.',
+      intelPrompt: 'Which route is quickest?',
+      intelResponse:
+        'Go clockwise — North Neon Ave first, cut diagonal through 5th Street, then full throttle east to Collins.',
+      acceptLine: 'Crates are loaded! Light up Neon Strip before the doors open!',
+      inProgressLine: 'Doors open any minute — hit all four Midtown club drops!',
+      replayGreeting: 'Midtown crowd is packed again — want another high-speed promoter run?',
+    },
     steps: [
       { label: 'Drop at Club Solaris (North Neon Ave)', x: -20, z: -110, radius: 13, requireInCar: true },
       { label: 'Swing west to Brickell Velvet Lounge', x: -110, z: -20, radius: 13, requireInCar: true },
@@ -122,12 +215,31 @@ export const MISSIONS: MissionDef[] = [
     title: 'Boardwalk Scoop',
     district: 'Palm Plaza',
     category: 'EXPLORE',
+    difficulty: 1,
     description: 'Explore Sol Coast on foot from Palm Plaza down to the golden beach lifeguard towers.',
-    startX: 40,
-    startZ: 25,
-    startRadius: 9,
+    startX: 34,
+    startZ: 24,
+    startRadius: 5.0,
     timeLimitSec: 0,
     rewardCash: 1800,
+    giver: {
+      npcId: 'giver-sunny',
+      name: 'Sunny Morales',
+      role: 'Coastal Lifestyle Photographer',
+      locationLabel: 'Palm Plaza Fountain Park',
+      accentColor: '#ffcf5c',
+      avatarIndex: 1,
+      facingYaw: Math.PI * 0.5,
+      greeting: 'Hey traveler! Looking to stretch your legs and earn some easy boardwalk cash?',
+      briefing:
+        'I’m scouting golden-hour angles from Palm Plaza down to the Sol Beach lifeguard towers. Walk east onto the boardwalk, check both lifeguard stations on the sand, and loop back up the boardwalk steps. Untimed and relaxed.',
+      intelPrompt: 'What else is around Palm Plaza?',
+      intelResponse:
+        'There’s a street espresso stand on the boardwalk, Hotel Solaire right up Ocean Drive, and hidden cash briefcases tucked near the piers.',
+      acceptLine: 'Awesome — enjoy the ocean breeze and check in at each beach point on foot!',
+      inProgressLine: 'Take your time — check both lifeguard towers on the golden sand and head back up the boardwalk.',
+      replayGreeting: 'The ocean light is gorgeous today — care for another coastal boardwalk scout?',
+    },
     steps: [
       { label: 'Walk east to the Boardwalk Promenade', x: 159, z: 10, radius: 9, requireOnFoot: true },
       { label: 'Check the Central Lifeguard Tower on the sand', x: 190, z: 10, radius: 9, requireOnFoot: true },
@@ -140,12 +252,32 @@ export const MISSIONS: MissionDef[] = [
     title: 'Marina Valet Express',
     district: 'Marina Cove',
     category: 'VALET',
+    difficulty: 1,
     description: 'Take the parked Key Sol Spyder from Marina Cove and deliver it to Collins Hotel Row.',
     startX: 10,
-    startZ: 176,
-    startRadius: 10,
+    startZ: 175,
+    startRadius: 5.0,
     timeLimitSec: 95,
     rewardCash: 3500,
+    giver: {
+      npcId: 'giver-devon',
+      name: 'Devon Brooks',
+      role: 'Marina Valet Captain',
+      locationLabel: 'Marina Cove Waterfront Promenade',
+      accentColor: '#46f7b4',
+      avatarIndex: 3,
+      uniform: 'bellhop',
+      facingYaw: 0,
+      greeting: 'Thank goodness — my lead valet just bailed and a VIP yacht owner needs his white Spyder upstairs on Collins.',
+      briefing:
+        'Hop into the white Key Sol Spyder parked right behind me at Marina Cove, cruise west along Marina Boulevard to clear dock security, and deliver it spotless to Collins Hotel Row within 95 seconds.',
+      intelPrompt: 'Has to be the white Spyder?',
+      intelResponse:
+        'Strictly the Key Sol Spyder — look for the white open-top convertible parked right along Marina Cove.',
+      acceptLine: 'Keys are in the ignition! Take the Key Sol Spyder up to Collins Hotel Row!',
+      inProgressLine: 'Remember — only the white Key Sol Spyder counts for the VIP handoff!',
+      replayGreeting: 'Another yacht charter wants the Spyder shuttled to Collins — interested?',
+    },
     steps: [
       {
         label: 'Enter the white Key Sol Spyder parked at Marina Cove',
@@ -175,12 +307,32 @@ export const MISSIONS: MissionDef[] = [
     title: 'Sol Coast Grand Tour',
     district: 'Downtown Biscayne',
     category: 'RACE',
+    difficulty: 2,
     description: 'A full-city coastal circuit linking Downtown, Marina Cove, Ocean Drive, and Key Sol.',
-    startX: -110,
-    startZ: -110,
-    startRadius: 12,
+    startX: -98.5,
+    startZ: -98.5,
+    startRadius: 5.0,
     timeLimitSec: 150,
     rewardCash: 4500,
+    giver: {
+      npcId: 'giver-julian',
+      name: 'Julian Vance',
+      role: 'Coastal Circuit Marshal',
+      locationLabel: 'Downtown Biscayne Plaza Sidewalk',
+      accentColor: '#ffcf5c',
+      avatarIndex: 5,
+      uniform: 'concierge',
+      facingYaw: Math.PI * 0.75,
+      greeting: 'Every serious driver in Sol Coast earns their stripes on the Grand Tour.',
+      briefing:
+        'Five brutal checkpoints linking Downtown Biscayne, the Harbor Corner, South Pier waterfront, Ocean Drive straightaway, Key Sol East Overlook, and back to Palm Plaza North. You have 150 seconds.',
+      intelPrompt: 'What car handles the Tour best?',
+      intelResponse:
+        'Anything with long gears — the Solstice GT or Ferrari shines on the Ocean Drive straight and Key Sol Causeway.',
+      acceptLine: 'Green flag! Drop south through Biscayne and don’t lift on the waterfront!',
+      inProgressLine: 'Stay on the gas — five checkpoints from Harbor Corner to Palm Plaza!',
+      replayGreeting: 'Ready to shave a few seconds off your Grand Tour benchmark?',
+    },
     steps: [
       { label: 'Head south through Biscayne to the Harbor Corner', x: -200, z: 160, radius: 15, requireInCar: true },
       { label: 'Race east along the Marina waterfront to South Pier', x: 140, z: 160, radius: 15, requireInCar: true },
@@ -194,12 +346,31 @@ export const MISSIONS: MissionDef[] = [
     title: 'Wynwood Mural Dash',
     district: 'Wynwood Arts',
     category: 'COURIER',
+    difficulty: 1,
     description: 'Weave through the Wynwood gallery blocks and deliver fresh prints to Sol Coast Arena.',
-    startX: -110,
-    startZ: -290,
-    startRadius: 12,
+    startX: -122.0,
+    startZ: -276,
+    startRadius: 5.0,
     timeLimitSec: 105,
     rewardCash: 3400,
+    giver: {
+      npcId: 'giver-kira',
+      name: 'Kira Solis',
+      role: 'Street Art Printmaker',
+      locationLabel: 'Wynwood Arts District Sidewalk',
+      accentColor: '#ff7c8a',
+      avatarIndex: 2,
+      facingYaw: Math.PI * 0.5,
+      greeting: 'Fresh limited-edition mural prints just came off the press — and the Arena exhibition opens in two minutes!',
+      briefing:
+        'Swing past Wynwood Central Gallery to grab the tube, thread north through the mural alleys, and deliver the prints straight to Sol Coast Arena Plaza before 105 seconds run out.',
+      intelPrompt: 'Any shortcut to the Arena?',
+      intelResponse:
+        'Wynwood blocks are super square — stay in the wide center lanes and brake early before turning onto Palm Grove Ave.',
+      acceptLine: 'Tubes are sealed — fly through Wynwood and drop them at the Arena!',
+      inProgressLine: 'The Arena crowd is waiting on those prints — keep moving!',
+      replayGreeting: 'Second print run is dry if you want another $3,400 Wynwood dash.',
+    },
     steps: [
       { label: 'Pick up prints at Wynwood Central Gallery', x: -200, z: -290, radius: 14, requireInCar: true },
       { label: 'Cut north past the mural alleys', x: -290, z: -380, radius: 14, requireInCar: true },
@@ -211,12 +382,31 @@ export const MISSIONS: MissionDef[] = [
     title: 'Coral Heights Tour',
     district: 'Coral Heights',
     category: 'EXPLORE',
+    difficulty: 1,
     description: 'Cruise the Mediterranean boulevards of Coral Heights and shoot hoops at Coral Park.',
-    startX: -290,
-    startZ: 70,
-    startRadius: 11,
+    startX: -314,
+    startZ: 46,
+    startRadius: 5.0,
     timeLimitSec: 0,
     rewardCash: 2200,
+    giver: {
+      npcId: 'giver-mateo',
+      name: 'Mateo Delgado',
+      role: 'Coral Park Local Coach',
+      locationLabel: 'Coral Park Courtside Walk',
+      accentColor: '#ffb347',
+      avatarIndex: 3,
+      facingYaw: Math.PI,
+      greeting: 'Welcome to Coral Heights! Best terracotta rooftops and pickup basketball in the whole city.',
+      briefing:
+        'Take a laid-back neighborhood circuit: cruise west down Coral Boulevard, step out on foot at the Coral Park Courts, and finish down at the West Marina Overlook. No timer — just enjoy the drive and pocket $2,200.',
+      intelPrompt: 'Can I actually shoot hoops here?',
+      intelResponse:
+        'You bet — walk right up to the Coral Park hoop on foot and press [E] to drain a jumper for bonus cash!',
+      acceptLine: 'Enjoy the Mediterranean breeze — cruise Coral Blvd and check out the courts!',
+      inProgressLine: 'Take it easy out there — cruise Coral Blvd, step onto the court, and finish at West Marina.',
+      replayGreeting: 'Always good to see a familiar face in Coral Heights. Want another tour?',
+    },
     steps: [
       { label: 'Drive west down Coral Boulevard', x: -380, z: 70, radius: 14, requireInCar: true },
       { label: 'Pull up to Coral Park Courts and step out [E]', x: -335, z: 25, radius: 12, requireOnFoot: true },
@@ -228,12 +418,31 @@ export const MISSIONS: MissionDef[] = [
     title: 'North Bay Grand Prix',
     district: 'North Beach',
     category: 'RACE',
+    difficulty: 2,
     description: 'Flat-out resort boulevard sprint across North Beach, Wynwood, and back down Ocean Drive.',
-    startX: 70,
-    startZ: -290,
-    startRadius: 12,
+    startX: 82.0,
+    startZ: -278,
+    startRadius: 5.0,
     timeLimitSec: 125,
     rewardCash: 4200,
+    giver: {
+      npcId: 'giver-sienna',
+      name: 'Sienna Brooks',
+      role: 'Resort Racing Steward',
+      locationLabel: 'North Beach Collins Sidewalk',
+      accentColor: '#2cf3ff',
+      avatarIndex: 1,
+      facingYaw: -Math.PI * 0.5,
+      greeting: 'North Beach’s resort strip is wide open — ready to run the North Bay Grand Prix?',
+      briefing:
+        'Launch north to the North Bay Overlook, sweep west along North Boulevard past Wynwood, dive through Midtown, and sprint back up to the North Beach Resort Strip inside 125 seconds.',
+      intelPrompt: 'Watch out for anything on North Boulevard?',
+      intelResponse:
+        'There’s a live speed trap along the northern straight — hit it fast and you’ll pocket a bonus payout on top of the race purse!',
+      acceptLine: 'Timers live! Blast north to the Bay Overlook!',
+      inProgressLine: 'Keep your speed up through Midtown and finish on the North Beach strip!',
+      replayGreeting: 'Want another crack at the North Bay Grand Prix leaderboard?',
+    },
     steps: [
       { label: 'Fly north to North Bay Overlook', x: 140, z: -380, radius: 15, requireInCar: true },
       { label: 'Sweep west across North Boulevard', x: -110, z: -380, radius: 15, requireInCar: true },
@@ -246,12 +455,32 @@ export const MISSIONS: MissionDef[] = [
     title: 'The Biscayne Vault Job',
     district: 'Bayview Heights',
     category: 'HEIST',
+    difficulty: 3,
     description: 'Meet Valeria at Bayview Sky Lounge, grab thermal gear at Port Sol, crack Biscayne Reserve Vault, shake Heat, and stash the score on Key Sol.',
-    startX: -20,
-    startZ: -605,
-    startRadius: 12,
+    startX: -35.5,
+    startZ: -605.0,
+    startRadius: 5.0,
     timeLimitSec: 0,
     rewardCash: 12000,
+    giver: {
+      npcId: 'bayview-valeria',
+      name: 'Valeria',
+      role: 'Syndicate Heist Architect',
+      locationLabel: 'Inside Bayview Sky Lounge (VIP Backroom)',
+      accentColor: '#ff5e8e',
+      avatarIndex: 1,
+      indoorVenueId: 'bayview-penthouse',
+      facingYaw: 0,
+      greeting: 'I heard you were the sharpest wheel in Sol Coast. Sit down — I have a $12,000 vault job with your name on it.',
+      briefing:
+        'Biscayne Reserve Bank holds unregistered bearer bonds in its rear steel vault. Collect the thermal kit at Port Sol Cargo Yard, crack the vault inside Biscayne Reserve, shake Heat Level 3 at Sol Coast Customs Bay, and stash the haul inside Key Sol Villa Safehouse.',
+      intelPrompt: 'How do I survive Heat Level 3?',
+      intelResponse:
+        'The second the vault opens, six metro interceptors scramble. Drive straight into Rico’s orange Respray Bay outside Sol Coast Customs for an instant clean plate and zero Heat.',
+      acceptLine: 'Override codes are live. Grab the thermal kit down at Port Sol Cargo Yard next.',
+      inProgressLine: 'Keep moving — Port Sol thermal kit, Biscayne Vault, Respray Bay, then Key Sol Safehouse.',
+      replayGreeting: 'Biscayne Reserve just restocked their vault. Ready to run the score back?',
+    },
     steps: [
       {
         label: 'Enter Bayview Sky Lounge & meet Valeria in the VIP Backroom [E]',
@@ -262,6 +491,7 @@ export const MISSIONS: MissionDef[] = [
         interiorX: -14.0,
         interiorZ: -4.2,
         interiorRadius: 4.5,
+        targetNpcId: 'bayview-valeria',
         requireInteract: true,
         interactPrompt: 'Talk to Valeria — Collect Vault Override Codes',
         dialogue: 'Valeria: "Override codes are live. Grab the thermal kit down at Port Sol Cargo Yard next."',
@@ -269,7 +499,7 @@ export const MISSIONS: MissionDef[] = [
       {
         label: 'Drive to Port Sol Cargo Yard & grab the thermal vault kit [E]',
         x: -470,
-        z: 258,
+        z: 244,
         radius: 12,
         requireInteract: true,
         interactPrompt: 'Secure Vault Thermal Kit',
@@ -307,6 +537,7 @@ export const MISSIONS: MissionDef[] = [
         interiorX: 0,
         interiorZ: -5.5,
         interiorRadius: 4.8,
+        targetNpcId: 'safehouse-mina',
         requireInteract: true,
         interactPrompt: 'Stash Biscayne Vault Score on Ops Table',
         triggerHeatLevel: 0,
@@ -319,12 +550,32 @@ export const MISSIONS: MissionDef[] = [
     title: 'Midnight Syndicate Boost',
     district: 'Everglade Edge',
     category: 'CONTRACT',
+    difficulty: 2,
     description: 'Take Rico’s tuning contract inside Sol Coast Customs, trip the Ocean Drive radar at 105+ MPH, and deliver clean to Starlight Key.',
-    startX: -560,
-    startZ: -155,
-    startRadius: 12,
+    startX: -575.5,
+    startZ: -155.0,
+    startRadius: 5.0,
     timeLimitSec: 210,
     rewardCash: 6500,
+    giver: {
+      npcId: 'customs-rico',
+      name: 'Rico',
+      role: 'Chief Customs Tuner',
+      locationLabel: 'Inside Sol Coast Customs Garage',
+      accentColor: '#ff8a3d',
+      avatarIndex: 0,
+      indoorVenueId: 'sol-customs',
+      facingYaw: 0,
+      greeting: 'Hey! A high-roller buyer on Starlight Key wants certified telemetry proof before he wires $6,500.',
+      briefing:
+        'Take your fastest coupe east, trip the Ocean Drive speed radar at 105+ MPH, run north across North Bay Causeway while shaking Heat Level 2, and deliver clean to Starlight Key East Overlook.',
+      intelPrompt: 'Can you clear my Heat if patrol locks on?',
+      intelResponse:
+        'Any orange Respray Bay across the city wipes Heat instantly for $100 — there’s one right outside my shop and another over by North Beach!',
+      acceptLine: 'Buyer wants proof of speed. Hit 105+ MPH past Ocean Drive radar and watch out for patrol!',
+      inProgressLine: 'Hit 105+ MPH past Ocean Drive radar, shake the heat, and deliver to Starlight Key!',
+      replayGreeting: 'Another Starlight buyer wants a speed-certified delivery — up for another $6,500 run?',
+    },
     steps: [
       {
         label: 'Step inside Sol Coast Customs & talk to Rico in the garage bay [E]',
@@ -335,6 +586,7 @@ export const MISSIONS: MissionDef[] = [
         interiorX: -1.8,
         interiorZ: -5.2,
         interiorRadius: 4.8,
+        targetNpcId: 'customs-rico',
         requireInteract: true,
         interactPrompt: 'Accept Boost Contract from Rico',
         dialogue: 'Rico: "Buyer on Starlight Key wants proof of speed. Hit 105+ MPH past Ocean Drive radar!"',
@@ -372,12 +624,32 @@ export const MISSIONS: MissionDef[] = [
     title: 'Port Sol Manifest',
     district: 'Marina Cove',
     category: 'SMUGGLER',
+    difficulty: 2,
     description: 'Meet Captain Vega inside Marina Cove Yacht Club, grab the cargo manifest at Port Sol, and deliver it to Café Habana.',
-    startX: -20,
-    startZ: 115,
-    startRadius: 12,
+    startX: -35.5,
+    startZ: 115.0,
+    startRadius: 5.0,
     timeLimitSec: 200,
     rewardCash: 5800,
+    giver: {
+      npcId: 'marina-vega',
+      name: 'Captain Vega',
+      role: 'Yacht Charter Skipper',
+      locationLabel: 'Inside Marina Cove Yacht Club',
+      accentColor: '#2cf3ff',
+      avatarIndex: 4,
+      indoorVenueId: 'marina-charter',
+      facingYaw: 0,
+      greeting: 'Ahoy — my container ship just cleared Port Sol’s west quay, and I need the manifest moved discreetly.',
+      briefing:
+        'Drive to Port Sol West Quay to snag the sealed shipping manifest, cut north along Everglade Way if harbor patrol gets curious, and hand the folder personally to Sofia inside Café Habana.',
+      intelPrompt: 'Is Port Sol guarded?',
+      intelResponse:
+        'Harbor security usually pings Heat Level 1 when you lift the case — swing north up Everglade Way to lose them fast.',
+      acceptLine: 'Container manifest is waiting on the west quay at Port Sol. Move quick!',
+      inProgressLine: 'Grab the manifest at Port Sol West Quay and get it straight to Sofia inside Café Habana.',
+      replayGreeting: 'Another freighter docked at Port Sol — want to run another manifest for $5,800?',
+    },
     steps: [
       {
         label: 'Enter Marina Cove Yacht Club & meet Captain Vega [E]',
@@ -388,13 +660,14 @@ export const MISSIONS: MissionDef[] = [
         interiorX: -5.2,
         interiorZ: 1.8,
         interiorRadius: 4.8,
+        targetNpcId: 'marina-vega',
         requireInteract: true,
         interactPrompt: 'Get Port Sol Manifest Orders from Captain Vega',
         dialogue: 'Captain Vega: "Container manifest is waiting on the west quay at Port Sol. Move quick!"',
       },
       {
         label: 'Drive to Port Sol West Quay & pick up the manifest case [E]',
-        x: -560,
+        x: -574,
         z: 258,
         radius: 13,
         requireInteract: true,
@@ -418,6 +691,7 @@ export const MISSIONS: MissionDef[] = [
         interiorX: -3.9,
         interiorZ: 3.8,
         interiorRadius: 4.8,
+        targetNpcId: 'cafe-sofia',
         requireInteract: true,
         interactPrompt: 'Deliver Shipping Manifest to Sofia',
         triggerHeatLevel: 0,
@@ -429,12 +703,33 @@ export const MISSIONS: MissionDef[] = [
     title: 'After-Hours Dubplate',
     district: 'Ocean Drive',
     category: 'CONTRACT',
+    difficulty: 2,
     description: 'Pick up a VIP pass at Hotel Solaire, collect DJ Echo’s rare vinyl inside Sunset Arcade, and deliver it to Club Neon’s DJ booth.',
-    startX: 140,
-    startZ: -62,
-    startRadius: 12,
+    startX: 126.5,
+    startZ: -62.0,
+    startRadius: 5.0,
     timeLimitSec: 0,
     rewardCash: 5200,
+    giver: {
+      npcId: 'solaire-concierge',
+      name: 'Elena',
+      role: 'Hotel Solaire Head Concierge',
+      locationLabel: 'Inside Hotel Solaire (1F Front Desk)',
+      accentColor: '#ffcf5c',
+      avatarIndex: 5,
+      uniform: 'concierge',
+      indoorVenueId: 'hotel-solaire',
+      facingYaw: 0,
+      greeting: 'Good evening — one of our Penthouse VIP guests has an urgent after-hours courier request.',
+      briefing:
+        'DJ Echo is holding an unreleased synthwave acetate inside Sunset Arcade up on Neon Blvd. Take this VIP pass, collect the master vinyl from Echo in the arcade back lounge, and rush it to Club Neon’s main DJ booth.',
+      intelPrompt: 'Where is Sunset Arcade?',
+      intelResponse:
+        'Head north up Neon Blvd past Midtown — look for the glowing retro neon marquee on the west sidewalk.',
+      acceptLine: 'Here is the VIP Pass — DJ Echo is waiting in the back lounge of Sunset Arcade.',
+      inProgressLine: 'Club Neon’s headliner goes on soon — grab the vinyl from DJ Echo and head to Club Neon!',
+      replayGreeting: 'Our VIP DJ has another rare acetate transfer if you’d like to earn $5,200.',
+    },
     steps: [
       {
         label: 'Enter Hotel Solaire & collect the VIP Pass from Elena at the desk [E]',
@@ -445,6 +740,7 @@ export const MISSIONS: MissionDef[] = [
         interiorX: 0,
         interiorZ: 3.5,
         interiorRadius: 5.0,
+        targetNpcId: 'solaire-concierge',
         requireInteract: true,
         interactPrompt: 'Collect VIP Club Pass from Elena',
         dialogue: 'Elena: "DJ Echo is holding the vinyl dubplate in the back lounge of Sunset Arcade."',
@@ -458,6 +754,7 @@ export const MISSIONS: MissionDef[] = [
         interiorX: 15.2,
         interiorZ: -6.8,
         interiorRadius: 4.8,
+        targetNpcId: 'arcade-echo',
         requireInteract: true,
         interactPrompt: 'Collect Master Synthwave Dubplate',
         dialogue: 'DJ Echo: "Handle that wax like gold — rush it straight down Neon Blvd to Club Neon!"',
@@ -488,12 +785,31 @@ export const MISSIONS: MissionDef[] = [
     title: 'Twin-Causeway Midnight Cup',
     district: 'Starlight Key',
     category: 'RACE',
+    difficulty: 2,
     description: 'High-speed offshore island circuit linking North Bay Causeway, Starlight Key, Island Link Bridge, and Key Sol.',
-    startX: 140,
+    startX: 152.5,
     startZ: -290,
-    startRadius: 12,
+    startRadius: 5.0,
     timeLimitSec: 135,
     rewardCash: 6000,
+    giver: {
+      npcId: 'giver-zane',
+      name: 'Zane Navarro',
+      role: 'Causeway Cup Organizer',
+      locationLabel: 'North Ocean Overlook Sidewalk',
+      accentColor: '#2cf3ff',
+      avatarIndex: 0,
+      facingYaw: -Math.PI * 0.5,
+      greeting: 'Twin ocean bridges, zero guardrails on the apexes — welcome to the Midnight Cup.',
+      briefing:
+        'Launch east across North Bay Causeway onto Starlight Key, whip the north hairpin, dive south over the Island Link Bridge onto Key Sol, and rocket back across Key Sol Causeway to Ocean Drive in 135 seconds.',
+      intelPrompt: 'How tight is the Island Link Bridge?',
+      intelResponse:
+        'Two lanes wide over open water — line up straight before you hit the pink neon arches and don’t over-drift mid-span.',
+      acceptLine: 'Flag is down! Launch east across North Bay Causeway!',
+      inProgressLine: 'Two causeways and two islands — stay pinned to the redline!',
+      replayGreeting: 'The twin causeways are clear tonight — ready to defend your Midnight Cup title?',
+    },
     steps: [
       { label: 'Launch east across North Bay Causeway', x: 200, z: -380, radius: 15, requireInCar: true },
       { label: 'Sweep Starlight Key North Hairpin', x: 390, z: -440, radius: 16, requireInCar: true },
@@ -508,17 +824,37 @@ export const MISSIONS: MissionDef[] = [
     title: 'Highland Getaway',
     district: 'Bayview Heights',
     category: 'PURSUIT',
+    difficulty: 3,
     description: 'Snatch an encrypted drive on Northline Pkwy under immediate Heat Level 3, rocket down Palmetto Expwy at 110+ MPH, and vanish at Port Sol.',
-    startX: -200,
-    startZ: -650,
-    startRadius: 12,
+    startX: -172,
+    startZ: -678,
+    startRadius: 5.0,
     timeLimitSec: 210,
     rewardCash: 7500,
+    giver: {
+      npcId: 'giver-cipher',
+      name: 'Cipher',
+      role: 'Underground Data Broker',
+      locationLabel: 'Bayview Observatory Park',
+      accentColor: '#ff5e8e',
+      avatarIndex: 4,
+      uniform: 'security',
+      facingYaw: -Math.PI * 0.5,
+      greeting: 'Keep your voice low. There’s a live encrypted server blade sitting in a dead-drop up on Northline.',
+      briefing:
+        'Snatch the encrypted drive at Northline Overlook — fair warning, it triggers an immediate Heat Level 3 scramble. Dive downhill through Sunset Hills, punch 110+ MPH down Palmetto Expressway, shake Heat to zero, and reach Port Sol East Dock.',
+      intelPrompt: 'Where can I dump Heat on the west side?',
+      intelResponse:
+        'Sol Coast Customs Bay is right off Sunset Ridge Dr, or swing into the Airfield Hangar Respray Bay off Palmetto.',
+      acceptLine: 'Dead-drop coordinates sent. Grab the drive and outrun the whole metro fleet!',
+      inProgressLine: 'Hit 110+ MPH down Palmetto, clear your Heat, and vanish at Port Sol!',
+      replayGreeting: 'Another hot blade just surfaced on Northline — ready for a Heat-3 sprint?',
+    },
     steps: [
       {
-        label: 'Grab the encrypted drive on Northline Pkwy [E]',
+        label: 'Grab the encrypted drive at Northline Park Drop [E]',
         x: -380,
-        z: -740,
+        z: -726,
         radius: 14,
         requireInteract: true,
         interactPrompt: 'Grab Encrypted Drive (Triggers Heat Level 3)',
@@ -550,12 +886,32 @@ export const MISSIONS: MissionDef[] = [
     title: 'The Stolen Canvas',
     district: 'Wynwood Arts',
     category: 'HEIST',
+    difficulty: 2,
     description: 'Brief with André inside Wynwood Gallery, recover a stolen canvas from Starlight Key Helipad under Heat, and return it to the gallery.',
-    startX: -200,
-    startZ: -228,
-    startRadius: 12,
+    startX: -186.1,
+    startZ: -228.4,
+    startRadius: 5.0,
     timeLimitSec: 0,
     rewardCash: 8500,
+    giver: {
+      npcId: 'wynwood-curator',
+      name: 'Curator André',
+      role: 'Wynwood Gallery Director',
+      locationLabel: 'Inside Wynwood Art Gallery',
+      accentColor: '#ffcf5c',
+      avatarIndex: 5,
+      indoorVenueId: 'wynwood-gallery',
+      facingYaw: 0,
+      greeting: 'Catastrophe! Our centerpiece Sol Coast canvas vanished overnight — and our hidden GPS tag just pinged offshore!',
+      briefing:
+        'Smugglers staged the canvas at Starlight Key’s central helipad. Race out across North Bay Causeway, recover the canvas under Heat Level 2, cross back to the mainland, and return it safely right here to my gallery.',
+      intelPrompt: 'Why not call Metro Precinct?',
+      intelResponse:
+        'Their helicopter leaves before patrol paperwork clears! You’re faster — and I’m offering $8,500 out of the gallery insurance fund.',
+      acceptLine: 'The tracker pinged at Starlight Key’s central helipad. Recover it before their chopper lands!',
+      inProgressLine: 'Starlight Key Helipad — bring that canvas back safely to Wynwood Gallery!',
+      replayGreeting: 'Another private collector’s canvas was lifted — care to run recovery again for $8,500?',
+    },
     steps: [
       {
         label: 'Enter Wynwood Art Gallery & talk to Curator André [E]',
@@ -566,6 +922,7 @@ export const MISSIONS: MissionDef[] = [
         interiorX: 7.0,
         interiorZ: 7.2,
         interiorRadius: 4.8,
+        targetNpcId: 'wynwood-curator',
         requireInteract: true,
         interactPrompt: 'Inspect Missing Artwork with André',
         dialogue: 'André: "The tracker pinged at Starlight Key’s central helipad. Recover it before their chopper lands!"',
@@ -596,6 +953,7 @@ export const MISSIONS: MissionDef[] = [
         interiorX: 7.0,
         interiorZ: 7.2,
         interiorRadius: 4.8,
+        targetNpcId: 'wynwood-curator',
         requireInteract: true,
         interactPrompt: 'Return Recovered Canvas to André',
         triggerHeatLevel: 0,
@@ -607,12 +965,31 @@ export const MISSIONS: MissionDef[] = [
     title: 'Sol Coast Stunt Showcase',
     district: 'Everglade Edge',
     category: 'RACE',
+    difficulty: 2,
     description: 'Chain four urban stunt jump ramps across Everglade Plaza, Port Sol, Marina Blvd, and Ocean Drive at high speed.',
-    startX: -650,
+    startX: -670,
     startZ: -245,
-    startRadius: 12,
+    startRadius: 5.0,
     timeLimitSec: 165,
     rewardCash: 5500,
+    giver: {
+      npcId: 'giver-roxy',
+      name: 'Roxy Steele',
+      role: 'Stunt Showcase Director',
+      locationLabel: 'Everglade Stunt Plaza Sideline',
+      accentColor: '#ff8a3d',
+      avatarIndex: 1,
+      facingYaw: -Math.PI * 0.5,
+      greeting: 'Drones are airborne and cameras are hot — ready to send four steel ramps into orbit?',
+      briefing:
+        'Chain four signature stunt ramps in 165 seconds at 60+ MPH: Everglade Stunt Plaza right here, Port Sol Container Leap, Marina Boulevard Kick, and finish huge at 65+ MPH off the Ocean Drive Launch.',
+      intelPrompt: 'Do I need a special car?',
+      intelResponse:
+        'Any coupe or sports car clears 65 MPH easily — just line up straight 50 meters before each steel deck.',
+      acceptLine: 'Cameras rolling! Launch the Everglade ramp right behind me at 60+ MPH!',
+      inProgressLine: 'Hit every ramp above target speed — finish big on Ocean Drive!',
+      replayGreeting: 'Want to film an even bigger stunt reel for another $5,500?',
+    },
     steps: [
       { label: 'Launch the Everglade Stunt Plaza ramp at 60+ MPH', x: -695, z: -245, radius: 14, requireInCar: true, minSpeedMph: 60 },
       { label: 'Hit the Port Sol Container Leap at 60+ MPH', x: -470, z: 258, radius: 14, requireInCar: true, minSpeedMph: 60 },
@@ -625,12 +1002,32 @@ export const MISSIONS: MissionDef[] = [
     title: 'Emerald Royale High-Stakes',
     district: 'Starlight Key',
     category: 'HEIST',
+    difficulty: 3,
     description: 'Plan the score with Producer Nova, pull patrol shift logs from Metro Precinct, hit Emerald Royale Casino Cage, blast down Sol Airfield at 125+ MPH, and stash the haul on Key Sol.',
-    startX: 262,
-    startZ: -405,
-    startRadius: 12,
+    startX: 273.5,
+    startZ: -405.0,
+    startRadius: 5.0,
     timeLimitSec: 0,
     rewardCash: 15000,
+    giver: {
+      npcId: 'studio-nova',
+      name: 'Producer Nova',
+      role: 'Mastermind & Studio Mogul',
+      locationLabel: 'Inside Starlight Sound Studio',
+      accentColor: '#46f7b4',
+      avatarIndex: 2,
+      indoorVenueId: 'starlight-studio',
+      facingYaw: 0,
+      greeting: 'Close the studio door. I’ve mapped the biggest payout in Sol Coast — $15,000 straight out of Emerald Cay.',
+      briefing:
+        'Copy metro patrol shift logs inside Sol Coast Metro Precinct, cross Emerald Causeway to crack The Emerald Royale Casino Cashier Cage, punch 125+ MPH down Sol Airfield Executive Runway under Heat 3, clear Heat at the Airfield Hangar Bay, and stash the score at Key Sol Safehouse.',
+      intelPrompt: 'That’s a coast-to-coast run — any advice?',
+      intelResponse:
+        'Take an exotic coupe for the Airfield runway 125 MPH gate, then pull straight into Pilot Ace’s Hangar Respray Bay to wipe Heat Level 3 cleanly.',
+      acceptLine: 'Emerald Cay’s Reserve Cage moves $15K in chips tonight. Grab patrol schedules from Metro Precinct first.',
+      inProgressLine: 'Metro Precinct logs, Emerald Casino Cage, 125+ MPH Airfield run, then Key Sol Safehouse!',
+      replayGreeting: 'Emerald Royale restocked the high-roller cage. Ready to run the biggest score in town again?',
+    },
     steps: [
       {
         label: 'Enter Starlight Sound Studio & brief with Producer Nova [E]',
@@ -641,6 +1038,7 @@ export const MISSIONS: MissionDef[] = [
         interiorX: 0,
         interiorZ: -3.4,
         interiorRadius: 4.8,
+        targetNpcId: 'studio-nova',
         requireInteract: true,
         interactPrompt: 'Brief with Producer Nova on Emerald Royale',
         dialogue: 'Nova: "Emerald Cay’s Reserve Cage moves $15K in chips tonight. Grab patrol schedules from Metro Precinct first."',
@@ -698,6 +1096,7 @@ export const MISSIONS: MissionDef[] = [
         interiorX: 0,
         interiorZ: -5.5,
         interiorRadius: 4.8,
+        targetNpcId: 'safehouse-mina',
         requireInteract: true,
         interactPrompt: 'Stash Emerald Royale Score',
         triggerHeatLevel: 0,
@@ -710,12 +1109,32 @@ export const MISSIONS: MissionDef[] = [
     title: 'Runway Midnight Extraction',
     district: 'Sol Coast Airfield',
     category: 'SMUGGLER',
+    difficulty: 3,
     description: 'Brief with Pilot Ace inside Sol Airfield Hangar, hit 130+ MPH on the runway, grab cargo at Port Sol, and deliver to Marina Cove Yacht Club.',
-    startX: -860,
-    startZ: -380,
-    startRadius: 13,
+    startX: -814.5,
+    startZ: -380.0,
+    startRadius: 5.0,
     timeLimitSec: 220,
     rewardCash: 9000,
+    giver: {
+      npcId: 'hangar-ace',
+      name: 'Pilot Ace',
+      role: 'Private Charter Captain',
+      locationLabel: 'Inside Sol Airfield Private Hangar',
+      accentColor: '#2cf3ff',
+      avatarIndex: 0,
+      indoorVenueId: 'port-hangar',
+      facingYaw: 0,
+      greeting: 'Turboprops are spooling down, which means my land-side courier needs to move fast.',
+      briefing:
+        'Test your top gear down our 320m Executive Runway at 130+ MPH, snag the charter cargo crate at Port Sol under Heat Level 2, and deliver it straight to Captain Vega inside Marina Cove Yacht Club.',
+      intelPrompt: 'Can any car hit 130 MPH on the runway?',
+      intelResponse:
+        'Start from the south threshold at z = -220 and stay flat-out north — our runway is 320 meters of pure dead-flat asphalt.',
+      acceptLine: 'Warm up the engine down the north runway at 130+ MPH, then grab the crate at Port Sol.',
+      inProgressLine: '130+ MPH on the runway, Port Sol cargo crate, then Captain Vega at Marina Yacht Club!',
+      replayGreeting: 'Another midnight charter crate just cleared customs — ready for another $9,000 extraction?',
+    },
     steps: [
       {
         label: 'Enter Sol Airfield Private Hangar & meet Pilot Ace [E]',
@@ -726,6 +1145,7 @@ export const MISSIONS: MissionDef[] = [
         interiorX: -2.6,
         interiorZ: -5.8,
         interiorRadius: 4.8,
+        targetNpcId: 'hangar-ace',
         requireInteract: true,
         interactPrompt: 'Accept Extraction Flight Orders from Pilot Ace',
         dialogue: 'Pilot Ace: "Warm up the engine down the north runway at 130+ MPH, then grab the crate at Port Sol."',
@@ -741,7 +1161,7 @@ export const MISSIONS: MissionDef[] = [
       {
         label: 'Grab the charter cargo case at Port Sol [E]',
         x: -470,
-        z: 258,
+        z: 244,
         radius: 13,
         requireInteract: true,
         interactPrompt: 'Secure Charter Cargo Crate',
@@ -757,6 +1177,7 @@ export const MISSIONS: MissionDef[] = [
         interiorX: -5.2,
         interiorZ: 1.8,
         interiorRadius: 4.8,
+        targetNpcId: 'marina-vega',
         requireInteract: true,
         interactPrompt: 'Deliver Charter Cargo to Captain Vega',
         triggerHeatLevel: 0,
@@ -768,12 +1189,33 @@ export const MISSIONS: MissionDef[] = [
     title: 'Civic Evidence Recovery',
     district: 'Biscayne Civic & Medical',
     category: 'PURSUIT',
+    difficulty: 2,
     description: 'Take Detective Morales’s lead at Metro Precinct, recover missing evidence in Bayview Park under Heat, and secure it at Biscayne Medical.',
-    startX: -200,
-    startZ: -155,
-    startRadius: 12,
+    startX: -215.5,
+    startZ: -155.0,
+    startRadius: 5.0,
     timeLimitSec: 200,
     rewardCash: 8000,
+    giver: {
+      npcId: 'precinct-morales',
+      name: 'Detective Morales',
+      role: 'Metro Major Crimes',
+      locationLabel: 'Inside Sol Coast Metro Precinct',
+      accentColor: '#5cb3ff',
+      avatarIndex: 3,
+      uniform: 'security',
+      indoorVenueId: 'sol-precinct',
+      facingYaw: 0,
+      greeting: 'Good timing. A crucial toxicology case disappeared in transit — and I need an off-the-books recovery.',
+      briefing:
+        'Recover the missing lab briefcase stashed in Bayview Observatory Park. Rival interceptors will spike your tracker to Heat Level 2 the moment you grab it — race straight south and hand the sealed case to Dr. Lin inside Biscayne Coastal Medical.',
+      intelPrompt: 'Where is Biscayne Medical Center?',
+      intelResponse:
+        'Just one block south of this precinct on Wynwood Blvd! Once you step inside Dr. Lin’s doors, the pursuit drops off.',
+      acceptLine: 'The missing lab case was stashed at Bayview Observatory Park. Grab it fast!',
+      inProgressLine: 'Get the evidence briefcase from Bayview Park and hand it directly to Dr. Lin!',
+      replayGreeting: 'We have another priority lab transfer from Bayview Park if you want $8,000.',
+    },
     steps: [
       {
         label: 'Enter Sol Coast Metro Precinct & talk to Detective Morales [E]',
@@ -784,6 +1226,7 @@ export const MISSIONS: MissionDef[] = [
         interiorX: -2.0,
         interiorZ: -5.4,
         interiorRadius: 4.8,
+        targetNpcId: 'precinct-morales',
         requireInteract: true,
         interactPrompt: 'Get Recovery Lead from Detective Morales',
         dialogue: 'Morales: "The missing lab case was stashed at Bayview Observatory Park. Grab it fast!"',
@@ -807,6 +1250,7 @@ export const MISSIONS: MissionDef[] = [
         interiorX: 0,
         interiorZ: -6.8,
         interiorRadius: 4.8,
+        targetNpcId: 'med-drlin',
         requireInteract: true,
         interactPrompt: 'Hand Evidence Case to Dr. Lin',
         triggerHeatLevel: 0,
@@ -818,12 +1262,31 @@ export const MISSIONS: MissionDef[] = [
     title: 'Three-Island Ocean Marathon',
     district: 'Emerald Cay',
     category: 'RACE',
+    difficulty: 3,
     description: 'High-speed ocean highway marathon linking Key Sol, Emerald Cay, Starlight Key, and all three neon causeway bridges.',
-    startX: 140,
-    startZ: -155,
-    startRadius: 12,
+    startX: 154.5,
+    startZ: -156,
+    startRadius: 5.0,
     timeLimitSec: 160,
     rewardCash: 9500,
+    giver: {
+      npcId: 'giver-rhea',
+      name: 'Capt. Rhea Castillo',
+      role: 'Tri-Island Grand Steward',
+      locationLabel: 'Ocean Drive Causeway Overlook',
+      accentColor: '#46f7b4',
+      avatarIndex: 2,
+      facingYaw: -Math.PI * 0.5,
+      greeting: 'All three islands — Key Sol, Emerald Cay, and Starlight Key — one non-stop ocean highway marathon.',
+      briefing:
+        'Cross Key Sol Causeway east, fly across Emerald Causeway around the Emerald Cay Casino Straight, loop north over the Island Link Bridge to Starlight Key’s North Point, and sprint west over North Bay Causeway to the Ocean Drive finish inside 160 seconds.',
+      intelPrompt: 'What’s the biggest trap on the marathon?',
+      intelResponse:
+        'The Emerald Cay east straight tempts you to stay flat-out — brake early before turning back west to catch the Island Link Bridge!',
+      acceptLine: 'Three bridges, three islands, $9,500 on the line — GO!',
+      inProgressLine: 'Hit Key Sol, Emerald Cay, Starlight Key, and finish back on Ocean Drive!',
+      replayGreeting: 'Ready to defend the Three-Island Ocean Marathon crown?',
+    },
     steps: [
       { label: 'Cross Key Sol Causeway eastbound', x: 200, z: -200, radius: 16, requireInCar: true },
       { label: 'Fly east across Emerald Causeway onto Emerald Cay', x: 403, z: -200, radius: 16, requireInCar: true },
@@ -838,12 +1301,32 @@ export const MISSIONS: MissionDef[] = [
     title: 'Sol Beach Iron Challenge',
     district: 'Ocean Drive',
     category: 'EXPLORE',
+    difficulty: 1,
     description: 'Check in with Coach Darius at Sol Beach Iron & Surf Club, then sprint the boardwalk, golden dunes, and South Pier on foot.',
-    startX: 140,
-    startZ: 115,
-    startRadius: 11,
+    startX: 124.5,
+    startZ: 115.0,
+    startRadius: 5.0,
     timeLimitSec: 0,
     rewardCash: 4800,
+    giver: {
+      npcId: 'gym-darius',
+      name: 'Coach Darius',
+      role: 'Surf & Iron Performance Coach',
+      locationLabel: 'Inside Sol Beach Iron & Surf Club',
+      accentColor: '#ffcf5c',
+      avatarIndex: 3,
+      indoorVenueId: 'ocean-gym',
+      facingYaw: 0,
+      greeting: 'No sports cars allowed on this one — pure coastal grit and cardio!',
+      briefing:
+        'Sprint north on foot to the Boardwalk Espresso Stand, cut east over the North Sol Beach Golden Dunes, and finish strong all the way out at South Pier Lighthouse Pavilion for a $4,800 club sponsor prize.',
+      intelPrompt: 'Can I grab a Sprint Turbo before running?',
+      intelResponse:
+        'Smart thinking — grab my $20 Day Pass right here and you’ll get a 40-second Coastal Sprint Turbo to fly down the beach!',
+      acceptLine: 'Clock is rolling! Sprint north on the boardwalk, hit the dunes, and finish at South Pier!',
+      inProgressLine: 'Boardwalk Espresso Stand, North Dunes, then South Pier Lighthouse — all on foot!',
+      replayGreeting: 'Ready for another round of the Sol Beach Iron Challenge?',
+    },
     steps: [
       {
         label: 'Enter Sol Beach Iron & Surf Club & check in with Coach Darius [E]',
@@ -854,6 +1337,7 @@ export const MISSIONS: MissionDef[] = [
         interiorX: -2.4,
         interiorZ: -7.4,
         interiorRadius: 4.8,
+        targetNpcId: 'gym-darius',
         requireInteract: true,
         interactPrompt: 'Start Iron Challenge with Coach Darius',
         dialogue: 'Coach Darius: "Clock is rolling! Sprint north on the boardwalk, hit the dunes, and finish at South Pier!"',
@@ -868,12 +1352,32 @@ export const MISSIONS: MissionDef[] = [
     title: 'Starlight Platinum Master',
     district: 'Emerald Cay',
     category: 'CONTRACT',
+    difficulty: 2,
     description: 'Collect Producer Nova’s unreleased master reel from Starlight Sound Studio, rocket across North Bay Causeway, and drop it at Club Neon.',
-    startX: 472,
-    startZ: -200,
-    startRadius: 12,
+    startX: 483.5,
+    startZ: -200.0,
+    startRadius: 5.0,
     timeLimitSec: 190,
     rewardCash: 7200,
+    giver: {
+      npcId: 'casino-camila',
+      name: 'Croupier Camila',
+      role: 'Emerald Royale High-Roller Host',
+      locationLabel: 'Inside The Emerald Royale Casino',
+      accentColor: '#46f7b4',
+      avatarIndex: 5,
+      indoorVenueId: 'emerald-casino',
+      facingYaw: 0,
+      greeting: 'Between roulette spins, one of our VIP record executives asked me to find a fearless driver.',
+      briefing:
+        'Pick up Producer Nova’s unreleased Platinum Master Reel inside Starlight Sound Studio, blast west across North Bay Causeway at 105+ MPH, and deliver it directly to Club Neon’s DJ Booth inside 190 seconds.',
+      intelPrompt: 'Can I also play roulette while I’m here?',
+      intelResponse:
+        'Always! Place a $100 wager at my Emerald Royale table anytime for a shot at the $500 Emerald Zero jackpot.',
+      acceptLine: 'Nova has the Platinum Master waiting on Starlight Key — get it to Club Neon before midnight!',
+      inProgressLine: 'Starlight Sound Studio for the master reel, 105+ MPH over North Bay Causeway, then Club Neon!',
+      replayGreeting: 'Another VIP master tape courier job just opened up — care to spin the streets for $7,200?',
+    },
     steps: [
       {
         label: 'Enter Starlight Sound Studio & collect the Platinum Master Reel [E]',
@@ -884,6 +1388,7 @@ export const MISSIONS: MissionDef[] = [
         interiorX: 0,
         interiorZ: -3.4,
         interiorRadius: 4.8,
+        targetNpcId: 'studio-nova',
         requireInteract: true,
         interactPrompt: 'Collect Platinum Master Reel from Nova',
         dialogue: 'Nova: "That master reel debuts at Club Neon in 3 minutes — hit 105+ MPH across North Bay Causeway!"',
@@ -911,6 +1416,8 @@ export const MISSIONS: MissionDef[] = [
     ],
   },
 ];
+
+export type QuestMarkerState = 'available' | 'replayable' | 'in_progress' | 'turn_in' | 'none';
 
 export interface ActiveMissionState {
   def: MissionDef;
@@ -946,12 +1453,25 @@ export class MissionManager {
     this.bestTimes[id] = Number(sec.toFixed(1));
   }
 
-  public startMission(id: string): MissionDef | null {
+  public startMission(
+    id: string,
+    opts?: { acceptedFromNpcId?: string },
+  ): MissionDef | null {
     const def = MISSIONS.find((m) => m.id === id);
     if (!def) return null;
+    // If accepted directly from the same indoor NPC who is Step 0's briefing target,
+    // advance straight to Step 1 so the player never has to press [E] twice on the same character!
+    let initialStep = 0;
+    if (
+      opts?.acceptedFromNpcId &&
+      def.steps.length > 1 &&
+      def.steps[0].targetNpcId === opts.acceptedFromNpcId
+    ) {
+      initialStep = 1;
+    }
     this.active = {
       def,
-      stepIndex: 0,
+      stepIndex: initialStep,
       elapsedSec: 0,
       remainingSec: def.timeLimitSec,
     };
@@ -966,14 +1486,47 @@ export class MissionManager {
     return def;
   }
 
-  public findNearbyStartBeacon(x: number, z: number): MissionDef | null {
-    if (this.active) return null;
+  /** Finds a mission given by an indoor venue NPC (by Indoor NPC ID). */
+  public findMissionByIndoorNpc(npcId: string): MissionDef | null {
+    return MISSIONS.find((m) => m.giver.indoorVenueId && m.giver.npcId === npcId) ?? null;
+  }
+
+  /** Finds an outdoor sidewalk/plaza Mission Giver NPC within conversation range. */
+  public findNearbyOutdoorGiver(x: number, z: number): MissionDef | null {
+    let best: MissionDef | null = null;
+    let bestDist = Infinity;
     for (const m of MISSIONS) {
-      if (distXZ(x, z, m.startX, m.startZ) <= m.startRadius) {
-        return m;
+      if (m.giver.indoorVenueId) continue;
+      const d = distXZ(x, z, m.startX, m.startZ);
+      if (d <= m.startRadius && d < bestDist) {
+        bestDist = d;
+        best = m;
       }
     }
-    return null;
+    return best;
+  }
+
+  /** Legacy helper retained for tests: finds nearest outdoor mission giver within startRadius when no mission is active. */
+  public findNearbyStartBeacon(x: number, z: number): MissionDef | null {
+    if (this.active) return null;
+    return this.findNearbyOutdoorGiver(x, z);
+  }
+
+  /** Computes the classic RPG overhead marker state (! / ? / ✓) for any NPC ID (indoor or outdoor). */
+  public getNpcQuestMarkerState(npcId: string): QuestMarkerState {
+    if (this.active) {
+      const step = this.active.def.steps[this.active.stepIndex];
+      if (step.targetNpcId === npcId) {
+        return 'turn_in';
+      }
+      if (this.active.def.giver.npcId === npcId) {
+        return 'in_progress';
+      }
+      return 'none';
+    }
+    const offered = MISSIONS.find((m) => m.giver.npcId === npcId);
+    if (!offered) return 'none';
+    return this.completedIds.has(offered.id) ? 'replayable' : 'available';
   }
 
   public trackNearestMission(x: number, z: number): MissionDef | null {
@@ -1020,7 +1573,25 @@ export class MissionManager {
     if (this.trackedMissionId) {
       const m = MISSIONS.find((d) => d.id === this.trackedMissionId);
       if (m) {
-        return { x: m.startX, z: m.startZ, label: `Mission: ${m.title}`, isActiveObjective: false };
+        if (m.giver.indoorVenueId && activeInteriorId === m.giver.indoorVenueId) {
+          const venue = INTERIORS.find((v) => v.id === m.giver.indoorVenueId);
+          const npc = venue?.npcs.find((n) => n.id === m.giver.npcId);
+          if (npc) {
+            return {
+              x: npc.x,
+              z: npc.z,
+              label: `Talk to ${m.giver.name}: ${m.title}`,
+              isActiveObjective: false,
+              isIndoorTarget: true,
+            };
+          }
+        }
+        return {
+          x: m.startX,
+          z: m.startZ,
+          label: `${m.giver.name}: ${m.title}`,
+          isActiveObjective: false,
+        };
       }
     }
     return null;
@@ -1074,7 +1645,7 @@ export class MissionManager {
         return {
           type: 'fail',
           setHeatLevel: 0,
-          message: `${failedTitle} — Time expired! Head back to retry anytime.`,
+          message: `${failedTitle} — Time expired! Speak to the contact again to retry.`,
         };
       }
     }
@@ -1139,7 +1710,7 @@ export class MissionManager {
       return {
         type: 'step',
         setHeatLevel: step.triggerHeatLevel,
-        message: step.dialogue ?? `Checkpoint reached! Next: ${nextStep.label}`,
+        message: step.dialogue ?? `Objective reached! Next: ${nextStep.label}`,
       };
     }
 
@@ -1152,6 +1723,12 @@ export interface MissionBeaconRenderer {
   update: (elapsed: number, manager: MissionManager, activeInteriorId?: InteriorId | null) => void;
 }
 
+/**
+ * Renders ONLY active mission objective waypoints (gold driving/checkpoint ring outdoors
+ * and compact warm gold waypoint ring indoors). Mission Giver NPCs themselves are rendered
+ * by MissionNpcRenderer with floating classic RPG `!` / `?` overhead quest markers instead
+ * of giant street-blocking laser pillars!
+ */
 export function createMissionBeacons(scene: THREE.Scene): MissionBeaconRenderer {
   const root = new THREE.Group();
 
@@ -1160,11 +1737,11 @@ export function createMissionBeacons(scene: THREE.Scene): MissionBeaconRenderer 
     const beamMat = new THREE.MeshBasicMaterial({
       color: colorHex,
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.22,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.55, radius * 0.72, height, 18, 1, true), beamMat);
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.5, radius * 0.68, height, 18, 1, true), beamMat);
     beam.position.y = height * 0.5;
     g.add(beam);
 
@@ -1185,29 +1762,26 @@ export function createMissionBeacons(scene: THREE.Scene): MissionBeaconRenderer 
       emissiveIntensity: 2.2,
       roughness: 0.2,
     });
-    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(1.15, 0), gemMat);
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.95, 0), gemMat);
     gem.position.y = 3.2;
     g.add(gem);
 
     return g;
   };
 
-  // Start beacons for all missions (Cyan = new, Mint = completed)
-  const startBeacons = MISSIONS.map((m) => {
-    const b = makeBeacon(0x2cf3ff, 3.6, 36);
-    b.position.set(m.startX, getGroundHeight(m.startX, m.startZ), m.startZ);
-    root.add(b);
-    return { mission: m, group: b };
-  });
-
-  // Active objective gold checkpoint beacon + compact indoor objective gem
-  const activeBeacon = makeBeacon(0xffcf5c, 5.2, 62);
+  // Active objective gold checkpoint beacon + compact indoor objective ring
+  const activeBeacon = makeBeacon(0xffcf5c, 4.8, 52);
   activeBeacon.visible = false;
   root.add(activeBeacon);
 
-  const indoorBeacon = makeBeacon(0xffcf5c, 1.4, 3.2);
+  const indoorBeacon = makeBeacon(0xffcf5c, 1.15, 2.6);
   indoorBeacon.visible = false;
   root.add(indoorBeacon);
+
+  // Subtle GPS highlight ring when tracking an unstarted mission from the Quest Journal
+  const trackedRing = makeBeacon(0x2cf3ff, 2.2, 26);
+  trackedRing.visible = false;
+  root.add(trackedRing);
 
   scene.add(root);
 
@@ -1215,24 +1789,9 @@ export function createMissionBeacons(scene: THREE.Scene): MissionBeaconRenderer 
     root,
     update(elapsed: number, manager: MissionManager, activeInteriorId: InteriorId | null = null) {
       const pulse = 1 + Math.sin(elapsed * 3.5) * 0.1;
-      for (const item of startBeacons) {
-        item.group.visible = manager.active === null && activeInteriorId === null;
-        if (item.group.visible) {
-          const isDone = manager.completedIds.has(item.mission.id);
-          const color = isDone ? 0x46f7b4 : 0x2cf3ff;
-          item.group.children.forEach((child) => {
-            const mat = (child as THREE.Mesh).material as THREE.MeshBasicMaterial | THREE.MeshStandardMaterial;
-            mat.color.setHex(color);
-            if ('emissive' in mat) mat.emissive.setHex(color);
-          });
-          const gem = item.group.children[2];
-          gem.rotation.y = elapsed * 2.1;
-          gem.position.y = 3.2 + Math.sin(elapsed * 2.8) * 0.45;
-          item.group.children[1].scale.set(pulse, pulse, 1);
-        }
-      }
 
       if (manager.active) {
+        trackedRing.visible = false;
         const step = manager.active.def.steps[manager.active.stepIndex];
         if (
           step.requireInteriorId &&
@@ -1248,7 +1807,7 @@ export function createMissionBeacons(scene: THREE.Scene): MissionBeaconRenderer 
             indoorBeacon.position.set(wp.x, wp.y, wp.z);
             const gem = indoorBeacon.children[2];
             gem.rotation.y = elapsed * 3.4;
-            gem.position.y = 1.6 + Math.sin(elapsed * 4.0) * 0.22;
+            gem.position.y = 1.6 + Math.sin(elapsed * 4.0) * 0.2;
             indoorBeacon.children[1].scale.set(pulse, pulse, 1);
           } else {
             indoorBeacon.visible = false;
@@ -1267,6 +1826,21 @@ export function createMissionBeacons(scene: THREE.Scene): MissionBeaconRenderer 
       } else {
         activeBeacon.visible = false;
         indoorBeacon.visible = false;
+        if (manager.trackedMissionId && activeInteriorId === null) {
+          const m = MISSIONS.find((d) => d.id === manager.trackedMissionId);
+          if (m) {
+            trackedRing.visible = true;
+            trackedRing.position.set(m.startX, getGroundHeight(m.startX, m.startZ), m.startZ);
+            const gem = trackedRing.children[2];
+            gem.rotation.y = elapsed * 2.4;
+            gem.position.y = 3.0 + Math.sin(elapsed * 3.0) * 0.35;
+            trackedRing.children[1].scale.set(pulse, pulse, 1);
+          } else {
+            trackedRing.visible = false;
+          }
+        } else {
+          trackedRing.visible = false;
+        }
       }
     },
   };

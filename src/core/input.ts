@@ -4,11 +4,14 @@ export interface InputSnapshot {
   handbrakeOrJump: boolean;
   sprint: boolean;
   horn: boolean;
+  blocking: boolean;
   mouseDX: number;
   mouseDY: number;
   wheelDelta: number;
   // Single-frame edge triggers
   interactPressed: boolean;
+  attackPressed: boolean;
+  journalPressed: boolean;
   cameraCyclePressed: boolean;
   timeCyclePressed: boolean;
   paintCyclePressed: boolean;
@@ -18,7 +21,7 @@ export interface InputSnapshot {
   quickSavePressed: boolean;
   audioTogglePressed: boolean;
   pausePressed: boolean;
-  floorDigitPressed: 0 | 1 | 2 | 3;
+  floorDigitPressed: 0 | 1 | 2 | 3 | 4;
 }
 
 const GAME_CONTROL_CODES = new Set([
@@ -28,6 +31,10 @@ const GAME_CONTROL_CODES = new Set([
   'KeyD',
   'KeyE',
   'KeyF',
+  'KeyG',
+  'KeyJ',
+  'KeyQ',
+  'KeyV',
   'KeyC',
   'KeyT',
   'KeyP',
@@ -39,6 +46,7 @@ const GAME_CONTROL_CODES = new Set([
   'Digit1',
   'Digit2',
   'Digit3',
+  'Digit4',
   'Space',
   'ArrowUp',
   'ArrowDown',
@@ -54,6 +62,10 @@ export class InputManager {
   private mouseDY = 0;
   private wheelDelta = 0;
   private dragging = false;
+  private leftDownAt = 0;
+  private leftDragDist = 0;
+  private rightMouseHeld = false;
+  private mouseAttackQueued = false;
   private lastX = 0;
   private lastY = 0;
   public pointerLocked = false;
@@ -80,6 +92,10 @@ export class InputManager {
     this.keys.clear();
     this.justPressed.clear();
     this.dragging = false;
+    this.rightMouseHeld = false;
+    this.mouseAttackQueued = false;
+    this.leftDownAt = 0;
+    this.leftDragDist = 0;
   }
 
   private syncModifierKeys(e: KeyboardEvent | MouseEvent): void {
@@ -145,15 +161,41 @@ export class InputManager {
     if (document.activeElement instanceof HTMLElement && document.activeElement !== this.canvas) {
       document.activeElement.blur();
     }
-    if (e.button === 0 || e.button === 2) {
-      this.dragging = true;
-      this.lastX = e.clientX;
-      this.lastY = e.clientY;
+    if (e.button === 0) {
+      if (this.pointerLocked) {
+        // When pointer-locked, left-click fires crisp melee immediately!
+        this.mouseAttackQueued = true;
+      } else {
+        this.dragging = true;
+        this.leftDownAt = performance.now();
+        this.leftDragDist = 0;
+        this.lastX = e.clientX;
+        this.lastY = e.clientY;
+      }
+    } else if (e.button === 2) {
+      this.rightMouseHeld = true;
+      if (!this.pointerLocked) {
+        this.dragging = true;
+        this.lastX = e.clientX;
+        this.lastY = e.clientY;
+      }
     }
   };
 
   private onMouseUp = (e: MouseEvent): void => {
     this.syncModifierKeys(e);
+    if (e.button === 0 && !this.pointerLocked && this.leftDownAt > 0) {
+      const heldMs = performance.now() - this.leftDownAt;
+      // Quick click on canvas (not a camera orbit drag) triggers melee attack cleanly!
+      if (heldMs < 240 && this.leftDragDist < 8) {
+        this.mouseAttackQueued = true;
+      }
+      this.leftDownAt = 0;
+      this.leftDragDist = 0;
+    }
+    if (e.button === 2) {
+      this.rightMouseHeld = false;
+    }
     this.dragging = false;
   };
 
@@ -163,8 +205,11 @@ export class InputManager {
       this.mouseDX += e.movementX;
       this.mouseDY += e.movementY;
     } else if (this.dragging) {
-      this.mouseDX += e.clientX - this.lastX;
-      this.mouseDY += e.clientY - this.lastY;
+      const dx = e.clientX - this.lastX;
+      const dy = e.clientY - this.lastY;
+      this.mouseDX += dx;
+      this.mouseDY += dy;
+      this.leftDragDist += Math.hypot(dx, dy);
       this.lastX = e.clientX;
       this.lastY = e.clientY;
     }
@@ -178,6 +223,7 @@ export class InputManager {
     this.pointerLocked = document.pointerLockElement === this.canvas;
     if (!this.pointerLocked) {
       this.dragging = false;
+      this.rightMouseHeld = false;
     }
   };
 
@@ -211,10 +257,14 @@ export class InputManager {
       handbrakeOrJump: this.keys.has('Space'),
       sprint: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
       horn: this.keys.has('KeyH'),
+      blocking: this.keys.has('KeyQ') || (this.pointerLocked && this.rightMouseHeld),
       mouseDX: this.mouseDX,
       mouseDY: this.mouseDY,
       wheelDelta: this.wheelDelta,
       interactPressed: this.justPressed.has('KeyE') || this.justPressed.has('KeyF'),
+      attackPressed:
+        this.mouseAttackQueued || this.justPressed.has('KeyG') || this.justPressed.has('KeyV'),
+      journalPressed: this.justPressed.has('KeyJ'),
       cameraCyclePressed: this.justPressed.has('KeyC'),
       timeCyclePressed: this.justPressed.has('KeyT'),
       paintCyclePressed: this.justPressed.has('KeyP'),
@@ -230,10 +280,13 @@ export class InputManager {
           ? 2
           : this.justPressed.has('Digit3')
             ? 3
-            : 0,
+            : this.justPressed.has('Digit4')
+              ? 4
+              : 0,
     };
 
     this.justPressed.clear();
+    this.mouseAttackQueued = false;
     this.mouseDX = 0;
     this.mouseDY = 0;
     this.wheelDelta = 0;

@@ -19,7 +19,10 @@ import {
   createInitialPlayerState,
   createPlayerMesh,
   findNearestVehicle,
+  stepPlayerCombat,
   stepPlayerOnFoot,
+  triggerPlayerMeleeAttack,
+  type MeleeCombatEvent,
   type PlayerState,
 } from './entities/player';
 import {
@@ -45,7 +48,8 @@ import {
 } from './entities/vehicle';
 import { CameraController } from './systems/camera';
 import { CrashEffectsSystem } from './systems/crashEffects';
-import { MissionManager, createMissionBeacons } from './systems/missions';
+import { MissionManager, createMissionBeacons, type MissionDef } from './systems/missions';
+import { createMissionNpcRenderer } from './systems/missionNpcs';
 import {
   clearWorldSave,
   loadWorld,
@@ -59,6 +63,8 @@ import { WorldActivityManager, createWorldActivityVisuals } from './systems/worl
 import type { RagdollPhysicsWorld } from './systems/ragdollWorld';
 import { HudController } from './ui/hud';
 import { MinimapRenderer } from './ui/minimap';
+import { NpcDialogueController, type DialogueOption } from './ui/npcDialogue';
+import { QuestJournalController } from './ui/questJournal';
 import {
   INTERIOR_PROP_KINDS,
   INTERIOR_TEXTURE_KEYS,
@@ -87,6 +93,7 @@ import {
   interiorLocalToWorld,
   stepPlayerInInterior,
   type InteriorDef,
+  type InteriorNpcDef,
 } from './world/interiors';
 import { SkySystem, TIME_PRESETS, formatTimeLabel } from './world/sky';
 import { buildStreetProps } from './world/streetProps';
@@ -103,17 +110,17 @@ async function bootstrap(): Promise<void> {
   const hudEl = document.getElementById('hud');
 
   const tips = [
-    'Tip: Explore 16 enterable multi-room buildings across 21 districts — including The Emerald Royale Casino, Metro Precinct & Sol Airfield.',
-    'Tip: Spin the Roulette wheel inside The Emerald Royale Casino on Emerald Cay or race 150+ MPH down Sol Coast Airfield’s runway.',
-    'Tip: Open [Esc] Menu and click any of the 23 missions to instantly lock your GPS onto its start beacon.',
+    'Tip: Look for glowing golden [!] markers above sidewalk & indoor contacts — press [E] to talk, ask for intel, and accept contracts!',
+    'Tip: Press [J] anytime to open your full Mission Journal, inspect all 23 contracts, and lock GPS directly onto any contact.',
+    'Tip: On foot, tap Left-Click (or [G]) for a 3-hit melee combo (Jab → Cross → Power Kick KO) and hold [Q] or Right-Click to guard!',
     'Tip: Pull into any orange Respray Bay in a car and press [E] to swap paint and clear City Heat.',
   ];
   if (loadingTip) {
     loadingTip.textContent = tips[Math.floor(Math.random() * tips.length)];
   }
 
-  // Total real tracked asset items: 41 core game assets + 68 Blender/CC0 props + 8 interior PBR sets + world build + GPU warm-up
-  const totalSteps = 41 + INTERIOR_PROP_KINDS.length + INTERIOR_TEXTURE_KEYS.length + 3;
+  // Total real tracked asset items: 47 core game assets (incl. 6 Blender combat clips) + Blender/CC0 props + 8 interior PBR sets + world build + GPU warm-up
+  const totalSteps = 47 + INTERIOR_PROP_KINDS.length + INTERIOR_TEXTURE_KEYS.length + 3;
   let completedSteps = 0;
   const advanceLoading = (label?: string, count = 1) => {
     completedSteps = Math.min(totalSteps, completedSteps + count);
@@ -235,6 +242,7 @@ async function bootstrap(): Promise<void> {
   }
 
   const playerMesh = createPlayerMesh(scene);
+  const missionNpcRenderer = createMissionNpcRenderer(scene);
 
   // Ambient AI traffic cars (112 across 7 real 3D models with invisible horizon streaming),
   // 216 varied locals & joggers across 52 citywide stroll corridors, & 13 coastal boats/ships
@@ -305,6 +313,7 @@ async function bootstrap(): Promise<void> {
   if (assets.pedestrianGltfs.length > 0) {
     pedestrianMeshes.attachGltfPeople((idx) => assets.clonePedestrian(idx));
     interiorSystem.attachGltfNpcs((idx, uniform) => assets.clonePedestrian(idx, uniform));
+    missionNpcRenderer.attachGltfPeople((idx, uniform) => assets.clonePedestrian(idx, uniform));
   }
 
   if (propsMap.size > 0) {
@@ -323,12 +332,15 @@ async function bootstrap(): Promise<void> {
   cameraCtrl.yaw = player.yaw;
   const hud = new HudController();
   const minimap = new MinimapRenderer(minimapCanvas);
+  const npcDialogue = new NpcDialogueController();
+  const questJournal = new QuestJournalController();
   const sound = new SoundEngine();
   const crashEffects = new CrashEffectsSystem(scene);
 
   let paused = false;
   let elapsed = 0;
   let autoSaveTimer = 0;
+  let brawlKnockouts = 0;
   let lastDistrictId: DistrictId = getDistrictAt(player.x, player.z).id;
   let activeInterior: InteriorDef | null = null;
   let interiorTransitionCooldown = 0;
@@ -484,8 +496,472 @@ async function bootstrap(): Promise<void> {
   if (restoredSave) {
     hud.showToast('Welcome back to Sol Coast — persistent world restored.', 'success');
   } else {
-    hud.showToast('Welcome to Sol Coast! Hit [W] to cruise Ocean Drive or [E] to walk on foot.', 'info');
+    hud.showToast('Welcome to Sol Coast! Talk to [!] contacts ([E]), open [J] Quest Journal, or [LMB/G] melee on foot.', 'info');
   }
+
+  // ─── UNIFIED RPG NPC CONVERSATION & QUEST BRIEFING BUILDERS ──────────────────
+  const getBestTimeFor = (missionId: string): number | undefined => {
+    const raw = Object.prototype.hasOwnProperty.call(missions.bestTimes, missionId)
+      ? missions.bestTimes[missionId]
+      : undefined;
+    return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : undefined;
+  };
+
+  const openQuestJournal = () => {
+    input.clearAll();
+    input.releasePointerLock();
+    sound.silenceContinuous();
+    questJournal.open(missions, {
+      onTrackMission: (missionId) => {
+        missions.trackedMissionId = missionId;
+        const found = missions.getCurrentTarget(activeInterior?.id ?? null);
+        sound.playChime('checkpoint');
+        hud.showToast(found ? `GPS locked: ${found.label}` : 'GPS waypoint set!', 'info');
+      },
+      onAbandonMission: () => {
+        const cancelled = missions.cancelMission();
+        if (cancelled) {
+          pursuit.clearHeat();
+          hud.showToast(`Abandoned ${cancelled.title}`, 'warn');
+        }
+      },
+      onClose: () => {
+        input.clearAll();
+      },
+    });
+  };
+
+  const openOutdoorGiverDialogue = (mission: MissionDef) => {
+    input.clearAll();
+    input.releasePointerLock();
+    sound.silenceContinuous();
+    sound.playChime('checkpoint');
+
+    const g = mission.giver;
+    const isActiveThis = missions.active?.def.id === mission.id;
+    const isActiveOther = missions.active !== null && !isActiveThis;
+    const isDone = missions.completedIds.has(mission.id);
+    const status = isActiveThis ? 'active' : isDone ? 'replayable' : 'available';
+
+    const options: DialogueOption[] = [];
+    if (isActiveThis) {
+      options.push({
+        id: 'abandon',
+        label: `Abandon "${mission.title}"`,
+        sublabel: 'Cancel active contract and clear Heat',
+        tone: 'danger',
+        onSelect: () => {
+          missions.cancelMission();
+          pursuit.clearHeat();
+          npcDialogue.close();
+          hud.showToast(`Abandoned ${mission.title}`, 'warn');
+        },
+      });
+    } else if (!isActiveOther) {
+      options.push({
+        id: 'accept',
+        label: isDone ? `Replay Mission: ${mission.title}` : `Accept Mission: ${mission.title}`,
+        sublabel: `Reward +$${mission.rewardCash.toLocaleString()} · ${mission.timeLimitSec > 0 ? `${mission.timeLimitSec}s timer` : 'Untimed'}`,
+        tone: 'quest',
+        onSelect: () => {
+          const started = missions.startMission(mission.id);
+          npcDialogue.close();
+          if (started) {
+            sound.playChime('complete');
+            hud.showToast(`${g.name}: "${g.acceptLine}"`, 'success');
+          }
+        },
+      });
+    } else {
+      options.push({
+        id: 'busy',
+        label: `Finish "${missions.active!.def.title}" first`,
+        sublabel: 'Only one active contract can run at a time (or cancel with [X])',
+        tone: 'neutral',
+        disabled: true,
+        onSelect: () => {},
+      });
+    }
+
+    options.push({
+      id: 'intel',
+      label: g.intelPrompt,
+      sublabel: 'Ask for local tips & route intel',
+      tone: 'intel',
+      onSelect: () => {
+        sound.playChime('checkpoint');
+        npcDialogue.setSpeech(g.intelResponse);
+      },
+    });
+
+    options.push({
+      id: 'leave',
+      label: 'Catch you later',
+      tone: 'neutral',
+      onSelect: () => npcDialogue.close(),
+    });
+
+    npcDialogue.open(
+      {
+        npcName: g.name,
+        npcRole: g.role,
+        locationLabel: g.locationLabel,
+        accentColor: g.accentColor,
+        speechText: isActiveThis ? g.inProgressLine : isDone ? g.replayGreeting : g.greeting,
+        questCard: {
+          mission,
+          status,
+          bestTimeSec: getBestTimeFor(mission.id),
+          currentStepIndex: isActiveThis ? missions.active!.stepIndex : undefined,
+        },
+        options,
+      },
+      () => input.clearAll(),
+    );
+  };
+
+  const openIndoorNpcDialogue = (
+    venue: InteriorDef,
+    npc: InteriorNpcDef,
+    onProgressMissionStep: () => void,
+  ) => {
+    input.clearAll();
+    input.releasePointerLock();
+    sound.silenceContinuous();
+    sound.playChime('checkpoint');
+
+    const offeredMission = missions.findMissionByIndoorNpc(npc.id);
+    const activeStep = missions.active ? missions.active.def.steps[missions.active.stepIndex] : null;
+    const isTurnInTarget = Boolean(activeStep && activeStep.targetNpcId === npc.id);
+    const isActiveThis = Boolean(offeredMission && missions.active?.def.id === offeredMission.id);
+    const isActiveOther = missions.active !== null && !isActiveThis;
+    const isDoneOffered = Boolean(offeredMission && missions.completedIds.has(offeredMission.id));
+
+    const count = npcTalkCounts.get(npc.id) ?? 0;
+    npcTalkCounts.set(npc.id, count + 1);
+
+    const accentColor = offeredMission?.giver.accentColor ?? (isTurnInTarget ? '#ffcf5c' : '#2cf3ff');
+    const speechText = isTurnInTarget
+      ? (activeStep?.interactPrompt ?? npc.lines[0] ?? `Ready to proceed, ${npc.name} here.`)
+      : offeredMission
+        ? isActiveThis
+          ? offeredMission.giver.inProgressLine
+          : isDoneOffered
+            ? offeredMission.giver.replayGreeting
+            : offeredMission.giver.greeting
+        : npc.lines[count % Math.max(1, npc.lines.length)] ?? `Welcome to ${venue.name}.`;
+
+    const buildOptions = (): DialogueOption[] => {
+      const opts: DialogueOption[] = [];
+
+      // 1. Active Mission Objective / Turn-In button (top priority!)
+      if (isTurnInTarget && activeStep) {
+        opts.push({
+          id: 'mission-step',
+          label: activeStep.interactPrompt ?? activeStep.label,
+          sublabel: `Advance active mission: ${missions.active!.def.title}`,
+          tone: 'quest',
+          onSelect: () => {
+            npcDialogue.close();
+            onProgressMissionStep();
+          },
+        });
+      }
+
+      // 2. Offered Mission from this indoor contact (e.g. Valeria, Rico, Captain Vega, Elena, Nova, Ace, Morales, Darius, Camila, André)
+      if (offeredMission && !isTurnInTarget) {
+        if (isActiveThis) {
+          opts.push({
+            id: 'abandon-indoor',
+            label: `Abandon "${offeredMission.title}"`,
+            sublabel: 'Cancel active contract and clear City Heat',
+            tone: 'danger',
+            onSelect: () => {
+              missions.cancelMission();
+              pursuit.clearHeat();
+              npcDialogue.close();
+              hud.showToast(`Abandoned ${offeredMission.title}`, 'warn');
+            },
+          });
+        } else if (!isActiveOther) {
+          opts.push({
+            id: 'accept-indoor',
+            label: isDoneOffered
+              ? `Replay Mission: ${offeredMission.title}`
+              : `Accept Mission: ${offeredMission.title}`,
+            sublabel: `Reward +$${offeredMission.rewardCash.toLocaleString()} · ${offeredMission.timeLimitSec > 0 ? `${offeredMission.timeLimitSec}s limit` : 'Untimed'}`,
+            tone: 'quest',
+            onSelect: () => {
+              const started = missions.startMission(offeredMission.id, {
+                acceptedFromNpcId: npc.id,
+              });
+              npcDialogue.close();
+              if (started) {
+                sound.playChime('complete');
+                hud.showToast(`${offeredMission.giver.name}: "${offeredMission.giver.acceptLine}"`, 'success');
+              }
+            },
+          });
+        }
+      }
+
+      // 3. Venue-Specific Interactive Services (Roulette, Check-In, Gym Turbo, Medical Boost, Heat Wipe, Safehouse, Drinks!)
+      if (npc.id === 'safehouse-mina') {
+        opts.push({
+          id: 'svc-safehouse',
+          label: pursuit.heatLevel > 0 ? 'Lay Low, Clear City Heat & Save World' : 'Rest & Save World State',
+          sublabel: pursuit.heatLevel > 0 ? 'Instantly drops City Heat to 0' : 'Saves all progress, cash & fleet',
+          tone: 'service',
+          onSelect: () => {
+            if (pursuit.heatLevel > 0) {
+              pursuit.clearHeat();
+              sound.playChime('complete');
+              npcDialogue.setSpeech('You are off the grid now — City Heat cleared and progress saved.');
+              hud.showToast('Laid low at Key Sol Villa — City Heat cleared & world saved!', 'success');
+            } else {
+              sound.playChime('checkpoint');
+              npcDialogue.setSpeech('Everything is logged and secured on the villa ops table.');
+            }
+            persistNow(true);
+          },
+        });
+      } else if (npc.id === 'casino-camila') {
+        opts.push({
+          id: 'svc-roulette',
+          label: 'Spin Emerald Royale Roulette ($100 Wager)',
+          sublabel: 'Win $220 on color or $500 on Emerald Zero Jackpot',
+          tone: 'service',
+          onSelect: () => {
+            if (cash < 100) {
+              sound.playChime('fail');
+              npcDialogue.setSpeech('Minimum Emerald Royale table wager is $100 — hit a cash stash or mission first!');
+            } else {
+              cash -= 100;
+              const roll = Math.random();
+              if (roll < 0.14) {
+                cash += 500;
+                sound.playChime('complete');
+                npcDialogue.setSpeech('EMERALD ZERO JACKPOT! I just slid $500 across the felt! (+$400 net)');
+                hud.showToast('EMERALD ZERO JACKPOT! +$500!', 'success');
+              } else if (roll < 0.52) {
+                cash += 220;
+                sound.playChime('checkpoint');
+                npcDialogue.setSpeech('Winner on your color — $220 paid to your stack! (+$120 net)');
+                hud.showToast('Roulette Winner! +$220!', 'success');
+              } else {
+                sound.playChime('fail');
+                npcDialogue.setSpeech('House takes that spin (-$100). Ready to let the wheel roll again?');
+              }
+              persistNow(false);
+            }
+          },
+        });
+      } else if (npc.id === 'gym-darius') {
+        opts.push({
+          id: 'svc-gym',
+          label: 'Coastal Sprint Turbo Session ($20)',
+          sublabel: 'Grants 40-second high-speed Sprint Turbo on foot',
+          tone: 'service',
+          onSelect: () => {
+            if (cash >= 20) {
+              cash -= 20;
+              sprintBoostTimer = Math.max(sprintBoostTimer, 40);
+              sound.playChime('complete');
+              npcDialogue.setSpeech('Solid set! 40-second Coastal Sprint Turbo is active — go crush the boardwalk!');
+              hud.showToast('40s Coastal Sprint Turbo active (-$20)!', 'success');
+              persistNow(false);
+            } else {
+              sound.playChime('fail');
+              npcDialogue.setSpeech('Day pass is $20 — come back when you are loaded!');
+            }
+          },
+        });
+      } else if (npc.id === 'med-drlin') {
+        opts.push({
+          id: 'svc-med',
+          label: 'Electrolyte Wellness Treatment ($35)',
+          sublabel: 'Grants 30-second Athletic Sprint Boost',
+          tone: 'service',
+          onSelect: () => {
+            if (cash >= 35) {
+              cash -= 35;
+              sprintBoostTimer = Math.max(sprintBoostTimer, 30);
+              sound.playChime('complete');
+              npcDialogue.setSpeech('Electrolyte wellness boost complete — 30-second Sprint Boost active!');
+              hud.showToast('30s Electrolyte Sprint Boost active (-$35)!', 'success');
+              persistNow(false);
+            } else {
+              sound.playChime('fail');
+              npcDialogue.setSpeech('Coastal wellness treatment is $35.');
+            }
+          },
+        });
+      } else if (npc.id === 'customs-rico') {
+        opts.push({
+          id: 'svc-rico',
+          label: 'Wipe City Alert Profile & Tune Specs ($100)',
+          sublabel: 'Instantly clears all City Heat',
+          tone: 'service',
+          onSelect: () => {
+            if (cash >= 100) {
+              cash -= 100;
+              pursuit.clearHeat();
+              sound.playChime('paint');
+              npcDialogue.setSpeech('Profile wiped clean and ECU tuned! Pull into the orange bay outside anytime for fresh paint.');
+              hud.showToast('Rico cleared City Heat (-$100)!', 'success');
+              persistNow(false);
+            } else {
+              sound.playChime('fail');
+              npcDialogue.setSpeech('Need $100 to scrub the metro alert grid.');
+            }
+          },
+        });
+      } else if (npc.id === 'solaire-concierge') {
+        if (!ownedKeycards.has('hotel-suite-201')) {
+          opts.push({
+            id: 'svc-suite',
+            label: 'Check In — Suite 201 Keycard ($150)',
+            sublabel: 'Unlocks Floor 2 Suite 201 via the brass elevator',
+            tone: 'service',
+            onSelect: () => {
+              if (cash >= 150) {
+                cash -= 150;
+                ownedKeycards.add('hotel-suite-201');
+                sound.playChime('paint');
+                hud.showToast('Suite 201 Keycard issued (-$150)!', 'success');
+                persistNow(false);
+                npcDialogue.close();
+              } else {
+                sound.playChime('fail');
+                npcDialogue.setSpeech('Suite 201 is $150 per stay — looks like you need a bit more cash.');
+              }
+            },
+          });
+        } else if (!ownedKeycards.has('hotel-penthouse')) {
+          opts.push({
+            id: 'svc-penthouse',
+            label: 'VIP Upgrade — 3F Ocean Penthouse ($500)',
+            sublabel: 'Unlocks Floor 3 Ocean Penthouse in the brass elevator',
+            tone: 'service',
+            onSelect: () => {
+              if (cash >= 500) {
+                cash -= 500;
+                ownedKeycards.add('hotel-penthouse');
+                sound.playChime('complete');
+                hud.showToast('3F Ocean Penthouse Keycard issued (-$500)!', 'success');
+                persistNow(false);
+                npcDialogue.close();
+              } else {
+                sound.playChime('fail');
+                npcDialogue.setSpeech('The 3rd-Floor Ocean Penthouse is $500 — come back when you are ready!');
+              }
+            },
+          });
+        }
+      } else if (npc.id === 'solaire-clerk' && ownedKeycards.size > 0) {
+        opts.push({
+          id: 'svc-checkout',
+          label: 'Express Check-Out (Return Keycards)',
+          sublabel: 'Clears Hotel Solaire room access cards',
+          tone: 'service',
+          onSelect: () => {
+            ownedKeycards.clear();
+            openDoorIds.clear();
+            sound.playChime('checkpoint');
+            hud.showToast('Express Check-Out complete! Keycards returned.', 'info');
+            persistNow(false);
+            npcDialogue.close();
+          },
+        });
+      } else if (npc.actionCost && npc.actionToast) {
+        opts.push({
+          id: 'svc-generic',
+          label: `Order / Service ($${npc.actionCost})`,
+          sublabel: `${venue.name} specialty`,
+          tone: 'service',
+          onSelect: () => {
+            if (cash >= npc.actionCost!) {
+              cash -= npc.actionCost!;
+              sound.playChime('paint');
+              npcDialogue.setSpeech(npc.actionToast!);
+              hud.showToast(npc.actionToast!, 'success');
+              persistNow(false);
+            } else {
+              sound.playChime('fail');
+              npcDialogue.setSpeech(`Looks like you're short on cash ($${npc.actionCost}).`);
+            }
+          },
+        });
+      }
+
+      // 4. Local Intel / Conversation option
+      if (offeredMission) {
+        opts.push({
+          id: 'intel-indoor',
+          label: offeredMission.giver.intelPrompt,
+          sublabel: 'Ask for tips & district intel',
+          tone: 'intel',
+          onSelect: () => {
+            sound.playChime('checkpoint');
+            npcDialogue.setSpeech(offeredMission.giver.intelResponse);
+          },
+        });
+      } else if (npc.lines.length > 1) {
+        opts.push({
+          id: 'chat-indoor',
+          label: `Ask ${npc.name} what's happening around ${venue.districtLabel}`,
+          tone: 'intel',
+          onSelect: () => {
+            const c = (npcTalkCounts.get(npc.id) ?? 0) + 1;
+            npcTalkCounts.set(npc.id, c);
+            sound.playChime('checkpoint');
+            npcDialogue.setSpeech(npc.lines[c % npc.lines.length]);
+          },
+        });
+      }
+
+      opts.push({
+        id: 'leave-indoor',
+        label: 'Leave conversation',
+        tone: 'neutral',
+        onSelect: () => npcDialogue.close(),
+      });
+
+      return opts;
+    };
+
+    const questCard = isTurnInTarget && missions.active
+      ? {
+          mission: missions.active.def,
+          status: 'turn_in' as const,
+          bestTimeSec: getBestTimeFor(missions.active.def.id),
+          currentStepIndex: missions.active.stepIndex,
+        }
+      : offeredMission
+        ? {
+            mission: offeredMission,
+            status: (isActiveThis ? 'active' : isDoneOffered ? 'replayable' : 'available') as
+              | 'active'
+              | 'replayable'
+              | 'available',
+            bestTimeSec: getBestTimeFor(offeredMission.id),
+            currentStepIndex: isActiveThis ? missions.active!.stepIndex : undefined,
+          }
+        : null;
+
+    npcDialogue.open(
+      {
+        npcName: npc.name,
+        npcRole: npc.role,
+        locationLabel: `${venue.name} · ${venue.districtLabel}`,
+        accentColor,
+        speechText,
+        questCard,
+        options: buildOptions(),
+      },
+      () => input.clearAll(),
+    );
+  };
 
   let lastTime = performance.now();
   let fpsFrames = 0;
@@ -511,7 +987,28 @@ async function bootstrap(): Promise<void> {
     const snap = input.poll();
 
     if (snap.pausePressed) {
-      setPaused(!paused);
+      if (npcDialogue.isOpen) {
+        npcDialogue.close();
+      } else if (questJournal.isOpen) {
+        questJournal.close();
+      } else {
+        setPaused(!paused);
+      }
+    }
+
+    if (snap.journalPressed && !paused) {
+      if (npcDialogue.isOpen) {
+        npcDialogue.close();
+      }
+      if (questJournal.isOpen) {
+        questJournal.close();
+      } else {
+        openQuestJournal();
+      }
+    }
+
+    if (npcDialogue.isOpen && snap.floorDigitPressed > 0) {
+      npcDialogue.triggerOptionIndex(snap.floorDigitPressed - 1);
     }
 
     if (snap.audioTogglePressed) {
@@ -527,6 +1024,41 @@ async function bootstrap(): Promise<void> {
         renderer.render(scene, camera);
         pausedRenderedOnce = true;
       }
+      return;
+    }
+
+    // While conversing with an NPC or browsing the Quest Journal, keep the live 3D world gently rendered
+    // behind the modal while freezing player locomotion and combat inputs!
+    if (npcDialogue.isOpen || questJournal.isOpen) {
+      elapsed += dt;
+      missionNpcRenderer.update(
+        dt,
+        elapsed,
+        camera,
+        activeInterior
+          ? interiorLocalToWorld(
+              activeInterior,
+              player.x,
+              player.y,
+              player.z,
+              getFloorFromPlayerY(player.y, activeInterior),
+            ).x
+          : player.x,
+        activeInterior
+          ? interiorLocalToWorld(
+              activeInterior,
+              player.x,
+              player.y,
+              player.z,
+              getFloorFromPlayerY(player.y, activeInterior),
+            ).z
+          : player.z,
+        missions,
+        activeInterior,
+        true,
+      );
+      renderer.render(scene, camera);
+      lastDrawCalls = renderer.info.render.calls;
       return;
     }
 
@@ -648,26 +1180,16 @@ async function bootstrap(): Promise<void> {
           promptText = `${verb} ${nearbyDoor.label}${badge}`;
         }
       } else if (nearbyNpc) {
-        if (nearbyNpc.id === 'solaire-concierge') {
-          if (!ownedKeycards.has('hotel-suite-201')) {
-            promptText = 'Check In with Elena — Book Suite 201 ($150 · Keycard)';
-          } else if (!ownedKeycards.has('hotel-penthouse')) {
-            promptText = 'Upgrade with Elena — Book 3F Ocean Penthouse ($500 · VIP Keycard)';
-          } else {
-            promptText = `Talk to ${nearbyNpc.name} (${nearbyNpc.role})`;
-          }
-        } else if (nearbyNpc.id === 'solaire-clerk' && ownedKeycards.size > 0) {
-          promptText = 'Express Check-Out with Claire (Return Room Keycards)';
-        } else if (nearbyNpc.id === 'casino-camila') {
-          promptText = 'Play Emerald Royale Roulette with Camila — Spin Wheel ($100 Wager)';
-        } else if (nearbyNpc.id === 'gym-darius') {
-          promptText = 'Train with Coach Darius ($20 · 40s Sprint Turbo Boost)';
-        } else if (nearbyNpc.id === 'med-drlin') {
-          promptText = 'Coastal Wellness Boost with Dr. Lin ($35 · 30s Sprint Boost)';
+        const offered = missions.findMissionByIndoorNpc(nearbyNpc.id);
+        const marker = missions.getNpcQuestMarkerState(nearbyNpc.id);
+        if (marker === 'turn_in' && missions.active) {
+          promptText = `Talk to ${nearbyNpc.name} — [?] ${missions.active.def.title}`;
+        } else if (offered && marker === 'available') {
+          promptText = `Talk to ${nearbyNpc.name} — [!] ${offered.title} ($${offered.rewardCash.toLocaleString()})`;
+        } else if (offered && marker === 'replayable') {
+          promptText = `Talk to ${nearbyNpc.name} — ${nearbyNpc.role} (Replay / Services)`;
         } else {
-          promptText = nearbyNpc.actionCost
-            ? `Talk / Order from ${nearbyNpc.name} (${nearbyNpc.role}) — $${nearbyNpc.actionCost}`
-            : `Talk to ${nearbyNpc.name} (${nearbyNpc.role})`;
+          promptText = `Talk to ${nearbyNpc.name} (${nearbyNpc.role})`;
         }
       }
 
@@ -780,128 +1302,14 @@ async function bootstrap(): Promise<void> {
           }
         } else if (nearbyNpc) {
           interactConsumed = true;
-          const count = npcTalkCounts.get(nearbyNpc.id) ?? 0;
-          npcTalkCounts.set(nearbyNpc.id, count + 1);
-
-          if (nearbyNpc.id === 'safehouse-mina') {
-            if (pursuit.heatLevel > 0) {
-              pursuit.clearHeat();
-              sound.playChime('complete');
-              hud.showToast('Mina: "Laid low at Key Sol Villa — City Heat cleared & world saved!"', 'success');
-            } else {
-              sound.playChime('checkpoint');
-              hud.showToast(nearbyNpc.lines[count % nearbyNpc.lines.length], 'info');
-            }
-            persistNow(true);
-          } else if (nearbyNpc.id === 'casino-camila') {
-            if (cash < 100) {
-              sound.playChime('fail');
-              hud.showToast('Camila: "Minimum Emerald Royale table wager is $100!"', 'warn');
-            } else {
-              cash -= 100;
-              const roll = Math.random();
-              if (roll < 0.14) {
-                cash += 500;
-                sound.playChime('complete');
-                hud.showToast('EMERALD ZERO JACKPOT! Camila slid $500 across the felt! (+$400 net)', 'success');
-              } else if (roll < 0.52) {
-                cash += 220;
-                sound.playChime('checkpoint');
-                hud.showToast('Roulette Winner! Ball landed on your color — Camila paid $220! (+$120 net)', 'success');
-              } else {
-                sound.playChime('fail');
-                hud.showToast('No luck on that spin (-$100). Camila: "Try your luck again anytime!"', 'info');
-              }
-              persistNow(false);
-            }
-          } else if (nearbyNpc.id === 'gym-darius') {
-            if (cash >= 20) {
-              cash -= 20;
-              sprintBoostTimer = Math.max(sprintBoostTimer, 40);
-              sound.playChime('complete');
-              hud.showToast('Coach Darius: "Solid set! 40-second Coastal Sprint Turbo active (-$20)!"', 'success');
-              persistNow(false);
-            } else {
-              sound.playChime('fail');
-              hud.showToast('Coach Darius: "Day pass is $20 — come back when you are loaded!"', 'warn');
-            }
-          } else if (nearbyNpc.id === 'med-drlin') {
-            if (cash >= 35) {
-              cash -= 35;
-              sprintBoostTimer = Math.max(sprintBoostTimer, 30);
-              sound.playChime('complete');
-              hud.showToast('Dr. Lin: "Electrolyte wellness boost complete — 30s Sprint Boost active (-$35)!"', 'success');
-              persistNow(false);
-            } else {
-              sound.playChime('fail');
-              hud.showToast('Dr. Lin: "Coastal wellness treatment is $35."', 'warn');
-            }
-          } else if (nearbyNpc.id === 'customs-rico') {
-            if (cash >= 100) {
-              cash -= 100;
-              pursuit.clearHeat();
-              sound.playChime('paint');
-              hud.showToast(
-                'Rico tuned your specs & wiped your city alert profile (-$100)! Pull into the orange bay outside for a fresh coat.',
-                'success',
-              );
-              persistNow(false);
-            } else {
-              sound.playChime('checkpoint');
-              hud.showToast(nearbyNpc.lines[count % nearbyNpc.lines.length], 'info');
-            }
-          } else if (nearbyNpc.id === 'solaire-concierge' && !ownedKeycards.has('hotel-suite-201')) {
-            if (cash >= 150) {
-              cash -= 150;
-              ownedKeycards.add('hotel-suite-201');
-              sound.playChime('paint');
-              hud.showToast(
-                'Checked In (-$150)! Elena issued your Suite 201 Keycard (Floor 2). Visit again to upgrade to the 3F Penthouse ($500)!',
-                'success',
-              );
-              persistNow(false);
-            } else {
-              sound.playChime('fail');
-              hud.showToast('Elena: "Suite 201 is $150 per stay — looks like you need a bit more cash!"', 'warn');
-            }
-          } else if (nearbyNpc.id === 'solaire-concierge' && !ownedKeycards.has('hotel-penthouse')) {
-            if (cash >= 500) {
-              cash -= 500;
-              ownedKeycards.add('hotel-penthouse');
-              sound.playChime('complete');
-              hud.showToast(
-                'VIP Upgrade (-$500)! Elena issued your 3F Ocean Penthouse Keycard — Floor 3 unlocked in the brass elevator!',
-                'success',
-              );
-              persistNow(false);
-            } else {
-              sound.playChime('fail');
-              hud.showToast('Elena: "The 3rd-Floor Ocean Penthouse is $500 — come back when you are ready!"', 'warn');
-            }
-          } else if (nearbyNpc.id === 'solaire-clerk' && ownedKeycards.size > 0) {
-            ownedKeycards.clear();
-            openDoorIds.clear();
-            sound.playChime('checkpoint');
-            hud.showToast(
-              'Claire: "Express Check-Out complete! Your Hotel Solaire keycards have been returned. Safe travels!"',
-              'info',
-            );
-            persistNow(false);
-          } else if (nearbyNpc.actionCost && nearbyNpc.actionToast) {
-            if (cash >= nearbyNpc.actionCost) {
-              cash -= nearbyNpc.actionCost;
-              sound.playChime('paint');
-              hud.showToast(nearbyNpc.actionToast, 'success');
-              persistNow(false);
-            } else {
-              sound.playChime('fail');
-              hud.showToast(`${nearbyNpc.name}: "Looks like you're short on cash ($${nearbyNpc.actionCost})."`, 'warn');
-            }
-          } else {
-            const line = nearbyNpc.lines[count % nearbyNpc.lines.length];
-            sound.playChime('checkpoint');
-            hud.showToast(line, 'info');
-          }
+          openIndoorNpcDialogue(def, nearbyNpc, () => {
+            const mEv = missions.update(0, player.x, player.z, null, {
+              activeInteriorId: def.id,
+              interactPressed: true,
+              heatLevel: pursuit.heatLevel,
+            });
+            handleMissionEvent(mEv, def.entranceX, def.entranceZ);
+          });
         }
       }
 
@@ -980,6 +1388,7 @@ async function bootstrap(): Promise<void> {
         playerMesh.root.position.set(pWorld.x, pWorld.y, pWorld.z);
         playerMesh.root.rotation.y = pWorld.rotY - player.yaw;
         cameraCtrl.update(camera, dt, player, null, activeInterior);
+        missionNpcRenderer.update(dt, elapsed, camera, pWorld.x, pWorld.z, missions, activeInterior, false);
         sound.updateDriving(false, 0, 0, 0, false);
 
         const outdoorDistrict = getDistrictAt(activeInterior.entranceX, activeInterior.entranceZ);
@@ -1106,7 +1515,9 @@ async function bootstrap(): Promise<void> {
       null,
       pursuit.heatLevel,
     );
-    const nearbyMission = missions.findNearbyStartBeacon(player.x, player.z);
+    const nearbyOutdoorGiver = !activeVehicle && !player.rapierControlled
+      ? missions.findNearbyOutdoorGiver(player.x, player.z)
+      : null;
     const nearbyResprayBay = activeVehicle ? worldActivities.findNearbyResprayBay(activeVehicle.x, activeVehicle.z) : null;
     const nearbyStation = !activeVehicle && !player.rapierControlled ? worldActivities.findNearbyStation(player.x, player.z) : null;
     const nearbyEntrance =
@@ -1119,15 +1530,23 @@ async function bootstrap(): Promise<void> {
     let promptText: string | null = null;
     if (outdoorMissionPrompt) {
       promptText = outdoorMissionPrompt;
-    } else if (nearbyMission) {
-      const doneTag = missions.completedIds.has(nearbyMission.id) ? ' (Replay)' : '';
-      promptText = `Start Mission: ${nearbyMission.title}${doneTag} — $${nearbyMission.rewardCash.toLocaleString()}`;
+    } else if (nearbyOutdoorGiver) {
+      const doneTag = missions.completedIds.has(nearbyOutdoorGiver.id) ? ' (Replay)' : '';
+      const activeTag = missions.active?.def.id === nearbyOutdoorGiver.id ? ' [In Progress]' : '';
+      promptText = `Talk to ${nearbyOutdoorGiver.giver.name} (${nearbyOutdoorGiver.giver.role}) — ${nearbyOutdoorGiver.title}${doneTag}${activeTag}`;
     } else if (nearbyResprayBay) {
       promptText = `${nearbyResprayBay.name} — Respray & Clear Heat ($${nearbyResprayBay.cost})`;
     } else if (nearbyStation) {
       promptText = nearbyStation.prompt;
     } else if (nearbyEntrance) {
-      promptText = `Enter ${nearbyEntrance.name}`;
+      const indoorQuest = missions.active
+        ? null
+        : nearbyEntrance.npcs
+            .map((n) => missions.findMissionByIndoorNpc(n.id))
+            .find((m): m is MissionDef => m !== null && !missions.completedIds.has(m.id));
+      promptText = indoorQuest
+        ? `Enter ${nearbyEntrance.name} — [!] ${indoorQuest.giver.name} (${indoorQuest.title})`
+        : `Enter ${nearbyEntrance.name}`;
     } else if (!activeVehicle && preferTraffic && nearbyTraffic) {
       promptText = `Take ${getModelDisplayName(nearbyTraffic.car.modelKind)}`;
     } else if (!activeVehicle && nearbyCar) {
@@ -1147,12 +1566,9 @@ async function bootstrap(): Promise<void> {
           heatLevel: pursuit.heatLevel,
         });
         handleMissionEvent(mEv, player.x, player.z);
-      } else if (nearbyMission) {
-        const started = missions.startMission(nearbyMission.id);
-        if (started) {
-          sound.playChime('checkpoint');
-          hud.showToast(`Mission Started: ${started.title} — ${started.description}`, 'success');
-        }
+      } else if (nearbyOutdoorGiver) {
+        interactConsumed = true;
+        openOutdoorGiverDialogue(nearbyOutdoorGiver);
       } else if (nearbyResprayBay && activeVehicle) {
         interactConsumed = true;
         const ev = worldActivities.interactResprayBay(nearbyResprayBay, cash);
@@ -1421,6 +1837,32 @@ async function bootstrap(): Promise<void> {
         pedestrians,
         blueprint.propObbs,
       );
+
+      // 3-Hit Blender Skeletal Melee Combat (Left Jab -> Right Cross -> Power Kick KO) + Guard [Q / RMB]
+      const handleMeleeEvent = (ev: MeleeCombatEvent | null) => {
+        if (!ev) return;
+        if (ev.type === 'whoosh') {
+          sound.playMeleeWhoosh(ev.move);
+        } else if (ev.type === 'hit') {
+          sound.playMeleeHit(false);
+          cameraCtrl.addImpactShake(0.11);
+          hud.showCombatCombo(ev.comboStep === 1 ? 'LEFT JAB!' : 'RIGHT CROSS ×2!');
+        } else if (ev.type === 'knockout') {
+          sound.playMeleeHit(true);
+          cameraCtrl.addImpactShake(0.26);
+          hud.showCombatCombo('POWER KICK KNOCKOUT!');
+          brawlKnockouts += 1;
+          if (brawlKnockouts >= 2 && pursuit.heatLevel < 1) {
+            pursuit.setHeat(1, blueprint.trafficNodes, player.x, player.z);
+            hud.showToast('Metro Patrol alerted to street brawl — City Heat ★!', 'warn');
+          }
+        }
+      };
+
+      if (snap.attackPressed) {
+        handleMeleeEvent(triggerPlayerMeleeAttack(player, pedestrians));
+      }
+      handleMeleeEvent(stepPlayerCombat(player, dt, snap.blocking, pedestrians, blueprint.colliders));
     }
 
     stepPedestrians(pedestrians, vehicles, dt, trafficCars, blueprint.colliders, player.x, player.z);
@@ -1613,6 +2055,7 @@ async function bootstrap(): Promise<void> {
     interiorSystem.update(elapsed, dt, null, player.x, player.z);
 
     cameraCtrl.update(camera, dt, player, activeVehicle);
+    missionNpcRenderer.update(dt, elapsed, camera, player.x, player.z, missions, null, false);
 
     if (activeVehicle) {
       const driftAmt = activeVehicle.drifting ? clamp(Math.abs(activeVehicle.lateralSpeed) / 10, 0.25, 1) : 0;

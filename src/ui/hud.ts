@@ -46,6 +46,7 @@ export class HudController {
   private readonly interactPrompt = document.getElementById('interact-prompt')!;
   private readonly interactText = document.getElementById('interact-text')!;
   private readonly districtBanner = document.getElementById('district-banner')!;
+  private readonly combatComboBadge = document.getElementById('combat-combo-badge');
   private readonly toastContainer = document.getElementById('toast-container')!;
   private readonly saveIndicator = document.getElementById('save-indicator')!;
 
@@ -58,6 +59,7 @@ export class HudController {
   public readonly btnReset = document.getElementById('btn-reset')!;
 
   private bannerTimer: number | null = null;
+  private comboTimer: number | null = null;
   private saveTimer: number | null = null;
   private readonly textCache = new Map<HTMLElement, string>();
   private readonly hiddenCache = new Map<HTMLElement, boolean>();
@@ -93,6 +95,16 @@ export class HudController {
     this.bannerTimer = window.setTimeout(() => {
       this.districtBanner.classList.add('hidden');
     }, 3200);
+  }
+
+  public showCombatCombo(label: string): void {
+    if (!this.combatComboBadge) return;
+    this.combatComboBadge.textContent = label;
+    this.combatComboBadge.classList.remove('hidden');
+    if (this.comboTimer !== null) window.clearTimeout(this.comboTimer);
+    this.comboTimer = window.setTimeout(() => {
+      this.combatComboBadge?.classList.add('hidden');
+    }, 1150);
   }
 
   public flashSaved(): void {
@@ -265,11 +277,17 @@ export class HudController {
       this.setHidden(this.onFootPanel, false);
       this.setText(
         this.onFootStatusEl,
-        player.sprinting
-          ? `Sprinting in ${district.name}`
-          : player.speed > 0.4
-            ? `Walking in ${district.name}`
-            : `Exploring ${district.name}`,
+        player.blocking
+          ? 'High Guard — Blocking [Q / RMB]'
+          : player.combatMove !== 'none'
+            ? `Melee Strike — Combo ${player.combatComboStep}/3`
+            : player.combatStanceTimer > 0 && player.speed < 0.4
+              ? 'Combat Stance · [LMB/G] Strike · [Q] Block'
+              : player.sprinting
+                ? `Sprinting in ${district.name}`
+                : player.speed > 0.4
+                  ? `Walking in ${district.name}`
+                  : `Exploring ${district.name}`,
       );
       let minDistSq = Infinity;
       let nearestName = '';

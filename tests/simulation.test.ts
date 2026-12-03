@@ -26,7 +26,9 @@ import {
   createInitialPlayerState,
   createPlayerMesh,
   findNearestVehicle,
+  stepPlayerCombat,
   stepPlayerOnFoot,
+  triggerPlayerMeleeAttack,
 } from '../src/entities/player';
 import {
   TRAFFIC_RENDER_DIST,
@@ -299,6 +301,125 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     }
     expect(maxLeftAhead).toBeGreaterThan(0.35);
     expect(maxRightAhead).toBeGreaterThan(0.35);
+  });
+
+  it('plays all 6 Blender 5.2 skeletal combat clips on the real protagonist rig and lands the 3-hit melee combo', async () => {
+    const loader = new GLTFLoader();
+    const loadLocal = (rel: string) =>
+      new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((resolve, reject) => {
+        const buf = fs.readFileSync(path.resolve(__dirname, '../public/assets', rel));
+        const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+        loader.parse(ab, '', resolve, reject);
+      });
+
+    const [avatar, idleG, combatIdleG, punchLG, punchRG, kickG, blockG, hitReactG] = await Promise.all([
+      loadLocal('models/avatar_5.glb'),
+      loadLocal('animations/anim_idle.glb'),
+      loadLocal('animations/anim_combat_idle.glb'),
+      loadLocal('animations/anim_punch_l.glb'),
+      loadLocal('animations/anim_punch_r.glb'),
+      loadLocal('animations/anim_kick.glb'),
+      loadLocal('animations/anim_block.glb'),
+      loadLocal('animations/anim_hit_react.glb'),
+    ]);
+
+    const clips = [
+      Object.assign(idleG.animations[0].clone(), { name: 'Idle' }),
+      Object.assign(combatIdleG.animations[0].clone(), { name: 'CombatIdle' }),
+      Object.assign(punchLG.animations[0].clone(), { name: 'PunchLeft' }),
+      Object.assign(punchRG.animations[0].clone(), { name: 'PunchRight' }),
+      Object.assign(kickG.animations[0].clone(), { name: 'Kick' }),
+      Object.assign(blockG.animations[0].clone(), { name: 'Block' }),
+      Object.assign(hitReactG.animations[0].clone(), { name: 'HitReact' }),
+    ];
+
+    const model = avatar.scene;
+    const rig = createHumanRigController(model, clips);
+    const wp = (name: string) => model.getObjectByName(name)!.getWorldPosition(new THREE.Vector3());
+
+    // 1. Left Jab reaches cleanly forward (+Z in glTF space) at shoulder height
+    expect(rig.playCombatAction('punchLeft')).toBe(true);
+    let maxLeftPunchZ = -1;
+    for (let i = 0; i < 14; i++) {
+      rig.update(0.03, 0, false, true, i * 0.03, false, { combatStance: true });
+      model.updateMatrixWorld(true);
+      maxLeftPunchZ = Math.max(maxLeftPunchZ, wp('LeftHand').z);
+    }
+    expect(maxLeftPunchZ).toBeGreaterThan(0.45);
+
+    // 2. Right Cross reaches cleanly forward (+Z)
+    expect(rig.playCombatAction('punchRight')).toBe(true);
+    let maxRightPunchZ = -1;
+    for (let i = 0; i < 16; i++) {
+      rig.update(0.03, 0, false, true, i * 0.03, false, { combatStance: true });
+      model.updateMatrixWorld(true);
+      maxRightPunchZ = Math.max(maxRightPunchZ, wp('RightHand').z);
+    }
+    expect(maxRightPunchZ).toBeGreaterThan(0.45);
+
+    // 3. Front Snap Kick drives right foot high & far forward (+Z)
+    expect(rig.playCombatAction('kick')).toBe(true);
+    let maxKickZ = -1;
+    let maxKickY = 0;
+    for (let i = 0; i < 20; i++) {
+      rig.update(0.03, 0, false, true, i * 0.03, false, { combatStance: true });
+      model.updateMatrixWorld(true);
+      const foot = wp('RightFoot');
+      maxKickZ = Math.max(maxKickZ, foot.z);
+      maxKickY = Math.max(maxKickY, foot.y);
+    }
+    expect(maxKickZ).toBeGreaterThan(0.55);
+    expect(maxKickY).toBeGreaterThan(0.8);
+
+    // 4. Blocking transitions into Block mode cleanly
+    rig.update(0.4, 0, false, true, 1.0, false, { combatStance: true, blocking: true });
+    expect(rig.getActiveMode()).toBe('block');
+
+    // 5. 3-hit melee combo gameplay: Hit 1 Jab -> HitReact, Hit 2 Cross -> HitReact, Hit 3 Kick -> Ragdoll Knockout!
+    const player = createInitialPlayerState(null);
+    player.x = 155;
+    player.z = 28;
+    const peds = createPedestrians(4);
+    const target = peds[0];
+    target.x = 155;
+    target.z = 26.6;
+    target.ragdollMode = 'normal';
+
+    const w1 = triggerPlayerMeleeAttack(player, [target]);
+    expect(w1?.move).toBe('punchLeft');
+    let h1 = null;
+    for (let t = 0; t < 10; t++) {
+      h1 = stepPlayerCombat(player, 0.03, false, [target]) ?? h1;
+    }
+    expect(h1?.type).toBe('hit');
+    expect(target.pendingHitReact).toBe(true);
+
+    // Reset target distance & advance combo to Hit 2 (Right Cross)
+    target.x = player.x;
+    target.z = player.z - 1.4;
+    target.ragdollMode = 'normal';
+    target.pendingHitReact = false;
+    const w2 = triggerPlayerMeleeAttack(player, [target]);
+    expect(w2?.move).toBe('punchRight');
+    let h2 = null;
+    for (let t = 0; t < 12; t++) {
+      h2 = stepPlayerCombat(player, 0.03, false, [target]) ?? h2;
+    }
+    expect(h2?.type).toBe('hit');
+    expect(target.pendingHitReact).toBe(true);
+
+    // Advance combo to Hit 3 (Power Kick Finisher -> Rapier3D knockout!)
+    target.x = player.x;
+    target.z = player.z - 1.5;
+    target.ragdollMode = 'normal';
+    const w3 = triggerPlayerMeleeAttack(player, [target]);
+    expect(w3?.move).toBe('kick');
+    let h3 = null;
+    for (let t = 0; t < 14; t++) {
+      h3 = stepPlayerCombat(player, 0.03, false, [target]) ?? h3;
+    }
+    expect(h3?.type).toBe('knockout');
+    expect(target.pendingRagdollImpact).not.toBeNull();
   });
 
   it('populates 72 non-clumping locals, 8 drivable car models, multi-model traffic, cruising boats, and valid optimized GLB assets', () => {

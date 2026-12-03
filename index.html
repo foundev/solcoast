@@ -36,6 +36,9 @@
     </div>
 
     <div id="hud" class="hud-loading">
+      <!-- Floating 3D-Projected RPG NPC Nameplates -->
+      <div id="npc-nameplates" class="npc-nameplates"></div>
+
       <!-- Top Left: Location, Cash, Rank, Clock -->
       <div class="hud-panel top-left">
         <div class="brand-row">
@@ -77,8 +80,9 @@
         </div>
       </div>
 
-      <!-- Center Notifications: District Banner & Toasts -->
+      <!-- Center Notifications: District Banner, Combat Combo & Toasts -->
       <div id="district-banner" class="district-banner hidden"></div>
+      <div id="combat-combo-badge" class="combat-combo-badge hidden"></div>
       <div id="toast-container" class="toast-container"></div>
 
       <!-- Bottom Center: Context Prompt -->
@@ -89,8 +93,8 @@
 
       <!-- Bottom Left: Compact Controls Strip -->
       <div class="hud-panel bottom-left controls-strip">
-        <div><kbd>WASD</kbd> Drive / Walk · <kbd>Space</kbd> Drift / Jump · <kbd>Shift</kbd> Sprint</div>
-        <div><kbd>E</kbd> Enter/Exit Car · <kbd>M</kbd> Track Mission · <kbd>T</kbd> Time · <kbd>P</kbd> Paint · <kbd>Esc</kbd> Menu</div>
+        <div><kbd>WASD</kbd> Drive / Walk · <kbd>Space</kbd> Drift / Jump · <kbd>LMB</kbd>/<kbd>G</kbd> Melee Combo · <kbd>Q</kbd> Block</div>
+        <div><kbd>E</kbd> Talk / Enter · <kbd>J</kbd> Quest Journal · <kbd>M</kbd> GPS · <kbd>T</kbd> Time · <kbd>Esc</kbd> Menu</div>
       </div>
 
       <!-- Bottom Right: Speedometer / Vehicle Info -->
@@ -138,13 +142,13 @@
             <ul>
               <li><kbd>W A S D</kbd> Drive / Move on foot</li>
               <li><kbd>Space</kbd> Handbrake Drift (car) / Jump (foot)</li>
-              <li><kbd>Shift</kbd> Sprint (on foot)</li>
-              <li><kbd>E</kbd> Enter / Exit car · Start Mission</li>
+              <li><kbd>Shift</kbd> Sprint · <kbd>LMB</kbd>/<kbd>G</kbd> 3-Hit Melee · <kbd>Q</kbd>/<kbd>RMB</kbd> Block</li>
+              <li><kbd>E</kbd> Talk to NPC / Enter Venue / Enter-Exit Car</li>
+              <li><kbd>J</kbd> Open Mission Journal · <kbd>M</kbd> Track nearest contact</li>
               <li><kbd>Mouse</kbd> Orbit camera (click canvas or drag) · Scroll zoom</li>
               <li><kbd>C</kbd> Cycle camera angle · <kbd>L</kbd> Headlights</li>
               <li><kbd>P</kbd> Repaint current car · <kbd>H</kbd> Horn</li>
-              <li><kbd>T</kbd> Cycle Time of Day · <kbd>M</kbd> Track nearest mission</li>
-              <li><kbd>U</kbd> Toggle Audio · <kbd>F5</kbd> Quick Save</li>
+              <li><kbd>T</kbd> Cycle Time of Day · <kbd>U</kbd> Audio · <kbd>F5</kbd> Quick Save</li>
             </ul>
           </div>
 
@@ -160,6 +164,56 @@
           <button id="btn-export" class="btn">Export Save JSON</button>
           <button id="btn-audio" class="btn">Audio: ON</button>
           <button id="btn-reset" class="btn btn-danger">Reset World</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- RPG NPC Conversation & Quest Offer Modal -->
+    <div id="npc-dialogue-overlay" class="npc-dialogue-overlay hidden" role="dialog" aria-modal="true">
+      <div class="dlg-card">
+        <div class="dlg-header">
+          <div id="dlg-portrait" class="dlg-portrait">MR</div>
+          <div class="dlg-identity">
+            <div id="dlg-npc-name" class="dlg-npc-name">MARCO REYES</div>
+            <div class="dlg-meta-row">
+              <span id="dlg-npc-role" class="dlg-npc-role">Street Race Promoter</span>
+              <span class="dlg-meta-sep">·</span>
+              <span id="dlg-npc-location" class="dlg-npc-location">Ocean Drive Boardwalk</span>
+            </div>
+          </div>
+          <button id="dlg-close-btn" type="button" class="dlg-close-btn" title="Close [Esc]">ESC</button>
+        </div>
+
+        <div id="dlg-speech" class="dlg-speech"></div>
+
+        <div id="dlg-quest-card" class="dlg-quest-card hidden"></div>
+
+        <div id="dlg-options" class="dlg-options"></div>
+      </div>
+    </div>
+
+    <!-- Full Two-Pane RPG Mission Journal ([J]) -->
+    <div id="journal-overlay" class="journal-overlay hidden" role="dialog" aria-modal="true">
+      <div class="journal-card">
+        <div class="journal-topbar">
+          <div>
+            <div class="journal-kicker">SOL COAST CONTRACT NETWORK</div>
+            <h2 class="journal-heading">MISSION JOURNAL</h2>
+          </div>
+          <div class="journal-topbar-right">
+            <span id="journal-summary" class="journal-summary">0 / 23 Completed</span>
+            <button id="journal-close-btn" type="button" class="dlg-close-btn" title="Close [J / Esc]">CLOSE [J]</button>
+          </div>
+        </div>
+
+        <div class="journal-filters">
+          <div id="journal-status-tabs" class="j-tabs"></div>
+          <div id="journal-cat-tabs" class="j-chips"></div>
+        </div>
+
+        <div class="journal-body">
+          <div id="journal-list" class="journal-list"></div>
+          <div id="journal-detail" class="journal-detail"></div>
         </div>
       </div>
     </div>

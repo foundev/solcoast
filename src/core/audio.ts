@@ -1079,6 +1079,69 @@ export class SoundEngine {
     thud.stop(tClose + 0.12);
   }
 
+  /** Crisp melee swing whoosh (jab, cross, or heavy kick). */
+  public playMeleeWhoosh(kind: 'punchLeft' | 'punchRight' | 'kick'): void {
+    if (!this.ctx || !this.noiseBuf || !this.enabled) return;
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    const startFreq = kind === 'kick' ? 680 : kind === 'punchRight' ? 920 : 1180;
+    const endFreq = kind === 'kick' ? 240 : 380;
+    const dur = kind === 'kick' ? 0.18 : 0.12;
+    bp.frequency.setValueAtTime(startFreq, now);
+    bp.frequency.exponentialRampToValueAtTime(endFreq, now + dur);
+    bp.Q.value = 1.6;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(kind === 'kick' ? 0.12 : 0.085, now + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.ctx.destination);
+    src.start(now, Math.random() * 1.2, dur + 0.02);
+  }
+
+  /** Punchy melee impact thud (light jab/cross pop or heavy kick knockout crunch). */
+  public playMeleeHit(heavy: boolean): void {
+    if (!this.ctx || !this.noiseBuf || !this.enabled) return;
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(heavy ? 155 : 195, now);
+    osc.frequency.exponentialRampToValueAtTime(heavy ? 36 : 58, now + (heavy ? 0.17 : 0.095));
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(heavy ? 0.24 : 0.15, now + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + (heavy ? 0.18 : 0.11));
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + (heavy ? 0.2 : 0.12));
+
+    const snap = this.ctx.createBufferSource();
+    snap.buffer = this.noiseBuf;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = heavy ? 820 : 1250;
+    filter.Q.value = 1.2;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(heavy ? 0.16 : 0.1, now + 0.004);
+    ng.gain.exponentialRampToValueAtTime(0.0008, now + (heavy ? 0.11 : 0.065));
+    snap.connect(filter);
+    filter.connect(ng);
+    ng.connect(this.ctx.destination);
+    snap.start(now, Math.random() * 1.2, heavy ? 0.12 : 0.075);
+  }
+
   public playChime(kind: 'checkpoint' | 'complete' | 'enter' | 'paint' | 'fail'): void {
     if (!this.ctx || !this.enabled) return;
     if (this.ctx.state === 'suspended') {

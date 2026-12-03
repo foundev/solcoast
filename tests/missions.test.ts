@@ -306,4 +306,29 @@ describe('Mission System & World Persistence', () => {
     expect(ferryEv.teleportTo).toBeDefined();
     expect(ferryEv.costCash).toBe(ferry.cost);
   });
+
+  it('tracks RPG Mission Giver NPC quest markers (! / ? / replayable) and seamless indoor briefing acceptance', () => {
+    const mgr = new MissionManager();
+    for (const m of MISSIONS) {
+      expect(m.giver.name.length).toBeGreaterThan(2);
+      expect(m.giver.briefing.length).toBeGreaterThan(20);
+      expect(m.giver.intelPrompt.length).toBeGreaterThan(5);
+      expect(m.giver.intelResponse.length).toBeGreaterThan(10);
+    }
+
+    // Valeria offers The Biscayne Vault Job inside Bayview Sky Lounge
+    expect(mgr.getNpcQuestMarkerState('bayview-valeria')).toBe('available');
+    const foundByNpc = mgr.findMissionByIndoorNpc('bayview-valeria');
+    expect(foundByNpc?.id).toBe('vault-job-biscayne');
+
+    // Accepting directly from Valeria skips redundant Step 0 ("talk to Valeria") cleanly
+    mgr.startMission('vault-job-biscayne', { acceptedFromNpcId: 'bayview-valeria' });
+    expect(mgr.active?.stepIndex).toBe(1);
+    expect(mgr.getNpcQuestMarkerState('bayview-valeria')).toBe('in_progress');
+
+    // Completing transitions her marker to replayable
+    mgr.completedIds.add('vault-job-biscayne');
+    mgr.cancelMission();
+    expect(mgr.getNpcQuestMarkerState('bayview-valeria')).toBe('replayable');
+  });
 });

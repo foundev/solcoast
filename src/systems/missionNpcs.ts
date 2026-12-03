@@ -1,0 +1,462 @@
+import * as THREE from 'three';
+import { clamp, distXZ, lerpAngle, yawFromDir } from '../core/math';
+import { createHumanRigController, type HumanRigController } from '../entities/humanRig';
+import type { ClonedPerson, NpcUniformKind } from '../world/assets';
+import { getGroundHeight } from '../world/cityData';
+import {
+  INTERIORS,
+  INTERIOR_ORIGIN_Y,
+  interiorLocalToWorld,
+  type InteriorDef,
+  type InteriorId,
+} from '../world/interiors';
+import { createContactShadowTexture } from '../world/textures';
+import { MISSIONS, type MissionDef, type MissionManager, type QuestMarkerState } from './missions';
+
+interface OutdoorGiverInstance {
+  mission: MissionDef;
+  root: THREE.Group;
+  avatarHolder: THREE.Group;
+  rig: HumanRigController | null;
+  marker: THREE.Group;
+  ringMesh: THREE.Mesh;
+  currentYaw: number;
+}
+
+interface IndoorMarkerInstance {
+  venueId: InteriorId;
+  npcId: string;
+  marker: THREE.Group;
+  worldX: number;
+  worldY: number;
+  worldZ: number;
+}
+
+interface DoorwayBadgeInstance {
+  mission: MissionDef;
+  venueId: InteriorId;
+  marker: THREE.Group;
+}
+
+export interface MissionNpcRenderer {
+  root: THREE.Group;
+  attachGltfPeople: (
+    clonePerson: (variantIndex?: number, uniform?: NpcUniformKind) => ClonedPerson | null,
+  ) => void;
+  update: (
+    dt: number,
+    elapsed: number,
+    camera: THREE.Camera,
+    playerWorldX: number,
+    playerWorldZ: number,
+    missions: MissionManager,
+    activeInterior: InteriorDef | null,
+    hideNameplates?: boolean,
+  ) => void;
+}
+
+/** Builds an iconic spinning 3D RPG quest marker (`!` or `?`) using crisp low-poly emissive primitives. */
+function buildQuestMarkerMesh(isQuestion: boolean): THREE.Group {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffcf5c,
+    emissive: 0xffcf5c,
+    emissiveIntensity: 1.85,
+    roughness: 0.22,
+    metalness: 0.35,
+  });
+
+  if (!isQuestion) {
+    // Classic tapered golden Exclamation Mark (!)
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.055, 0.56, 10), mat);
+    stem.position.y = 0.44;
+    g.add(stem);
+
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.088, 10, 8), mat);
+    dot.position.y = 0.06;
+    g.add(dot);
+  } else {
+    // Classic glowing Question Mark (?) for turn-in / in-progress
+    const hook = new THREE.Mesh(
+      new THREE.TorusGeometry(0.16, 0.058, 8, 16, Math.PI * 1.45),
+      mat,
+    );
+    hook.position.set(0, 0.52, 0);
+    hook.rotation.z = -Math.PI * 0.12;
+    g.add(hook);
+
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.052, 0.16, 8), mat);
+    neck.position.set(0, 0.30, 0);
+    g.add(neck);
+
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.082, 10, 8), mat);
+    dot.position.y = 0.08;
+    g.add(dot);
+  }
+
+  return g;
+}
+
+/** Dual-state container holding both `!` and `?` geometries so toggling state is zero-allocation. */
+function createQuestMarkerGroup(): THREE.Group {
+  const wrapper = new THREE.Group();
+  const excl = buildQuestMarkerMesh(false);
+  excl.name = 'marker-excl';
+  const quest = buildQuestMarkerMesh(true);
+  quest.name = 'marker-quest';
+  quest.visible = false;
+  wrapper.add(excl, quest);
+  return wrapper;
+}
+
+function applyMarkerState(marker: THREE.Group, state: QuestMarkerState, elapsed: number, baseY: number): void {
+  if (state === 'none') {
+    marker.visible = false;
+    return;
+  }
+  marker.visible = true;
+  const isQuestion = state === 'turn_in' || state === 'in_progress';
+  const excl = marker.children[0];
+  const quest = marker.children[1];
+  excl.visible = !isQuestion;
+  quest.visible = isQuestion;
+
+  const colorHex =
+    state === 'available' || state === 'turn_in'
+      ? 0xffcf5c
+      : state === 'replayable'
+        ? 0x46f7b4
+        : 0xa8b8d4;
+  const emissiveIntensity = state === 'turn_in' ? 2.6 : state === 'available' ? 2.1 : 1.3;
+
+  const activeGroup = isQuestion ? quest : excl;
+  for (const child of activeGroup.children) {
+    const mat = (child as THREE.Mesh).material as THREE.MeshStandardMaterial;
+    mat.color.setHex(colorHex);
+    mat.emissive.setHex(colorHex);
+    mat.emissiveIntensity = emissiveIntensity;
+  }
+
+  marker.position.y = baseY + Math.sin(elapsed * 3.2) * 0.11;
+  marker.rotation.y = elapsed * (state === 'turn_in' ? 2.8 : 1.9);
+}
+
+interface NameplateSlot {
+  el: HTMLDivElement;
+  badgeEl: HTMLSpanElement;
+  nameEl: HTMLSpanElement;
+  roleEl: HTMLSpanElement;
+}
+
+const MAX_NAMEPLATES = 12;
+const _projVec = new THREE.Vector3();
+
+export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer {
+  const root = new THREE.Group();
+  const shadowTex = createContactShadowTexture();
+  const shadowMat = new THREE.MeshBasicMaterial({
+    map: shadowTex,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.45,
+  });
+  const shadowGeo = new THREE.PlaneGeometry(1.05, 1.05);
+  shadowGeo.rotateX(-Math.PI * 0.5);
+
+  const outdoorGivers: OutdoorGiverInstance[] = [];
+  const indoorMarkers: IndoorMarkerInstance[] = [];
+  const doorwayBadges: DoorwayBadgeInstance[] = [];
+
+  for (const m of MISSIONS) {
+    if (m.giver.indoorVenueId) {
+      // Subtle floating `!` emblem outside the venue entrance so players spot indoor quests cleanly
+      const badge = createQuestMarkerGroup();
+      const gy = getGroundHeight(m.startX, m.startZ);
+      badge.position.set(m.startX, gy + 3.25, m.startZ);
+      badge.scale.setScalar(1.05);
+      root.add(badge);
+      doorwayBadges.push({
+        mission: m,
+        venueId: m.giver.indoorVenueId,
+        marker: badge,
+      });
+      continue;
+    }
+
+    // Outdoor sidewalk / plaza / boardwalk Mission Giver NPC
+    const gRoot = new THREE.Group();
+    const gy = getGroundHeight(m.startX, m.startZ);
+    gRoot.position.set(m.startX, gy, m.startZ);
+    gRoot.rotation.y = -m.giver.facingYaw;
+
+    const shadow = new THREE.Mesh(shadowGeo, shadowMat);
+    shadow.position.y = 0.04;
+    gRoot.add(shadow);
+
+    // Subtle warm sidewalk ring under the contact's feet (never blocks traffic!)
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xffcf5c,
+      transparent: true,
+      opacity: 0.52,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ringMesh = new THREE.Mesh(new THREE.RingGeometry(0.85, 1.08, 24), ringMat);
+    ringMesh.rotation.x = -Math.PI * 0.5;
+    ringMesh.position.y = 0.05;
+    gRoot.add(ringMesh);
+
+    const avatarHolder = new THREE.Group();
+    gRoot.add(avatarHolder);
+
+    const marker = createQuestMarkerGroup();
+    marker.position.set(0, 2.25, 0);
+    gRoot.add(marker);
+
+    root.add(gRoot);
+    outdoorGivers.push({
+      mission: m,
+      root: gRoot,
+      avatarHolder,
+      rig: null,
+      marker,
+      ringMesh,
+      currentYaw: m.giver.facingYaw,
+    });
+  }
+
+  // Create overhead markers for every indoor NPC who either gives a mission OR is a mission target
+  const relevantIndoorNpcIds = new Set<string>();
+  for (const m of MISSIONS) {
+    if (m.giver.indoorVenueId) relevantIndoorNpcIds.add(m.giver.npcId);
+    for (const step of m.steps) {
+      if (step.targetNpcId) relevantIndoorNpcIds.add(step.targetNpcId);
+    }
+  }
+
+  for (const venue of INTERIORS) {
+    for (const npc of venue.npcs) {
+      if (!relevantIndoorNpcIds.has(npc.id)) continue;
+      const wp = interiorLocalToWorld(venue, npc.x, INTERIOR_ORIGIN_Y, npc.z, npc.floor ?? 0);
+      const marker = createQuestMarkerGroup();
+      marker.position.set(wp.x, wp.y + 2.2, wp.z);
+      marker.scale.setScalar(0.85);
+      marker.visible = false;
+      root.add(marker);
+      indoorMarkers.push({
+        venueId: venue.id,
+        npcId: npc.id,
+        marker,
+        worldX: wp.x,
+        worldY: wp.y,
+        worldZ: wp.z,
+      });
+    }
+  }
+
+  scene.add(root);
+
+  // Screen-space RPG nameplate pool
+  const nameplateLayer = document.getElementById('npc-nameplates');
+  const slots: NameplateSlot[] = [];
+  if (nameplateLayer) {
+    for (let i = 0; i < MAX_NAMEPLATES; i++) {
+      const el = document.createElement('div');
+      el.className = 'npc-nameplate hidden';
+      const topRow = document.createElement('div');
+      topRow.className = 'npc-np-top';
+      const badgeEl = document.createElement('span');
+      badgeEl.className = 'npc-np-badge';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'npc-np-name';
+      topRow.append(badgeEl, nameEl);
+
+      const roleEl = document.createElement('div');
+      roleEl.className = 'npc-np-role';
+      el.append(topRow, roleEl);
+      nameplateLayer.appendChild(el);
+      slots.push({ el, badgeEl, nameEl, roleEl });
+    }
+  }
+
+  const hideAllNameplates = () => {
+    for (const s of slots) {
+      s.el.classList.add('hidden');
+    }
+  };
+
+  return {
+    root,
+    attachGltfPeople(clonePerson) {
+      for (const inst of outdoorGivers) {
+        const cloned = clonePerson(inst.mission.giver.avatarIndex + 7, inst.mission.giver.uniform);
+        if (!cloned) continue;
+        cloned.scene.position.y = 0;
+        cloned.scene.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.castShadow = true;
+            obj.receiveShadow = false;
+          }
+        });
+        inst.avatarHolder.add(cloned.scene);
+        const rig = createHumanRigController(cloned.scene, cloned.animations, cloned.preferredWalkClip);
+        rig.update(0.016, 0, false, true, inst.mission.giver.avatarIndex * 0.9);
+        inst.rig = rig;
+      }
+    },
+
+    update(dt, elapsed, camera, playerWorldX, playerWorldZ, missions, activeInterior, hideNameplates = false) {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      let usedSlots = 0;
+
+      const projectNameplate = (
+        wx: number,
+        wy: number,
+        wz: number,
+        name: string,
+        role: string,
+        markerState: QuestMarkerState,
+        accentColor: string,
+      ) => {
+        if (hideNameplates || usedSlots >= slots.length) return;
+        _projVec.set(wx, wy, wz).project(camera);
+        if (_projVec.z < -1 || _projVec.z > 1) return;
+        const sx = (_projVec.x * 0.5 + 0.5) * vw;
+        const sy = (-_projVec.y * 0.5 + 0.5) * vh;
+        if (sx < -60 || sx > vw + 60 || sy < -40 || sy > vh + 40) return;
+
+        const slot = slots[usedSlots++];
+        slot.el.classList.remove('hidden');
+        slot.el.style.transform = `translate3d(${Math.round(sx)}px, ${Math.round(sy)}px, 0) translate(-50%, -100%)`;
+        slot.nameEl.textContent = name;
+        slot.roleEl.textContent = `<${role}>`;
+        slot.nameEl.style.color = accentColor;
+
+        if (markerState === 'available') {
+          slot.badgeEl.textContent = '!';
+          slot.badgeEl.className = 'npc-np-badge badge-gold';
+        } else if (markerState === 'turn_in') {
+          slot.badgeEl.textContent = '?';
+          slot.badgeEl.className = 'npc-np-badge badge-gold';
+        } else if (markerState === 'replayable') {
+          slot.badgeEl.textContent = '!';
+          slot.badgeEl.className = 'npc-np-badge badge-mint';
+        } else if (markerState === 'in_progress') {
+          slot.badgeEl.textContent = '?';
+          slot.badgeEl.className = 'npc-np-badge badge-silver';
+        } else {
+          slot.badgeEl.textContent = '';
+          slot.badgeEl.className = 'npc-np-badge hidden';
+        }
+      };
+
+      // 1. Update outdoor Mission Giver NPCs
+      for (const inst of outdoorGivers) {
+        const d = distXZ(playerWorldX, playerWorldZ, inst.mission.startX, inst.mission.startZ);
+        const visible = activeInterior === null && d < 125;
+        inst.root.visible = visible;
+        if (!visible) continue;
+
+        // Smoothly turn to face the player when nearby!
+        const desiredYaw =
+          d < 9.5
+            ? yawFromDir(playerWorldX - inst.mission.startX, playerWorldZ - inst.mission.startZ)
+            : inst.mission.giver.facingYaw;
+        inst.currentYaw = lerpAngle(inst.currentYaw, desiredYaw, clamp(dt * 5.0, 0, 1));
+        inst.root.rotation.y = -inst.currentYaw;
+
+        if (inst.rig && d < 65) {
+          inst.rig.update(dt, 0, false, true, elapsed);
+        }
+
+        const state = missions.getNpcQuestMarkerState(inst.mission.giver.npcId);
+        applyMarkerState(inst.marker, state, elapsed, 2.25);
+
+        const ringMat = inst.ringMesh.material as THREE.MeshBasicMaterial;
+        inst.ringMesh.visible = state !== 'none';
+        if (inst.ringMesh.visible) {
+          ringMat.color.setHex(
+            state === 'available' || state === 'turn_in'
+              ? 0xffcf5c
+              : state === 'replayable'
+                ? 0x46f7b4
+                : 0x8fa6c8,
+          );
+          const pulse = 1 + Math.sin(elapsed * 2.8) * 0.06;
+          inst.ringMesh.scale.set(pulse, pulse, 1);
+        }
+
+        if (d < 22) {
+          const gy = inst.root.position.y;
+          projectNameplate(
+            inst.mission.startX,
+            gy + (state === 'none' ? 2.15 : 2.95),
+            inst.mission.startZ,
+            inst.mission.giver.name,
+            inst.mission.giver.role,
+            state,
+            inst.mission.giver.accentColor,
+          );
+        }
+      }
+
+      // 2. Update doorway `!` badges for indoor-giver venues when outdoors
+      for (const db of doorwayBadges) {
+        if (activeInterior !== null) {
+          db.marker.visible = false;
+          continue;
+        }
+        const d = distXZ(playerWorldX, playerWorldZ, db.mission.startX, db.mission.startZ);
+        if (d > 110) {
+          db.marker.visible = false;
+          continue;
+        }
+        const state = missions.getNpcQuestMarkerState(db.mission.giver.npcId);
+        const gy = getGroundHeight(db.mission.startX, db.mission.startZ);
+        applyMarkerState(db.marker, state, elapsed, gy + 3.25);
+      }
+
+      // 3. Update indoor overhead markers + floating nameplates for indoor NPCs when inside a venue!
+      for (const im of indoorMarkers) {
+        if (!activeInterior || activeInterior.id !== im.venueId) {
+          im.marker.visible = false;
+          continue;
+        }
+        const state = missions.getNpcQuestMarkerState(im.npcId);
+        applyMarkerState(im.marker, state, elapsed, im.worldY + 2.12);
+      }
+
+      if (activeInterior && !hideNameplates) {
+        for (const npc of activeInterior.npcs) {
+          const wp = interiorLocalToWorld(activeInterior, npc.x, INTERIOR_ORIGIN_Y, npc.z, npc.floor ?? 0);
+          const d = distXZ(playerWorldX, playerWorldZ, wp.x, wp.z);
+          if (d > 14) continue;
+          const state = missions.getNpcQuestMarkerState(npc.id);
+          const accent =
+            state === 'available' || state === 'turn_in'
+              ? '#ffcf5c'
+              : state === 'replayable'
+                ? '#46f7b4'
+                : '#eaf1ff';
+          projectNameplate(
+            wp.x,
+            wp.y + (state === 'none' ? 2.08 : 2.85),
+            wp.z,
+            npc.name,
+            npc.role,
+            state,
+            accent,
+          );
+        }
+      }
+
+      // Hide any unused nameplate slots cleanly
+      for (let i = usedSlots; i < slots.length; i++) {
+        slots[i].el.classList.add('hidden');
+      }
+
+      if (hideNameplates) hideAllNameplates();
+    },
+  };
+}

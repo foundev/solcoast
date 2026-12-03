@@ -44,6 +44,8 @@ export interface PedestrianState extends HumanBodyPhysics {
   angVelYaw: number;
   lastImpactSpeed: number;
   lastImpactKind: 'none' | 'bump' | 'body';
+  /** Triggers Blender HitReact skeletal flinch animation when struck in melee */
+  pendingHitReact?: boolean;
 }
 
 // 36 scenic pedestrian stroll corridors spanning ALL 14 Sol Coast districts (avenues, cross-streets, beach, parks & hills)!
@@ -958,6 +960,10 @@ export function createPedestrianMeshes(peds: PedestrianState[], scene: THREE.Sce
 
         if (dSq > halfRateSq && ((i + frameCount) & 1) === 1) {
           continue;
+        }
+        if (p.pendingHitReact) {
+          p.pendingHitReact = false;
+          inst.rig.playCombatAction('hitReact');
         }
         const rigDt = dSq > halfRateSq ? dt * 2 : dt;
         const ragdollFrozen = p.ragdollMode === 'airborne' || p.ragdollMode === 'downed';

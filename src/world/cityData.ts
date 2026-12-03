@@ -995,6 +995,31 @@ export function isOnRoad(x: number, z: number): boolean {
   return false;
 }
 
+/**
+ * Returns true if world coordinate (x, z) falls on drivable road asphalt
+ * (within half-width + margin of any road segment in the city network).
+ */
+export function isPointOnRoad(
+  x: number,
+  z: number,
+  roads: readonly RoadSegment[],
+  margin = 0,
+): boolean {
+  for (const r of roads) {
+    const hw = r.width * 0.5 + margin;
+    const minX = Math.min(r.x1, r.x2);
+    const maxX = Math.max(r.x1, r.x2);
+    const minZ = Math.min(r.z1, r.z2);
+    const maxZ = Math.max(r.z1, r.z2);
+    if (Math.abs(r.x1 - r.x2) < 0.01) {
+      if (Math.abs(x - r.x1) <= hw && z >= minZ - hw && z <= maxZ + hw) return true;
+    } else if (Math.abs(r.z1 - r.z2) < 0.01) {
+      if (Math.abs(z - r.z1) <= hw && x >= minX - hw && x <= maxX + hw) return true;
+    }
+  }
+  return false;
+}
+
 const ART_DECO_WALLS = [0xffc6d9, 0xbef5e4, 0xc4ecff, 0xfff0c8, 0xe7d1ff, 0xffd7ba];
 const ART_DECO_ACCENTS = [0xff5e8e, 0x2cf3ff, 0xffb347, 0x46f7b4, 0xd874ff];
 const NEON_COLORS = [0xff2e93, 0x00f0ff, 0xffc83d, 0x52ffaa, 0xc35cff];
