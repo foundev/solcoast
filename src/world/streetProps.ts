@@ -18,6 +18,7 @@ import {
   createTactilePadTexture,
   type SidewalkDistrictStyle,
 } from './textures';
+import { evaluateSignalPhase } from './trafficSignals';
 import type { InteriorPropKind } from './assets';
 import type { CityBlueprint } from './types';
 
@@ -29,9 +30,12 @@ export interface StreetPropsHandles {
 
 interface TrafficSignalCluster {
   group: THREE.Object3D;
-  redMat: THREE.MeshStandardMaterial;
-  amberMat: THREE.MeshStandardMaterial;
-  greenMat: THREE.MeshStandardMaterial;
+  nsRedMat: THREE.MeshStandardMaterial;
+  nsAmberMat: THREE.MeshStandardMaterial;
+  nsGreenMat: THREE.MeshStandardMaterial;
+  ewRedMat: THREE.MeshStandardMaterial;
+  ewAmberMat: THREE.MeshStandardMaterial;
+  ewGreenMat: THREE.MeshStandardMaterial;
   phaseOffset: number;
 }
 
@@ -551,56 +555,79 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
     if (mergedEdges) root.add(new THREE.Mesh(mergedEdges, bladeEdgeMat));
   }
 
-  // 2. Live Cycling Intersection Traffic Signal Gantries (shared exact coords with blueprint.propObbs!)
+  // 2. Live Cycling Intersection Traffic Signal Gantries (shared exact coords & 4-phase N-S/E-W controller!)
   const fallbackSignalsRoot = new THREE.Group();
   root.add(fallbackSignalsRoot);
   const signalBoxMat = new THREE.MeshStandardMaterial({ color: 0x1a1e26, roughness: 0.5, metalness: 0.4 });
+  const lensGeo = new THREE.SphereGeometry(0.11, 8, 8);
+  const buildSignalArm = (
+    rMat: THREE.MeshStandardMaterial,
+    aMat: THREE.MeshStandardMaterial,
+    gMat: THREE.MeshStandardMaterial,
+  ): THREE.Group => {
+    const armGroup = new THREE.Group();
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 7.6, 8), poleMat);
+    arm.rotation.z = Math.PI * 0.5;
+    arm.position.set(3.8, 6.1, 0);
+    armGroup.add(arm);
+
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 1.25, 0.36), signalBoxMat);
+    head.position.set(5.4, 5.75, 0);
+    armGroup.add(head);
+
+    const rLens = new THREE.Mesh(lensGeo, rMat);
+    rLens.position.set(5.4, 6.1, 0.16);
+    const aLens = new THREE.Mesh(lensGeo, aMat);
+    aLens.position.set(5.4, 5.75, 0.16);
+    const gLens = new THREE.Mesh(lensGeo, gMat);
+    gLens.position.set(5.4, 5.4, 0.16);
+    armGroup.add(rLens, aLens, gLens);
+
+    const rLensB = rLens.clone();
+    rLensB.position.z = -0.16;
+    const aLensB = aLens.clone();
+    aLensB.position.z = -0.16;
+    const gLensB = gLens.clone();
+    gLensB.position.z = -0.16;
+    armGroup.add(rLensB, aLensB, gLensB);
+    return armGroup;
+  };
+
   for (const sigSpec of blueprint.trafficSignals) {
-      const redMat = new THREE.MeshStandardMaterial({ color: 0x330808, emissive: 0xff1e2d, emissiveIntensity: 0.2 });
-      const amberMat = new THREE.MeshStandardMaterial({ color: 0x332406, emissive: 0xffb703, emissiveIntensity: 0.1 });
-      const greenMat = new THREE.MeshStandardMaterial({ color: 0x063318, emissive: 0x22ff77, emissiveIntensity: 2.2 });
+    const nsRedMat = new THREE.MeshStandardMaterial({ color: 0x330808, emissive: 0xff1e2d, emissiveIntensity: 0.2 });
+    const nsAmberMat = new THREE.MeshStandardMaterial({ color: 0x332406, emissive: 0xffb703, emissiveIntensity: 0.1 });
+    const nsGreenMat = new THREE.MeshStandardMaterial({ color: 0x063318, emissive: 0x22ff77, emissiveIntensity: 2.2 });
+    const ewRedMat = new THREE.MeshStandardMaterial({ color: 0x330808, emissive: 0xff1e2d, emissiveIntensity: 2.2 });
+    const ewAmberMat = new THREE.MeshStandardMaterial({ color: 0x332406, emissive: 0xffb703, emissiveIntensity: 0.1 });
+    const ewGreenMat = new THREE.MeshStandardMaterial({ color: 0x063318, emissive: 0x22ff77, emissiveIntensity: 0.1 });
 
-      const gantry = new THREE.Group();
-      gantry.position.set(sigSpec.x, sigSpec.y, sigSpec.z);
+    const gantry = new THREE.Group();
+    gantry.position.set(sigSpec.x, sigSpec.y, sigSpec.z);
 
-      signals.push({ group: gantry, redMat, amberMat, greenMat, phaseOffset: sigSpec.phaseOffset });
+    signals.push({
+      group: gantry,
+      nsRedMat,
+      nsAmberMat,
+      nsGreenMat,
+      ewRedMat,
+      ewAmberMat,
+      ewGreenMat,
+      phaseOffset: sigSpec.phaseOffset,
+    });
 
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 6.4, 8), poleMat);
-      post.position.y = 3.2;
-      post.castShadow = true;
-      gantry.add(post);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 6.4, 8), poleMat);
+    post.position.y = 3.2;
+    post.castShadow = true;
+    gantry.add(post);
 
-      // Cantilevered horizontal mast arm extending over the avenue
-      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 7.6, 8), poleMat);
-      arm.rotation.z = Math.PI * 0.5;
-      arm.position.set(3.8, 6.1, 0);
-      gantry.add(arm);
+    // Dual perpendicular cantilevered mast arms: N-S avenue arm (+X) & E-W street arm (+Z)
+    gantry.add(buildSignalArm(nsRedMat, nsAmberMat, nsGreenMat));
+    const ewArm = buildSignalArm(ewRedMat, ewAmberMat, ewGreenMat);
+    ewArm.rotation.y = -Math.PI * 0.5;
+    gantry.add(ewArm);
 
-      // Hanging traffic light head with 3 lenses
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 1.25, 0.36), signalBoxMat);
-      head.position.set(5.4, 5.75, 0);
-      gantry.add(head);
-
-      const lensGeo = new THREE.SphereGeometry(0.11, 8, 8);
-      const rLens = new THREE.Mesh(lensGeo, redMat);
-      rLens.position.set(5.4, 6.1, 0.16);
-      const aLens = new THREE.Mesh(lensGeo, amberMat);
-      aLens.position.set(5.4, 5.75, 0.16);
-      const gLens = new THREE.Mesh(lensGeo, greenMat);
-      gLens.position.set(5.4, 5.4, 0.16);
-      gantry.add(rLens, aLens, gLens);
-
-      // Mirror lenses on opposite face
-      const rLensB = rLens.clone();
-      rLensB.position.z = -0.16;
-      const aLensB = aLens.clone();
-      aLensB.position.z = -0.16;
-      const gLensB = gLens.clone();
-      gLensB.position.z = -0.16;
-      gantry.add(rLensB, aLensB, gLensB);
-
-      fallbackSignalsRoot.add(gantry);
-      culledProps.push({ obj: gantry, x: sigSpec.x, z: sigSpec.z, maxDistSq: 175 * 175 });
+    fallbackSignalsRoot.add(gantry);
+    culledProps.push({ obj: gantry, x: sigSpec.x, z: sigSpec.z, maxDistSq: 175 * 175 });
   }
 
   // 3. Readable Neon Hotel & District Marquees (shared exact coords with blueprint.propObbs!)
@@ -997,13 +1024,11 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
             culledProps.splice(i, 1);
           }
         }
-        for (const sigSpec of blueprint.trafficSignals) {
-          const inst = signalSrc.clone(true);
-          inst.position.set(sigSpec.x, sigSpec.y, sigSpec.z);
-          let redMat: THREE.MeshStandardMaterial | null = null;
-          let amberMat: THREE.MeshStandardMaterial | null = null;
-          let greenMat: THREE.MeshStandardMaterial | null = null;
-          inst.traverse((obj) => {
+        const bindSignalMaterials = (rootObj: THREE.Object3D) => {
+          let rMat: THREE.MeshStandardMaterial | null = null;
+          let aMat: THREE.MeshStandardMaterial | null = null;
+          let gMat: THREE.MeshStandardMaterial | null = null;
+          rootObj.traverse((obj) => {
             if (!(obj instanceof THREE.Mesh)) return;
             obj.castShadow = false;
             obj.receiveShadow = true;
@@ -1011,26 +1036,60 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
             const cloned = mats.map((m) => {
               if (!(m instanceof THREE.MeshStandardMaterial)) return m;
               if (/SigRed/i.test(m.name)) {
-                redMat = redMat ?? m.clone();
-                return redMat;
+                rMat = rMat ?? m.clone();
+                return rMat;
               }
               if (/SigAmber/i.test(m.name)) {
-                amberMat = amberMat ?? m.clone();
-                return amberMat;
+                aMat = aMat ?? m.clone();
+                return aMat;
               }
               if (/SigGreen/i.test(m.name)) {
-                greenMat = greenMat ?? m.clone();
-                return greenMat;
+                gMat = gMat ?? m.clone();
+                return gMat;
               }
               return m;
             });
             obj.material = Array.isArray(obj.material) ? cloned : cloned[0];
           });
-          if (redMat && amberMat && greenMat) {
-            signals.push({ group: inst, redMat, amberMat, greenMat, phaseOffset: sigSpec.phaseOffset });
+          return { rMat, aMat, gMat };
+        };
+
+        for (const sigSpec of blueprint.trafficSignals) {
+          const cluster = new THREE.Group();
+          cluster.position.set(sigSpec.x, sigSpec.y, sigSpec.z);
+
+          // N-S avenue signal arm (+X over avenue, lenses facing +/-Z)
+          const nsInst = signalSrc.clone(true);
+          const nsMats = bindSignalMaterials(nsInst);
+          cluster.add(nsInst);
+
+          // E-W street signal arm (+Z over cross-street, lenses facing +/-X)
+          const ewInst = signalSrc.clone(true);
+          ewInst.rotation.y = -Math.PI * 0.5;
+          const ewMats = bindSignalMaterials(ewInst);
+          cluster.add(ewInst);
+
+          if (
+            nsMats.rMat &&
+            nsMats.aMat &&
+            nsMats.gMat &&
+            ewMats.rMat &&
+            ewMats.aMat &&
+            ewMats.gMat
+          ) {
+            signals.push({
+              group: cluster,
+              nsRedMat: nsMats.rMat,
+              nsAmberMat: nsMats.aMat,
+              nsGreenMat: nsMats.gMat,
+              ewRedMat: ewMats.rMat,
+              ewAmberMat: ewMats.aMat,
+              ewGreenMat: ewMats.gMat,
+              phaseOffset: sigSpec.phaseOffset,
+            });
           }
-          gltfStreetPropsRoot.add(inst);
-          culledProps.push({ obj: inst, x: sigSpec.x, z: sigSpec.z, maxDistSq: 175 * 175 });
+          gltfStreetPropsRoot.add(cluster);
+          culledProps.push({ obj: cluster, x: sigSpec.x, z: sigSpec.z, maxDistSq: 175 * 175 });
         }
         disposeSubtree(fallbackSignalsRoot);
       }
@@ -1044,17 +1103,17 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
         cp.obj.visible = dx * dx + dz * dz < cp.maxDistSq;
       }
 
-      // Live traffic signal cycle (Green -> Amber -> Red) for nearby visible intersections
+      // Live 4-phase traffic signal cycle synchronized with TrafficSignalController (N-S vs E-W + All-Red!)
       const boost = 1.4 + nightFactor * 1.6;
       for (const sig of signals) {
         if (!sig.group.visible) continue;
-        const cycle = (elapsed + sig.phaseOffset) % 14;
-        const isGreen = cycle < 7;
-        const isAmber = cycle >= 7 && cycle < 9;
-        const isRed = cycle >= 9;
-        sig.greenMat.emissiveIntensity = isGreen ? boost : 0.05;
-        sig.amberMat.emissiveIntensity = isAmber ? boost : 0.05;
-        sig.redMat.emissiveIntensity = isRed ? boost : 0.05;
+        const phase = evaluateSignalPhase(elapsed, sig.phaseOffset);
+        sig.nsGreenMat.emissiveIntensity = phase.nsLight === 'green' ? boost : 0.05;
+        sig.nsAmberMat.emissiveIntensity = phase.nsLight === 'yellow' ? boost : 0.05;
+        sig.nsRedMat.emissiveIntensity = phase.nsLight === 'red' ? boost : 0.05;
+        sig.ewGreenMat.emissiveIntensity = phase.ewLight === 'green' ? boost : 0.05;
+        sig.ewAmberMat.emissiveIntensity = phase.ewLight === 'yellow' ? boost : 0.05;
+        sig.ewRedMat.emissiveIntensity = phase.ewLight === 'red' ? boost : 0.05;
       }
 
       // Brighten neon hotel marquees, billboards & single-draw streetlamp halos dramatically at dusk/night

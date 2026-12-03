@@ -1492,12 +1492,11 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     polygonOffsetFactor: -3,
     polygonOffsetUnits: -3,
   });
-  const totalIntersections = blueprint.avenueXs.length * blueprint.streetZs.length;
   const intersectionPadGeos: THREE.BufferGeometry[] = [];
 
   const barGeo = new THREE.PlaneGeometry(1.05, 2.8);
   barGeo.rotateX(-Math.PI * 0.5);
-  const barInst = new THREE.InstancedMesh(barGeo, stripeMat, totalIntersections * 10);
+  const crosswalkMatrices: THREE.Matrix4[] = [];
 
   const tmpObj = new THREE.Object3D();
   const upVec = new THREE.Vector3(0, 1, 0);
@@ -1516,33 +1515,41 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     return slopeQuat;
   };
 
-  let barIdx = 0;
-  for (const ax of blueprint.avenueXs) {
-    for (const sz of blueprint.streetZs) {
+  const pushCrosswalkBar = (bx: number, bz: number, yaw: number) => {
+    tmpObj.position.set(bx, getTerrainHeight(bx, bz) + 0.056, bz);
+    tmpObj.quaternion.copy(sampleSlopeQuat(bx, bz, yaw));
+    tmpObj.scale.set(1, 1, 1);
+    tmpObj.updateMatrix();
+    crosswalkMatrices.push(tmpObj.matrix.clone());
+  };
+
+  for (let ix = 0; ix < blueprint.avenueXs.length; ix++) {
+    const ax = blueprint.avenueXs[ix];
+    for (let iz = 0; iz < blueprint.streetZs.length; iz++) {
+      const sz = blueprint.streetZs[iz];
       const pGeo = new THREE.PlaneGeometry(blueprint.roadWidth + 0.6, blueprint.roadWidth + 0.6, 4, 4);
       pGeo.rotateX(-Math.PI * 0.5);
       drapeRibbonOnTerrain(pGeo, ax, sz, 0.038, 'mainland');
       pGeo.translate(ax, 0, sz);
       intersectionPadGeos.push(pGeo);
 
-      for (let s = -5; s <= 5; s += 2.5) {
-        const bx1 = ax + s;
-        const bz1 = sz - 9.4;
-        tmpObj.position.set(bx1, getTerrainHeight(bx1, bz1) + 0.056, bz1);
-        tmpObj.quaternion.copy(sampleSlopeQuat(bx1, bz1, 0));
-        tmpObj.scale.set(1, 1, 1);
-        tmpObj.updateMatrix();
-        barInst.setMatrixAt(barIdx++, tmpObj.matrix);
+      // Paint full 4-sided crosswalks on every valid road approach around the intersection!
+      const hasNorth = iz > 0;
+      const hasSouth = iz < blueprint.streetZs.length - 1;
+      const hasWest = ix > 0;
+      const hasEast = ix < blueprint.avenueXs.length - 1 || (ax === 140 && sz === -200);
 
-        const bx2 = ax + 9.4;
-        const bz2 = sz + s;
-        tmpObj.position.set(bx2, getTerrainHeight(bx2, bz2) + 0.056, bz2);
-        tmpObj.quaternion.copy(sampleSlopeQuat(bx2, bz2, Math.PI * 0.5));
-        tmpObj.scale.set(1, 1, 1);
-        tmpObj.updateMatrix();
-        barInst.setMatrixAt(barIdx++, tmpObj.matrix);
+      for (let s = -5; s <= 5; s += 2.5) {
+        if (hasNorth) pushCrosswalkBar(ax + s, sz - 9.4, 0);
+        if (hasSouth) pushCrosswalkBar(ax + s, sz + 9.4, 0);
+        if (hasWest) pushCrosswalkBar(ax - 9.4, sz + s, Math.PI * 0.5);
+        if (hasEast) pushCrosswalkBar(ax + 9.4, sz + s, Math.PI * 0.5);
       }
     }
+  }
+  const barInst = new THREE.InstancedMesh(barGeo, stripeMat, crosswalkMatrices.length);
+  for (let i = 0; i < crosswalkMatrices.length; i++) {
+    barInst.setMatrixAt(i, crosswalkMatrices[i]);
   }
   addMergedGroup(root, intersectionPadGeos, intersectionMat, false, true);
   barInst.instanceMatrix.needsUpdate = true;

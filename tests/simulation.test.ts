@@ -10,6 +10,12 @@ import {
   detectOutdoorFootstepSurface,
 } from '../src/core/audio';
 import { InputManager } from '../src/core/input';
+import { SpatialHash2D, buildColliderSpatialHash, buildObbSpatialHash } from '../src/core/spatialHash';
+import {
+  SIGNAL_CYCLE_SEC,
+  createTrafficSignalController,
+  evaluateSignalPhase,
+} from '../src/world/trafficSignals';
 import { createCoastalBoatFleet, stepBoats } from '../src/entities/boats';
 import { createSculptedCarBodyGeometry, createSculptedCabinGeometry } from '../src/entities/carGeometry';
 import { createHumanRigController } from '../src/entities/humanRig';
@@ -1661,5 +1667,52 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     for (const p of peds) {
       expect(isDeepWater(p.x, p.z)).toBe(false);
     }
+  });
+
+  it('indexes static colliders and props in SpatialHash2D and runs mutually-exclusive 4-phase intersection signals', () => {
+    // 1. SpatialHash2D returns deduplicated exact matches for points & multi-cell AABBs
+    const colHash = buildColliderSpatialHash(blueprint.colliders, 24);
+    const obbHash = buildObbSpatialHash(blueprint.propObbs, 16);
+    expect(colHash.size).toBe(blueprint.colliders.length);
+    expect(obbHash.size).toBe(blueprint.propObbs.length);
+
+    const nearHotel = colHash.queryRadius(116, -56, 4);
+    expect(nearHotel.length).toBeGreaterThan(0);
+    expect(new Set(nearHotel).size).toBe(nearHotel.length); // Zero duplicates across cells
+
+    const nearCafe = obbHash.queryRadius(129.2, 1, 12);
+    expect(nearCafe.length).toBeGreaterThan(0);
+    expect(new Set(nearCafe).size).toBe(nearCafe.length);
+
+    const pointHash = new SpatialHash2D<number>(10);
+    pointHash.insertPoint(-540, -540, 1);
+    pointHash.insertPoint(-535, -538, 2);
+    pointHash.insertPoint(140, 20, 3);
+    const nwHits = pointHash.queryRadius(-538, -539, 8);
+    expect(nwHits.sort()).toEqual([1, 2]);
+
+    // 2. Shared TrafficSignalController matches physical blueprint signals & enforces safe clearance phases
+    const signals = createTrafficSignalController(blueprint.trafficSignals);
+    expect(signals.intersections.length).toBe(blueprint.trafficSignals.length);
+
+    let sawNsGreen = false;
+    let sawEwGreen = false;
+    let sawAllRed = false;
+    let sawNsPedWalk = false;
+    let sawEwPedWalk = false;
+    for (let t = 0; t < SIGNAL_CYCLE_SEC; t += 0.25) {
+      const st = evaluateSignalPhase(t, 0);
+      // Safety invariant: N-S and E-W can NEVER both be green or yellow simultaneously!
+      expect(st.nsLight !== 'red' && st.ewLight !== 'red').toBe(false);
+      // Pedestrian walk never fires when cross-traffic has green or yellow
+      if (st.nsPedWalk) expect(st.ewLight).toBe('red');
+      if (st.ewPedWalk) expect(st.nsLight).toBe('red');
+      if (st.nsLight === 'green') sawNsGreen = true;
+      if (st.ewLight === 'green') sawEwGreen = true;
+      if (st.nsLight === 'red' && st.ewLight === 'red') sawAllRed = true;
+      if (st.nsPedWalk) sawNsPedWalk = true;
+      if (st.ewPedWalk) sawEwPedWalk = true;
+    }
+    expect(sawNsGreen && sawEwGreen && sawAllRed && sawNsPedWalk && sawEwPedWalk).toBe(true);
   });
 });
