@@ -1,8 +1,11 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { AABB } from '../src/core/math';
 import {
   HOSPITAL_RELEASE,
   PursuitManager,
+  getDistrictPoliceProfile,
   hasLineOfSight,
 } from '../src/systems/pursuit';
 import { createCityBlueprint } from '../src/world/cityData';
@@ -213,11 +216,105 @@ describe('Sol Coast Metro Police — Realistic LOS, Escape & Hospital Clearance'
     const pursuit = new PursuitManager();
     pursuit.setHeat(1, [], 0, 0);
     const star1Max = Math.max(...pursuit.cruisers.filter((c) => c.active).map((c) => c.maxSpeed));
-    expect(star1Max).toBeLessThanOrEqual(38);
+    expect(star1Max).toBeLessThanOrEqual(31);
 
     pursuit.setHeat(5, [], 0, 0);
     const star5Max = Math.max(...pursuit.cruisers.filter((c) => c.active).map((c) => c.maxSpeed));
-    // Even 5-star interceptors stay well below sports/supercar top speeds (61–78 m/s)
-    expect(star5Max).toBeLessThanOrEqual(54);
+    // Even 5-star interceptors stay realistic (~98 MPH) well below sports/supercar top speeds (61–78 m/s)
+    expect(star5Max).toBeLessThanOrEqual(45);
+  });
+
+  it('uses realistic neighborhood-tiered 911 dispatch ETAs when no patrol unit witnessed the crime', () => {
+    const bp = createCityBlueprint();
+    const pursuit = new PursuitManager();
+
+    // Rich/civic neighborhood responds much faster than industrial docks / western outskirts
+    expect(getDistrictPoliceProfile('midtown-medical').baseEtaSec).toBeLessThan(20);
+    expect(getDistrictPoliceProfile('downtown-biscayne').baseEtaSec).toBeLessThan(25);
+    expect(getDistrictPoliceProfile('port-sol').baseEtaSec).toBeGreaterThanOrEqual(80);
+    expect(getDistrictPoliceProfile('everglade-edge').baseEtaSec).toBeGreaterThanOrEqual(90);
+
+    // Unwitnessed car theft far out in Everglade Edge (-720, -40) enters 'dispatched' with ZERO instant cruiser spawns!
+    const rep = pursuit.reportOffense('car-theft', bp.trafficNodes, -720, -40, bp.colliders);
+    expect(rep).not.toBeNull();
+    expect(rep?.witnessedOnScene).toBe(false);
+    expect(pursuit.phase).toBe('dispatched');
+    expect(pursuit.dispatchEtaSec).toBeGreaterThanOrEqual(60);
+    expect(pursuit.cruisers.every((c) => !c.active)).toBe(true);
+
+    // Player leaves the crime scene before units arrive -> when ETA expires, units arrive to an EMPTY scene in SEARCHING mode!
+    let arrivedSearching = false;
+    for (let i = 0; i < 1200; i++) {
+      const ev = pursuit.update(
+        0.1,
+        -420,
+        240,
+        bp.trafficNodes,
+        bp.colliders,
+        false,
+        { inVehicle: true, playerSpeedMps: 18 },
+      );
+      if (ev?.type === 'lost-sight') {
+        arrivedSearching = true;
+        break;
+      }
+    }
+    expect(arrivedSearching).toBe(true);
+    expect(pursuit.phase).toBe('searching');
+    expect(pursuit.cruisers.some((c) => c.active)).toBe(true);
+  });
+
+  it('scrambles SCPD Air-1 Police Helicopter at 5 Stars with spinning rotors and searchlight, and clears cleanly', () => {
+    const bp = createCityBlueprint();
+    const pursuit = new PursuitManager();
+
+    pursuit.setHeat(4, bp.trafficNodes, 120, 40);
+    expect(pursuit.helicopter.active).toBe(false);
+
+    pursuit.setHeat(5, bp.trafficNodes, 120, 40);
+    expect(pursuit.helicopter.active).toBe(true);
+
+    const startRotor = pursuit.helicopter.rotorAngle;
+    const ev = pursuit.update(
+      0.1,
+      120,
+      40,
+      bp.trafficNodes,
+      bp.colliders,
+      false,
+      { inVehicle: true, playerSpeedMps: 15 },
+    );
+    expect(ev?.type).toBe('helicopter-deployed');
+    expect(pursuit.helicopter.rotorAngle).toBeGreaterThan(startRotor);
+    expect(pursuit.helicopter.y).toBeGreaterThan(30);
+
+    // Clearing heat (escape / hospital / busted) stands Air-1 down immediately
+    pursuit.clearHeat();
+    expect(pursuit.helicopter.active).toBe(false);
+  });
+
+  it('includes all custom Blender police GLBs and neural TTS police voice/SFX MP3 assets on disk', () => {
+    const root = path.resolve(__dirname, '..', 'public', 'assets');
+    for (const glb of [
+      'models/police_suv.glb',
+      'models/police_interceptor.glb',
+      'models/police_helicopter.glb',
+      'models/staff_police_m.glb',
+    ]) {
+      const buf = fs.readFileSync(path.join(root, glb));
+      expect(buf.byteLength).toBeGreaterThan(10_000);
+    }
+    for (const mp3 of [
+      'audio/police/siren_wail.mp3',
+      'audio/police/siren_yelp.mp3',
+      'audio/police/heli_rotor.mp3',
+      'audio/police/dispatch_heli_deploy.mp3',
+      'audio/police/dispatch_lost_sight.mp3',
+      'audio/police/dispatch_escaped.mp3',
+      'audio/police/officer_halt.mp3',
+    ]) {
+      const buf = fs.readFileSync(path.join(root, mp3));
+      expect(buf.byteLength).toBeGreaterThan(2_000);
+    }
   });
 });

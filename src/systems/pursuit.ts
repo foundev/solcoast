@@ -3,21 +3,35 @@ import {
   clamp,
   distXZ,
   forwardFromYaw,
+  lerp,
   lerpAngle,
   resolveCircleAABB,
   wrapAngle,
   yawFromDir,
   type AABB,
 } from '../core/math';
+import { computeTumblePivotY } from '../core/physics';
 import { forEachNearbyAABB } from '../core/spatialGrid';
 import { createHumanRigController, type HumanRigController } from '../entities/humanRig';
-import type { CarModelKind, ClonedPerson, NpcUniformKind } from '../world/assets';
-import { getGroundHeight, isDeepWater } from '../world/cityData';
+import type {
+  ClonedPerson,
+  NpcUniformKind,
+  PoliceVehicleModelKind,
+} from '../world/assets';
+import { getDistrictAt, getGroundHeight, isDeepWater } from '../world/cityData';
 import { createContactShadowTexture } from '../world/textures';
-import type { TrafficNode } from '../world/types';
+import type { DistrictId, TrafficNode } from '../world/types';
 
 export type WantedLevel = 0 | 1 | 2 | 3 | 4 | 5;
-export type PursuitPhase = 'clear' | 'chase' | 'searching';
+export type PursuitPhase = 'clear' | 'dispatched' | 'chase' | 'searching';
+export type DistrictPolicingTier = 'high-security' | 'standard' | 'low-priority' | 'sparse';
+
+export interface DistrictPoliceProfile {
+  tier: DistrictPolicingTier;
+  /** Seconds before dispatched units arrive when no patrol officer witnessed the crime on-scene */
+  baseEtaSec: number;
+  label: string;
+}
 
 export type LawOffenseKind =
   | 'car-theft'
@@ -35,13 +49,15 @@ export interface OffenseReportResult {
   heatLevel: WantedLevel;
   chargeLabel: string;
   dispatchLine: string;
+  witnessedOnScene: boolean;
+  dispatchEtaSec: number;
 }
 
 export interface PursuitCruiser {
   id: number;
   active: boolean;
   isAmbientPatrol: boolean;
-  modelKind: 'suv' | 'gt';
+  modelKind: 'suv' | 'ev' | 'gt';
   x: number;
   y: number;
   z: number;
@@ -49,6 +65,11 @@ export interface PursuitCruiser {
   vz: number;
   yaw: number;
   speed: number;
+  prevSpeed: number;
+  prevYaw: number;
+  pitchTilt: number;
+  rollTilt: number;
+  braking: boolean;
   maxSpeed: number;
   stuckTimer: number;
   patrolWpIndex: number;
@@ -80,6 +101,8 @@ export interface PoliceOfficer {
   vz: number;
   yaw: number;
   speed: number;
+  /** Real ground-displacement speed (m/s) used to drive foot-synced mocap animation */
+  actualSpeed: number;
   homeX: number;
   homeZ: number;
   patrolEndX: number;
@@ -87,6 +110,10 @@ export interface PoliceOfficer {
   patrolForward: boolean;
   staggerTimer: number;
   downedTimer: number;
+  fallPitch: number;
+  doorExitTimer: number;
+  doorExitDirX: number;
+  doorExitDirZ: number;
   pendingHitReact: boolean;
   hitCount: number;
   avatarVariant: number;
@@ -95,6 +122,26 @@ export interface PoliceOfficer {
   visionHalfAngle: number;
   searchScanYaw: number;
   searchScanTimer: number;
+}
+
+export interface PursuitHelicopter {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vz: number;
+  yaw: number;
+  pitchTilt: number;
+  rollTilt: number;
+  orbitAngle: number;
+  rotorAngle: number;
+  tailRotorAngle: number;
+  spotX: number;
+  spotY: number;
+  spotZ: number;
+  spotRadius: number;
+  hasVisual: boolean;
 }
 
 export interface PursuitUpdateOptions {
@@ -114,7 +161,9 @@ export interface PursuitUpdateEvent {
     | 'busted'
     | 'speeding-spotted'
     | 'lost-sight'
-    | 'spotted';
+    | 'spotted'
+    | 'units-arrived'
+    | 'helicopter-deployed';
   heatLevel: number;
   message?: string;
   fineCash?: number;
@@ -171,53 +220,107 @@ const FINE_BY_STAR: Record<WantedLevel, number> = {
   5: 3000,
 };
 
-const CRUISER_MAX_SPEED_BY_STAR: Record<WantedLevel, { suv: number; gt: number }> = {
-  0: { suv: 32, gt: 36 },
-  1: { suv: 33, gt: 37 },
-  2: { suv: 37, gt: 41 },
-  3: { suv: 41, gt: 45 },
-  4: { suv: 44, gt: 49 },
-  5: { suv: 47, gt: 53 },
+/**
+ * Realistic street-pursuit cruiser top speeds (m/s).
+ * Even at 5 stars, metro interceptors top out around ~98 MPH so real sports cars and smart cornering
+ * can genuinely pull away instead of facing arcade super-cars.
+ */
+const CRUISER_MAX_SPEED_BY_STAR: Record<WantedLevel, { suv: number; ev: number; gt: number }> = {
+  0: { suv: 25, ev: 27, gt: 29 },
+  1: { suv: 26, ev: 28, gt: 30 },
+  2: { suv: 29, ev: 31, gt: 33 },
+  3: { suv: 32, ev: 34, gt: 37 },
+  4: { suv: 35, ev: 37, gt: 40 },
+  5: { suv: 38, ev: 41, gt: 44 },
 };
+
+/**
+ * Realistic district-tiered 911 response times across all 21 Sol Coast neighborhoods.
+ * Wealthy / civic / financial / casino districts get fast dispatch (~12–25s);
+ * standard commercial districts take ~32–44s; industrial / warehouse / airfield take ~55–65s;
+ * docks & western outskirts take ~85–95s unless a patrol unit happens to be right there!
+ */
+const DISTRICT_POLICE_PROFILES: Record<DistrictId, DistrictPoliceProfile> = {
+  'midtown-medical': { tier: 'high-security', baseEtaSec: 12, label: 'Metro Precinct Sector' },
+  'downtown-biscayne': { tier: 'high-security', baseEtaSec: 18, label: 'Financial District' },
+  'emerald-cay': { tier: 'high-security', baseEtaSec: 20, label: 'Casino Resort Security' },
+  'key-sol': { tier: 'high-security', baseEtaSec: 22, label: 'Private Island Patrol' },
+  'bayview-heights': { tier: 'high-security', baseEtaSec: 24, label: 'Upscale Ridge Sector' },
+  'sunset-hills': { tier: 'high-security', baseEtaSec: 25, label: 'Hilltop Estates Sector' },
+
+  'ocean-drive': { tier: 'standard', baseEtaSec: 32, label: 'Resort Strip' },
+  'palm-plaza': { tier: 'standard', baseEtaSec: 34, label: 'Midtown Square' },
+  'neon-strip': { tier: 'standard', baseEtaSec: 36, label: 'Nightlife Corridor' },
+  'marina-cove': { tier: 'standard', baseEtaSec: 38, label: 'Harbor Waterfront' },
+  'sol-beach': { tier: 'standard', baseEtaSec: 38, label: 'Beachfront' },
+  'coral-heights': { tier: 'standard', baseEtaSec: 40, label: 'Residential District' },
+  'north-beach': { tier: 'standard', baseEtaSec: 40, label: 'North Beach' },
+  'starlight-key': { tier: 'standard', baseEtaSec: 42, label: 'Outer Causeway Island' },
+  'coconut-grove': { tier: 'standard', baseEtaSec: 42, label: 'Garden Suburbs' },
+  'south-pier': { tier: 'standard', baseEtaSec: 44, label: 'South Pier' },
+
+  'wynwood-arts': { tier: 'low-priority', baseEtaSec: 55, label: 'Warehouse Arts District' },
+  'north-highlands': { tier: 'low-priority', baseEtaSec: 60, label: 'Northern Coastal Bluffs' },
+  'sol-airfield': { tier: 'low-priority', baseEtaSec: 65, label: 'Remote Airfield Sector' },
+
+  'port-sol': { tier: 'sparse', baseEtaSec: 85, label: 'Industrial Cargo Docks' },
+  'everglade-edge': { tier: 'sparse', baseEtaSec: 95, label: 'Western Outskirts' },
+};
+
+export function getDistrictPoliceProfile(districtId: DistrictId): DistrictPoliceProfile {
+  return DISTRICT_POLICE_PROFILES[districtId] ?? DISTRICT_POLICE_PROFILES['ocean-drive'];
+}
 
 const OFFENSE_CONFIG: Record<
   LawOffenseKind,
-  { minStar: WantedLevel; addStar: number; cooldownSec: number; charge: string; dispatch: string }
+  {
+    minStar: WantedLevel;
+    addStar: number;
+    cooldownSec: number;
+    charge: string;
+    dispatch: string;
+    alwaysImmediate: boolean;
+  }
 > = {
   'car-theft': {
     minStar: 1,
     addStar: 1,
     cooldownSec: 4.0,
     charge: 'Grand Auto Theft',
-    dispatch: 'SCPD Dispatch: Stolen civilian vehicle reported — nearest patrol responding!',
+    dispatch: '911 Call: Stolen vehicle reported',
+    alwaysImmediate: false,
   },
   assault: {
     minStar: 1,
     addStar: 1,
     cooldownSec: 4.5,
     charge: 'Public Assault & Battery',
-    dispatch: 'SCPD Dispatch: Street assault in progress — metro units moving to intercept!',
+    dispatch: '911 Call: Street disturbance reported',
+    alwaysImmediate: false,
   },
   'vehicular-assault': {
     minStar: 2,
     addStar: 1,
     cooldownSec: 4.0,
     charge: 'Felony Hit-and-Run',
-    dispatch: 'SCPD Dispatch: Felony hit-and-run reported — interceptors authorized!',
+    dispatch: '911 Call: Felony hit-and-run reported',
+    alwaysImmediate: false,
   },
   'reckless-driving': {
     minStar: 1,
     addStar: 1,
     cooldownSec: 7.0,
     charge: 'Reckless Driving & Property Damage',
-    dispatch: 'SCPD Dispatch: Reckless driver causing traffic collisions — unit en route!',
+    dispatch: '911 Call: Reckless driver causing collisions',
+    alwaysImmediate: false,
   },
   'ram-cruiser': {
     minStar: 2,
     addStar: 1,
     cooldownSec: 4.0,
     charge: 'Ramming a Metro Patrol Cruiser',
-    dispatch: 'SCPD Dispatch: Suspect rammed a patrol cruiser — Code 3 pursuit authorized!',
+    dispatch: 'SCPD Dispatch: Suspect rammed a patrol cruiser — Code 3 pursuit live!',
+    alwaysImmediate: true,
   },
   'excessive-speeding': {
     minStar: 1,
@@ -225,20 +328,23 @@ const OFFENSE_CONFIG: Record<
     cooldownSec: 12.0,
     charge: 'Felony Speeding (95+ MPH)',
     dispatch: 'SCPD Radar: Vehicle clocked over 95 MPH past a patrol unit — lights on!',
+    alwaysImmediate: true,
   },
   'assault-officer': {
     minStar: 3,
     addStar: 1,
     cooldownSec: 3.5,
     charge: 'Assaulting a Police Officer',
-    dispatch: 'SCPD Priority 1: Officer assaulted! All nearby tactical units converge!',
+    dispatch: 'SCPD Priority 1: Officer assaulted! Nearby tactical units converge!',
+    alwaysImmediate: true,
   },
   'resisting-arrest': {
     minStar: 2,
     addStar: 1,
     cooldownSec: 6.0,
     charge: 'Evading & Resisting Arrest',
-    dispatch: 'SCPD Dispatch: Suspect fled arrest — escalating to high-speed intercept!',
+    dispatch: 'SCPD Dispatch: Suspect fled arrest — escalating pursuit!',
+    alwaysImmediate: true,
   },
   'heist-alarm': {
     minStar: 3,
@@ -246,6 +352,7 @@ const OFFENSE_CONFIG: Record<
     cooldownSec: 4.0,
     charge: 'High-Priority Security Alarm',
     dispatch: 'SCPD Priority 1: Silent alarm triggered — metro interceptors swarming!',
+    alwaysImmediate: true,
   },
 };
 
@@ -390,7 +497,6 @@ function canUnitSeeTarget(
   targetInVehicle: boolean,
   targetSpeedMps: number,
 ): boolean {
-  // On-foot suspects moving quietly behind cover have a smaller detection footprint than a speeding car.
   const stealthMult = targetInVehicle ? 1.0 : targetSpeedMps < 3.5 ? 0.72 : 0.86;
   const effectiveRange = baseRange * stealthMult;
   const effectivePeripheral = peripheralRange * stealthMult;
@@ -502,14 +608,13 @@ function computeRoadPath(
     walk = parent.get(walk) ?? -1;
   }
   rev.reverse();
-  // Drop start node if we're already right on top of it and there's a next hop
   if (rev.length > 1 && distXZ(fromX, fromZ, start.x, start.z) < 12) {
     rev.shift();
   }
   return rev;
 }
 
-/** 3-whisker local building avoidance steering adjustment so units curve smoothly around corners. */
+/** Multi-whisker local building avoidance steering adjustment so units curve smoothly around corners. */
 function computeAvoidanceYaw(
   x: number,
   z: number,
@@ -532,10 +637,18 @@ function computeAvoidanceYaw(
   return desiredYaw;
 }
 
+function getTargetCruiserCount(level: WantedLevel): number {
+  return level === 0 ? 0 : level <= 3 ? level * 2 : level === 4 ? 7 : 8;
+}
+
 export class PursuitManager {
   public heatLevel: WantedLevel = 0;
   public phase: PursuitPhase = 'clear';
   public evadeProgressSec = 0;
+  /** Seconds remaining until dispatched units arrive at an unwitnessed crime scene (0 when already on-scene) */
+  public dispatchEtaSec = 0;
+  public dispatchTotalSec = 0;
+  public dispatchDistrictName = '';
   /** 0..1 live arrest progress when pinned by nearby police officers/cruisers */
   public arrestProgress = 0;
   public isBeingArrested = false;
@@ -545,7 +658,7 @@ export class PursuitManager {
   public rapSheet: string[] = [];
   public lastChargeLabel: string | null = null;
 
-  /** Last Known Position (LKP) where police last visually spotted the player */
+  /** Last Known Position (LKP) / reported crime scene coordinates */
   public lastKnownX = 0;
   public lastKnownZ = 0;
   public lastKnownVx = 0;
@@ -561,7 +674,28 @@ export class PursuitManager {
   public readonly patrolCruisers: PursuitCruiser[] = [];
   /** Uniformed beat + deployed tactical foot officers */
   public readonly officers: PoliceOfficer[] = [];
+  /** 5-Star SCPD Air-1 Tactical Police Helicopter with sweeping spotlight */
+  public readonly helicopter: PursuitHelicopter = {
+    active: false,
+    x: 0,
+    y: 48,
+    z: 0,
+    vx: 0,
+    vz: 0,
+    yaw: 0,
+    pitchTilt: 0,
+    rollTilt: 0,
+    orbitAngle: 0,
+    rotorAngle: 0,
+    tailRotorAngle: 0,
+    spotX: 0,
+    spotY: 0,
+    spotZ: 0,
+    spotRadius: 16,
+    hasVisual: false,
+  };
 
+  private helicopterAnnounced = false;
   private contactCooldown = 0;
   private offenseCooldowns = new Map<LawOffenseKind, number>();
   private civilianCollisionsCount = 0;
@@ -575,11 +709,13 @@ export class PursuitManager {
 
   constructor() {
     for (let i = 0; i < MAX_PURSUIT_CRUISERS; i++) {
+      // Mix of Metro Interceptor SUVs, sleek 4-door Metro Sedans (ev), and high-star GT Interceptors
+      const modelKind: 'suv' | 'ev' | 'gt' = i % 3 === 0 ? 'suv' : i % 3 === 1 ? 'ev' : 'gt';
       this.cruisers.push({
         id: i,
         active: false,
         isAmbientPatrol: false,
-        modelKind: i % 2 === 0 ? 'suv' : 'gt',
+        modelKind,
         x: 0,
         y: 0,
         z: 0,
@@ -587,13 +723,18 @@ export class PursuitManager {
         vz: 0,
         yaw: 0,
         speed: 0,
-        maxSpeed: i % 2 === 0 ? 33 : 37,
+        prevSpeed: 0,
+        prevYaw: 0,
+        pitchTilt: 0,
+        rollTilt: 0,
+        braking: false,
+        maxSpeed: CRUISER_MAX_SPEED_BY_STAR[1][modelKind],
         stuckTimer: 0,
         patrolWpIndex: 0,
         officerDeployed: false,
         hasVisual: false,
-        visionRange: 84,
-        visionHalfAngle: 1.08,
+        visionRange: 82,
+        visionHalfAngle: 1.06,
         routeNodeIds: [],
         repathTimer: 0,
         reverseTimer: 0,
@@ -607,25 +748,32 @@ export class PursuitManager {
     for (let i = 0; i < AMBIENT_PATROL_ROUTES.length; i++) {
       const start = AMBIENT_PATROL_ROUTES[i][0];
       const next = AMBIENT_PATROL_ROUTES[i][1];
+      const modelKind: 'suv' | 'ev' = i % 2 === 0 ? 'suv' : 'ev';
+      const initYaw = yawFromDir(next.x - start.x, next.z - start.z);
       this.patrolCruisers.push({
         id: 100 + i,
         active: true,
         isAmbientPatrol: true,
-        modelKind: i % 2 === 0 ? 'suv' : 'gt',
+        modelKind,
         x: start.x,
         y: getGroundHeight(start.x, start.z),
         z: start.z,
         vx: 0,
         vz: 0,
-        yaw: yawFromDir(next.x - start.x, next.z - start.z),
-        speed: 12,
-        maxSpeed: 36,
+        yaw: initYaw,
+        speed: 11.5,
+        prevSpeed: 11.5,
+        prevYaw: initYaw,
+        pitchTilt: 0,
+        rollTilt: 0,
+        braking: false,
+        maxSpeed: CRUISER_MAX_SPEED_BY_STAR[1][modelKind],
         stuckTimer: 0,
         patrolWpIndex: 1,
         officerDeployed: false,
         hasVisual: false,
-        visionRange: 76,
-        visionHalfAngle: 1.05,
+        visionRange: 74,
+        visionHalfAngle: 1.04,
         routeNodeIds: [],
         repathTimer: 0,
         reverseTimer: 0,
@@ -650,6 +798,7 @@ export class PursuitManager {
         vz: 0,
         yaw: yawFromDir(post.endX - post.x, post.endZ - post.z),
         speed: 0,
+        actualSpeed: 0,
         homeX: post.x,
         homeZ: post.z,
         patrolEndX: post.endX,
@@ -657,11 +806,15 @@ export class PursuitManager {
         patrolForward: true,
         staggerTimer: 0,
         downedTimer: 0,
+        fallPitch: 0,
+        doorExitTimer: 0,
+        doorExitDirX: 0,
+        doorExitDirZ: 0,
         pendingHitReact: false,
         hitCount: 0,
         avatarVariant: i,
         hasVisual: false,
-        visionRange: 46,
+        visionRange: 44,
         visionHalfAngle: 1.04,
         searchScanYaw: 0,
         searchScanTimer: 0,
@@ -679,6 +832,7 @@ export class PursuitManager {
         vz: 0,
         yaw: 0,
         speed: 0,
+        actualSpeed: 0,
         homeX: 0,
         homeZ: 0,
         patrolEndX: 0,
@@ -686,11 +840,15 @@ export class PursuitManager {
         patrolForward: true,
         staggerTimer: 0,
         downedTimer: 0,
+        fallPitch: 0,
+        doorExitTimer: 0,
+        doorExitDirX: 0,
+        doorExitDirZ: 0,
         pendingHitReact: false,
         hitCount: 0,
         avatarVariant: i + 10,
         hasVisual: false,
-        visionRange: 48,
+        visionRange: 46,
         visionHalfAngle: 1.06,
         searchScanYaw: 0,
         searchScanTimer: 0,
@@ -708,8 +866,193 @@ export class PursuitManager {
     return clamp(this.evadeProgressSec / dur, 0, 1);
   }
 
+  public getDispatchProgressNormalized(): number {
+    if (this.dispatchTotalSec <= 0) return 0;
+    return clamp(1 - this.dispatchEtaSec / this.dispatchTotalSec, 0, 1);
+  }
+
   public getFineForCurrentLevel(): number {
     return FINE_BY_STAR[this.heatLevel];
+  }
+
+  /**
+   * Returns true if any patrol cruiser, beat officer, or active pursuit unit is on-scene
+   * near `(x, z)` with unobstructed line-of-sight (or close proximity if no colliders provided).
+   */
+  public isWitnessedByOnScenePatrol(
+    x: number,
+    z: number,
+    colliders: readonly AABB[] = [],
+  ): boolean {
+    for (const pc of this.patrolCruisers) {
+      if (!pc.active) continue;
+      if (distXZ(pc.x, pc.z, x, z) <= 78 && hasLineOfSight(pc.x, pc.z, x, z, colliders)) {
+        return true;
+      }
+    }
+    for (const c of this.cruisers) {
+      if (!c.active) continue;
+      if (distXZ(c.x, c.z, x, z) <= 92 && hasLineOfSight(c.x, c.z, x, z, colliders)) {
+        return true;
+      }
+    }
+    for (const off of this.officers) {
+      if (!off.active || off.downedTimer > 0) continue;
+      if (distXZ(off.x, off.z, x, z) <= 54 && hasLineOfSight(off.x, off.z, x, z, colliders)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private activateCruisersForLevel(
+    level: WantedLevel,
+    nodes: TrafficNode[],
+    refX: number,
+    refZ: number,
+  ): void {
+    const targetCount = getTargetCruiserCount(level);
+    const speedCaps = CRUISER_MAX_SPEED_BY_STAR[level];
+
+    for (let i = 0; i < this.cruisers.length; i++) {
+      const c = this.cruisers[i];
+      if (i < targetCount) {
+        if (!c.active) {
+          this.spawnCruiser(c, nodes, refX, refZ, i);
+        }
+        c.maxSpeed = speedCaps[c.modelKind];
+      } else {
+        c.active = false;
+        c.speed = 0;
+        c.officerDeployed = false;
+        c.hasVisual = false;
+        c.routeNodeIds = [];
+      }
+    }
+
+    for (const pc of this.patrolCruisers) {
+      pc.maxSpeed = speedCaps[pc.modelKind];
+    }
+
+    // 5-Star Lockdown automatically scrambles SCPD Air-1 Police Helicopter!
+    if (level >= 5) {
+      if (!this.helicopter.active) {
+        this.deployHelicopter(refX, refZ);
+      }
+    } else if (this.helicopter.active) {
+      this.helicopter.active = false;
+      this.helicopter.hasVisual = false;
+      this.helicopterAnnounced = false;
+    }
+  }
+
+  private deployHelicopter(refX: number, refZ: number): void {
+    const h = this.helicopter;
+    const approachAngle = 0.7;
+    const sx = refX + Math.cos(approachAngle) * 185;
+    const sz = refZ + Math.sin(approachAngle) * 185;
+    const groundY = getGroundHeight(refX, refZ);
+    h.active = true;
+    h.x = sx;
+    h.z = sz;
+    h.y = groundY + 46;
+    h.vx = 0;
+    h.vz = 0;
+    h.yaw = yawFromDir(refX - sx, refZ - sz);
+    h.pitchTilt = -0.1;
+    h.rollTilt = 0;
+    h.orbitAngle = approachAngle;
+    h.spotX = refX;
+    h.spotZ = refZ;
+    h.spotY = groundY;
+    h.hasVisual = false;
+    this.helicopterAnnounced = false;
+  }
+
+  private stepHelicopter(
+    dt: number,
+    playerX: number,
+    playerZ: number,
+    inInterior: boolean,
+    opts?: PursuitUpdateOptions,
+  ): { sawPlayer: boolean; distToPlayer: number } {
+    const h = this.helicopter;
+    if (!h.active) return { sawPlayer: false, distToPlayer: Infinity };
+
+    const safeDt = Math.max(dt, 1e-4);
+    h.rotorAngle = (h.rotorAngle + dt * 26.0) % (Math.PI * 2);
+    h.tailRotorAngle = (h.tailRotorAngle + dt * 52.0) % (Math.PI * 2);
+
+    const isSearching = this.phase === 'searching' || inInterior;
+    const centerX = isSearching ? this.lastKnownX : playerX;
+    const centerZ = isSearching ? this.lastKnownZ : playerZ;
+    const orbitRadius = isSearching ? 54 : 34;
+    const orbitSpeed = isSearching ? 0.42 : 0.56;
+    h.orbitAngle = (h.orbitAngle + dt * orbitSpeed) % (Math.PI * 2);
+
+    const goalX = centerX + Math.cos(h.orbitAngle) * orbitRadius;
+    const goalZ = centerZ + Math.sin(h.orbitAngle) * orbitRadius;
+    const dx = goalX - h.x;
+    const dz = goalZ - h.z;
+    const distGoal = Math.hypot(dx, dz);
+
+    // Helicopter top cruise speed capped at 36 m/s (~80 MPH) so fast sports/supercars CAN genuinely outrun Air-1!
+    const maxCruise = isSearching ? 24 : 36;
+    const desiredSpeed = Math.min(maxCruise, distGoal * 1.15);
+    const desiredVx = distGoal > 0.5 ? (dx / distGoal) * desiredSpeed : 0;
+    const desiredVz = distGoal > 0.5 ? (dz / distGoal) * desiredSpeed : 0;
+    const velSmooth = clamp(dt * 2.2, 0, 1);
+    h.vx = lerp(h.vx, desiredVx, velSmooth);
+    h.vz = lerp(h.vz, desiredVz, velSmooth);
+    h.x += h.vx * dt;
+    h.z += h.vz * dt;
+
+    const groundBelow = getGroundHeight(h.x, h.z);
+    const targetAlt = groundBelow + (isSearching ? 49 : 43);
+    h.y = lerp(h.y, targetAlt, clamp(dt * 2.5, 0, 1));
+
+    const horizSpeed = Math.hypot(h.vx, h.vz);
+    const desiredYaw =
+      horizSpeed > 3.5 ? yawFromDir(h.vx, h.vz) : yawFromDir(centerX - h.x, centerZ - h.z);
+    const yawDiff = wrapAngle(desiredYaw - h.yaw);
+    h.yaw = lerpAngle(h.yaw, desiredYaw, clamp(dt * 2.8, 0, 1));
+    h.pitchTilt = lerp(h.pitchTilt, -clamp(horizSpeed / 38, 0, 1) * 0.16, clamp(dt * 4.0, 0, 1));
+    h.rollTilt = lerp(h.rollTilt, clamp(yawDiff * 0.55, -0.32, 0.32), clamp(dt * 4.5, 0, 1));
+
+    // Sweeping spotlight ground pool:
+    // - In CHASE: tracks player smoothly with realistic slew lag (sharp turns & high speed can break beam!)
+    // - In SEARCHING: sweeps in a wide search pattern around LKP (NEVER psychically tracking hidden player!)
+    let targetSpotX = this.lastKnownX;
+    let targetSpotZ = this.lastKnownZ;
+    if (isSearching) {
+      const sweepR = 26 + Math.sin(h.orbitAngle * 2.1) * 18;
+      targetSpotX = this.lastKnownX + Math.cos(h.orbitAngle * 1.65) * sweepR;
+      targetSpotZ = this.lastKnownZ + Math.sin(h.orbitAngle * 1.65) * sweepR;
+    } else {
+      const lead = (opts?.inVehicle ? 0.35 : 0.1);
+      targetSpotX = playerX + (opts?.playerVx ?? 0) * lead;
+      targetSpotZ = playerZ + (opts?.playerVz ?? 0) * lead;
+    }
+
+    const slewSpeed = isSearching ? 24 : 30;
+    const sdx = targetSpotX - h.spotX;
+    const sdz = targetSpotZ - h.spotZ;
+    const sDist = Math.hypot(sdx, sdz);
+    const maxStep = slewSpeed * safeDt;
+    if (sDist > maxStep && sDist > 1e-4) {
+      h.spotX += (sdx / sDist) * maxStep;
+      h.spotZ += (sdz / sDist) * maxStep;
+    } else {
+      h.spotX = targetSpotX;
+      h.spotZ = targetSpotZ;
+    }
+    h.spotY = getGroundHeight(h.spotX, h.spotZ);
+
+    const distToPlayer = distXZ(h.x, h.z, playerX, playerZ);
+    const distSpotToPlayer = distXZ(h.spotX, h.spotZ, playerX, playerZ);
+    // Air-1 spots player ONLY if outdoors, within 145m horizontal distance, AND caught inside the spotlight cone!
+    h.hasVisual = !inInterior && distToPlayer < 145 && distSpotToPlayer <= h.spotRadius;
+    return { sawPlayer: h.hasVisual, distToPlayer };
   }
 
   public setHeat(
@@ -723,6 +1066,9 @@ export class PursuitManager {
     this.evadeProgressSec = 0;
     this.isEvading = false;
     this.respotAccumSec = 0;
+    this.dispatchEtaSec = 0;
+    this.dispatchTotalSec = 0;
+    this.dispatchDistrictName = '';
 
     if (clamped === 0) {
       this.phase = 'clear';
@@ -737,11 +1083,15 @@ export class PursuitManager {
       this.visualMemorySec = 0;
       this.indoorStakeoutTimer = 0;
       this.indoorStakedOut = false;
+      this.helicopter.active = false;
+      this.helicopter.hasVisual = false;
+      this.helicopterAnnounced = false;
       for (const off of this.officers) {
         off.hasVisual = false;
         if (off.role === 'pursuit') {
           off.active = false;
           off.speed = 0;
+          off.actualSpeed = 0;
         }
       }
       for (const pc of this.patrolCruisers) {
@@ -759,30 +1109,7 @@ export class PursuitManager {
       this.indoorStakedOut = false;
     }
 
-    // Level 1 -> 2, Level 2 -> 4, Level 3 -> 6, Level 4 -> 7, Level 5 -> 8
-    const targetCount =
-      clamped === 0 ? 0 : clamped <= 3 ? clamped * 2 : clamped === 4 ? 7 : 8;
-    const speedCaps = CRUISER_MAX_SPEED_BY_STAR[clamped];
-
-    for (let i = 0; i < this.cruisers.length; i++) {
-      const c = this.cruisers[i];
-      if (i < targetCount) {
-        if (!c.active) {
-          this.spawnCruiser(c, nodes ?? [], playerX, playerZ, i);
-        }
-        c.maxSpeed = c.modelKind === 'suv' ? speedCaps.suv : speedCaps.gt;
-      } else {
-        c.active = false;
-        c.speed = 0;
-        c.officerDeployed = false;
-        c.hasVisual = false;
-        c.routeNodeIds = [];
-      }
-    }
-
-    for (const pc of this.patrolCruisers) {
-      pc.maxSpeed = pc.modelKind === 'suv' ? speedCaps.suv : speedCaps.gt;
-    }
+    this.activateCruisersForLevel(clamped, nodes ?? [], playerX, playerZ);
   }
 
   public raiseHeat(
@@ -795,6 +1122,7 @@ export class PursuitManager {
       this.setHeat(minLevel, nodes, playerX, playerZ);
     } else {
       this.evadeProgressSec = 0;
+      this.dispatchEtaSec = 0;
       this.phase = 'chase';
       this.lastKnownX = playerX;
       this.lastKnownZ = playerZ;
@@ -833,7 +1161,6 @@ export class PursuitManager {
     this.offenseCooldowns.clear();
     this.postReleaseGraceSec = POST_RELEASE_GRACE_SEC;
 
-    // Move any ambient patrol cruiser parked right on top of the hospital entrance onto its next waypoint
     for (let i = 0; i < this.patrolCruisers.length; i++) {
       const pc = this.patrolCruisers[i];
       if (distXZ(pc.x, pc.z, releaseX, releaseZ) < 42) {
@@ -843,20 +1170,23 @@ export class PursuitManager {
         pc.z = nextWp.z;
         pc.y = getGroundHeight(pc.x, pc.z);
         pc.speed = 11;
+        pc.prevSpeed = 11;
         pc.patrolWpIndex = (pc.patrolWpIndex + 2) % route.length;
         const afterWp = route[pc.patrolWpIndex];
         pc.yaw = yawFromDir(afterWp.x - pc.x, afterWp.z - pc.z);
+        pc.prevYaw = pc.yaw;
       }
     }
 
-    // Calm beat officers back to their posts cleanly
     for (const off of this.officers) {
       if (off.role === 'beat') {
         off.speed = 0;
+        off.actualSpeed = 0;
         off.vx = 0;
         off.vz = 0;
         off.staggerTimer = 0;
         off.downedTimer = 0;
+        off.fallPitch = 0;
         off.hitCount = 0;
         if (distXZ(off.x, off.z, releaseX, releaseZ) < 30) {
           off.x = off.homeX;
@@ -869,15 +1199,18 @@ export class PursuitManager {
 
   /**
    * Reports a law-breaking act committed by the player.
-   * Escalates Wanted Stars (1–5), logs the charge to the live Rap Sheet, and dispatches cruisers.
+   * - If a patrol officer/cruiser is on-scene (or offense is direct against police / silent alarm):
+   *   immediate active CHASE response!
+   * - Otherwise (unwitnessed street crime): realistic district-tiered 911 dispatch ETA (12s–95s)
+   *   before units arrive at the crime scene, letting you leave before cops even get there!
    */
   public reportOffense(
     kind: LawOffenseKind,
     nodes?: TrafficNode[],
     playerX = 0,
     playerZ = 0,
+    colliders: readonly AABB[] = [],
   ): OffenseReportResult | null {
-    // During post-hospital / post-release grace, suppress minor passive traffic infractions
     if (
       this.postReleaseGraceSec > 0 &&
       (kind === 'excessive-speeding' || kind === 'reckless-driving')
@@ -902,21 +1235,64 @@ export class PursuitManager {
     }
     this.lastChargeLabel = cfg.charge;
     this.evadeProgressSec = 0;
-    this.phase = 'chase';
     this.lastKnownX = playerX;
     this.lastKnownZ = playerZ;
     this.hasLastKnown = true;
-    this.visualMemorySec = Math.max(this.visualMemorySec, DISPATCH_INITIAL_LOCK_SEC);
 
-    if (nextLevel > prevLevel) {
-      this.setHeat(nextLevel, nodes, playerX, playerZ);
+    const alreadyChasing = this.phase === 'chase';
+    const witnessedOnScene =
+      cfg.alwaysImmediate ||
+      alreadyChasing ||
+      this.isWitnessedByOnScenePatrol(playerX, playerZ, colliders);
+
+    if (witnessedOnScene) {
+      this.heatLevel = nextLevel;
+      this.phase = 'chase';
+      this.dispatchEtaSec = 0;
+      this.dispatchTotalSec = 0;
+      this.visualMemorySec = Math.max(this.visualMemorySec, DISPATCH_INITIAL_LOCK_SEC);
+      this.activateCruisersForLevel(nextLevel, nodes ?? [], playerX, playerZ);
+      return {
+        escalated: nextLevel > prevLevel,
+        heatLevel: this.heatLevel,
+        chargeLabel: cfg.charge,
+        dispatchLine: cfg.dispatch,
+        witnessedOnScene: true,
+        dispatchEtaSec: 0,
+      };
     }
 
+    // Unwitnessed street crime: realistic neighborhood-based 911 response delay!
+    const district = getDistrictAt(playerX, playerZ);
+    const profile = getDistrictPoliceProfile(district.id);
+    const priorityScale = nextLevel >= 3 ? 0.58 : nextLevel === 2 ? 0.78 : 1.0;
+    const computedEta = Math.max(10, Math.round(profile.baseEtaSec * priorityScale));
+
+    this.heatLevel = nextLevel;
+    this.dispatchDistrictName = district.name;
+
+    if (this.phase === 'dispatched' && this.dispatchEtaSec > 0) {
+      // Additional 911 calls trim remaining ETA slightly, never instant-spawning cruisers
+      this.dispatchEtaSec = Math.min(this.dispatchEtaSec, computedEta);
+    } else if (this.phase === 'searching') {
+      // Cruisers are already out searching nearby — route them toward the new 911 call after a shorter delay
+      this.phase = 'dispatched';
+      this.dispatchEtaSec = Math.max(8, Math.round(computedEta * 0.45));
+      this.dispatchTotalSec = this.dispatchEtaSec;
+    } else {
+      this.phase = 'dispatched';
+      this.dispatchEtaSec = computedEta;
+      this.dispatchTotalSec = computedEta;
+    }
+
+    const etaLabel = `${Math.ceil(this.dispatchEtaSec)}s`;
     return {
       escalated: nextLevel > prevLevel,
       heatLevel: this.heatLevel,
       chargeLabel: cfg.charge,
-      dispatchLine: cfg.dispatch,
+      dispatchLine: `${cfg.dispatch} in ${district.name} — patrol ETA ~${etaLabel}`,
+      witnessedOnScene: false,
+      dispatchEtaSec: this.dispatchEtaSec,
     };
   }
 
@@ -926,13 +1302,14 @@ export class PursuitManager {
     nodes?: TrafficNode[],
     playerX = 0,
     playerZ = 0,
+    colliders: readonly AABB[] = [],
   ): OffenseReportResult | null {
     if (impactSpeed < 10.5 || this.postReleaseGraceSec > 0) return null;
     this.civilianCollisionsCount += 1;
     this.civilianCollisionDecay = 14.0;
     if (this.civilianCollisionsCount >= 2) {
       this.civilianCollisionsCount = 0;
-      return this.reportOffense('reckless-driving', nodes, playerX, playerZ);
+      return this.reportOffense('reckless-driving', nodes, playerX, playerZ, colliders);
     }
     return null;
   }
@@ -981,16 +1358,15 @@ export class PursuitManager {
       best.staggerTimer = 0;
       best.hitCount = 0;
       best.hasVisual = false;
-      best.vx = nx * 6.5;
-      best.vz = nz * 6.5;
+      best.vx = nx * 5.8;
+      best.vz = nz * 5.8;
     } else {
       best.staggerTimer = 0.7;
       best.pendingHitReact = true;
-      best.vx = nx * 3.2;
-      best.vz = nz * 3.2;
+      best.vx = nx * 3.0;
+      best.vz = nz * 3.0;
     }
 
-    // Punching back disrupts an active arrest countdown!
     this.arrestProgress = Math.max(0, this.arrestProgress - 0.55);
 
     return {
@@ -1051,12 +1427,11 @@ export class PursuitManager {
   ): void {
     let best: TrafficNode | null = null;
     let bestScore = Infinity;
-    const desiredDist = 110 + slotIdx * 16;
+    const desiredDist = 115 + slotIdx * 18;
     for (let i = 0; i < nodes.length; i++) {
       const n = nodes[i];
       const d = distXZ(n.x, n.z, refX, refZ);
-      if (d < 85 || d > 215) continue;
-      // Spread spawn angles around perimeter by slotIdx so cruisers approach from different avenues
+      if (d < 90 || d > 235) continue;
       const ang = Math.atan2(n.z - refZ, n.x - refX);
       const prefAng = (slotIdx / MAX_PURSUIT_CRUISERS) * Math.PI * 2;
       const angPenalty = Math.abs(wrapAngle(ang - prefAng)) * 18;
@@ -1066,14 +1441,20 @@ export class PursuitManager {
         best = n;
       }
     }
-    const sx = best ? best.x : refX - 105 - slotIdx * 10;
-    const sz = best ? best.z : refZ - 105 + slotIdx * 10;
+    const sx = best ? best.x : refX - 115 - slotIdx * 10;
+    const sz = best ? best.z : refZ - 115 + slotIdx * 10;
+    const syaw = yawFromDir(refX - sx, refZ - sz);
     c.active = true;
     c.x = sx;
     c.z = sz;
     c.y = getGroundHeight(sx, sz);
-    c.yaw = yawFromDir(refX - sx, refZ - sz);
-    c.speed = 16;
+    c.yaw = syaw;
+    c.prevYaw = syaw;
+    c.speed = 14;
+    c.prevSpeed = 14;
+    c.pitchTilt = 0;
+    c.rollTilt = 0;
+    c.braking = false;
     c.vx = Math.sin(c.yaw) * c.speed;
     c.vz = -Math.cos(c.yaw) * c.speed;
     c.stuckTimer = 0;
@@ -1093,9 +1474,8 @@ export class PursuitManager {
     slotIdx: number,
   ): void {
     if (nodes.length > 0) {
-      // Pick a nearby road intersection within 20..105m of Last Known Position (NEVER the player's hidden spot!)
-      const leadX = this.lastKnownX + clamp(this.lastKnownVx * 1.6, -45, 45);
-      const leadZ = this.lastKnownZ + clamp(this.lastKnownVz * 1.6, -45, 45);
+      const leadX = this.lastKnownX + clamp(this.lastKnownVx * 1.4, -42, 42);
+      const leadZ = this.lastKnownZ + clamp(this.lastKnownVz * 1.4, -42, 42);
       const candidates: TrafficNode[] = [];
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
@@ -1108,7 +1488,6 @@ export class PursuitManager {
         }
       }
       if (candidates.length > 0) {
-        // Deterministic-feeling spread across slots + gentle cycling over time
         const pick = candidates[(slotIdx * 7 + Math.floor(this.evadeProgressSec * 1.3)) % candidates.length];
         c.searchTargetX = pick.x;
         c.searchTargetZ = pick.z;
@@ -1118,7 +1497,6 @@ export class PursuitManager {
       }
     }
 
-    // Fallback when no road nodes are provided: sweep perimeter points around LKP
     const angle = (slotIdx * 1.15 + this.evadeProgressSec * 0.25) % (Math.PI * 2);
     const radius = 28 + (slotIdx % 3) * 20;
     c.searchTargetX = this.lastKnownX + Math.cos(angle) * radius;
@@ -1126,30 +1504,93 @@ export class PursuitManager {
     c.routeNodeIds = [];
   }
 
-  private deployOfficerFromCruiser(c: PursuitCruiser, targetX: number, targetZ: number): void {
-    if (c.officerDeployed) return;
+  /**
+   * Deploys a foot officer cleanly from the driver/passenger door ONLY after the cruiser has braked
+   * to a near-stop on level dry ground (zero mid-air floating spawns beside moving vehicles!).
+   */
+  private deployOfficerFromCruiser(
+    c: PursuitCruiser,
+    targetX: number,
+    targetZ: number,
+    colliders: readonly AABB[],
+  ): void {
+    if (c.officerDeployed || Math.abs(c.speed) > 2.2) return;
     const slot = this.officers.find((o) => o.role === 'pursuit' && !o.active);
     if (!slot) return;
 
-    // Place officer safely beside the cruiser door
-    const sideX = Math.cos(c.yaw) * 2.1;
-    const sideZ = Math.sin(c.yaw) * 2.1;
-    const ox = c.x + sideX;
-    const oz = c.z + sideZ;
-    if (isDeepWater(ox, oz)) return;
+    // Try driver side (-right) first, then passenger side (+right), verifying dry flat ground & no wall clip
+    const rightX = Math.cos(c.yaw);
+    const rightZ = Math.sin(c.yaw);
+    let chosenX = 0;
+    let chosenZ = 0;
+    let chosenY = 0;
+    let chosenSideX = 0;
+    let chosenSideZ = 0;
+    let foundSpot = false;
+
+    for (const side of [-1, 1]) {
+      let ox = c.x + rightX * side * 1.68;
+      let oz = c.z + rightZ * side * 1.68;
+      if (isDeepWater(ox, oz)) continue;
+      let blocked = false;
+      forEachNearbyAABB(colliders, ox, oz, 1.0, (box) => {
+        const res = resolveCircleAABB(ox, oz, 0.55, box);
+        if (res.hit) {
+          ox += res.dx;
+          oz += res.dz;
+          // If pushed back inside the cruiser hull, reject this side
+          if (distXZ(ox, oz, c.x, c.z) < 1.3) blocked = true;
+        }
+      });
+      if (blocked || isDeepWater(ox, oz)) continue;
+      const oy = getGroundHeight(ox, oz);
+      if (Math.abs(oy - c.y) > 0.55) continue;
+      chosenX = ox;
+      chosenZ = oz;
+      chosenY = oy;
+      chosenSideX = rightX * side;
+      chosenSideZ = rightZ * side;
+      foundSpot = true;
+      break;
+    }
+
+    if (!foundSpot) return;
 
     c.officerDeployed = true;
     slot.active = true;
-    slot.x = ox;
-    slot.z = oz;
-    slot.y = getGroundHeight(ox, oz);
-    slot.yaw = yawFromDir(targetX - ox, targetZ - oz);
-    slot.speed = 0;
+    slot.x = chosenX;
+    slot.z = chosenZ;
+    slot.y = chosenY;
+    slot.yaw = yawFromDir(chosenSideX, chosenSideZ);
+    slot.speed = 1.6;
+    slot.actualSpeed = 1.6;
+    slot.doorExitTimer = 0.42;
+    slot.doorExitDirX = chosenSideX;
+    slot.doorExitDirZ = chosenSideZ;
     slot.staggerTimer = 0;
     slot.downedTimer = 0;
+    slot.fallPitch = 0;
     slot.hitCount = 0;
     slot.pendingHitReact = false;
     slot.hasVisual = c.hasVisual;
+    // Slight face toward suspect once cleared of door
+    if (distXZ(chosenX, chosenZ, targetX, targetZ) < 3.5) {
+      slot.doorExitTimer = 0.2;
+    }
+  }
+
+  private updateCruiserSuspension(c: PursuitCruiser, dt: number): void {
+    const safeDt = Math.max(dt, 1e-3);
+    const accel = (c.speed - c.prevSpeed) / safeDt;
+    const yawRate = wrapAngle(c.yaw - c.prevYaw) / safeDt;
+    c.braking = accel < -2.2 || (Math.abs(c.speed) < 0.8 && this.heatLevel > 0);
+    const targetPitch = clamp(-accel * 0.0055, -0.055, 0.06);
+    const targetRoll = clamp(yawRate * (c.speed / 24) * 0.045, -0.07, 0.07);
+    const damp = Math.min(1, dt * 8.5);
+    c.pitchTilt = lerp(c.pitchTilt, targetPitch, damp);
+    c.rollTilt = lerp(c.rollTilt, targetRoll, damp);
+    c.prevSpeed = c.speed;
+    c.prevYaw = c.yaw;
   }
 
   private driveCruiserToward(
@@ -1162,11 +1603,14 @@ export class PursuitManager {
     colliders: readonly AABB[],
     directLosOk: boolean,
   ): boolean {
-    // 1. Handle reverse-out recovery when bumped into a wall corner (no teleporting!)
+    // Realistic vehicle acceleration/braking (no superhuman 1.6s 0-60 launches!)
+    const maxAccel = c.modelKind === 'suv' ? 7.2 : c.modelKind === 'ev' ? 8.0 : 8.8;
+    const maxDecel = 17.5;
+
     if (c.reverseTimer > 0) {
       c.reverseTimer = Math.max(0, c.reverseTimer - dt);
-      c.speed = clamp(c.speed - 24 * dt, -9.0, 0);
-      c.yaw = wrapAngle(c.yaw + c.reverseSteerDir * 1.9 * dt);
+      c.speed = clamp(c.speed - 16 * dt, -7.5, 0);
+      c.yaw = wrapAngle(c.yaw + c.reverseSteerDir * 1.6 * dt);
       const fwd = forwardFromYaw(c.yaw);
       const nx = c.x + fwd.x * c.speed * dt;
       const nz = c.z + fwd.z * c.speed * dt;
@@ -1184,20 +1628,19 @@ export class PursuitManager {
       c.y = getGroundHeight(c.x, c.z);
       c.vx = fwd.x * c.speed;
       c.vz = fwd.z * c.speed;
+      this.updateCruiserSuspension(c, dt);
       return false;
     }
 
-    // 2. Choose immediate steering waypoint: direct if close & unobstructed, else follow road-graph path
     let steerX = goalX;
     let steerZ = goalZ;
     const distGoal = distXZ(c.x, c.z, goalX, goalZ);
     const useDirect =
-      directLosOk && distGoal < 56 && hasLineOfSight(c.x, c.z, goalX, goalZ, colliders);
+      directLosOk && distGoal < 54 && hasLineOfSight(c.x, c.z, goalX, goalZ, colliders);
 
     if (!useDirect && nodes.length > 0) {
       c.repathTimer -= dt;
       const { byId } = getRoadGraphIndex(nodes);
-      // Consume reached road waypoints
       while (c.routeNodeIds.length > 0) {
         const wp = byId.get(c.routeNodeIds[0]);
         if (!wp || distXZ(c.x, c.z, wp.x, wp.z) < 11.5) {
@@ -1222,13 +1665,13 @@ export class PursuitManager {
     const rawYaw = yawFromDir(steerX - c.x, steerZ - c.z);
     const avoidedYaw = computeAvoidanceYaw(c.x, c.z, rawYaw, 13.5, colliders);
     const yawDiff = wrapAngle(avoidedYaw - c.yaw);
-    const turnRate = distGoal < 24 ? 3.1 : 2.55;
+    const turnRate = distGoal < 24 ? 2.45 : 2.1;
     c.yaw = lerpAngle(c.yaw, avoidedYaw, Math.min(1, dt * turnRate));
 
-    // Realistic cornering speed reduction so cruisers brake for sharp 90-degree intersections!
-    const cornerFactor = clamp(1.0 - Math.abs(yawDiff) * 0.5, 0.36, 1.0);
+    // Realistic cornering brake-down so cruisers must slow down for 90-degree city intersections
+    const cornerFactor = clamp(1.0 - Math.abs(yawDiff) * 0.58, 0.3, 1.0);
     const desiredSpeed = desiredBaseSpeed * cornerFactor;
-    c.speed += clamp(desiredSpeed - c.speed, -24 * dt, 16.5 * dt);
+    c.speed += clamp(desiredSpeed - c.speed, -maxDecel * dt, maxAccel * dt);
 
     const fwd = forwardFromYaw(c.yaw);
     const nextX = c.x + fwd.x * c.speed * dt;
@@ -1257,7 +1700,6 @@ export class PursuitManager {
       c.speed *= 0.5;
       c.stuckTimer += dt;
       if (c.stuckTimer > 0.75) {
-        // Real backing-up maneuver around building corners!
         c.reverseTimer = 0.7;
         c.reverseSteerDir = yawDiff >= 0 ? -1 : 1;
         c.repathTimer = 0;
@@ -1269,6 +1711,7 @@ export class PursuitManager {
     c.y = getGroundHeight(c.x, c.z);
     c.vx = fwd.x * c.speed;
     c.vz = fwd.z * c.speed;
+    this.updateCruiserSuspension(c, dt);
     return hitWall;
   }
 
@@ -1280,7 +1723,13 @@ export class PursuitManager {
     colliders: readonly AABB[],
     inInterior: boolean,
     opts?: PursuitUpdateOptions,
-  ): { spottedSpeeder: boolean; nearestChasingDist: number; nearestChasingRef: { x: number; z: number; dist: number } | null; sawPlayer: boolean; nearestSpottingDist: number } {
+  ): {
+    spottedSpeeder: boolean;
+    nearestChasingDist: number;
+    nearestChasingRef: { x: number; z: number; dist: number } | null;
+    sawPlayer: boolean;
+    nearestSpottingDist: number;
+  } {
     let spottedSpeeder = false;
     let nearestChasingDist = Infinity;
     let nearestChasingRef: { x: number; z: number; dist: number } | null = null;
@@ -1296,7 +1745,6 @@ export class PursuitManager {
       const route = AMBIENT_PATROL_ROUTES[i];
       const dPlayer = distXZ(c.x, c.z, playerX, playerZ);
 
-      // 1. Speed radar check at 0 Stars (requires clear Line-of-Sight — never through skyscrapers!)
       if (
         !inInterior &&
         !playerDowned &&
@@ -1310,7 +1758,6 @@ export class PursuitManager {
         spottedSpeeder = true;
       }
 
-      // 2. Vision check when Wanted > 0
       if (this.heatLevel > 0 && !inInterior && !playerDowned) {
         c.hasVisual = canUnitSeeTarget(
           c.x,
@@ -1318,7 +1765,7 @@ export class PursuitManager {
           c.yaw,
           c.visionRange,
           c.visionHalfAngle,
-          18,
+          17,
           playerX,
           playerZ,
           colliders,
@@ -1333,19 +1780,18 @@ export class PursuitManager {
         c.hasVisual = false;
       }
 
-      // 3. Movement: only join chase if in CHASE phase and within radio range, or if THIS patrol unit actually sees player!
       const joinActiveChase =
         this.heatLevel > 0 &&
         !inInterior &&
         !playerDowned &&
-        ((this.phase === 'chase' && dPlayer < 115) || c.hasVisual);
+        ((this.phase === 'chase' && dPlayer < 105) || c.hasVisual);
 
       if (joinActiveChase) {
         if (dPlayer < nearestChasingDist) {
           nearestChasingDist = dPlayer;
           nearestChasingRef = { x: c.x, z: c.z, dist: dPlayer };
         }
-        const desiredSpeed = dPlayer > 22 ? Math.min(34, c.maxSpeed) : dPlayer > 9 ? 20 : 6;
+        const desiredSpeed = dPlayer > 22 ? Math.min(28, c.maxSpeed) : dPlayer > 9 ? 16 : 5;
         this.driveCruiserToward(
           c,
           dt,
@@ -1357,16 +1803,15 @@ export class PursuitManager {
           c.hasVisual,
         );
       } else {
-        // Calmly patrol city streets at realistic ~28 MPH (even during SEARCHING, unless player enters their sight cone!)
         const wp = route[c.patrolWpIndex % route.length];
         if (distXZ(c.x, c.z, wp.x, wp.z) < 8.5) {
           c.patrolWpIndex = (c.patrolWpIndex + 1) % route.length;
         }
         const nextWp = route[c.patrolWpIndex % route.length];
         const targetYaw = yawFromDir(nextWp.x - c.x, nextWp.z - c.z);
-        c.yaw = lerpAngle(c.yaw, targetYaw, Math.min(1, dt * 3.0));
-        const desiredSpeed = dPlayer < 10 && this.heatLevel === 0 ? 0 : 12.5;
-        c.speed += clamp(desiredSpeed - c.speed, -18 * dt, 10 * dt);
+        c.yaw = lerpAngle(c.yaw, targetYaw, Math.min(1, dt * 2.6));
+        const desiredSpeed = dPlayer < 10 && this.heatLevel === 0 ? 0 : 11.5;
+        c.speed += clamp(desiredSpeed - c.speed, -14 * dt, 6.5 * dt);
 
         const fwd = forwardFromYaw(c.yaw);
         const nextX = c.x + fwd.x * c.speed * dt;
@@ -1386,6 +1831,7 @@ export class PursuitManager {
         c.y = getGroundHeight(c.x, c.z);
         c.vx = fwd.x * c.speed;
         c.vz = fwd.z * c.speed;
+        this.updateCruiserSuspension(c, dt);
       }
     }
 
@@ -1398,6 +1844,41 @@ export class PursuitManager {
     };
   }
 
+  private resolveOfficerAgainstCruisers(nx: number, nz: number): { x: number; z: number } {
+    let x = nx;
+    let z = nz;
+    for (const pool of [this.cruisers, this.patrolCruisers]) {
+      for (const c of pool) {
+        if (!c.active) continue;
+        // Oriented local-space check against cruiser footprint (halfW = 1.05, halfL = 2.38 + officer radius 0.42)
+        const dx = x - c.x;
+        const dz = z - c.z;
+        if (dx * dx + dz * dz > 3.6 * 3.6) continue;
+        const fwd = forwardFromYaw(c.yaw);
+        const rightX = Math.cos(c.yaw);
+        const rightZ = Math.sin(c.yaw);
+        const localRight = dx * rightX + dz * rightZ;
+        const localFwd = dx * fwd.x + dz * fwd.z;
+        const halfW = 1.48;
+        const halfL = 2.75;
+        if (Math.abs(localRight) < halfW && Math.abs(localFwd) < halfL) {
+          const penR = halfW - Math.abs(localRight);
+          const penF = halfL - Math.abs(localFwd);
+          if (penR < penF) {
+            const sign = localRight >= 0 ? 1 : -1;
+            x += rightX * sign * penR;
+            z += rightZ * sign * penR;
+          } else {
+            const sign = localFwd >= 0 ? 1 : -1;
+            x += fwd.x * sign * penF;
+            z += fwd.z * sign * penF;
+          }
+        }
+      }
+    }
+    return { x, z };
+  }
+
   private stepOfficers(
     dt: number,
     playerX: number,
@@ -1405,7 +1886,12 @@ export class PursuitManager {
     colliders: readonly AABB[],
     inInterior: boolean,
     opts?: PursuitUpdateOptions,
-  ): { nearestOfficerDist: number; nearestLosOfficerDist: number; sawPlayer: boolean; nearestSpottingDist: number } {
+  ): {
+    nearestOfficerDist: number;
+    nearestLosOfficerDist: number;
+    sawPlayer: boolean;
+    nearestSpottingDist: number;
+  } {
     let nearestOfficerDist = Infinity;
     let nearestLosOfficerDist = Infinity;
     let sawPlayer = false;
@@ -1414,48 +1900,84 @@ export class PursuitManager {
     const playerInVehicle = opts?.inVehicle ?? true;
     const playerSpeedMps = opts?.playerSpeedMps ?? 0;
     const playerDowned = Boolean(opts?.playerDowned);
+    const safeDt = Math.max(dt, 1e-4);
 
     for (const off of this.officers) {
       if (!off.active) continue;
+
+      const prevX = off.x;
+      const prevZ = off.z;
 
       if (off.downedTimer > 0) {
         off.downedTimer = Math.max(0, off.downedTimer - dt);
         off.hasVisual = false;
         off.speed = 0;
+        off.actualSpeed = 0;
+        off.fallPitch = lerp(off.fallPitch, -Math.PI * 0.48, clamp(dt * 11, 0, 1));
         off.vx *= Math.max(0, 1 - dt * 6);
         off.vz *= Math.max(0, 1 - dt * 6);
-        off.x += off.vx * dt;
-        off.z += off.vz * dt;
+        let nx = off.x + off.vx * dt;
+        let nz = off.z + off.vz * dt;
+        forEachNearbyAABB(colliders, nx, nz, 0.9, (box) => {
+          const res = resolveCircleAABB(nx, nz, 0.45, box);
+          if (res.hit) {
+            nx += res.dx;
+            nz += res.dz;
+          }
+        });
+        if (!isDeepWater(nx, nz)) {
+          off.x = nx;
+          off.z = nz;
+        }
         off.y = getGroundHeight(off.x, off.z);
         continue;
+      }
+
+      // Smoothly stand back up after knockdown
+      if (Math.abs(off.fallPitch) > 0.01) {
+        off.fallPitch = lerp(off.fallPitch, 0, clamp(dt * 9, 0, 1));
+      } else {
+        off.fallPitch = 0;
       }
 
       if (off.staggerTimer > 0) {
         off.staggerTimer = Math.max(0, off.staggerTimer - dt);
         off.speed = 0;
+        off.actualSpeed = 0;
         off.vx *= Math.max(0, 1 - dt * 7);
         off.vz *= Math.max(0, 1 - dt * 7);
-        off.x += off.vx * dt;
-        off.z += off.vz * dt;
+        let nx = off.x + off.vx * dt;
+        let nz = off.z + off.vz * dt;
+        forEachNearbyAABB(colliders, nx, nz, 0.9, (box) => {
+          const res = resolveCircleAABB(nx, nz, 0.42, box);
+          if (res.hit) {
+            nx += res.dx;
+            nz += res.dz;
+          }
+        });
+        if (!isDeepWater(nx, nz)) {
+          off.x = nx;
+          off.z = nz;
+        }
         off.y = getGroundHeight(off.x, off.z);
         continue;
       }
 
       const dPlayer = distXZ(off.x, off.z, playerX, playerZ);
 
-      // Despawn deployed pursuit officers once far away from LKP/player or Wanted cleared
       if (
         off.role === 'pursuit' &&
         (this.heatLevel === 0 ||
-          (dPlayer > 110 && (!this.hasLastKnown || distXZ(off.x, off.z, this.lastKnownX, this.lastKnownZ) > 95)))
+          (dPlayer > 110 &&
+            (!this.hasLastKnown || distXZ(off.x, off.z, this.lastKnownX, this.lastKnownZ) > 95)))
       ) {
         off.active = false;
         off.hasVisual = false;
         off.speed = 0;
+        off.actualSpeed = 0;
         continue;
       }
 
-      // Line-of-Sight vision cone check
       if (this.heatLevel > 0 && !inInterior && !playerDowned) {
         off.hasVisual = canUnitSeeTarget(
           off.x,
@@ -1483,26 +2005,31 @@ export class PursuitManager {
       let targetZ = off.z;
       let desiredSpeed = 0;
 
-      if (this.heatLevel > 0 && !inInterior && !playerDowned) {
-        if (off.hasVisual || (this.phase === 'chase' && dPlayer < 62)) {
-          // Active foot pursuit (slower than player sprint 12.2 m/s so player CAN outrun & turn corners!)
+      if (off.doorExitTimer > 0) {
+        // Smoothly step cleanly clear of the cruiser door before turning to sprint!
+        off.doorExitTimer = Math.max(0, off.doorExitTimer - dt);
+        targetX = off.x + off.doorExitDirX * 2.0;
+        targetZ = off.z + off.doorExitDirZ * 2.0;
+        desiredSpeed = 2.4;
+      } else if (this.heatLevel > 0 && !inInterior && !playerDowned) {
+        if (off.hasVisual || (this.phase === 'chase' && dPlayer < 58)) {
           nearestOfficerDist = Math.min(nearestOfficerDist, dPlayer);
           targetX = off.hasVisual ? playerX : this.lastKnownX;
           targetZ = off.hasVisual ? playerZ : this.lastKnownZ;
           const dGoal = distXZ(off.x, off.z, targetX, targetZ);
-          desiredSpeed = dGoal > 2.0 ? 6.6 + this.heatLevel * 0.25 : 0;
+          // Realistic duty-gear pursuit jog/sprint (5.45..6.45 m/s) — player sprint (12.2 m/s) outruns cleanly!
+          desiredSpeed = dGoal > 2.0 ? 5.2 + this.heatLevel * 0.25 : 0;
         } else if (
           this.phase === 'searching' &&
           this.hasLastKnown &&
           distXZ(off.x, off.z, this.lastKnownX, this.lastKnownZ) < 65
         ) {
-          // Jog to Last Known Position and scan left/right — NEVER track hidden player through walls!
           nearestOfficerDist = Math.min(nearestOfficerDist, dPlayer);
           const dLkp = distXZ(off.x, off.z, this.lastKnownX, this.lastKnownZ);
           if (dLkp > 5.0) {
             targetX = this.lastKnownX;
             targetZ = this.lastKnownZ;
-            desiredSpeed = 4.2;
+            desiredSpeed = 3.4;
           } else {
             desiredSpeed = 0;
             off.searchScanTimer += dt;
@@ -1520,7 +2047,7 @@ export class PursuitManager {
             targetX = off.patrolForward ? off.patrolEndX : off.homeX;
             targetZ = off.patrolForward ? off.patrolEndZ : off.homeZ;
           }
-          desiredSpeed = 1.65;
+          desiredSpeed = 1.45;
         }
       } else if (off.role === 'beat') {
         targetX = off.patrolForward ? off.patrolEndX : off.homeX;
@@ -1530,7 +2057,7 @@ export class PursuitManager {
           targetX = off.patrolForward ? off.patrolEndX : off.homeX;
           targetZ = off.patrolForward ? off.patrolEndZ : off.homeZ;
         }
-        desiredSpeed = 1.65;
+        desiredSpeed = 1.45;
       }
 
       const dx = targetX - off.x;
@@ -1539,9 +2066,9 @@ export class PursuitManager {
       if (dGoal > 0.25 && desiredSpeed > 0) {
         const rawYaw = yawFromDir(dx, dz);
         const steeredYaw = computeAvoidanceYaw(off.x, off.z, rawYaw, 3.2, colliders);
-        off.yaw = lerpAngle(off.yaw, steeredYaw, clamp(dt * 8.5, 0, 1));
+        off.yaw = lerpAngle(off.yaw, steeredYaw, clamp(dt * 8.0, 0, 1));
       }
-      off.speed += clamp(desiredSpeed - off.speed, -16 * dt, 14 * dt);
+      off.speed += clamp(desiredSpeed - off.speed, -14 * dt, 11 * dt);
 
       if (off.speed > 0.08 && dGoal > 0.2) {
         const fwd = forwardFromYaw(off.yaw);
@@ -1554,16 +2081,24 @@ export class PursuitManager {
             nz += res.dz;
           }
         });
+        const cleared = this.resolveOfficerAgainstCruisers(nx, nz);
+        nx = cleared.x;
+        nz = cleared.z;
         if (!isDeepWater(nx, nz)) {
           off.x = nx;
           off.z = nz;
         }
-        off.vx = fwd.x * off.speed;
-        off.vz = fwd.z * off.speed;
+        off.vx = (off.x - prevX) / safeDt;
+        off.vz = (off.z - prevZ) / safeDt;
       } else {
         off.vx = 0;
         off.vz = 0;
       }
+
+      // Compute TRUE foot-synced ground displacement speed (zero moonwalking against walls or cars!)
+      const frameDispSpeed = Math.hypot(off.x - prevX, off.z - prevZ) / safeDt;
+      off.actualSpeed = lerp(off.actualSpeed, frameDispSpeed, clamp(dt * 14, 0, 1));
+      if (off.actualSpeed < 0.05) off.actualSpeed = 0;
       off.y = getGroundHeight(off.x, off.z);
     }
 
@@ -1584,7 +2119,6 @@ export class PursuitManager {
     inInterior: boolean,
     opts?: PursuitUpdateOptions,
   ): PursuitUpdateEvent | null {
-    // Tick offense cooldowns, crash decay & post-release grace even at 0 stars
     for (const [k, v] of this.offenseCooldowns.entries()) {
       const next = v - dt;
       if (next <= 0) this.offenseCooldowns.delete(k);
@@ -1598,7 +2132,6 @@ export class PursuitManager {
       this.postReleaseGraceSec = Math.max(0, this.postReleaseGraceSec - dt);
     }
 
-    // If player is knocked out / dying, immediately clear pursuit so police don't arrest or swarm them!
     if (opts?.playerDowned) {
       if (this.heatLevel > 0) {
         this.onPlayerDowned();
@@ -1609,9 +2142,6 @@ export class PursuitManager {
       return null;
     }
 
-    // Detect stepping inside a building while wanted:
-    // - If police SAW you enter (CHASE), they hold outside the door for a short stakeout before losing trail.
-    // - If you slipped inside while SEARCHING (unseen), they have no idea you're inside and heat cools down fast!
     if (inInterior && !this.wasInInterior && this.heatLevel > 0) {
       if (this.phase === 'chase') {
         this.indoorStakeoutTimer = INDOOR_STAKED_OUT_SEC;
@@ -1629,7 +2159,6 @@ export class PursuitManager {
     }
     this.wasInInterior = inInterior;
 
-    // Step ambient patrol cruisers & beat/deployed officers
     const ambientRes = this.stepAmbientPatrolCruisers(
       dt,
       playerX,
@@ -1642,7 +2171,7 @@ export class PursuitManager {
     const officerRes = this.stepOfficers(dt, playerX, playerZ, colliders, inInterior, opts);
 
     if (ambientRes.spottedSpeeder && this.heatLevel === 0) {
-      const rep = this.reportOffense('excessive-speeding', nodes, playerX, playerZ);
+      const rep = this.reportOffense('excessive-speeding', nodes, playerX, playerZ, colliders);
       if (rep) {
         return {
           type: 'speeding-spotted',
@@ -1662,6 +2191,65 @@ export class PursuitManager {
       return null;
     }
 
+    // ─── REALISTIC 911 DISPATCH EN-ROUTE PHASE (NO INSTANT MAGIC SPAWNS!) ─────
+    if (this.phase === 'dispatched') {
+      this.isBeingArrested = false;
+      this.arrestProgress = Math.max(0, this.arrestProgress - dt * 1.2);
+
+      // If you happen to run right past a beat officer or ambient patrol cruiser while wanted, they spot you now!
+      if (!inInterior && (ambientRes.sawPlayer || officerRes.sawPlayer)) {
+        this.phase = 'chase';
+        this.dispatchEtaSec = 0;
+        this.visualMemorySec = VISUAL_MEMORY_SEC;
+        this.lastKnownX = playerX;
+        this.lastKnownZ = playerZ;
+        this.hasLastKnown = true;
+        this.activateCruisersForLevel(this.heatLevel, nodes, playerX, playerZ);
+        return {
+          type: 'spotted',
+          heatLevel: this.heatLevel,
+          message: 'Patrol unit spotted you on-scene! Pursuit active!',
+        };
+      }
+
+      this.dispatchEtaSec = Math.max(0, this.dispatchEtaSec - dt);
+      this.isEvading = false;
+
+      if (this.dispatchEtaSec <= 0) {
+        // Units finally arrive at the REPORTED CRIME SCENE (lastKnownX, lastKnownZ) — NOT your hidden location!
+        const distFromScene = distXZ(playerX, playerZ, this.lastKnownX, this.lastKnownZ);
+        const stillAtScene = !inInterior && distFromScene < 85;
+        this.activateCruisersForLevel(this.heatLevel, nodes, this.lastKnownX, this.lastKnownZ);
+
+        if (stillAtScene) {
+          this.phase = 'chase';
+          this.visualMemorySec = VISUAL_MEMORY_SEC;
+          return {
+            type: 'units-arrived',
+            heatLevel: this.heatLevel,
+            message: `SCPD units arrived in ${this.dispatchDistrictName || 'the area'} — pursuit active!`,
+          };
+        }
+
+        // Player already fled the crime scene before cops arrived! Cruisers sweep the empty scene!
+        this.phase = 'searching';
+        this.isEvading = true;
+        for (let i = 0; i < this.cruisers.length; i++) {
+          if (this.cruisers[i].active) {
+            this.pickSearchWaypointNearLkp(this.cruisers[i], nodes, i);
+            this.cruisers[i].searchHoldTimer = 4.5 + (i % 3) * 1.5;
+          }
+        }
+        return {
+          type: 'lost-sight',
+          heatLevel: this.heatLevel,
+          message: `SCPD arrived at the scene in ${this.dispatchDistrictName || 'the area'} — you're already clear! Stay out of sight!`,
+        };
+      }
+
+      return null;
+    }
+
     if (this.contactCooldown > 0) {
       this.contactCooldown = Math.max(0, this.contactCooldown - dt);
     }
@@ -1675,6 +2263,29 @@ export class PursuitManager {
       officerRes.nearestSpottingDist,
     );
     let contactEvent = false;
+    let heliDeployedEvent = false;
+
+    // ─── STEP 5-STAR SCPD AIR-1 POLICE HELICOPTER ────────────────────────────
+    if (this.heatLevel >= 5 && !this.helicopter.active) {
+      this.deployHelicopter(this.lastKnownX, this.lastKnownZ);
+    } else if (this.heatLevel < 5 && this.helicopter.active) {
+      this.helicopter.active = false;
+      this.helicopter.hasVisual = false;
+      this.helicopterAnnounced = false;
+    }
+    if (this.helicopter.active) {
+      if (!this.helicopterAnnounced) {
+        this.helicopterAnnounced = true;
+        heliDeployedEvent = true;
+      }
+      const heliRes = this.stepHelicopter(dt, playerX, playerZ, inInterior, opts);
+      if (heliRes.sawPlayer) {
+        anyUnitSeesPlayer = true;
+        if (heliRes.distToPlayer < nearestSpottingDist) {
+          nearestSpottingDist = heliRes.distToPlayer;
+        }
+      }
+    }
 
     const playerSpeedMps = opts?.playerSpeedMps ?? 0;
     const inVehicle = opts?.inVehicle ?? true;
@@ -1688,7 +2299,6 @@ export class PursuitManager {
 
       const distToPlayer = distXZ(c.x, c.z, playerX, playerZ);
 
-      // 1. Real Line-of-Sight vision cone test!
       if (!inInterior) {
         c.hasVisual = canUnitSeeTarget(
           c.x,
@@ -1696,7 +2306,7 @@ export class PursuitManager {
           c.yaw,
           c.visionRange,
           c.visionHalfAngle,
-          19,
+          18,
           playerX,
           playerZ,
           colliders,
@@ -1717,9 +2327,7 @@ export class PursuitManager {
         nearestCruiserRef = { x: c.x, z: c.z, dist: distToPlayer };
       }
 
-      // 2. Reposition far-behind units ONLY during active CHASE (radio ahead for backup!),
-      //    NEVER teleport onto a hiding player during SEARCHING!
-      if (this.phase === 'chase' && !inInterior && distToPlayer > 280) {
+      if (this.phase === 'chase' && !inInterior && distToPlayer > 290) {
         this.spawnCruiser(c, nodes, this.lastKnownX, this.lastKnownZ, i);
         continue;
       }
@@ -1731,7 +2339,6 @@ export class PursuitManager {
         }
       }
 
-      // 3. Determine navigation target based on PursuitPhase (NO PSYCHIC WALL-HACKS!)
       let navX: number;
       let navZ: number;
       let desiredBaseSpeed: number;
@@ -1739,13 +2346,11 @@ export class PursuitManager {
 
       if (inInterior) {
         if (this.indoorStakeoutTimer > 0) {
-          // Police saw you enter — pull up near the entrance and hold perimeter
           navX = this.lastKnownX;
           navZ = this.lastKnownZ;
           const dEnt = distXZ(c.x, c.z, navX, navZ);
           desiredBaseSpeed = dEnt > 18 ? c.maxSpeed * 0.62 : 0;
         } else {
-          // Police don't know you're inside — patrol around LKP!
           if (distXZ(c.x, c.z, c.searchTargetX, c.searchTargetZ) < 14 || c.searchHoldTimer <= 0) {
             this.pickSearchWaypointNearLkp(c, nodes, i);
             c.searchHoldTimer = 6.0;
@@ -1753,31 +2358,31 @@ export class PursuitManager {
           c.searchHoldTimer -= dt;
           navX = c.searchTargetX;
           navZ = c.searchTargetZ;
-          desiredBaseSpeed = 16.5;
+          desiredBaseSpeed = 14.5;
         }
       } else if (this.phase === 'chase' || c.hasVisual) {
-        // Active visual chase: intercept toward live LKP (with modest velocity lead if cruiser sees player)
-        const leadSec = c.hasVisual && inVehicle && distToPlayer > 18 && distToPlayer < 75 ? 0.55 : 0;
+        const leadSec = c.hasVisual && inVehicle && distToPlayer > 18 && distToPlayer < 72 ? 0.5 : 0;
         navX = (c.hasVisual ? playerX : this.lastKnownX) + playerVx * leadSec;
         navZ = (c.hasVisual ? playerZ : this.lastKnownZ) + playerVz * leadSec;
         directLosOk = c.hasVisual;
 
         const stopForFootArrest =
           c.hasVisual && (!inVehicle || playerSpeedMps < 2.6) && distToPlayer < 13.5;
-        if (stopForFootArrest && distToPlayer < 16) {
-          this.deployOfficerFromCruiser(c, playerX, playerZ);
-        }
 
         desiredBaseSpeed =
-          stopForFootArrest && distToPlayer < 8.5
+          stopForFootArrest && distToPlayer < 9.5
             ? 0
             : distToPlayer > 48
               ? c.maxSpeed
               : distToPlayer > 16
-                ? c.maxSpeed * 0.84
-                : c.maxSpeed * 0.56;
+                ? c.maxSpeed * 0.82
+                : c.maxSpeed * 0.52;
+
+        // Deploy a foot officer ONLY once the cruiser has actually come to a stop on flat ground!
+        if (stopForFootArrest && distToPlayer < 14 && Math.abs(c.speed) <= 2.2) {
+          this.deployOfficerFromCruiser(c, playerX, playerZ, colliders);
+        }
       } else {
-        // SEARCHING phase: patrol intersections around Last Known Position (NEVER player's true spot!)
         c.searchHoldTimer -= dt;
         const dSearch = distXZ(c.x, c.z, c.searchTargetX, c.searchTargetZ);
         if (dSearch < 14 || c.searchHoldTimer <= 0) {
@@ -1786,7 +2391,7 @@ export class PursuitManager {
         }
         navX = c.searchTargetX;
         navZ = c.searchTargetZ;
-        desiredBaseSpeed = 17.5 + this.heatLevel * 0.9;
+        desiredBaseSpeed = 14.5 + this.heatLevel * 0.8;
       }
 
       const hitWall = this.driveCruiserToward(
@@ -1800,11 +2405,8 @@ export class PursuitManager {
         directLosOk,
       );
 
-      // Only fallback-reposition if truly wedged for > 5s (and NEVER onto a hidden player!)
       if (hitWall && c.stuckTimer > 5.0) {
-        const refX = this.phase === 'chase' ? this.lastKnownX : this.lastKnownX;
-        const refZ = this.phase === 'chase' ? this.lastKnownZ : this.lastKnownZ;
-        this.spawnCruiser(c, nodes, refX, refZ, i);
+        this.spawnCruiser(c, nodes, this.lastKnownX, this.lastKnownZ, i);
         continue;
       }
 
@@ -1814,7 +2416,7 @@ export class PursuitManager {
       }
     }
 
-    // Soft cruiser-to-cruiser separation so police cars don't stack into one overlapping blob
+    // Soft cruiser-to-cruiser separation
     for (let i = 0; i < this.cruisers.length; i++) {
       const a = this.cruisers[i];
       if (!a.active) continue;
@@ -1849,7 +2451,6 @@ export class PursuitManager {
         this.indoorStakedOut = this.indoorStakeoutTimer > 0;
         this.phase = this.indoorStakedOut ? 'chase' : 'searching';
         if (!this.indoorStakedOut) {
-          // Stakeout expired -> cruisers pull back to search around the block!
           for (let i = 0; i < this.cruisers.length; i++) {
             if (this.cruisers[i].active) {
               this.pickSearchWaypointNearLkp(this.cruisers[i], nodes, i);
@@ -1866,7 +2467,6 @@ export class PursuitManager {
         this.phase = 'searching';
       }
     } else if (anyUnitSeesPlayer) {
-      // Visual contact!
       const instantRespot = this.phase === 'chase' || nearestSpottingDist <= 38;
       if (instantRespot) {
         const wasSearching = this.phase === 'searching';
@@ -1888,7 +2488,6 @@ export class PursuitManager {
           };
         }
       } else {
-        // Far cone edge (> 38m): require brief 0.35s confirmation so grazing a cone edge feels fair
         this.respotAccumSec += dt;
         if (this.respotAccumSec >= RESPOT_FAR_DELAY_SEC) {
           this.phase = 'chase';
@@ -1908,13 +2507,11 @@ export class PursuitManager {
         }
       }
     } else {
-      // No unit currently has Line-of-Sight!
       this.respotAccumSec = Math.max(0, this.respotAccumSec - dt * 2);
       if (this.phase === 'chase') {
         this.visualMemorySec = Math.max(0, this.visualMemorySec - dt);
         if (this.visualMemorySec <= 0) {
           this.phase = 'searching';
-          // Initialize search sweep waypoints around Last Known Position
           for (let i = 0; i < this.cruisers.length; i++) {
             if (this.cruisers[i].active) {
               this.pickSearchWaypointNearLkp(this.cruisers[i], nodes, i);
@@ -1964,10 +2561,9 @@ export class PursuitManager {
         };
       }
     } else {
-      // If suspect breaks away after arrest nearly locked in, escalate once for Resisting Arrest!
       if (this.arrestProgress > 0.45 && !this.resistedArrestThisChase && playerSpeedMps > 6.5) {
         this.resistedArrestThisChase = true;
-        this.reportOffense('resisting-arrest', nodes, playerX, playerZ);
+        this.reportOffense('resisting-arrest', nodes, playerX, playerZ, colliders);
       }
       this.arrestProgress = Math.max(0, this.arrestProgress - dt * 1.1);
     }
@@ -1977,11 +2573,11 @@ export class PursuitManager {
     if (this.isEvading) {
       let rate = 1.0;
       if (inInterior && !this.indoorStakedOut) {
-        rate = 1.5; // Hidden indoors unseen
+        rate = 1.5;
       } else if (this.nearestPoliceDist > 120) {
-        rate = 1.35; // Cleanly outran the entire perimeter
+        rate = 1.35;
       } else if (!inVehicle && playerSpeedMps < 1.5) {
-        rate = 1.15; // Lying low quietly out of sight
+        rate = 1.15;
       }
 
       this.evadeProgressSec += dt * rate;
@@ -1996,6 +2592,14 @@ export class PursuitManager {
       }
     } else if (this.phase === 'chase') {
       this.evadeProgressSec = Math.max(0, this.evadeProgressSec - dt * 1.5);
+    }
+
+    if (heliDeployedEvent) {
+      return {
+        type: 'helicopter-deployed',
+        heatLevel: this.heatLevel,
+        message: 'PRIORITY 1 LOCKDOWN — SCPD Air-1 Police Helicopter deployed overhead!',
+      };
     }
 
     if (phaseEvent) {
@@ -2016,140 +2620,416 @@ export class PursuitManager {
 
 export interface PursuitRenderer {
   root: THREE.Group;
-  attachGltfCars: (cloneCar: (kind: CarModelKind) => THREE.Group | null) => void;
+  attachGltfCars: (cloneCar: (kind: PoliceVehicleModelKind) => THREE.Group | null) => void;
+  attachGltfHelicopter: (cloneHeli: () => THREE.Group | null) => void;
   attachGltfOfficers: (
     clonePerson: (variantIndex?: number, uniform?: NpcUniformKind) => ClonedPerson | null,
   ) => void;
   sync: (manager: PursuitManager, elapsed: number, dt?: number) => void;
 }
 
+/** Exact roof mount & grille coordinates measured directly from car_suv.glb, car_ev.glb, and car_gt.glb. */
+const CRUISER_FIT: Record<
+  'suv' | 'ev' | 'gt',
+  {
+    roofY: number;
+    roofZ: number;
+    barScaleX: number;
+    grilleZ: number;
+    grilleY: number;
+    headY: number;
+    headZ: number;
+    headX: number;
+    tailY: number;
+    tailZ: number;
+    showPushBar: boolean;
+  }
+> = {
+  suv: {
+    roofY: 1.735,
+    roofZ: 0.08,
+    barScaleX: 1.0,
+    grilleZ: -2.37,
+    grilleY: 0.72,
+    headY: 0.86,
+    headZ: -2.36,
+    headX: 0.72,
+    tailY: 0.94,
+    tailZ: 2.34,
+    showPushBar: true,
+  },
+  ev: {
+    roofY: 1.535,
+    roofZ: 0.14,
+    barScaleX: 0.92,
+    grilleZ: -2.2,
+    grilleY: 0.56,
+    headY: 0.72,
+    headZ: -2.18,
+    headX: 0.68,
+    tailY: 0.82,
+    tailZ: 2.18,
+    showPushBar: false,
+  },
+  gt: {
+    roofY: 1.28,
+    roofZ: 0.16,
+    barScaleX: 0.86,
+    grilleZ: -2.32,
+    grilleY: 0.44,
+    headY: 0.62,
+    headZ: -2.29,
+    headX: 0.68,
+    tailY: 0.68,
+    tailZ: 2.28,
+    showPushBar: false,
+  },
+};
+
 /**
- * Renders Sol Coast Metro Police (SCPD) black-and-white patrol cruisers (push-bumpers,
- * white side panels, gold trim, flashing red/blue LED lightbars) AND uniformed 3D
- * foot officers with navy caps, gold shields, and full skeletal animations!
+ * Renders showroom-quality Sol Coast Metro Police (SCPD) clearcoat interceptors
+ * (flush-mounted aerodynamic LED lightbar + bloom strobe halos, grille wig-wags, SUV PIT push-bumper,
+ * tinted clearcoat glass, glowing LED headlights/taillights, grounded contact shadow & dynamic suspension)
+ * AND properly grounded, foot-synced 3D uniformed police officers!
  */
 export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
   const root = new THREE.Group();
 
-  // Authentic Sol Coast Metro Police black-and-white livery materials
-  const blackBodyMat = new THREE.MeshStandardMaterial({
-    color: 0x0d1320,
-    metalness: 0.72,
-    roughness: 0.22,
+  // High-gloss clearcoat automotive police materials (matching player & traffic PBR quality)
+  const paintMat = new THREE.MeshPhysicalMaterial({
+    color: 0x0b1220,
+    metalness: 0.78,
+    roughness: 0.14,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    envMapIntensity: 1.7,
   });
-  const whiteDoorMat = new THREE.MeshStandardMaterial({
-    color: 0xf4f7fc,
-    metalness: 0.18,
-    roughness: 0.28,
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x050b16,
+    roughness: 0.04,
+    metalness: 0.25,
+    clearcoat: 1.0,
+    envMapIntensity: 2.0,
   });
-  const goldTrimMat = new THREE.MeshStandardMaterial({
-    color: 0xffcf5c,
-    metalness: 0.8,
-    roughness: 0.25,
+  const headMat = new THREE.MeshStandardMaterial({
+    color: 0xfff8e6,
+    emissive: 0xffeec0,
+    emissiveIntensity: 1.5,
   });
-  const bumperMat = new THREE.MeshStandardMaterial({
-    color: 0x1e2430,
-    metalness: 0.85,
-    roughness: 0.32,
+  const tailMat = new THREE.MeshStandardMaterial({
+    color: 0xff1e3e,
+    emissive: 0xff1133,
+    emissiveIntensity: 1.15,
   });
-  const redOffMat = new THREE.MeshBasicMaterial({ color: 0x551120 });
-  const blueOffMat = new THREE.MeshBasicMaterial({ color: 0x0e3b52 });
-  const capNavyMat = new THREE.MeshStandardMaterial({ color: 0x0e1d3a, roughness: 0.55 });
-  const badgeGoldMat = new THREE.MeshStandardMaterial({
-    color: 0xffcf5c,
-    metalness: 0.9,
-    roughness: 0.2,
-    emissive: 0x443000,
-    emissiveIntensity: 0.35,
+  const chromeMat = new THREE.MeshStandardMaterial({
+    color: 0xe6edf8,
+    metalness: 0.94,
+    roughness: 0.12,
+  });
+  const bumperSteelMat = new THREE.MeshStandardMaterial({
+    color: 0x161b24,
+    metalness: 0.86,
+    roughness: 0.3,
+  });
+  const barHousingMat = new THREE.MeshStandardMaterial({
+    color: 0x10151f,
+    metalness: 0.75,
+    roughness: 0.26,
+  });
+  const smokedLensMat = new THREE.MeshPhysicalMaterial({
+    color: 0xdbe6f6,
+    roughness: 0.08,
+    metalness: 0.05,
+    clearcoat: 1.0,
+    transparent: true,
+    opacity: 0.42,
+  });
+  const uniformNavyMat = new THREE.MeshStandardMaterial({
+    color: 0x111f3c,
+    roughness: 0.76,
+    metalness: 0.04,
+  });
+
+  const shadowTex = createContactShadowTexture();
+  const glowCanvas = document.createElement('canvas');
+  glowCanvas.width = 64;
+  glowCanvas.height = 64;
+  const gCtx = glowCanvas.getContext('2d');
+  if (gCtx) {
+    const grad = gCtx.createRadialGradient(32, 32, 2, 32, 32, 31);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.35, 'rgba(255,255,255,0.65)');
+    grad.addColorStop(0.75, 'rgba(255,255,255,0.16)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    gCtx.fillStyle = grad;
+    gCtx.fillRect(0, 0, 64, 64);
+  }
+  const glowTex = new THREE.CanvasTexture(glowCanvas);
+
+  const carShadowMat = new THREE.MeshBasicMaterial({
+    map: shadowTex,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.56,
+  });
+  const carShadowGeo = new THREE.PlaneGeometry(2.55, 5.1);
+  carShadowGeo.rotateX(-Math.PI * 0.5);
+
+  const headGlowMat = new THREE.SpriteMaterial({
+    map: glowTex,
+    color: 0xfff3d4,
+    transparent: true,
+    opacity: 0.38,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const brakeGlowMat = new THREE.SpriteMaterial({
+    map: glowTex,
+    color: 0xff2238,
+    transparent: true,
+    opacity: 0.48,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
   });
 
   const makeCruiserRig = () => {
     const g = new THREE.Group();
     g.visible = false;
 
-    const fallback = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.35, 4.5), blackBodyMat);
-    fallback.position.y = 0.75;
-    g.add(fallback);
+    // Grounded contact shadow directly on road surface (never tilts with chassis pitch/roll!)
+    const contactShadow = new THREE.Mesh(carShadowGeo, carShadowMat);
+    contactShadow.position.y = 0.035;
+    g.add(contactShadow);
+
+    // Suspended chassis pivot for realistic braking dive & corner body roll
+    const bodyPivot = new THREE.Group();
+    g.add(bodyPivot);
+
+    const fallback = new THREE.Mesh(new THREE.BoxGeometry(1.92, 1.28, 4.45), paintMat);
+    fallback.position.y = 0.72;
+    bodyPivot.add(fallback);
 
     const modelSlot = new THREE.Group();
-    g.add(modelSlot);
+    bodyPivot.add(modelSlot);
 
-    // White SCPD side door livery plates + gold beltline stripe + heavy steel front push-bumper
-    for (const side of [-1, 1]) {
-      const doorPlate = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.46, 1.65), whiteDoorMat);
-      doorPlate.position.set(side * 0.98, 0.72, 0.05);
-      g.add(doorPlate);
-
-      const goldStripe = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 2.35), goldTrimMat);
-      goldStripe.position.set(side * 0.99, 0.94, 0.0);
-      g.add(goldStripe);
-    }
-
-    // Steel front push-bumper ram bar
+    // Sculpted tubular steel PIT push-bumper (mounted ONLY on SUV cruisers, flush to front nose!)
     const pushBar = new THREE.Group();
-    pushBar.position.set(0, 0.58, -2.26);
-    const crossBar = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.09, 0.09), bumperMat);
-    crossBar.position.y = 0.14;
-    const lowBar = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.08, 0.09), bumperMat);
-    lowBar.position.y = -0.06;
-    const leftPost = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.44, 0.16), bumperMat);
-    leftPost.position.x = -0.44;
-    const rightPost = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.44, 0.16), bumperMat);
-    rightPost.position.x = 0.44;
-    pushBar.add(crossBar, lowBar, leftPost, rightPost);
-    g.add(pushBar);
+    pushBar.position.set(0, 0.58, -2.39);
+    const tubeGeo = new THREE.CylinderGeometry(0.032, 0.032, 1.06, 10);
+    tubeGeo.rotateZ(Math.PI * 0.5);
+    const topTube = new THREE.Mesh(tubeGeo, bumperSteelMat);
+    topTube.position.y = 0.16;
+    const midTube = new THREE.Mesh(tubeGeo, bumperSteelMat);
+    midTube.position.y = -0.02;
+    const uprightGeo = new THREE.BoxGeometry(0.065, 0.44, 0.14);
+    const leftUp = new THREE.Mesh(uprightGeo, bumperSteelMat);
+    leftUp.position.set(-0.36, 0.06, 0.03);
+    const rightUp = new THREE.Mesh(uprightGeo, bumperSteelMat);
+    rightUp.position.set(0.36, 0.06, 0.03);
+    pushBar.add(topTube, midTube, leftUp, rightUp);
+    bodyPivot.add(pushBar);
 
-    // Flashing red/blue LED patrol roof lightbar
+    // Flush-mounted sleek aerodynamic low-profile LED lightbar with rubber roof mounting feet
     const barGroup = new THREE.Group();
-    barGroup.position.set(0, 1.68, 0.05);
-    const barBase = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.09, 0.26), blackBodyMat);
-    const redLamp = new THREE.Mesh(
-      new THREE.BoxGeometry(0.54, 0.14, 0.22),
-      redOffMat.clone(),
-    );
-    redLamp.position.x = -0.29;
-    const blueLamp = new THREE.Mesh(
-      new THREE.BoxGeometry(0.54, 0.14, 0.22),
-      blueOffMat.clone(),
-    );
-    blueLamp.position.x = 0.29;
-    barGroup.add(barBase, redLamp, blueLamp);
-    g.add(barGroup);
+    barGroup.position.set(0, 1.735, 0.08);
+    // Mounting feet reaching down cleanly into the roof curve (zero floating gap!)
+    const footGeo = new THREE.BoxGeometry(0.08, 0.09, 0.14);
+    const leftFoot = new THREE.Mesh(footGeo, barHousingMat);
+    leftFoot.position.set(-0.46, -0.025, 0);
+    const rightFoot = new THREE.Mesh(footGeo, barHousingMat);
+    rightFoot.position.set(0.46, -0.025, 0);
+    // Low-profile chamfered aluminum center spine
+    const barSpine = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.036, 0.2), barHousingMat);
+    barSpine.position.y = 0.02;
+    const centerCap = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.068, 0.22), barHousingMat);
+    centerCap.position.y = 0.048;
+    // Left Red & Right Blue high-intensity LED cores inside smoked optical housings
+    const redCoreMat = new THREE.MeshBasicMaterial({ color: 0x551120 });
+    const blueCoreMat = new THREE.MeshBasicMaterial({ color: 0x0e3b52 });
+    const redCore = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.046, 0.14), redCoreMat);
+    redCore.position.set(-0.29, 0.052, 0);
+    const blueCore = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.046, 0.14), blueCoreMat);
+    blueCore.position.set(0.29, 0.052, 0);
+    const leftLens = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.066, 0.21), smokedLensMat);
+    leftLens.position.set(-0.3, 0.052, 0);
+    const rightLens = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.066, 0.21), smokedLensMat);
+    rightLens.position.set(0.3, 0.052, 0);
+    // Additive emergency strobe bloom halos
+    const redHaloMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0xff1e44,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const blueHaloMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0x1ee0ff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const redHalo = new THREE.Sprite(redHaloMat);
+    redHalo.position.set(-0.32, 0.07, 0);
+    redHalo.scale.set(1.35, 1.35, 1);
+    const blueHalo = new THREE.Sprite(blueHaloMat);
+    blueHalo.position.set(0.32, 0.07, 0);
+    blueHalo.scale.set(1.35, 1.35, 1);
+
+    barGroup.add(leftFoot, rightFoot, barSpine, centerCap, redCore, blueCore, leftLens, rightLens, redHalo, blueHalo);
+    bodyPivot.add(barGroup);
+
+    // Front grille wig-wag strobe LEDs (tucked cleanly into intake)
+    const grilleGroup = new THREE.Group();
+    const grilleRed = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.036, 0.03), redCoreMat);
+    grilleRed.position.x = -0.22;
+    const grilleBlue = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.036, 0.03), blueCoreMat);
+    grilleBlue.position.x = 0.22;
+    grilleGroup.add(grilleRed, grilleBlue);
+    bodyPivot.add(grilleGroup);
+
+    // Headlight & brake-light subtle glow sprites
+    const headLeft = new THREE.Sprite(headGlowMat);
+    headLeft.scale.set(0.68, 0.68, 1);
+    const headRight = new THREE.Sprite(headGlowMat);
+    headRight.scale.set(0.68, 0.68, 1);
+    const brakeLeft = new THREE.Sprite(brakeGlowMat);
+    brakeLeft.scale.set(0.62, 0.62, 1);
+    const brakeRight = new THREE.Sprite(brakeGlowMat);
+    brakeRight.scale.set(0.62, 0.62, 1);
+    bodyPivot.add(headLeft, headRight, brakeLeft, brakeRight);
 
     root.add(g);
-    return { group: g, fallback, modelSlot, redLamp, blueLamp, barGroup };
+    return {
+      group: g,
+      bodyPivot,
+      fallback,
+      modelSlot,
+      pushBar,
+      barGroup,
+      grilleGroup,
+      redCoreMat,
+      blueCoreMat,
+      redHaloMat,
+      blueHaloMat,
+      headLeft,
+      headRight,
+      brakeLeft,
+      brakeRight,
+    };
   };
 
   const pursuitHandles = Array.from({ length: MAX_PURSUIT_CRUISERS }, makeCruiserRig);
   const patrolHandles = Array.from({ length: AMBIENT_PATROL_ROUTES.length }, makeCruiserRig);
 
-  // Uniformed 3D Police Officers
-  const shadowTex = createContactShadowTexture();
-  const shadowMat = new THREE.MeshBasicMaterial({
+  // ─── 5-STAR SCPD AIR-1 POLICE HELICOPTER RIG + VOLUMETRIC SEARCHLIGHT BEAM ──
+  const heliRoot = new THREE.Group();
+  heliRoot.visible = false;
+  const heliBodyPivot = new THREE.Group();
+  heliRoot.add(heliBodyPivot);
+  const heliModelSlot = new THREE.Group();
+  heliBodyPivot.add(heliModelSlot);
+
+  // Fallback silhouette in case GLB is still loading
+  const heliFallback = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.5, 5.2), paintMat);
+  heliFallback.position.y = 1.6;
+  heliBodyPivot.add(heliFallback);
+
+  const heliStrobeRedMat = new THREE.MeshBasicMaterial({ color: 0xff1e44 });
+  const heliStrobeBlueMat = new THREE.MeshBasicMaterial({ color: 0x1ee0ff });
+  const heliRedHaloMat = new THREE.SpriteMaterial({
+    map: glowTex,
+    color: 0xff1e44,
+    transparent: true,
+    opacity: 0.7,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const heliBlueHaloMat = new THREE.SpriteMaterial({
+    map: glowTex,
+    color: 0x1ee0ff,
+    transparent: true,
+    opacity: 0.7,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const heliRedHalo = new THREE.Sprite(heliRedHaloMat);
+  heliRedHalo.position.set(-0.32, 0.82, -0.35);
+  heliRedHalo.scale.set(2.4, 2.4, 1);
+  const heliBlueHalo = new THREE.Sprite(heliBlueHaloMat);
+  heliBlueHalo.position.set(0.32, 0.82, -0.35);
+  heliBlueHalo.scale.set(2.4, 2.4, 1);
+  heliBodyPivot.add(heliRedHalo, heliBlueHalo);
+
+  // Volumetric translucent searchlight beam cone (origin at helicopter nose, stretched to ground spot!)
+  const beamGeo = new THREE.CylinderGeometry(0.35, 13.5, 1.0, 20, 1, true);
+  beamGeo.translate(0, -0.5, 0);
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: 0xfff6d6,
+    transparent: true,
+    opacity: 0.13,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const searchlightBeam = new THREE.Mesh(beamGeo, beamMat);
+  searchlightBeam.visible = false;
+  root.add(searchlightBeam);
+
+  // Glowing circular spotlight pool on the street below Air-1
+  const spotPoolGeo = new THREE.PlaneGeometry(34, 34);
+  spotPoolGeo.rotateX(-Math.PI * 0.5);
+  const spotPoolMat = new THREE.MeshBasicMaterial({
+    map: glowTex,
+    color: 0xfff5d4,
+    transparent: true,
+    opacity: 0.52,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const spotPoolMesh = new THREE.Mesh(spotPoolGeo, spotPoolMat);
+  spotPoolMesh.visible = false;
+  root.add(spotPoolMesh);
+
+  let heliMainRotor: THREE.Object3D | null = null;
+  let heliTailRotor: THREE.Object3D | null = null;
+  const _beamFrom = new THREE.Vector3();
+  const _beamTo = new THREE.Vector3();
+  const _beamDir = new THREE.Vector3();
+  const _beamUp = new THREE.Vector3(0, -1, 0);
+  const _beamQuat = new THREE.Quaternion();
+
+  root.add(heliRoot);
+
+  // Uniformed 3D Police Officers with grounded tumblePivot matching pedestrians.ts!
+  const officerShadowMat = new THREE.MeshBasicMaterial({
     map: shadowTex,
     transparent: true,
     depthWrite: false,
-    opacity: 0.45,
+    opacity: 0.48,
   });
-  const shadowGeo = new THREE.PlaneGeometry(0.95, 0.95);
-  shadowGeo.rotateX(-Math.PI * 0.5);
+  const officerShadowGeo = new THREE.PlaneGeometry(0.95, 0.95);
+  officerShadowGeo.rotateX(-Math.PI * 0.5);
 
   const officerCount = BEAT_OFFICER_POSTS.length + 4;
   const officerHandles = Array.from({ length: officerCount }, () => {
     const g = new THREE.Group();
     g.visible = false;
 
-    const shadow = new THREE.Mesh(shadowGeo, shadowMat);
-    shadow.position.y = 0.04;
+    const shadow = new THREE.Mesh(officerShadowGeo, officerShadowMat);
+    shadow.position.y = 0.03;
     g.add(shadow);
 
-    const bodyPivot = new THREE.Group();
-    g.add(bodyPivot);
+    const tumblePivot = new THREE.Group();
+    tumblePivot.position.y = 0.92;
+    g.add(tumblePivot);
 
     root.add(g);
     return {
       group: g,
-      bodyPivot,
+      tumblePivot,
       rig: null as HumanRigController | null,
     };
   });
@@ -2158,64 +3038,120 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
 
   const attachCarToHandle = (
     h: ReturnType<typeof makeCruiserRig>,
-    kind: CarModelKind,
-    cloneCar: (k: CarModelKind) => THREE.Group | null,
+    kind: 'suv' | 'ev' | 'gt',
+    cloneCar: (k: PoliceVehicleModelKind) => THREE.Group | null,
   ) => {
-    const model = cloneCar(kind);
+    const policeKind: PoliceVehicleModelKind = kind === 'suv' ? 'suv' : 'interceptor';
+    const model = cloneCar(policeKind);
     if (!model) return;
+    let hasBuiltInLightbar = false;
+    let hasBuiltInPushBar = false;
     model.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
-        if (/body|paint|exterior/i.test(obj.name) || /body|paint/i.test(obj.material.name)) {
-          obj.material = blackBodyMat;
-        }
+      if (!(obj instanceof THREE.Mesh)) return;
+      obj.castShadow = false;
+      obj.receiveShadow = false;
+      const objName = obj.name.toLowerCase();
+      const matName = Array.isArray(obj.material)
+        ? ''
+        : (obj.material?.name ?? '').toLowerCase();
+
+      if (objName.includes('lightbarred') || objName.includes('grillered')) {
+        obj.material = h.redCoreMat;
+        hasBuiltInLightbar = true;
+      } else if (objName.includes('lightbarblue') || objName.includes('grilleblue')) {
+        obj.material = h.blueCoreMat;
+        hasBuiltInLightbar = true;
+      } else if (objName.includes('pushbar')) {
+        hasBuiltInPushBar = true;
+      } else if (matName === 'paint' || matName.startsWith('body paint') || matName === 'body_color') {
+        obj.material = paintMat;
+      } else if (matName.startsWith('glass') || matName.includes('tinted glass') || matName === 'policetintglass') {
+        obj.material = glassMat;
+      } else if (matName === 'redlens' || matName.includes('tail lamp') || matName === 'policetaillight') {
+        obj.material = tailMat;
+      } else if (matName === 'clearlens' || matName.includes('clear lamp') || matName === 'policeheadlight') {
+        obj.material = headMat;
+      } else if (matName === 'chrome' || matName === 'metal_chrome' || matName === 'policechrome') {
+        obj.material = chromeMat;
       }
     });
     h.modelSlot.add(model);
     h.fallback.visible = false;
-    h.barGroup.position.y = kind === 'suv' ? 1.88 : 1.44;
+
+    const fit = CRUISER_FIT[policeKind === 'suv' ? 'suv' : 'ev'];
+    h.barGroup.position.set(0, fit.roofY, fit.roofZ);
+    h.barGroup.scale.set(fit.barScaleX, 1, 1);
+    if (hasBuiltInLightbar) {
+      // Hide procedural lightbar geometry & keep ONLY the bright red/blue bloom strobe halos over the Blender lightbar!
+      for (const child of h.barGroup.children) {
+        child.visible = child instanceof THREE.Sprite;
+      }
+      h.grilleGroup.visible = false;
+    }
+    h.pushBar.visible = !hasBuiltInPushBar && fit.showPushBar;
+    h.grilleGroup.position.set(0, fit.grilleY, fit.grilleZ);
+    h.headLeft.position.set(-fit.headX, fit.headY, fit.headZ);
+    h.headRight.position.set(fit.headX, fit.headY, fit.headZ);
+    h.brakeLeft.position.set(-fit.headX, fit.tailY, fit.tailZ);
+    h.brakeRight.position.set(fit.headX, fit.tailY, fit.tailZ);
   };
 
   return {
     root,
     attachGltfCars(cloneCar) {
-      pursuitHandles.forEach((h, i) => attachCarToHandle(h, i % 2 === 0 ? 'suv' : 'gt', cloneCar));
-      patrolHandles.forEach((h, i) => attachCarToHandle(h, i % 2 === 0 ? 'suv' : 'gt', cloneCar));
+      pursuitHandles.forEach((h, i) => {
+        const kind: 'suv' | 'ev' | 'gt' = i % 3 === 0 ? 'suv' : i % 3 === 1 ? 'ev' : 'gt';
+        attachCarToHandle(h, kind, cloneCar);
+      });
+      patrolHandles.forEach((h, i) => {
+        const kind: 'suv' | 'ev' = i % 2 === 0 ? 'suv' : 'ev';
+        attachCarToHandle(h, kind, cloneCar);
+      });
+    },
+
+    attachGltfHelicopter(cloneHeli) {
+      const model = cloneHeli();
+      if (!model) return;
+      model.traverse((obj) => {
+        if (obj.name === 'MainRotor') {
+          heliMainRotor = obj;
+        } else if (obj.name === 'TailRotor') {
+          heliTailRotor = obj;
+        } else if (obj instanceof THREE.Mesh) {
+          obj.castShadow = false;
+          obj.receiveShadow = false;
+          if (obj.name === 'StrobeRed') {
+            obj.material = heliStrobeRedMat;
+          } else if (obj.name === 'StrobeBlue') {
+            obj.material = heliStrobeBlueMat;
+          }
+        }
+      });
+      heliModelSlot.add(model);
+      heliFallback.visible = false;
     },
 
     attachGltfOfficers(clonePerson) {
-      const capCrownGeo = new THREE.CylinderGeometry(0.112, 0.102, 0.085, 14);
-      const capBrimGeo = new THREE.BoxGeometry(0.16, 0.015, 0.095);
-      const badgeGeo = new THREE.CylinderGeometry(0.028, 0.028, 0.012, 8);
-      badgeGeo.rotateX(Math.PI * 0.5);
-
       officerHandles.forEach((h, i) => {
-        const cloned = clonePerson(i + 3, 'security');
+        // Use dedicated Blender-tailored Sol Coast Metro Police officer GLB (uniform: 'police')!
+        const cloned = clonePerson(i + 3, 'police') ?? clonePerson(i + 3, 'security');
         if (!cloned) return;
-        cloned.scene.position.y = 0;
+        // Align avatar feet solidly to y=0 under tumblePivot at y=0.92 (exact match with pedestrians.ts!)
+        cloned.scene.position.y = -0.92;
 
-        // Add crisp SCPD navy patrol cap + gold shield badge onto the rigged skeleton!
-        const headBone = cloned.scene.getObjectByName('Head');
-        if (headBone) {
-          const cap = new THREE.Group();
-          cap.position.set(0, 0.145, -0.005);
-          const crown = new THREE.Mesh(capCrownGeo, capNavyMat);
-          const brim = new THREE.Mesh(capBrimGeo, blackBodyMat);
-          brim.position.set(0, -0.032, 0.088);
-          brim.rotation.x = 0.14;
-          const capBadge = new THREE.Mesh(badgeGeo, badgeGoldMat);
-          capBadge.scale.setScalar(0.65);
-          capBadge.position.set(0, 0.0, 0.105);
-          cap.add(crown, brim, capBadge);
-          headBone.add(cap);
-        }
-        const chestBone = cloned.scene.getObjectByName('Spine2');
-        if (chestBone) {
-          const shield = new THREE.Mesh(badgeGeo, badgeGoldMat);
-          shield.position.set(0.085, 0.11, 0.125);
-          chestBone.add(shield);
+        // Only apply fallback recolor if the dedicated police GLB wasn't available
+        const hasPoliceCap = Boolean(cloned.scene.getObjectByName('PoliceCapCrown'));
+        if (!hasPoliceCap) {
+          cloned.scene.traverse((obj) => {
+            if (!(obj instanceof THREE.Mesh)) return;
+            const matName = Array.isArray(obj.material) ? '' : (obj.material?.name ?? '');
+            if (matName === 'SecBlackSuit' || matName === 'SecBlackPants') {
+              obj.material = uniformNavyMat;
+            }
+          });
         }
 
-        h.bodyPivot.add(cloned.scene);
+        h.tumblePivot.add(cloned.scene);
         const rig = createHumanRigController(cloned.scene, cloned.animations, cloned.preferredWalkClip);
         rig.update(0.016, 0, false, true, i * 0.6);
         h.rig = rig;
@@ -2223,11 +3159,11 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
     },
 
     sync(manager, elapsed, dt = 1 / 60) {
-      const flashFast = Math.sin(elapsed * 18) > 0;
-      const flashSearch = Math.sin(elapsed * 8) > 0;
+      const flashFast = Math.sin(elapsed * 20) > 0;
+      const flashSearch = Math.sin(elapsed * 9) > 0;
       const isSearching = manager.phase === 'searching';
 
-      // 1. Active Pursuit Interceptor Cruisers (fast strobe in CHASE, slower sweep flash in SEARCHING)
+      // 1. Active Pursuit Interceptor Cruisers
       for (let i = 0; i < pursuitHandles.length; i++) {
         const c = manager.cruisers[i];
         const h = pursuitHandles[i];
@@ -2235,16 +3171,20 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
         if (!c.active) continue;
         h.group.position.set(c.x, c.y, c.z);
         h.group.rotation.y = -c.yaw;
+        h.bodyPivot.rotation.set(c.pitchTilt, 0, c.rollTilt);
+
         const flash = isSearching ? flashSearch : flashFast;
-        (h.redLamp.material as THREE.MeshBasicMaterial).color.setHex(
-          flash ? (isSearching ? 0xffaa2b : 0xff1e44) : 0x3b0b16,
-        );
-        (h.blueLamp.material as THREE.MeshBasicMaterial).color.setHex(
-          flash ? 0x0b2a42 : 0x1ee0ff,
-        );
+        const redHex = flash ? (isSearching ? 0xffae33 : 0xff1e44) : 0x3b0b16;
+        const blueHex = flash ? 0x0b2a42 : 0x1ee0ff;
+        h.redCoreMat.color.setHex(redHex);
+        h.blueCoreMat.color.setHex(blueHex);
+        h.redHaloMat.opacity = flash ? (isSearching ? 0.55 : 0.85) : 0.04;
+        h.blueHaloMat.opacity = flash ? 0.04 : isSearching ? 0.55 : 0.85;
+        h.brakeLeft.visible = c.braking;
+        h.brakeRight.visible = c.braking;
       }
 
-      // 2. Ambient Beat Patrol Cruisers (strobe only during active chase or visual lock!)
+      // 2. Ambient Beat Patrol Cruisers
       for (let i = 0; i < patrolHandles.length; i++) {
         const c = manager.patrolCruisers[i];
         const h = patrolHandles[i];
@@ -2252,16 +3192,25 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
         if (!c.active) continue;
         h.group.position.set(c.x, c.y, c.z);
         h.group.rotation.y = -c.yaw;
-        if (manager.heatLevel > 0 && (manager.phase === 'chase' || c.hasVisual)) {
-          (h.redLamp.material as THREE.MeshBasicMaterial).color.setHex(flashFast ? 0xff1e44 : 0x3b0b16);
-          (h.blueLamp.material as THREE.MeshBasicMaterial).color.setHex(flashFast ? 0x0b2a42 : 0x1ee0ff);
+        h.bodyPivot.rotation.set(c.pitchTilt, 0, c.rollTilt);
+
+        const lightsHot = manager.heatLevel > 0 && (manager.phase === 'chase' || c.hasVisual);
+        if (lightsHot) {
+          h.redCoreMat.color.setHex(flashFast ? 0xff1e44 : 0x3b0b16);
+          h.blueCoreMat.color.setHex(flashFast ? 0x0b2a42 : 0x1ee0ff);
+          h.redHaloMat.opacity = flashFast ? 0.8 : 0.04;
+          h.blueHaloMat.opacity = flashFast ? 0.04 : 0.8;
         } else {
-          (h.redLamp.material as THREE.MeshBasicMaterial).color.setHex(0x4c1120);
-          (h.blueLamp.material as THREE.MeshBasicMaterial).color.setHex(0x164a66);
+          h.redCoreMat.color.setHex(0x4c1120);
+          h.blueCoreMat.color.setHex(0x164a66);
+          h.redHaloMat.opacity = 0;
+          h.blueHaloMat.opacity = 0;
         }
+        h.brakeLeft.visible = c.braking;
+        h.brakeRight.visible = c.braking;
       }
 
-      // 3. Uniformed Police Officers on foot
+      // 3. Uniformed Police Officers on foot (grounded tumblePivot + foot-synced actualSpeed!)
       for (let i = 0; i < officerHandles.length && i < manager.officers.length; i++) {
         const off = manager.officers[i];
         const h = officerHandles[i];
@@ -2271,30 +3220,68 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
         h.group.position.set(off.x, off.y, off.z);
         h.group.rotation.y = -off.yaw;
 
-        if (off.downedTimer > 0) {
-          h.bodyPivot.position.y = 0.22;
-          h.bodyPivot.rotation.x = -Math.PI * 0.48;
-        } else {
-          h.bodyPivot.position.y = 0;
-          h.bodyPivot.rotation.x = 0;
-        }
+        const downed = off.downedTimer > 0;
+        const mode = downed ? 'downed' : Math.abs(off.fallPitch) > 0.05 ? 'recovering' : 'normal';
+        h.tumblePivot.position.y = computeTumblePivotY(off.fallPitch, 0, mode);
+        h.tumblePivot.rotation.set(off.fallPitch, 0, 0);
 
         if (h.rig) {
           if (off.pendingHitReact) {
             off.pendingHitReact = false;
             h.rig.playCombatAction('hitReact');
           }
-          const isRunning = off.speed > 4.2;
+          const isRunning = !downed && off.actualSpeed > 2.6;
+          const animSpeed = downed ? 0.1 : off.actualSpeed * 2.25;
           h.rig.update(
             dt,
-            off.speed * 1.4,
+            animSpeed,
             isRunning,
             true,
             elapsed + i,
-            off.downedTimer > 0,
-            { combatStance: manager.heatLevel > 0 && off.hasVisual && off.speed < 0.5 },
+            downed,
+            { combatStance: manager.heatLevel > 0 && off.hasVisual && off.actualSpeed < 0.25 },
           );
         }
+      }
+
+      // 4. 5-Star SCPD Air-1 Police Helicopter (spinning main/tail rotors + volumetric searchlight!)
+      const heli = manager.helicopter;
+      heliRoot.visible = heli.active;
+      searchlightBeam.visible = heli.active;
+      spotPoolMesh.visible = heli.active;
+      if (heli.active) {
+        heliRoot.position.set(heli.x, heli.y, heli.z);
+        heliRoot.rotation.y = -heli.yaw;
+        heliBodyPivot.rotation.set(heli.pitchTilt, 0, heli.rollTilt);
+
+        if (heliMainRotor) {
+          heliMainRotor.rotation.y = heli.rotorAngle;
+        }
+        if (heliTailRotor) {
+          heliTailRotor.rotation.x = heli.tailRotorAngle;
+        }
+
+        heliStrobeRedMat.color.setHex(flashFast ? 0xff1e44 : 0x3a0a14);
+        heliStrobeBlueMat.color.setHex(flashFast ? 0x0b2a42 : 0x1ee0ff);
+        heliRedHaloMat.opacity = flashFast ? 0.9 : 0.08;
+        heliBlueHaloMat.opacity = flashFast ? 0.08 : 0.9;
+
+        // Orient volumetric searchlight beam cleanly from helicopter nose to ground spotlight pool
+        const fwd = forwardFromYaw(heli.yaw);
+        _beamFrom.set(heli.x + fwd.x * 2.1, heli.y + 0.72, heli.z + fwd.z * 2.1);
+        _beamTo.set(heli.spotX, heli.spotY + 0.12, heli.spotZ);
+        _beamDir.subVectors(_beamTo, _beamFrom);
+        const beamLen = Math.max(4, _beamDir.length());
+        _beamDir.divideScalar(beamLen);
+        _beamQuat.setFromUnitVectors(_beamUp, _beamDir);
+
+        searchlightBeam.position.copy(_beamFrom);
+        searchlightBeam.quaternion.copy(_beamQuat);
+        searchlightBeam.scale.set(1, beamLen, 1);
+
+        spotPoolMesh.position.set(heli.spotX, heli.spotY + 0.18, heli.spotZ);
+        const poolPulse = 0.96 + 0.04 * Math.sin(elapsed * 8);
+        spotPoolMesh.scale.setScalar(poolPulse);
       }
     },
   };

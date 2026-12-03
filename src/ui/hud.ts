@@ -480,9 +480,12 @@ export class HudController {
     promptText: string | null;
     heatLevel?: number;
     wantedCharge?: string | null;
-    wantedPhase?: 'clear' | 'chase' | 'searching';
+    wantedPhase?: 'clear' | 'dispatched' | 'chase' | 'searching';
     wantedEvading?: boolean;
     wantedEvadePct?: number;
+    wantedDispatchEtaSec?: number;
+    wantedDispatchPct?: number;
+    wantedHelicopterActive?: boolean;
     wantedIndoorStakedOut?: boolean;
     arrestProgress?: number;
     collectedStashCount?: number;
@@ -512,6 +515,9 @@ export class HudController {
       wantedPhase = 'clear',
       wantedEvading = false,
       wantedEvadePct = 0,
+      wantedDispatchEtaSec = 0,
+      wantedDispatchPct = 0,
+      wantedHelicopterActive = false,
       wantedIndoorStakedOut = false,
       arrestProgress = 0,
       collectedStashCount = 0,
@@ -551,36 +557,57 @@ export class HudController {
       this.setHidden(this.wantedPanel, heatLevel <= 0);
       if (heatLevel > 0) {
         const clampedStars = Math.min(5, Math.max(1, heatLevel));
-        const isSearching = wantedEvading || wantedPhase === 'searching';
+        const isDispatched = wantedPhase === 'dispatched';
+        const isSearching = !isDispatched && (wantedEvading || wantedPhase === 'searching');
         this.setText(
           this.wantedStarsEl,
           `${'★'.repeat(clampedStars)}${'☆'.repeat(5 - clampedStars)}`,
         );
-        this.wantedPanel.classList.toggle('evading', isSearching);
+        this.wantedPanel.classList.toggle('evading', isSearching || isDispatched);
         if (this.wantedKickerEl) {
           this.setText(
             this.wantedKickerEl,
-            isSearching
-              ? activeInteriorId
-                ? 'LAYING LOW INDOORS'
-                : 'SCPD SEARCHING'
-              : wantedIndoorStakedOut
-                ? 'SCPD OUTSIDE DOOR'
-                : 'SCPD PURSUIT',
+            isDispatched
+              ? `911 DISPATCH · ETA ${Math.max(1, Math.ceil(wantedDispatchEtaSec))}s`
+              : isSearching
+                ? activeInteriorId
+                  ? 'LAYING LOW INDOORS'
+                  : wantedHelicopterActive
+                    ? 'SCPD AIR-1 SEARCHING'
+                    : 'SCPD SEARCHING'
+                : wantedIndoorStakedOut
+                  ? 'SCPD OUTSIDE DOOR'
+                  : wantedHelicopterActive
+                    ? 'SCPD AIR-1 LOCKDOWN'
+                    : 'SCPD PURSUIT',
           );
         }
         const chargeText = wantedCharge ? wantedCharge.toUpperCase() : 'SOL COAST METRO PURSUIT';
-        const hintText = isSearching
-          ? activeInteriorId
-            ? 'STAY HIDDEN INSIDE'
-            : 'STAY OUT OF SIGHT CONES'
-          : wantedIndoorStakedOut
-            ? 'WAIT OR BOLT OUT'
-            : 'BREAK LINE OF SIGHT';
+        const hintText = isDispatched
+          ? 'LEAVE SCENE BEFORE UNITS ARRIVE'
+          : isSearching
+            ? activeInteriorId
+              ? 'STAY HIDDEN INSIDE'
+              : wantedHelicopterActive
+                ? 'DODGE HELI SPOTLIGHT & CONES'
+                : 'STAY OUT OF SIGHT CONES'
+            : wantedIndoorStakedOut
+              ? 'WAIT OR BOLT OUT'
+              : 'BREAK LINE OF SIGHT';
         this.setText(this.wantedChargeEl, `${chargeText} · ${hintText}`);
         if (this.wantedEvadeWrap && this.wantedEvadeFill) {
-          this.setHidden(this.wantedEvadeWrap, !isSearching);
-          if (isSearching) {
+          const showBar = isSearching || isDispatched;
+          this.setHidden(this.wantedEvadeWrap, !showBar);
+          if (isDispatched) {
+            const pct = Math.round(wantedDispatchPct * 100);
+            if (this.wantedEvadeLabelEl) {
+              this.setText(
+                this.wantedEvadeLabelEl,
+                `UNITS EN ROUTE · ${Math.max(1, Math.ceil(wantedDispatchEtaSec))}s`,
+              );
+            }
+            this.wantedEvadeFill.style.width = `${pct}%`;
+          } else if (isSearching) {
             const pct = Math.round(wantedEvadePct * 100);
             if (this.wantedEvadeLabelEl) {
               this.setText(

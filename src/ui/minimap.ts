@@ -23,7 +23,12 @@ import {
 import type { CityBlueprint } from '../world/types';
 import type { MinimapMode } from '../systems/graphicsSettings';
 import { MISSIONS, type MissionManager } from '../systems/missions';
-import type { PoliceOfficer, PursuitCruiser, PursuitPhase } from '../systems/pursuit';
+import type {
+  PoliceOfficer,
+  PursuitCruiser,
+  PursuitHelicopter,
+  PursuitPhase,
+} from '../systems/pursuit';
 import { CASH_STASHES, RESPRAY_BAYS } from '../systems/worldActivities';
 
 const WORLD_MIN_X = -980;
@@ -202,6 +207,7 @@ export class MinimapRenderer {
       hasLastKnown: boolean;
       lastKnownX: number;
       lastKnownZ: number;
+      helicopter?: PursuitHelicopter;
     },
   ): void {
     if (this.mode === 'off') return;
@@ -490,12 +496,19 @@ export class MinimapRenderer {
       ctx.restore();
     };
 
-    // Last Known Position (LKP) search perimeter marker when police lose visual!
-    if (wantedActive && isSearching && pursuitMeta?.hasLastKnown) {
+    // Last Known Position (LKP) / 911 Crime Scene perimeter marker when police are searching or en route!
+    if (
+      wantedActive &&
+      (isSearching || pursuitMeta?.phase === 'dispatched') &&
+      pursuitMeta?.hasLastKnown
+    ) {
       const lp = toMap(pursuitMeta.lastKnownX, pursuitMeta.lastKnownZ);
       const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.006);
       ctx.save();
-      ctx.strokeStyle = `rgba(255, 207, 92, ${0.32 + pulse * 0.28})`;
+      ctx.strokeStyle =
+        pursuitMeta.phase === 'dispatched'
+          ? `rgba(255, 168, 56, ${0.36 + pulse * 0.32})`
+          : `rgba(255, 207, 92, ${0.32 + pulse * 0.28})`;
       ctx.lineWidth = 1.4;
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
@@ -575,6 +588,38 @@ export class MinimapRenderer {
         ctx.arc(cp.mx, cp.my, 4.2, 0, Math.PI * 2);
         ctx.fill();
       }
+    }
+
+    // 5-Star SCPD Air-1 Police Helicopter (glowing searchlight pool + rotating chopper icon!)
+    const heli = pursuitMeta?.helicopter;
+    if (wantedActive && heli?.active) {
+      const sp = toMap(heli.spotX, heli.spotZ);
+      const spotR = Math.max(6, heli.spotRadius * scale);
+      ctx.save();
+      ctx.fillStyle = heli.hasVisual ? 'rgba(255, 76, 98, 0.24)' : 'rgba(255, 244, 182, 0.20)';
+      ctx.strokeStyle = heli.hasVisual ? 'rgba(255, 76, 98, 0.72)' : 'rgba(255, 236, 152, 0.65)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(sp.mx, sp.my, spotR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      const hp = toMap(heli.x, heli.z);
+      ctx.translate(hp.mx, hp.my);
+      ctx.rotate(heli.rotorAngle * 0.7);
+      ctx.strokeStyle = flash ? '#ff3a66' : '#3bf4ff';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-7.5, 0);
+      ctx.lineTo(7.5, 0);
+      ctx.moveTo(0, -7.5);
+      ctx.lineTo(0, 7.5);
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
 
     const target = missions.getCurrentTarget();

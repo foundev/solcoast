@@ -418,7 +418,8 @@ async function bootstrap(): Promise<void> {
   }
 
   trafficMeshes.attachGltfCars((kind) => assets.cloneCarModel(kind));
-  pursuitRenderer.attachGltfCars((kind) => assets.cloneCarModel(kind));
+  pursuitRenderer.attachGltfCars((kind) => assets.clonePoliceCar(kind));
+  pursuitRenderer.attachGltfHelicopter(() => assets.clonePoliceHelicopter());
   cityHandles.attachParkedLotCars((kind) => assets.cloneCarModel(kind));
   boatMeshes.attachGltfBoats((kind) => assets.cloneBoatModel(kind));
 
@@ -589,6 +590,7 @@ async function bootstrap(): Promise<void> {
           const hadHeat = pursuit.heatLevel > 0;
           pursuit.onPlayerDowned();
           sound.updatePoliceSiren(false, elapsed, 0, 0, 0);
+          sound.updateHelicopterRotor(false, 0, 0);
           hud.showToast(
             hadHeat
               ? 'Knocked out! EMS en route to Biscayne Medical — police pursuit called off.'
@@ -890,10 +892,37 @@ async function bootstrap(): Promise<void> {
   };
   hud.btnBustedContinue?.addEventListener('click', dismissBustedSlip);
 
+  let wasBeingArrested = false;
+  let officerShoutToggle = false;
+
   const reportLawOffense = (kind: LawOffenseKind) => {
-    const res = pursuit.reportOffense(kind, blueprint.trafficNodes, player.x, player.z);
+    const res = pursuit.reportOffense(
+      kind,
+      blueprint.trafficNodes,
+      player.x,
+      player.z,
+      blueprint.colliders,
+    );
     if (!res) return;
     sound.playPoliceDispatch();
+    if (!res.witnessedOnScene) {
+      sound.playPoliceVoice(
+        res.dispatchEtaSec >= 50 ? 'dispatch_en_route_slow' : 'dispatch_en_route_fast',
+      );
+    } else {
+      const voiceByKind: Record<LawOffenseKind, Parameters<typeof sound.playPoliceVoice>[0]> = {
+        'car-theft': 'dispatch_car_theft',
+        assault: 'dispatch_assault',
+        'vehicular-assault': 'dispatch_hit_run',
+        'reckless-driving': 'dispatch_en_route_fast',
+        'ram-cruiser': 'dispatch_ram_cruiser',
+        'excessive-speeding': 'dispatch_speeding',
+        'assault-officer': 'dispatch_officer_down',
+        'resisting-arrest': 'dispatch_resisting',
+        'heist-alarm': 'dispatch_heist',
+      };
+      sound.playPoliceVoice(voiceByKind[kind], kind === 'assault-officer' || kind === 'heist-alarm');
+    }
     hud.showToast(
       `WANTED ${'★'.repeat(res.heatLevel)} — ${res.chargeLabel}! ${res.dispatchLine}`,
       'warn',
@@ -1992,14 +2021,17 @@ async function bootstrap(): Promise<void> {
         if (indoorPursuitEv) {
           if (indoorPursuitEv.type === 'evaded' && indoorPursuitEv.message) {
             sound.playChime('complete');
+            sound.playPoliceVoice('dispatch_escaped', true);
             hud.showToast(indoorPursuitEv.message, 'success');
           } else if (indoorPursuitEv.type === 'lost-sight' && indoorPursuitEv.message) {
             sound.playChime('checkpoint');
+            sound.playPoliceVoice('dispatch_lost_sight');
             hud.showToast(indoorPursuitEv.message, 'info');
           }
         }
         pursuitRenderer.sync(pursuit, elapsed, dt);
         sound.updatePoliceSiren(false, elapsed, 0, 0, pursuit.heatLevel);
+        sound.updateHelicopterRotor(false, 0, 0);
         crashEffects.update(dt);
 
         interiorSystem.update(
@@ -2100,6 +2132,9 @@ async function bootstrap(): Promise<void> {
           wantedPhase: pursuit.phase,
           wantedEvading: pursuit.isEvading,
           wantedEvadePct: pursuit.getEvadeProgressNormalized(),
+          wantedDispatchEtaSec: pursuit.dispatchEtaSec,
+          wantedDispatchPct: pursuit.getDispatchProgressNormalized(),
+          wantedHelicopterActive: pursuit.helicopter.active,
           wantedIndoorStakedOut: pursuit.indoorStakedOut,
           arrestProgress: 0,
           collectedStashCount: worldActivities.collectedStashes.size,
@@ -2855,10 +2890,14 @@ async function bootstrap(): Promise<void> {
           blueprint.trafficNodes,
           player.x,
           player.z,
+          blueprint.colliders,
         );
         if (reckless) {
           sound.playPoliceDispatch();
-          hud.showToast(`WANTED ${'★'.repeat(reckless.heatLevel)} — ${reckless.chargeLabel}!`, 'warn');
+          sound.playPoliceVoice(
+            reckless.dispatchEtaSec >= 50 ? 'dispatch_en_route_slow' : 'dispatch_en_route_fast',
+          );
+          hud.showToast(`WANTED ${'★'.repeat(reckless.heatLevel)} — ${reckless.chargeLabel}! ${reckless.dispatchLine}`, 'warn');
         }
       }
       // Felony Hit-and-Run detection if the driven vehicle just struck a pedestrian!
@@ -2934,19 +2973,32 @@ async function bootstrap(): Promise<void> {
         input.releasePointerLock();
         sound.silenceContinuous();
         sound.playChime('fail');
+        sound.playPoliceVoice('dispatch_busted', true);
         hud.showBustedSlip(pursuitEvent.charges ?? ['Breaking Sol Coast Law'], paid, cash);
         persistNow(true);
       } else if (pursuitEvent.type === 'speeding-spotted' && pursuitEvent.message) {
         sound.playPoliceDispatch();
+        sound.playPoliceVoice('dispatch_speeding');
+        hud.showToast(pursuitEvent.message, 'warn');
+      } else if (pursuitEvent.type === 'helicopter-deployed' && pursuitEvent.message) {
+        sound.playPoliceDispatch();
+        sound.playPoliceVoice('dispatch_heli_deploy', true);
+        hud.showToast(pursuitEvent.message, 'warn');
+      } else if (pursuitEvent.type === 'units-arrived' && pursuitEvent.message) {
+        sound.playPoliceDispatch();
+        sound.playPoliceVoice('dispatch_units_arrived');
         hud.showToast(pursuitEvent.message, 'warn');
       } else if ((pursuitEvent.type === 'evaded' || pursuitEvent.type === 'heat-dropped') && pursuitEvent.message) {
         sound.playChime('complete');
+        sound.playPoliceVoice('dispatch_escaped', true);
         hud.showToast(pursuitEvent.message, 'success');
       } else if (pursuitEvent.type === 'lost-sight' && pursuitEvent.message) {
         sound.playChime('checkpoint');
+        sound.playPoliceVoice('dispatch_lost_sight');
         hud.showToast(pursuitEvent.message, 'info');
       } else if (pursuitEvent.type === 'spotted' && pursuitEvent.message) {
         sound.playPoliceDispatch();
+        sound.playPoliceVoice('dispatch_spotted');
         hud.showToast(pursuitEvent.message, 'warn');
       } else if (pursuitEvent.type === 'contact' && pursuitEvent.message) {
         sound.playImpact('car', 0.65);
@@ -2954,6 +3006,13 @@ async function bootstrap(): Promise<void> {
         hud.showToast(pursuitEvent.message, 'warn');
       }
     }
+
+    // Street-officer verbal arrest shout when police first close in to detain the suspect!
+    if (pursuit.isBeingArrested && !wasBeingArrested) {
+      officerShoutToggle = !officerShoutToggle;
+      sound.playPoliceVoice(officerShoutToggle ? 'officer_halt' : 'officer_stop', true);
+    }
+    wasBeingArrested = pursuit.isBeingArrested;
 
     const district = getDistrictAt(player.x, player.z);
     if (district.id !== lastDistrictId) {
@@ -3002,13 +3061,20 @@ async function bootstrap(): Promise<void> {
     beaconRenderer.update(elapsed, missions, null);
     worldActivityVisuals.update(elapsed, worldActivities, player.x, player.z);
     pursuitRenderer.sync(pursuit, elapsed, dt);
-    if (pursuit.heatLevel > 0 && pursuit.nearestChasingCruiser) {
+    if (pursuit.heatLevel > 0 && pursuit.phase !== 'dispatched' && pursuit.nearestChasingCruiser) {
       const nc = pursuit.nearestChasingCruiser;
       const sirenSp = computeSpatialPanGain(player.x, player.z, cameraCtrl.yaw, nc.x, nc.z, 135);
       const searchAtten = pursuit.phase === 'searching' ? 0.55 : 1.0;
       sound.updatePoliceSiren(true, elapsed, sirenSp.gain * searchAtten, sirenSp.pan, pursuit.heatLevel);
     } else {
       sound.updatePoliceSiren(false, elapsed, 0, 0, 0);
+    }
+    if (pursuit.helicopter.active) {
+      const heli = pursuit.helicopter;
+      const heliSp = computeSpatialPanGain(player.x, player.z, cameraCtrl.yaw, heli.x, heli.z, 220);
+      sound.updateHelicopterRotor(true, Math.max(0.18, heliSp.gain), heliSp.pan);
+    } else {
+      sound.updateHelicopterRotor(false, 0, 0);
     }
     interiorSystem.update(elapsed, dt, null, player.x, player.z);
 
@@ -3108,6 +3174,9 @@ async function bootstrap(): Promise<void> {
       wantedPhase: pursuit.phase,
       wantedEvading: pursuit.isEvading,
       wantedEvadePct: pursuit.getEvadeProgressNormalized(),
+      wantedDispatchEtaSec: pursuit.dispatchEtaSec,
+      wantedDispatchPct: pursuit.getDispatchProgressNormalized(),
+      wantedHelicopterActive: pursuit.helicopter.active,
       wantedIndoorStakedOut: pursuit.indoorStakedOut,
       arrestProgress: pursuit.arrestProgress,
       collectedStashCount: worldActivities.collectedStashes.size,
@@ -3142,6 +3211,7 @@ async function bootstrap(): Promise<void> {
         hasLastKnown: pursuit.hasLastKnown,
         lastKnownX: pursuit.lastKnownX,
         lastKnownZ: pursuit.lastKnownZ,
+        helicopter: pursuit.helicopter,
       },
     );
 

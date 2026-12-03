@@ -264,6 +264,28 @@ export interface WorldAmbienceParams {
  * - Spatialized (stereo-panned + distance-attenuated) nearby pedestrian footsteps & passing traffic hum
  * - Subtle coastal ocean surf swells, interior door latches, brass elevator bell & Club Neon sub-bass
  */
+export type PoliceVoiceKey =
+  | 'dispatch_speeding'
+  | 'dispatch_car_theft'
+  | 'dispatch_assault'
+  | 'dispatch_hit_run'
+  | 'dispatch_ram_cruiser'
+  | 'dispatch_officer_down'
+  | 'dispatch_resisting'
+  | 'dispatch_heist'
+  | 'dispatch_en_route_fast'
+  | 'dispatch_en_route_slow'
+  | 'dispatch_units_arrived'
+  | 'dispatch_lost_sight'
+  | 'dispatch_spotted'
+  | 'dispatch_escaped'
+  | 'dispatch_heli_deploy'
+  | 'dispatch_busted'
+  | 'officer_halt'
+  | 'officer_stop';
+
+const POLICE_AUDIO_BASE = '/assets/audio/police/';
+
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private noiseBuf: AudioBuffer | null = null;
@@ -306,10 +328,25 @@ export class SoundEngine {
   private clubOsc: OscillatorNode | null = null;
   private clubGain: GainNode | null = null;
 
-  // Spatialized Sol Coast Metro Police wail/yelp siren
+  // Spatialized Sol Coast Metro Police wail/yelp siren (MP3 loops + instant synth fallback)
   private sirenOsc: OscillatorNode | null = null;
   private sirenGain: GainNode | null = null;
   private sirenPanner: StereoPannerNode | null = null;
+  private sirenMp3Source: AudioBufferSourceNode | null = null;
+  private sirenMp3Mode: 'none' | 'wail' | 'yelp' = 'none';
+  private sirenMp3Gain: GainNode | null = null;
+  private sirenMp3Panner: StereoPannerNode | null = null;
+
+  // Spatialized 5-Star SCPD Air-1 Police Helicopter turbine rotor chop loop
+  private heliSource: AudioBufferSourceNode | null = null;
+  private heliGain: GainNode | null = null;
+  private heliPanner: StereoPannerNode | null = null;
+
+  // Cached decoded MP3 AudioBuffers & active police voice source (prevents overlapping radio chatter)
+  private policeAudioCache = new Map<string, AudioBuffer>();
+  private policeAudioPending = new Map<string, Promise<AudioBuffer | null>>();
+  private activeVoiceSource: AudioBufferSourceNode | null = null;
+  private lastVoiceStartMs = 0;
 
   private lastImpactTime = 0;
   private lastPlayerStepTime = 0;
@@ -633,6 +670,57 @@ export class SoundEngine {
     this.sirenOsc = sirenOsc;
     this.sirenGain = sirenGain;
     this.sirenPanner = sirenPanner;
+
+    // 8. Dedicated spatialized buses for MP3 police siren loops & 5-star Air-1 helicopter rotor
+    const sirenMp3Gain = ctx.createGain();
+    sirenMp3Gain.gain.value = 0;
+    const sirenMp3Panner = ctx.createStereoPanner();
+    sirenMp3Panner.pan.value = 0;
+    sirenMp3Gain.connect(sirenMp3Panner);
+    sirenMp3Panner.connect(ctx.destination);
+    this.sirenMp3Gain = sirenMp3Gain;
+    this.sirenMp3Panner = sirenMp3Panner;
+
+    const heliGain = ctx.createGain();
+    heliGain.gain.value = 0;
+    const heliPanner = ctx.createStereoPanner();
+    heliPanner.pan.value = 0;
+    heliGain.connect(heliPanner);
+    heliPanner.connect(ctx.destination);
+    this.heliGain = heliGain;
+    this.heliPanner = heliPanner;
+
+    // Preload core looping police SFX MP3s asynchronously in background
+    void this.loadPoliceBuffer('siren_wail');
+    void this.loadPoliceBuffer('siren_yelp');
+    void this.loadPoliceBuffer('heli_rotor');
+    void this.loadPoliceBuffer('radio_squelch');
+  }
+
+  private loadPoliceBuffer(stem: string): Promise<AudioBuffer | null> {
+    if (!this.ctx || typeof fetch === 'undefined') return Promise.resolve(null);
+    const cached = this.policeAudioCache.get(stem);
+    if (cached) return Promise.resolve(cached);
+    const pending = this.policeAudioPending.get(stem);
+    if (pending) return pending;
+
+    const ctx = this.ctx;
+    const req = fetch(`${POLICE_AUDIO_BASE}${stem}.mp3`)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .then((buf) => (buf ? ctx.decodeAudioData(buf) : null))
+      .then((decoded) => {
+        if (decoded) {
+          this.policeAudioCache.set(stem, decoded);
+        }
+        this.policeAudioPending.delete(stem);
+        return decoded;
+      })
+      .catch(() => {
+        this.policeAudioPending.delete(stem);
+        return null;
+      });
+    this.policeAudioPending.set(stem, req);
+    return req;
   }
 
   public toggle(): boolean {
@@ -656,9 +744,19 @@ export class SoundEngine {
     this.oceanGain?.gain.setTargetAtTime(0, now, 0.12);
     this.clubGain?.gain.setTargetAtTime(0, now, 0.08);
     this.sirenGain?.gain.setTargetAtTime(0, now, 0.06);
+    this.sirenMp3Gain?.gain.setTargetAtTime(0, now, 0.06);
+    this.heliGain?.gain.setTargetAtTime(0, now, 0.08);
+    if (this.activeVoiceSource) {
+      try {
+        this.activeVoiceSource.stop();
+      } catch {
+        // already ended
+      }
+      this.activeVoiceSource = null;
+    }
   }
 
-  /** Spatialized Metro Police wail/yelp siren whose stereo pan and intensity track the nearest chasing cruiser. */
+  /** Spatialized Metro Police wail/yelp siren (rich MP3 loops with instant synth fallback). */
   public updatePoliceSiren(
     active: boolean,
     elapsed: number,
@@ -670,15 +768,109 @@ export class SoundEngine {
     const now = this.ctx.currentTime;
     if (!active || gainNorm <= 0.004) {
       this.sirenGain.gain.setTargetAtTime(0, now, 0.09);
+      this.sirenMp3Gain?.gain.setTargetAtTime(0, now, 0.09);
       return;
     }
-    // Wail at Wanted 1-2, rapid intense Yelp at Wanted 3-5
+
+    const wantMode: 'wail' | 'yelp' = heatLevel >= 3 ? 'yelp' : 'wail';
+    const mp3Buf = this.policeAudioCache.get(wantMode === 'yelp' ? 'siren_yelp' : 'siren_wail');
+
+    if (mp3Buf && this.sirenMp3Gain && this.sirenMp3Panner) {
+      // Mute synth fallback once rich MP3 siren loop is ready
+      this.sirenGain.gain.setTargetAtTime(0, now, 0.05);
+      if (this.sirenMp3Mode !== wantMode || !this.sirenMp3Source) {
+        if (this.sirenMp3Source) {
+          try {
+            this.sirenMp3Source.stop();
+          } catch {
+            // ignore
+          }
+        }
+        const src = this.ctx.createBufferSource();
+        src.buffer = mp3Buf;
+        src.loop = true;
+        src.connect(this.sirenMp3Gain);
+        src.start();
+        this.sirenMp3Source = src;
+        this.sirenMp3Mode = wantMode;
+      }
+      this.sirenMp3Panner.pan.setTargetAtTime(clamp(pan, -0.88, 0.88), now, 0.05);
+      this.sirenMp3Gain.gain.setTargetAtTime(clamp(gainNorm, 0, 1) * 0.16, now, 0.07);
+      return;
+    }
+
+    // Fallback oscillator siren while MP3 buffers are still decoding
     const rate = heatLevel >= 3 ? 2.85 : 0.72;
     const sweep = 0.5 + 0.5 * Math.sin(elapsed * Math.PI * 2 * rate);
     const freq = 590 + sweep * 660;
     this.sirenOsc.frequency.setTargetAtTime(freq, now, 0.025);
     this.sirenPanner.pan.setTargetAtTime(clamp(pan, -0.88, 0.88), now, 0.05);
     this.sirenGain.gain.setTargetAtTime(clamp(gainNorm, 0, 1) * 0.055, now, 0.06);
+  }
+
+  /** Spatialized 5-star SCPD Air-1 helicopter turbine rotor chop overhead! */
+  public updateHelicopterRotor(active: boolean, gainNorm: number, pan: number): void {
+    if (!this.ctx || !this.enabled || !this.heliGain || !this.heliPanner) return;
+    const now = this.ctx.currentTime;
+    if (!active || gainNorm <= 0.004) {
+      this.heliGain.gain.setTargetAtTime(0, now, 0.14);
+      return;
+    }
+
+    const heliBuf = this.policeAudioCache.get('heli_rotor');
+    if (heliBuf) {
+      if (!this.heliSource) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = heliBuf;
+        src.loop = true;
+        src.connect(this.heliGain);
+        src.start();
+        this.heliSource = src;
+      }
+      this.heliPanner.pan.setTargetAtTime(clamp(pan, -0.85, 0.85), now, 0.06);
+      this.heliGain.gain.setTargetAtTime(clamp(gainNorm, 0, 1) * 0.34, now, 0.1);
+    } else {
+      void this.loadPoliceBuffer('heli_rotor');
+    }
+  }
+
+  /** Plays a neural-TTS Sol Coast Metro Police radio callout or street-officer shout MP3 cleanly. */
+  public playPoliceVoice(key: PoliceVoiceKey, priority = false): void {
+    if (!this.ctx || !this.enabled) return;
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+    const nowMs = performance.now();
+    if (!priority && this.activeVoiceSource && nowMs - this.lastVoiceStartMs < 2400) {
+      return;
+    }
+    this.lastVoiceStartMs = nowMs;
+
+    const ctx = this.ctx;
+    void this.loadPoliceBuffer(key).then((buf) => {
+      if (!buf || !this.enabled || this.ctx !== ctx) return;
+      if (this.activeVoiceSource) {
+        try {
+          this.activeVoiceSource.stop();
+        } catch {
+          // ignore
+        }
+        this.activeVoiceSource = null;
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const g = ctx.createGain();
+      g.gain.value = key.startsWith('officer_') ? 0.56 : 0.46;
+      src.connect(g);
+      g.connect(ctx.destination);
+      src.onended = () => {
+        if (this.activeVoiceSource === src) {
+          this.activeVoiceSource = null;
+        }
+      };
+      this.activeVoiceSource = src;
+      src.start();
+    });
   }
 
   /** Crisp police radio dispatch squelch & dual-tone alert beep when a law offense escalates Wanted Stars. */

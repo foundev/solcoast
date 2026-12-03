@@ -109,7 +109,16 @@ export type InteriorPropKind =
   | 'surfboard_rack'
   | 'helicopter_pad_beacon';
 
-export type NpcUniformKind = 'concierge' | 'bellhop' | 'maid' | 'bartender' | 'waiter' | 'security';
+export type NpcUniformKind =
+  | 'concierge'
+  | 'bellhop'
+  | 'maid'
+  | 'bartender'
+  | 'waiter'
+  | 'security'
+  | 'police';
+
+export type PoliceVehicleModelKind = 'suv' | 'interceptor';
 
 export type BuildingKitKind =
   | 'kit_artdeco_ziggurat'
@@ -289,6 +298,8 @@ export interface LoadedGameAssets {
   clonePedestrian: (variantIndex?: number, uniform?: NpcUniformKind) => ClonedPerson | null;
   cloneFerrari: () => THREE.Group | null;
   cloneCarModel: (kind: CarModelKind) => THREE.Group | null;
+  clonePoliceCar: (kind: PoliceVehicleModelKind) => THREE.Group | null;
+  clonePoliceHelicopter: () => THREE.Group | null;
   cloneBoatModel: (kind: BoatModelKind) => THREE.Group | null;
 }
 
@@ -608,6 +619,7 @@ function styleUniformedStaff(
     bartender: { top: 0x161922, bottom: 0x12141b, shoe: 0x111216 },
     waiter: { top: 0xf2f3f5, bottom: 0x14161e, shoe: 0x111216 },
     security: { top: 0x13161e, bottom: 0x10131a, shoe: 0x0f1014 },
+    police: { top: 0x101f3d, bottom: 0x0c162c, shoe: 0x0f1014 },
   };
   const pal = palette[uniform];
   const hairTints = [0x231b16, 0x5c3a24, 0x9c7244, 0x1c1c22, 0x6b3522, 0x3b281c];
@@ -928,6 +940,9 @@ export async function loadGameAssets(
     carTaxi,
     carCoupe,
     carJdm,
+    policeSuvGltf,
+    policeInterceptorGltf,
+    policeHelicopterGltf,
     boatSpeedboat,
     boatCruiser,
     boatSailboat,
@@ -947,6 +962,7 @@ export async function loadGameAssets(
     staffWaiter,
     staffBellhop,
     staffMaid,
+    staffPolice,
     animIdle,
     animWalk,
     animWalk2,
@@ -982,6 +998,9 @@ export async function loadGameAssets(
     loadGltfSafe('/assets/models/car_taxi.glb', 'Loading city traffic fleet…'),
     loadGltfSafe('/assets/models/car_coupe.glb', 'Loading city traffic fleet…'),
     loadGltfSafe('/assets/models/car_jdm.glb', 'Loading city traffic fleet…'),
+    loadGltfSafe('/assets/models/police_suv.glb', 'Deploying Sol Coast Metro Police fleet…'),
+    loadGltfSafe('/assets/models/police_interceptor.glb', 'Deploying Sol Coast Metro Police fleet…'),
+    loadGltfSafe('/assets/models/police_helicopter.glb', 'Preparing SCPD Air-1 helicopter…'),
     loadGltfSafe('/assets/models/boat_speedboat.glb', 'Launching Marina Cove boats…'),
     loadGltfSafe('/assets/models/boat_cruiser.glb', 'Launching Marina Cove boats…'),
     loadGltfSafe('/assets/models/boat_sailboat.glb', 'Launching Marina Cove boats…'),
@@ -1001,6 +1020,7 @@ export async function loadGameAssets(
     loadGltfSafe('/assets/models/staff_waiter_m.glb', 'Tailoring hotel staff uniforms…'),
     loadGltfSafe('/assets/models/staff_bellhop_m.glb', 'Tailoring hotel staff uniforms…'),
     loadGltfSafe('/assets/models/staff_maid_f.glb', 'Tailoring hotel staff uniforms…'),
+    loadGltfSafe('/assets/models/staff_police_m.glb', 'Outfitting Sol Coast Metro Police…'),
     loadGltfSafe('/assets/animations/anim_idle.glb', 'Loading motion-capture animations…'),
     loadGltfSafe('/assets/animations/anim_walk.glb', 'Loading motion-capture animations…'),
     loadGltfSafe('/assets/animations/anim_walk2.glb', 'Loading motion-capture animations…'),
@@ -1058,6 +1078,7 @@ export async function loadGameAssets(
   if (staffWaiter) staffGltfs.waiter = staffWaiter;
   if (staffBellhop) staffGltfs.bellhop = staffBellhop;
   if (staffMaid) staffGltfs.maid = staffMaid;
+  if (staffPolice) staffGltfs.police = staffPolice;
 
   const mocapClips: THREE.AnimationClip[] = [];
   const pushClip = (gltf: GLTF | null, canonicalName: string) => {
@@ -1184,6 +1205,16 @@ export async function loadGameAssets(
       const g = carGltfs[kind];
       if (!g) return null;
       return g.scene.clone(true);
+    },
+    clonePoliceCar(kind: PoliceVehicleModelKind) {
+      const g = kind === 'suv' ? policeSuvGltf : policeInterceptorGltf;
+      if (g) return g.scene.clone(true);
+      const fallback = kind === 'suv' ? carGltfs.suv : carGltfs.ev ?? carGltfs.gt;
+      return fallback ? fallback.scene.clone(true) : null;
+    },
+    clonePoliceHelicopter() {
+      if (!policeHelicopterGltf) return null;
+      return policeHelicopterGltf.scene.clone(true);
     },
     cloneBoatModel(kind: BoatModelKind) {
       const g = boatGltfs[kind];
