@@ -3,6 +3,7 @@ import { distXZ } from '../core/math';
 import type { NpcUniformKind } from '../world/assets';
 import { getGroundHeight } from '../world/cityData';
 import { INTERIORS, INTERIOR_ORIGIN_Y, interiorLocalToWorld, type InteriorId } from '../world/interiors';
+import { EXTRA_MISSIONS } from './missionsExtra';
 
 export type MissionCategory =
   | 'RACE'
@@ -65,8 +66,8 @@ export interface MissionStep {
   interactPrompt?: string;
   /** Minimum speed in MPH required when passing this waypoint. */
   minSpeedMph?: number;
-  /** Raises or clears City Heat when this step completes. */
-  triggerHeatLevel?: 0 | 1 | 2 | 3;
+  /** Raises or clears Sol Coast Police Wanted Stars (0–5) when this step completes. */
+  triggerHeatLevel?: 0 | 1 | 2 | 3 | 4 | 5;
   /** If true, player must have zero City Heat (evade pursuit or hit a Respray Bay) to complete this step. */
   requireZeroHeat?: boolean;
   /** Story/radio dialogue toast shown when this step is completed. */
@@ -97,7 +98,7 @@ export interface MissionDef {
   steps: MissionStep[];
 }
 
-export const MISSIONS: MissionDef[] = [
+const CORE_MISSIONS: MissionDef[] = [
   {
     id: 'ocean-drive-sprint',
     title: 'Ocean Drive Sprint',
@@ -1417,6 +1418,8 @@ export const MISSIONS: MissionDef[] = [
   },
 ];
 
+export const MISSIONS: MissionDef[] = [...CORE_MISSIONS, ...EXTRA_MISSIONS];
+
 export type QuestMarkerState = 'available' | 'replayable' | 'in_progress' | 'turn_in' | 'none';
 
 export interface ActiveMissionState {
@@ -1432,7 +1435,7 @@ export interface MissionUpdateEvent {
   rewardCash?: number;
   missionId?: string;
   completionSec?: number;
-  setHeatLevel?: 0 | 1 | 2 | 3;
+  setHeatLevel?: 0 | 1 | 2 | 3 | 4 | 5;
 }
 
 export class MissionManager {

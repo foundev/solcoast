@@ -308,13 +308,33 @@ describe('Mission System & World Persistence', () => {
   });
 
   it('tracks RPG Mission Giver NPC quest markers (! / ? / replayable) and seamless indoor briefing acceptance', () => {
+    expect(MISSIONS.length).toBe(50);
+    const ids = new Set<string>();
+    const npcIds = new Set<string>();
+    const fleetIds = new Set(DEFAULT_VEHICLES.map((v) => v.id));
+
     const mgr = new MissionManager();
     for (const m of MISSIONS) {
+      expect(ids.has(m.id), `duplicate mission id ${m.id}`).toBe(false);
+      ids.add(m.id);
+      expect(npcIds.has(m.giver.npcId), `duplicate mission giver npcId ${m.giver.npcId}`).toBe(false);
+      npcIds.add(m.giver.npcId);
       expect(m.giver.name.length).toBeGreaterThan(2);
       expect(m.giver.briefing.length).toBeGreaterThan(20);
       expect(m.giver.intelPrompt.length).toBeGreaterThan(5);
       expect(m.giver.intelResponse.length).toBeGreaterThan(10);
+      for (const s of m.steps) {
+        if (s.requireVehicleId) {
+          expect(fleetIds.has(s.requireVehicleId), `invalid requireVehicleId ${s.requireVehicleId} in ${m.id}`).toBe(true);
+        }
+      }
     }
+
+    // Endgame 5-Star Airlift Heist exists with $25,000 payout and 5-Star police lockdown trigger
+    const endgame = MISSIONS.find((m) => m.id === 'hangar-five-star-airlift')!;
+    expect(endgame).toBeDefined();
+    expect(endgame.rewardCash).toBe(25000);
+    expect(endgame.steps.some((s) => s.triggerHeatLevel === 5)).toBe(true);
 
     // Valeria offers The Biscayne Vault Job inside Bayview Sky Lounge
     expect(mgr.getNpcQuestMarkerState('bayview-valeria')).toBe('available');

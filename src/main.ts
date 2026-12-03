@@ -116,7 +116,7 @@ async function bootstrap(): Promise<void> {
 
   const tips = [
     'Tip: Look for glowing golden [!] markers above sidewalk & indoor contacts — press [E] to talk, ask for intel, and accept contracts!',
-    'Tip: Press [J] anytime to open your full Mission Journal, inspect all 23 contracts, and lock GPS directly onto any contact.',
+    'Tip: Press [J] anytime to open your full Mission Journal, inspect all 50 contracts, and lock GPS directly onto any contact.',
     'Tip: On foot, tap Left-Click (or [G]) for a 3-hit melee combo (Jab → Cross → Power Kick KO) and hold [Q] or Right-Click to guard!',
     'Tip: Pull into any orange Respray Bay in a car and press [E] to swap paint and clear City Heat.',
   ];

@@ -33,8 +33,10 @@ interface IndoorMarkerInstance {
 }
 
 interface DoorwayBadgeInstance {
-  mission: MissionDef;
+  missions: MissionDef[];
   venueId: InteriorId;
+  x: number;
+  z: number;
   marker: THREE.Group;
 }
 
@@ -167,19 +169,30 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
   const indoorMarkers: IndoorMarkerInstance[] = [];
   const doorwayBadges: DoorwayBadgeInstance[] = [];
 
+  const doorwayByVenue = new Map<InteriorId, DoorwayBadgeInstance>();
+
   for (const m of MISSIONS) {
     if (m.giver.indoorVenueId) {
-      // Subtle floating `!` emblem outside the venue entrance so players spot indoor quests cleanly
-      const badge = createQuestMarkerGroup();
-      const gy = getGroundHeight(m.startX, m.startZ);
-      badge.position.set(m.startX, gy + 3.25, m.startZ);
-      badge.scale.setScalar(1.05);
-      root.add(badge);
-      doorwayBadges.push({
-        mission: m,
-        venueId: m.giver.indoorVenueId,
-        marker: badge,
-      });
+      const existing = doorwayByVenue.get(m.giver.indoorVenueId);
+      if (existing) {
+        existing.missions.push(m);
+      } else {
+        // One crisp floating `!` emblem per venue entrance (aggregates all contacts inside!)
+        const badge = createQuestMarkerGroup();
+        const gy = getGroundHeight(m.startX, m.startZ);
+        badge.position.set(m.startX, gy + 3.25, m.startZ);
+        badge.scale.setScalar(1.05);
+        root.add(badge);
+        const inst: DoorwayBadgeInstance = {
+          missions: [m],
+          venueId: m.giver.indoorVenueId,
+          x: m.startX,
+          z: m.startZ,
+          marker: badge,
+        };
+        doorwayByVenue.set(m.giver.indoorVenueId, inst);
+        doorwayBadges.push(inst);
+      }
       continue;
     }
 
@@ -401,20 +414,33 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
         }
       }
 
-      // 2. Update doorway `!` badges for indoor-giver venues when outdoors
+      // 2. Update doorway `!` badges for indoor-giver venues when outdoors (highest priority state wins!)
+      const priorityOrder: Record<QuestMarkerState, number> = {
+        turn_in: 4,
+        available: 3,
+        replayable: 2,
+        in_progress: 1,
+        none: 0,
+      };
       for (const db of doorwayBadges) {
         if (activeInterior !== null) {
           db.marker.visible = false;
           continue;
         }
-        const d = distXZ(playerWorldX, playerWorldZ, db.mission.startX, db.mission.startZ);
+        const d = distXZ(playerWorldX, playerWorldZ, db.x, db.z);
         if (d > 110) {
           db.marker.visible = false;
           continue;
         }
-        const state = missions.getNpcQuestMarkerState(db.mission.giver.npcId);
-        const gy = getGroundHeight(db.mission.startX, db.mission.startZ);
-        applyMarkerState(db.marker, state, elapsed, gy + 3.25);
+        let bestState: QuestMarkerState = 'none';
+        for (const m of db.missions) {
+          const st = missions.getNpcQuestMarkerState(m.giver.npcId);
+          if (priorityOrder[st] > priorityOrder[bestState]) {
+            bestState = st;
+          }
+        }
+        const gy = getGroundHeight(db.x, db.z);
+        applyMarkerState(db.marker, bestState, elapsed, gy + 3.25);
       }
 
       // 3. Update indoor overhead markers + floating nameplates for indoor NPCs when inside a venue!
