@@ -1426,3 +1426,197 @@ kbd {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   SOL COAST METRO POLICE (SCPD) WANTED STARS, ARREST METER & BOOKING SLIP
+   ═══════════════════════════════════════════════════════════════════════════ */
+.wanted-panel {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 42, 85, 0.32);
+}
+
+.wanted-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wanted-kicker {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: #ff6b8b;
+}
+
+.wanted-stars {
+  font-size: 15px;
+  letter-spacing: 0.12em;
+  color: #ff456b;
+  text-shadow: 0 0 10px rgba(255, 42, 85, 0.65);
+  animation: heatPulse 0.65s ease-in-out infinite alternate;
+}
+
+.wanted-panel.evading .wanted-stars {
+  color: var(--cyan);
+  text-shadow: 0 0 10px rgba(44, 243, 255, 0.7);
+}
+
+.wanted-charge {
+  margin-top: 3px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #dce6ff;
+  text-transform: uppercase;
+}
+
+.wanted-evade-wrap {
+  margin-top: 6px;
+}
+
+.wanted-evade-label {
+  display: block;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: var(--cyan);
+  margin-bottom: 3px;
+}
+
+.wanted-evade-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.wanted-evade-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--cyan), var(--mint));
+  transition: width 0.08s linear;
+}
+
+.arrest-warning {
+  position: absolute;
+  top: 112px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 310px;
+  padding: 10px 18px 12px;
+  border-radius: 12px;
+  background: rgba(12, 10, 24, 0.92);
+  border: 2px solid #ff335c;
+  box-shadow: 0 0 28px rgba(255, 42, 85, 0.55), 0 0 18px rgba(44, 243, 255, 0.35);
+  text-align: center;
+  animation: heatPulse 0.45s ease-in-out infinite alternate;
+}
+
+.arrest-title {
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: #ffffff;
+  margin-bottom: 7px;
+}
+
+.arrest-bar-track {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.arrest-bar-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #2cf3ff, #ff2a55);
+}
+
+.busted-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: radial-gradient(circle at center, rgba(28, 10, 26, 0.78), rgba(6, 9, 18, 0.92));
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.busted-card {
+  width: min(460px, 92vw);
+  padding: 28px 28px 24px;
+  border-radius: 18px;
+  background: rgba(10, 14, 28, 0.96);
+  border: 1px solid rgba(255, 42, 85, 0.55);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.78), 0 0 42px rgba(255, 42, 85, 0.25);
+  text-align: center;
+}
+
+.busted-kicker {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.22em;
+  color: var(--cyan);
+  margin-bottom: 6px;
+}
+
+.busted-title {
+  font-size: 42px;
+  font-weight: 900;
+  letter-spacing: 0.18em;
+  color: #ff456b;
+  text-shadow: 0 0 24px rgba(255, 42, 85, 0.55);
+  margin-bottom: 4px;
+}
+
+.busted-sub {
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 18px;
+}
+
+.busted-charges-wrap {
+  text-align: left;
+  padding: 12px 15px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  margin-bottom: 14px;
+}
+
+.busted-charges-head {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--gold);
+  margin-bottom: 6px;
+}
+
+.busted-charges-list {
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: #e6eeff;
+}
+
+.busted-fine {
+  font-size: 16px;
+  font-weight: 900;
+  color: #ff7a96;
+  margin-bottom: 18px;
+}
+
+.busted-btn {
+  width: 100%;
+  padding: 12px 18px;
+  font-size: 14px;
+}

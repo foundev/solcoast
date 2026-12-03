@@ -56,7 +56,12 @@ import {
   saveWorld,
   serializeWorldState,
 } from './systems/persistence';
-import { PursuitManager, createPursuitRenderer } from './systems/pursuit';
+import {
+  METRO_PRECINCT_RELEASE,
+  PursuitManager,
+  createPursuitRenderer,
+  type LawOffenseKind,
+} from './systems/pursuit';
 import { WorldActivityManager, createWorldActivityVisuals } from './systems/worldActivities';
 // Type-only: the real module (and its 4.3 MB Rapier3D WASM chunk) is
 // dynamic-imported lazily in bootstrap() — see ensureRagdollWorld().
@@ -314,6 +319,7 @@ async function bootstrap(): Promise<void> {
     pedestrianMeshes.attachGltfPeople((idx) => assets.clonePedestrian(idx));
     interiorSystem.attachGltfNpcs((idx, uniform) => assets.clonePedestrian(idx, uniform));
     missionNpcRenderer.attachGltfPeople((idx, uniform) => assets.clonePedestrian(idx, uniform));
+    pursuitRenderer.attachGltfOfficers((idx, uniform) => assets.clonePedestrian(idx, uniform));
   }
 
   if (propsMap.size > 0) {
@@ -338,9 +344,9 @@ async function bootstrap(): Promise<void> {
   const crashEffects = new CrashEffectsSystem(scene);
 
   let paused = false;
+  let bustedModalOpen = false;
   let elapsed = 0;
   let autoSaveTimer = 0;
-  let brawlKnockouts = 0;
   let lastDistrictId: DistrictId = getDistrictAt(player.x, player.z).id;
   let activeInterior: InteriorDef | null = null;
   let interiorTransitionCooldown = 0;
@@ -481,6 +487,25 @@ async function bootstrap(): Promise<void> {
     clearWorldSave();
     window.location.reload();
   });
+
+  const dismissBustedSlip = () => {
+    if (!bustedModalOpen) return;
+    bustedModalOpen = false;
+    hud.hideBustedSlip();
+    input.clearAll();
+    hud.showDistrictBanner('SOL COAST METRO PRECINCT');
+  };
+  hud.btnBustedContinue?.addEventListener('click', dismissBustedSlip);
+
+  const reportLawOffense = (kind: LawOffenseKind) => {
+    const res = pursuit.reportOffense(kind, blueprint.trafficNodes, player.x, player.z);
+    if (!res) return;
+    sound.playPoliceDispatch();
+    hud.showToast(
+      `WANTED ${'★'.repeat(res.heatLevel)} — ${res.chargeLabel}! ${res.dispatchLine}`,
+      'warn',
+    );
+  };
 
   window.addEventListener('beforeunload', () => persistNow(false));
 
@@ -796,6 +821,27 @@ async function bootstrap(): Promise<void> {
             }
           },
         });
+      } else if (npc.id === 'precinct-morales' && pursuit.heatLevel > 0) {
+        const fine = pursuit.getFineForCurrentLevel();
+        opts.push({
+          id: 'svc-bail',
+          label: `Pay Bail & Clear Wanted Record ($${fine.toLocaleString()})`,
+          sublabel: 'Clears all Sol Coast Metro Police stars peacefully',
+          tone: 'service',
+          onSelect: () => {
+            if (cash >= fine) {
+              cash -= fine;
+              pursuit.clearHeat();
+              sound.playChime('complete');
+              npcDialogue.setSpeech('Bail posted and warrant cleared. Keep it clean on the streets.');
+              hud.showToast(`Posted $${fine.toLocaleString()} bail at Metro Precinct — Wanted Level cleared!`, 'success');
+              persistNow(false);
+            } else {
+              sound.playChime('fail');
+              npcDialogue.setSpeech(`Bail for your current Wanted Level is $${fine.toLocaleString()}.`);
+            }
+          },
+        });
       } else if (npc.id === 'customs-rico') {
         opts.push({
           id: 'svc-rico',
@@ -985,6 +1031,15 @@ async function bootstrap(): Promise<void> {
     }
 
     const snap = input.poll();
+
+    if (bustedModalOpen) {
+      if (snap.interactPressed || snap.pausePressed) {
+        dismissBustedSlip();
+      }
+      renderer.render(scene, camera);
+      lastDrawCalls = renderer.info.render.calls;
+      return;
+    }
 
     if (snap.pausePressed) {
       if (npcDialogue.isOpen) {
@@ -1372,7 +1427,8 @@ async function bootstrap(): Promise<void> {
         });
         handleMissionEvent(indoorAutoEv, activeInterior.entranceX, activeInterior.entranceZ);
         pursuit.update(dt, activeInterior.entranceX, activeInterior.entranceZ, blueprint.trafficNodes, blueprint.colliders, true);
-        pursuitRenderer.sync(pursuit, elapsed);
+        pursuitRenderer.sync(pursuit, elapsed, dt);
+        sound.updatePoliceSiren(false, elapsed, 0, 0, pursuit.heatLevel);
 
         interiorSystem.update(
           elapsed,
@@ -1751,6 +1807,7 @@ async function bootstrap(): Promise<void> {
         activeVehicle = promoted;
         sound.playDoorLatch('car');
         hud.showToast(`Took ${promoted.name}!`, 'info');
+        reportLawOffense('car-theft');
         persistNow(false);
       } else if (nearbyCar && !player.rapierControlled) {
         player.vehicleId = nearbyCar.vehicle.id;
@@ -1843,19 +1900,30 @@ async function bootstrap(): Promise<void> {
         if (!ev) return;
         if (ev.type === 'whoosh') {
           sound.playMeleeWhoosh(ev.move);
+          // Also check strikes against nearby uniformed Sol Coast Police Officers!
+          const offHit = pursuit.strikePoliceOfficer(
+            player.x,
+            player.z,
+            player.yaw,
+            ev.move === 'kick' ? 2.6 : 2.3,
+            ev.move === 'kick',
+          );
+          if (offHit) {
+            sound.playMeleeHit(offHit.knockout);
+            cameraCtrl.addImpactShake(offHit.knockout ? 0.28 : 0.14);
+            hud.showCombatCombo(offHit.knockout ? 'OFFICER KNOCKED DOWN!' : 'OFFICER STRUCK!');
+            reportLawOffense('assault-officer');
+          }
         } else if (ev.type === 'hit') {
           sound.playMeleeHit(false);
           cameraCtrl.addImpactShake(0.11);
           hud.showCombatCombo(ev.comboStep === 1 ? 'LEFT JAB!' : 'RIGHT CROSS ×2!');
+          reportLawOffense('assault');
         } else if (ev.type === 'knockout') {
           sound.playMeleeHit(true);
           cameraCtrl.addImpactShake(0.26);
           hud.showCombatCombo('POWER KICK KNOCKOUT!');
-          brawlKnockouts += 1;
-          if (brawlKnockouts >= 2 && pursuit.heatLevel < 1) {
-            pursuit.setHeat(1, blueprint.trafficNodes, player.x, player.z);
-            hud.showToast('Metro Patrol alerted to street brawl — City Heat ★!', 'warn');
-          }
+          reportLawOffense('assault');
         }
       };
 
@@ -1985,7 +2053,43 @@ async function bootstrap(): Promise<void> {
       persistNow(false);
     }
 
-    // Update active Patrol Pursuit Interceptors when City Heat > 0
+    // Resolve physical vehicle-vs-police-cruiser collisions & law-breaking traffic checks!
+    if (activeVehicle) {
+      const cruiserHit = pursuit.resolveVehicleCruiserCollision(activeVehicle);
+      if (cruiserHit.hit && cruiserHit.impactSpeed > 3.2) {
+        sound.playImpact('car', clamp(cruiserHit.impactSpeed / 16, 0.28, 1.0));
+        cameraCtrl.addImpactShake(clamp(cruiserHit.impactSpeed * 0.022, 0.1, 0.42));
+        reportLawOffense('ram-cruiser');
+      }
+      if (activeVehicle.lastCollisionImpact > 11.5) {
+        const reckless = pursuit.noteCivilianTrafficCrash(
+          activeVehicle.lastCollisionImpact,
+          blueprint.trafficNodes,
+          player.x,
+          player.z,
+        );
+        if (reckless) {
+          sound.playPoliceDispatch();
+          hud.showToast(`WANTED ${'★'.repeat(reckless.heatLevel)} — ${reckless.chargeLabel}!`, 'warn');
+        }
+      }
+      // Felony Hit-and-Run detection if the driven vehicle just struck a pedestrian!
+      if (Math.abs(activeVehicle.speed) > 4.5) {
+        for (const ped of pedestrians) {
+          if (ped.lastImpactKind === 'body' && ped.lastImpactSpeed > 4.5) {
+            const dSq =
+              (ped.x - activeVehicle.x) * (ped.x - activeVehicle.x) +
+              (ped.z - activeVehicle.z) * (ped.z - activeVehicle.z);
+            if (dSq < 5.5 * 5.5) {
+              reportLawOffense('vehicular-assault');
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    // Update Sol Coast Metro Police patrols, foot officers, pursuit interceptors & arrest countdown!
     const pursuitEvent = pursuit.update(
       dt,
       player.x,
@@ -1993,12 +2097,61 @@ async function bootstrap(): Promise<void> {
       blueprint.trafficNodes,
       blueprint.colliders,
       false,
+      {
+        playerSpeedMps: activeVehicle ? Math.abs(activeVehicle.speed) : player.speed,
+        inVehicle: activeVehicle !== null,
+        playerSpeedMph: speedMph,
+      },
     );
-    if (pursuitEvent?.message) {
-      if (pursuitEvent.type === 'evaded' || pursuitEvent.type === 'heat-dropped') {
+    if (pursuitEvent) {
+      if (pursuitEvent.type === 'busted') {
+        const fine = pursuitEvent.fineCash ?? 250;
+        const paid = Math.min(cash, fine);
+        cash = Math.max(0, cash - fine);
+        if (missions.active) {
+          missions.cancelMission();
+        }
+        // Release player cleanly on foot outside Sol Coast Metro Precinct + park primary vehicle nearby
+        const rx = pursuitEvent.releaseX ?? METRO_PRECINCT_RELEASE.x;
+        const rz = pursuitEvent.releaseZ ?? METRO_PRECINCT_RELEASE.z;
+        const ryaw = pursuitEvent.releaseYaw ?? METRO_PRECINCT_RELEASE.yaw;
+        if (activeVehicle) {
+          activeVehicle.x = rx + 10.5;
+          activeVehicle.z = rz;
+          activeVehicle.y = getGroundHeight(activeVehicle.x, activeVehicle.z);
+          activeVehicle.vx = 0;
+          activeVehicle.vz = 0;
+          activeVehicle.speed = 0;
+          activeVehicle = null;
+        }
+        player.vehicleId = null;
+        player.x = rx;
+        player.z = rz;
+        player.y = getGroundHeight(rx, rz);
+        player.yaw = ryaw;
+        player.vx = 0;
+        player.vy = 0;
+        player.vz = 0;
+        player.speed = 0;
+        player.ragdollMode = 'normal';
+        player.ragdollTimer = 0;
+        cameraCtrl.yaw = ryaw;
+        cameraCtrl.snap();
+
+        bustedModalOpen = true;
+        input.clearAll();
+        input.releasePointerLock();
+        sound.silenceContinuous();
+        sound.playChime('fail');
+        hud.showBustedSlip(pursuitEvent.charges ?? ['Breaking Sol Coast Law'], paid, cash);
+        persistNow(true);
+      } else if (pursuitEvent.type === 'speeding-spotted' && pursuitEvent.message) {
+        sound.playPoliceDispatch();
+        hud.showToast(pursuitEvent.message, 'warn');
+      } else if ((pursuitEvent.type === 'evaded' || pursuitEvent.type === 'heat-dropped') && pursuitEvent.message) {
         sound.playChime('complete');
         hud.showToast(pursuitEvent.message, 'success');
-      } else if (pursuitEvent.type === 'contact') {
+      } else if (pursuitEvent.type === 'contact' && pursuitEvent.message) {
         sound.playImpact('car', 0.65);
         cameraCtrl.addImpactShake(0.24);
         hud.showToast(pursuitEvent.message, 'warn');
@@ -2051,7 +2204,14 @@ async function bootstrap(): Promise<void> {
     boatMeshes.update(elapsed, dt, skyRes.nightFactor);
     beaconRenderer.update(elapsed, missions, null);
     worldActivityVisuals.update(elapsed, worldActivities, player.x, player.z);
-    pursuitRenderer.sync(pursuit, elapsed);
+    pursuitRenderer.sync(pursuit, elapsed, dt);
+    if (pursuit.heatLevel > 0 && pursuit.nearestChasingCruiser) {
+      const nc = pursuit.nearestChasingCruiser;
+      const sirenSp = computeSpatialPanGain(player.x, player.z, cameraCtrl.yaw, nc.x, nc.z, 135);
+      sound.updatePoliceSiren(true, elapsed, sirenSp.gain, sirenSp.pan, pursuit.heatLevel);
+    } else {
+      sound.updatePoliceSiren(false, elapsed, 0, 0, 0);
+    }
     interiorSystem.update(elapsed, dt, null, player.x, player.z);
 
     cameraCtrl.update(camera, dt, player, activeVehicle);
@@ -2141,6 +2301,10 @@ async function bootstrap(): Promise<void> {
       missions,
       promptText,
       heatLevel: pursuit.heatLevel,
+      wantedCharge: pursuit.lastChargeLabel,
+      wantedEvading: pursuit.isEvading,
+      wantedEvadePct: pursuit.getEvadeProgressNormalized(),
+      arrestProgress: pursuit.arrestProgress,
       collectedStashCount: worldActivities.collectedStashes.size,
       activeInteriorId: null,
       fps: currentFps,
@@ -2157,6 +2321,8 @@ async function bootstrap(): Promise<void> {
       ownedKeycards,
       worldActivities.collectedStashes,
       pursuit.cruisers,
+      pursuit.patrolCruisers,
+      pursuit.officers,
     );
 
     renderer.render(scene, camera);

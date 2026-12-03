@@ -22,7 +22,7 @@ import {
 } from '../world/interiors';
 import type { CityBlueprint } from '../world/types';
 import { MISSIONS, type MissionManager } from '../systems/missions';
-import type { PursuitCruiser } from '../systems/pursuit';
+import type { PoliceOfficer, PursuitCruiser } from '../systems/pursuit';
 import { CASH_STASHES, RESPRAY_BAYS } from '../systems/worldActivities';
 
 const WORLD_MIN_X = -980;
@@ -187,6 +187,8 @@ export class MinimapRenderer {
     ownedKeycards?: ReadonlySet<string>,
     collectedStashes?: ReadonlySet<string>,
     pursuitCruisers?: readonly PursuitCruiser[],
+    patrolCruisers?: readonly PursuitCruiser[],
+    policeOfficers?: readonly PoliceOfficer[],
   ): void {
     // Throttle 2D minimap redraws to every 2nd frame (~30 Hz) for near-zero CPU overhead
     this.frameSkip = (this.frameSkip + 1) % 2;
@@ -429,15 +431,48 @@ export class MinimapRenderer {
       ctx.fill();
     }
 
-    // Active Patrol Pursuit Cruisers (flashing crimson / cyan dots!)
+    // Ambient Beat Patrol Cruisers (cool police-blue pips on radar!)
+    if (patrolCruisers) {
+      ctx.fillStyle = '#38b6ff';
+      for (const pc of patrolCruisers) {
+        if (!pc.active) continue;
+        const cp = toMap(pc.x, pc.z);
+        ctx.fillRect(cp.mx - 3, cp.my - 3, 6, 6);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 0.8;
+        ctx.strokeRect(cp.mx - 3, cp.my - 3, 6, 6);
+      }
+    }
+
+    // Uniformed Sol Coast Police Officers on Foot (white-rimmed blue dots)
+    if (policeOfficers) {
+      for (const off of policeOfficers) {
+        if (!off.active || off.downedTimer > 0) continue;
+        const op = toMap(off.x, off.z);
+        ctx.fillStyle = '#52c7ff';
+        ctx.beginPath();
+        ctx.arc(op.mx, op.my, 3.0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#081224';
+        ctx.lineWidth = 1.0;
+        ctx.stroke();
+      }
+    }
+
+    // Active Patrol Pursuit Cruisers (flashing crimson / cyan dots + sight ring!)
     if (pursuitCruisers) {
-      const flash = Math.floor(performance.now() / 160) % 2 === 0;
-      ctx.fillStyle = flash ? '#ff2a55' : '#2cf3ff';
+      const flash = Math.floor(performance.now() / 150) % 2 === 0;
       for (const c of pursuitCruisers) {
         if (!c.active) continue;
         const cp = toMap(c.x, c.z);
+        ctx.strokeStyle = flash ? 'rgba(255, 42, 85, 0.35)' : 'rgba(44, 243, 255, 0.35)';
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.arc(cp.mx, cp.my, 4.0, 0, Math.PI * 2);
+        ctx.arc(cp.mx, cp.my, 8.5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = flash ? '#ff2a55' : '#2cf3ff';
+        ctx.beginPath();
+        ctx.arc(cp.mx, cp.my, 4.2, 0, Math.PI * 2);
         ctx.fill();
       }
     }

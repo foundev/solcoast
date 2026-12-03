@@ -331,4 +331,74 @@ describe('Mission System & World Persistence', () => {
     mgr.cancelMission();
     expect(mgr.getNpcQuestMarkerState('bayview-valeria')).toBe('replayable');
   });
+
+  it('enforces Sol Coast Metro Police patrols, law offenses, officer melee, speeding radar, and Detained arrest flow', () => {
+    const pursuit = new PursuitManager();
+    const bp = createCityBlueprint();
+
+    // 1. Ambient beat patrols & 6 uniformed foot officers exist even at 0 Stars
+    expect(pursuit.heatLevel).toBe(0);
+    expect(pursuit.patrolCruisers.length).toBe(4);
+    expect(pursuit.officers.filter((o) => o.role === 'beat' && o.active).length).toBe(6);
+
+    // 2. Speeding past an ambient patrol cruiser at 105 MPH triggers Felony Speeding (★1)
+    const beatCruiser = pursuit.patrolCruisers[0];
+    const speedEv = pursuit.update(
+      0.05,
+      beatCruiser.x + 8,
+      beatCruiser.z,
+      bp.trafficNodes,
+      bp.colliders,
+      false,
+      { inVehicle: true, playerSpeedMps: 47, playerSpeedMph: 105 },
+    );
+    expect(speedEv?.type).toBe('speeding-spotted');
+    expect(pursuit.heatLevel).toBe(1);
+    expect(pursuit.rapSheet).toContain('Felony Speeding (95+ MPH)');
+
+    // 3. Commandeering a car, hitting a pedestrian, and assaulting an officer escalate Wanted Stars & Rap Sheet
+    const theft = pursuit.reportOffense('car-theft', bp.trafficNodes, 140, 20);
+    expect(theft?.heatLevel).toBe(2);
+    const officerHit = pursuit.reportOffense('assault-officer', bp.trafficNodes, 140, 20);
+    expect(officerHit?.heatLevel).toBe(3);
+    expect(pursuit.cruisers.filter((c) => c.active).length).toBe(6);
+    expect(pursuit.rapSheet).toContain('Grand Auto Theft');
+    expect(pursuit.rapSheet).toContain('Assaulting a Police Officer');
+
+    // 4. Striking a nearby foot officer staggers and disrupts arrest progress
+    const beatOff = pursuit.officers[0];
+    pursuit.arrestProgress = 0.6;
+    const hitRes = pursuit.strikePoliceOfficer(beatOff.x, beatOff.z + 1.5, 0, 2.5, false);
+    expect(hitRes).not.toBeNull();
+    expect(hitRes?.knockout).toBe(false);
+    expect(beatOff.pendingHitReact).toBe(true);
+    expect(pursuit.arrestProgress).toBeLessThan(0.2);
+
+    // 5. Standing pinned next to an active chasing officer fills arrest meter to 100% -> DETAINED at Metro Precinct
+    beatOff.staggerTimer = 0;
+    beatOff.downedTimer = 0;
+    let bustedEv = null;
+    for (let i = 0; i < 65; i++) {
+      const ev = pursuit.update(
+        0.05,
+        beatOff.x,
+        beatOff.z + 1.4,
+        bp.trafficNodes,
+        bp.colliders,
+        false,
+        { inVehicle: false, playerSpeedMps: 0, playerSpeedMph: 0 },
+      );
+      if (ev?.type === 'busted') {
+        bustedEv = ev;
+        break;
+      }
+    }
+    expect(bustedEv).not.toBeNull();
+    expect(bustedEv?.fineCash).toBe(1200);
+    expect(bustedEv?.releaseX).toBe(-215.5);
+    expect(bustedEv?.releaseZ).toBe(-155.0);
+    expect(bustedEv?.charges?.length).toBeGreaterThanOrEqual(3);
+    expect(pursuit.heatLevel).toBe(0);
+    expect(pursuit.arrestProgress).toBe(0);
+  });
 });

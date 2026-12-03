@@ -21,6 +21,18 @@ export class HudController {
   private readonly modeEl = document.getElementById('hud-mode')!;
   private readonly heatEl = document.getElementById('hud-heat');
   private readonly progressEl = document.getElementById('hud-progress')!;
+  private readonly wantedPanel = document.getElementById('wanted-panel');
+  private readonly wantedStarsEl = document.getElementById('wanted-stars');
+  private readonly wantedChargeEl = document.getElementById('wanted-charge');
+  private readonly wantedEvadeWrap = document.getElementById('wanted-evade-wrap');
+  private readonly wantedEvadeFill = document.getElementById('wanted-evade-fill');
+  private readonly arrestWarningEl = document.getElementById('arrest-warning');
+  private readonly arrestBarFill = document.getElementById('arrest-bar-fill');
+
+  public readonly bustedOverlay = document.getElementById('busted-overlay');
+  private readonly bustedChargesList = document.getElementById('busted-charges-list');
+  private readonly bustedFineEl = document.getElementById('busted-fine');
+  public readonly btnBustedContinue = document.getElementById('btn-busted-continue');
 
   private readonly missionPanel = document.getElementById('mission-panel')!;
   private readonly missionCatEl = document.getElementById('mission-category')!;
@@ -107,6 +119,22 @@ export class HudController {
     }, 1150);
   }
 
+  public showBustedSlip(charges: string[], fineCash: number, remainingCash: number): void {
+    if (!this.bustedOverlay || !this.bustedChargesList || !this.bustedFineEl) return;
+    this.bustedChargesList.replaceChildren();
+    for (const c of charges) {
+      const li = document.createElement('li');
+      li.textContent = c;
+      this.bustedChargesList.appendChild(li);
+    }
+    this.bustedFineEl.textContent = `Bail & Impound Fine: -$${fineCash.toLocaleString()} (Balance: $${remainingCash.toLocaleString()})`;
+    this.bustedOverlay.classList.remove('hidden');
+  }
+
+  public hideBustedSlip(): void {
+    this.bustedOverlay?.classList.add('hidden');
+  }
+
   public flashSaved(): void {
     this.saveIndicator.classList.remove('hidden');
     if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
@@ -174,6 +202,10 @@ export class HudController {
     missions: MissionManager;
     promptText: string | null;
     heatLevel?: number;
+    wantedCharge?: string | null;
+    wantedEvading?: boolean;
+    wantedEvadePct?: number;
+    arrestProgress?: number;
     collectedStashCount?: number;
     activeInteriorId?: InteriorId | null;
     fps?: number;
@@ -190,6 +222,10 @@ export class HudController {
       missions,
       promptText,
       heatLevel = 0,
+      wantedCharge = null,
+      wantedEvading = false,
+      wantedEvadePct = 0,
+      arrestProgress = 0,
       collectedStashCount = 0,
       activeInteriorId = null,
       fps,
@@ -204,7 +240,35 @@ export class HudController {
     if (this.heatEl) {
       this.setHidden(this.heatEl, heatLevel <= 0);
       if (heatLevel > 0) {
-        this.setText(this.heatEl, `HEAT ${'★'.repeat(heatLevel)}`);
+        this.setText(this.heatEl, `WANTED ${'★'.repeat(Math.min(5, heatLevel))}`);
+      }
+    }
+    if (this.wantedPanel && this.wantedStarsEl && this.wantedChargeEl) {
+      this.setHidden(this.wantedPanel, heatLevel <= 0);
+      if (heatLevel > 0) {
+        const clampedStars = Math.min(5, Math.max(1, heatLevel));
+        this.setText(
+          this.wantedStarsEl,
+          `${'★'.repeat(clampedStars)}${'☆'.repeat(5 - clampedStars)}`,
+        );
+        this.wantedPanel.classList.toggle('evading', wantedEvading);
+        this.setText(
+          this.wantedChargeEl,
+          wantedCharge ? wantedCharge.toUpperCase() : 'SOL COAST METRO PURSUIT',
+        );
+        if (this.wantedEvadeWrap && this.wantedEvadeFill) {
+          this.setHidden(this.wantedEvadeWrap, !wantedEvading);
+          if (wantedEvading) {
+            this.wantedEvadeFill.style.width = `${Math.round(wantedEvadePct * 100)}%`;
+          }
+        }
+      }
+    }
+    if (this.arrestWarningEl && this.arrestBarFill) {
+      const showArrest = arrestProgress > 0.02 && heatLevel > 0;
+      this.setHidden(this.arrestWarningEl, !showArrest);
+      if (showArrest) {
+        this.arrestBarFill.style.width = `${Math.round(arrestProgress * 100)}%`;
       }
     }
     const perfStr = fps !== undefined ? ` · ${fps} FPS (${drawCalls ?? 0} draws)` : '';

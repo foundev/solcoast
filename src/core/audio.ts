@@ -306,6 +306,11 @@ export class SoundEngine {
   private clubOsc: OscillatorNode | null = null;
   private clubGain: GainNode | null = null;
 
+  // Spatialized Sol Coast Metro Police wail/yelp siren
+  private sirenOsc: OscillatorNode | null = null;
+  private sirenGain: GainNode | null = null;
+  private sirenPanner: StereoPannerNode | null = null;
+
   private lastImpactTime = 0;
   private lastPlayerStepTime = 0;
   private lastNpcStepTime = 0;
@@ -608,6 +613,26 @@ export class SoundEngine {
 
     this.clubOsc = clubOsc;
     this.clubGain = clubGain;
+
+    // 7. Spatialized Sol Coast Metro Police wail/yelp siren (warm lowpass-filtered triangle)
+    const sirenOsc = ctx.createOscillator();
+    sirenOsc.type = 'sawtooth';
+    sirenOsc.frequency.value = 660;
+    const sirenFilter = ctx.createBiquadFilter();
+    sirenFilter.type = 'lowpass';
+    sirenFilter.frequency.value = 1450;
+    const sirenGain = ctx.createGain();
+    sirenGain.gain.value = 0;
+    const sirenPanner = ctx.createStereoPanner();
+    sirenPanner.pan.value = 0;
+    sirenOsc.connect(sirenFilter);
+    sirenFilter.connect(sirenGain);
+    sirenGain.connect(sirenPanner);
+    sirenPanner.connect(ctx.destination);
+    sirenOsc.start();
+    this.sirenOsc = sirenOsc;
+    this.sirenGain = sirenGain;
+    this.sirenPanner = sirenPanner;
   }
 
   public toggle(): boolean {
@@ -630,6 +655,72 @@ export class SoundEngine {
     this.trafficGain?.gain.setTargetAtTime(0, now, 0.08);
     this.oceanGain?.gain.setTargetAtTime(0, now, 0.12);
     this.clubGain?.gain.setTargetAtTime(0, now, 0.08);
+    this.sirenGain?.gain.setTargetAtTime(0, now, 0.06);
+  }
+
+  /** Spatialized Metro Police wail/yelp siren whose stereo pan and intensity track the nearest chasing cruiser. */
+  public updatePoliceSiren(
+    active: boolean,
+    elapsed: number,
+    gainNorm: number,
+    pan: number,
+    heatLevel: number,
+  ): void {
+    if (!this.ctx || !this.enabled || !this.sirenOsc || !this.sirenGain || !this.sirenPanner) return;
+    const now = this.ctx.currentTime;
+    if (!active || gainNorm <= 0.004) {
+      this.sirenGain.gain.setTargetAtTime(0, now, 0.09);
+      return;
+    }
+    // Wail at Wanted 1-2, rapid intense Yelp at Wanted 3-5
+    const rate = heatLevel >= 3 ? 2.85 : 0.72;
+    const sweep = 0.5 + 0.5 * Math.sin(elapsed * Math.PI * 2 * rate);
+    const freq = 590 + sweep * 660;
+    this.sirenOsc.frequency.setTargetAtTime(freq, now, 0.025);
+    this.sirenPanner.pan.setTargetAtTime(clamp(pan, -0.88, 0.88), now, 0.05);
+    this.sirenGain.gain.setTargetAtTime(clamp(gainNorm, 0, 1) * 0.055, now, 0.06);
+  }
+
+  /** Crisp police radio dispatch squelch & dual-tone alert beep when a law offense escalates Wanted Stars. */
+  public playPoliceDispatch(): void {
+    if (!this.ctx || !this.noiseBuf || !this.enabled) return;
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+    const now = this.ctx.currentTime;
+    // Brief radio squelch burst
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 2100;
+    bp.Q.value = 2.4;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(0.04, now + 0.008);
+    ng.gain.exponentialRampToValueAtTime(0.0008, now + 0.065);
+    src.connect(bp);
+    bp.connect(ng);
+    ng.connect(this.ctx.destination);
+    src.start(now, Math.random() * 1.2, 0.075);
+
+    // Dual police dispatch chirp
+    for (const [offset, freq] of [
+      [0.04, 1180],
+      [0.13, 1520],
+    ] as const) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.value = freq;
+      g.gain.setValueAtTime(0.0008, now + offset);
+      g.gain.linearRampToValueAtTime(0.055, now + offset + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0006, now + offset + 0.075);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.085);
+    }
   }
 
   public updateDriving(
