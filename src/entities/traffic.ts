@@ -408,7 +408,7 @@ export function stepTraffic(
     const car = cars[i];
     car.lastImpactSpeed = 0;
 
-    // GTA-style invisible horizon recycling keeps bustling traffic around the player across all 14 districts
+    // Invisible horizon recycling keeps bustling traffic around the player across all 18 districts
     let distFocusSq = 0;
     if (focusX !== undefined && focusZ !== undefined) {
       const dfx = car.x - focusX;
@@ -424,7 +424,7 @@ export function stepTraffic(
     }
 
     if (car.stunnedTimer > 0) {
-      // Free-skidding GTA crash physics: car spins & slides freely on its tires, then settles cleanly to a stop
+      // Free-skidding arcade crash physics: car spins & slides freely on its tires, then settles cleanly to a stop
       car.stunnedTimer = Math.max(0, car.stunnedTimer - safeDt);
       const prevX = car.x;
       const prevZ = car.z;

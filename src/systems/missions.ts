@@ -1,17 +1,50 @@
 import * as THREE from 'three';
 import { distXZ } from '../core/math';
 import { getGroundHeight } from '../world/cityData';
+import { INTERIORS, INTERIOR_ORIGIN_Y, interiorLocalToWorld, type InteriorId } from '../world/interiors';
 
-export type MissionCategory = 'RACE' | 'COURIER' | 'EXPLORE' | 'VALET';
+export type MissionCategory =
+  | 'RACE'
+  | 'COURIER'
+  | 'EXPLORE'
+  | 'VALET'
+  | 'HEIST'
+  | 'CONTRACT'
+  | 'PURSUIT'
+  | 'SMUGGLER';
 
 export interface MissionStep {
   label: string;
+  /** World-space outdoor waypoint (for interior steps, this is the venue's sidewalk entrance). */
   x: number;
   z: number;
   radius: number;
   requireOnFoot?: boolean;
   requireInCar?: boolean;
   requireVehicleId?: string;
+  /** If set, player must be inside this enterable venue at local (interiorX, interiorZ). */
+  requireInteriorId?: InteriorId;
+  interiorX?: number;
+  interiorZ?: number;
+  interiorRadius?: number;
+  /** If true, player must press [E] within radius instead of auto-triggering on proximity. */
+  requireInteract?: boolean;
+  interactPrompt?: string;
+  /** Minimum speed in MPH required when passing this waypoint. */
+  minSpeedMph?: number;
+  /** Raises or clears City Heat when this step completes. */
+  triggerHeatLevel?: 0 | 1 | 2 | 3;
+  /** If true, player must have zero City Heat (evade pursuit or hit a Respray Bay) to complete this step. */
+  requireZeroHeat?: boolean;
+  /** Story/radio dialogue toast shown when this step is completed. */
+  dialogue?: string;
+}
+
+export interface MissionUpdateContext {
+  activeInteriorId?: InteriorId | null;
+  interactPressed?: boolean;
+  speedMph?: number;
+  heatLevel?: number;
 }
 
 export interface MissionDef {
@@ -208,6 +241,385 @@ export const MISSIONS: MissionDef[] = [
       { label: 'Finish at the North Beach Resort Strip', x: 140, z: -290, radius: 15, requireInCar: true },
     ],
   },
+  {
+    id: 'vault-job-biscayne',
+    title: 'The Biscayne Vault Job',
+    district: 'Bayview Heights',
+    category: 'HEIST',
+    description: 'Meet Valeria at Bayview Sky Lounge, grab thermal gear at Port Sol, crack Biscayne Reserve Vault, shake Heat, and stash the score on Key Sol.',
+    startX: -20,
+    startZ: -605,
+    startRadius: 12,
+    timeLimitSec: 0,
+    rewardCash: 12000,
+    steps: [
+      {
+        label: 'Enter Bayview Sky Lounge & meet Valeria in the VIP Backroom [E]',
+        x: -35.5,
+        z: -605.0,
+        radius: 6,
+        requireInteriorId: 'bayview-penthouse',
+        interiorX: -14.0,
+        interiorZ: -4.2,
+        interiorRadius: 4.5,
+        requireInteract: true,
+        interactPrompt: 'Talk to Valeria — Collect Vault Override Codes',
+        dialogue: 'Valeria: "Override codes are live. Grab the thermal kit down at Port Sol Cargo Yard next."',
+      },
+      {
+        label: 'Drive to Port Sol Cargo Yard & grab the thermal vault kit [E]',
+        x: -470,
+        z: 258,
+        radius: 12,
+        requireInteract: true,
+        interactPrompt: 'Secure Vault Thermal Kit',
+        dialogue: 'Valeria (Radio): "Kit secured. Head straight to Biscayne Reserve Bank in Downtown."',
+      },
+      {
+        label: 'Enter Biscayne Reserve Bank & crack the Steel Vault in the back [E]',
+        x: -125.5,
+        z: -65.0,
+        radius: 6,
+        requireInteriorId: 'biscayne-vault',
+        interiorX: 0,
+        interiorZ: -14.5,
+        interiorRadius: 4.8,
+        requireInteract: true,
+        interactPrompt: 'Crack Biscayne Reserve Steel Vault',
+        triggerHeatLevel: 3,
+        dialogue: 'ALARM TRIPPED! Vault cleared — get outside, hit Sol Coast Customs Bay to clear Heat Level 3!',
+      },
+      {
+        label: 'Escape patrol & respray at Sol Coast Customs Bay (Zero Heat required)',
+        x: -560,
+        z: -155,
+        radius: 14,
+        requireInCar: true,
+        requireZeroHeat: true,
+        dialogue: 'Rico (Radio): "Fresh coat, clean plates! Take the bonds across the Causeway to Key Sol Villa."',
+      },
+      {
+        label: 'Enter Key Sol Villa Safehouse & stash the score on the Ops Table [E]',
+        x: 273.5,
+        z: -222.0,
+        radius: 6,
+        requireInteriorId: 'keysol-safehouse',
+        interiorX: 0,
+        interiorZ: -5.5,
+        interiorRadius: 4.8,
+        requireInteract: true,
+        interactPrompt: 'Stash Biscayne Vault Score on Ops Table',
+        triggerHeatLevel: 0,
+        dialogue: 'Valeria (Radio): "Flawless score. Your $12,000 cut is wired — Sol Coast is yours."',
+      },
+    ],
+  },
+  {
+    id: 'midnight-boost',
+    title: 'Midnight Syndicate Boost',
+    district: 'Everglade Edge',
+    category: 'CONTRACT',
+    description: 'Take Rico’s tuning contract inside Sol Coast Customs, trip the Ocean Drive radar at 105+ MPH, and deliver clean to Starlight Key.',
+    startX: -560,
+    startZ: -155,
+    startRadius: 12,
+    timeLimitSec: 210,
+    rewardCash: 6500,
+    steps: [
+      {
+        label: 'Step inside Sol Coast Customs & talk to Rico in the garage bay [E]',
+        x: -575.5,
+        z: -155.0,
+        radius: 6,
+        requireInteriorId: 'sol-customs',
+        interiorX: -1.8,
+        interiorZ: -5.2,
+        interiorRadius: 4.8,
+        requireInteract: true,
+        interactPrompt: 'Accept Boost Contract from Rico',
+        dialogue: 'Rico: "Buyer on Starlight Key wants proof of speed. Hit 105+ MPH past Ocean Drive radar!"',
+      },
+      {
+        label: 'Blast past the Ocean Drive Radar at 105+ MPH',
+        x: 140,
+        z: -60,
+        radius: 16,
+        requireInCar: true,
+        minSpeedMph: 105,
+        triggerHeatLevel: 2,
+        dialogue: 'RADAR FLASH! Patrol alerted (Heat 2) — floor it north to North Bay Causeway!',
+      },
+      {
+        label: 'Tear east across the North Bay Causeway onto Starlight Key',
+        x: 200,
+        z: -380,
+        radius: 16,
+        requireInCar: true,
+        dialogue: 'Rico (Radio): "Lose the patrol or hit a Respray Bay, then drop the car on Starlight East Loop!"',
+      },
+      {
+        label: 'Deliver clean (Zero Heat) to Starlight Key East Overlook',
+        x: 390,
+        z: -384,
+        radius: 15,
+        requireInCar: true,
+        requireZeroHeat: true,
+      },
+    ],
+  },
+  {
+    id: 'harbor-run',
+    title: 'Port Sol Manifest',
+    district: 'Marina Cove',
+    category: 'SMUGGLER',
+    description: 'Meet Captain Vega inside Marina Cove Yacht Club, grab the cargo manifest at Port Sol, and deliver it to Café Habana.',
+    startX: -20,
+    startZ: 115,
+    startRadius: 12,
+    timeLimitSec: 200,
+    rewardCash: 5800,
+    steps: [
+      {
+        label: 'Enter Marina Cove Yacht Club & meet Captain Vega [E]',
+        x: -35.5,
+        z: 115.0,
+        radius: 6,
+        requireInteriorId: 'marina-charter',
+        interiorX: -5.2,
+        interiorZ: 1.8,
+        interiorRadius: 4.8,
+        requireInteract: true,
+        interactPrompt: 'Get Port Sol Manifest Orders from Captain Vega',
+        dialogue: 'Captain Vega: "Container manifest is waiting on the west quay at Port Sol. Move quick!"',
+      },
+      {
+        label: 'Drive to Port Sol West Quay & pick up the manifest case [E]',
+        x: -560,
+        z: 258,
+        radius: 13,
+        requireInteract: true,
+        interactPrompt: 'Grab Port Sol Shipping Manifest',
+        triggerHeatLevel: 1,
+        dialogue: 'Port security spotted you! Swing north through Everglade Edge to shake the patrol.',
+      },
+      {
+        label: 'Cut north along Everglade Way',
+        x: -650,
+        z: -20,
+        radius: 16,
+        requireInCar: true,
+      },
+      {
+        label: 'Enter Café Habana & hand off the manifest to Sofia [E]',
+        x: -275.4,
+        z: 8.4,
+        radius: 6,
+        requireInteriorId: 'cafe-habana',
+        interiorX: -3.9,
+        interiorZ: 3.8,
+        interiorRadius: 4.8,
+        requireInteract: true,
+        interactPrompt: 'Deliver Shipping Manifest to Sofia',
+        triggerHeatLevel: 0,
+      },
+    ],
+  },
+  {
+    id: 'neon-dj-escort',
+    title: 'After-Hours Dubplate',
+    district: 'Ocean Drive',
+    category: 'CONTRACT',
+    description: 'Pick up a VIP pass at Hotel Solaire, collect DJ Echo’s rare vinyl inside Sunset Arcade, and deliver it to Club Neon’s DJ booth.',
+    startX: 140,
+    startZ: -62,
+    startRadius: 12,
+    timeLimitSec: 0,
+    rewardCash: 5200,
+    steps: [
+      {
+        label: 'Enter Hotel Solaire & collect the VIP Pass from Elena at the desk [E]',
+        x: 126.5,
+        z: -62.0,
+        radius: 6,
+        requireInteriorId: 'hotel-solaire',
+        interiorX: 0,
+        interiorZ: 3.5,
+        interiorRadius: 5.0,
+        requireInteract: true,
+        interactPrompt: 'Collect VIP Club Pass from Elena',
+        dialogue: 'Elena: "DJ Echo is holding the vinyl dubplate in the back lounge of Sunset Arcade."',
+      },
+      {
+        label: 'Enter Sunset Arcade & collect the Master Vinyl from DJ Echo [E]',
+        x: -4.5,
+        z: -245.0,
+        radius: 6,
+        requireInteriorId: 'neon-arcade',
+        interiorX: 15.2,
+        interiorZ: -6.8,
+        interiorRadius: 4.8,
+        requireInteract: true,
+        interactPrompt: 'Collect Master Synthwave Dubplate',
+        dialogue: 'DJ Echo: "Handle that wax like gold — rush it straight down Neon Blvd to Club Neon!"',
+      },
+      {
+        label: 'Drive south down Neon Blvd to Club Neon',
+        x: -20,
+        z: -48,
+        radius: 15,
+        requireInCar: true,
+      },
+      {
+        label: 'Step inside Club Neon & drop the vinyl at the main DJ Booth [E]',
+        x: -4.3,
+        z: -48.4,
+        radius: 6,
+        requireInteriorId: 'club-neon',
+        interiorX: 0,
+        interiorZ: -18.0,
+        interiorRadius: 5.2,
+        requireInteract: true,
+        interactPrompt: 'Deliver Master Vinyl to the DJ Booth',
+      },
+    ],
+  },
+  {
+    id: 'starlight-circuit',
+    title: 'Twin-Causeway Midnight Cup',
+    district: 'Starlight Key',
+    category: 'RACE',
+    description: 'High-speed offshore island circuit linking North Bay Causeway, Starlight Key, Island Link Bridge, and Key Sol.',
+    startX: 140,
+    startZ: -290,
+    startRadius: 12,
+    timeLimitSec: 135,
+    rewardCash: 6000,
+    steps: [
+      { label: 'Launch east across North Bay Causeway', x: 200, z: -380, radius: 15, requireInCar: true },
+      { label: 'Sweep Starlight Key North Hairpin', x: 390, z: -440, radius: 16, requireInCar: true },
+      { label: 'Cross the Island Link Bridge south onto Key Sol', x: 338, z: -292, radius: 15, requireInCar: true },
+      { label: 'Drift around Key Sol South Villa Corner', x: 338, z: -145, radius: 16, requireInCar: true },
+      { label: 'Full throttle west across Key Sol Causeway', x: 200, z: -200, radius: 15, requireInCar: true },
+      { label: 'Finish north on Ocean Drive', x: 140, z: -290, radius: 16, requireInCar: true },
+    ],
+  },
+  {
+    id: 'sunset-ridge-escape',
+    title: 'Highland Getaway',
+    district: 'Bayview Heights',
+    category: 'PURSUIT',
+    description: 'Snatch an encrypted drive on Northline Pkwy under immediate Heat Level 3, rocket down Palmetto Expwy at 110+ MPH, and vanish at Port Sol.',
+    startX: -200,
+    startZ: -650,
+    startRadius: 12,
+    timeLimitSec: 210,
+    rewardCash: 7500,
+    steps: [
+      {
+        label: 'Grab the encrypted drive on Northline Pkwy [E]',
+        x: -380,
+        z: -740,
+        radius: 14,
+        requireInteract: true,
+        interactPrompt: 'Grab Encrypted Drive (Triggers Heat Level 3)',
+        triggerHeatLevel: 3,
+        dialogue: 'PATROL ALERT! Heat Level 3 active — dive downhill along Sunset Ridge Dr!',
+      },
+      { label: 'Blast downhill through Sunset Hills', x: -560, z: -470, radius: 16, requireInCar: true },
+      {
+        label: 'Hit 110+ MPH southbound on Palmetto Expressway',
+        x: -740,
+        z: -200,
+        radius: 16,
+        requireInCar: true,
+        minSpeedMph: 110,
+        dialogue: 'Clear of the highway cameras! Hit a Respray Bay or lose the patrol, then reach Port Sol.',
+      },
+      {
+        label: 'Reach Port Sol East Dock with Zero Heat',
+        x: -380,
+        z: 258,
+        radius: 16,
+        requireInCar: true,
+        requireZeroHeat: true,
+      },
+    ],
+  },
+  {
+    id: 'art-heist-recovery',
+    title: 'The Stolen Canvas',
+    district: 'Wynwood Arts',
+    category: 'HEIST',
+    description: 'Brief with André inside Wynwood Gallery, recover a stolen canvas from Starlight Key Helipad under Heat, and return it to the gallery.',
+    startX: -200,
+    startZ: -228,
+    startRadius: 12,
+    timeLimitSec: 0,
+    rewardCash: 8500,
+    steps: [
+      {
+        label: 'Enter Wynwood Art Gallery & talk to Curator André [E]',
+        x: -186.1,
+        z: -228.4,
+        radius: 6,
+        requireInteriorId: 'wynwood-gallery',
+        interiorX: 7.0,
+        interiorZ: 7.2,
+        interiorRadius: 4.8,
+        requireInteract: true,
+        interactPrompt: 'Inspect Missing Artwork with André',
+        dialogue: 'André: "The tracker pinged at Starlight Key’s central helipad. Recover it before their chopper lands!"',
+      },
+      {
+        label: 'Drive to Starlight Key Helipad & recover the canvas [E]',
+        x: 326,
+        z: -384,
+        radius: 12,
+        requireInteract: true,
+        interactPrompt: 'Recover Stolen Sol Coast Canvas',
+        triggerHeatLevel: 2,
+        dialogue: 'Canvas recovered! Patrol alerted (Heat 2) — race west across North Bay Causeway!',
+      },
+      {
+        label: 'Cross back onto the mainland at North Bay Causeway',
+        x: 140,
+        z: -380,
+        radius: 16,
+        requireInCar: true,
+      },
+      {
+        label: 'Return the recovered canvas to André inside Wynwood Gallery [E]',
+        x: -186.1,
+        z: -228.4,
+        radius: 6,
+        requireInteriorId: 'wynwood-gallery',
+        interiorX: 7.0,
+        interiorZ: 7.2,
+        interiorRadius: 4.8,
+        requireInteract: true,
+        interactPrompt: 'Return Recovered Canvas to André',
+        triggerHeatLevel: 0,
+      },
+    ],
+  },
+  {
+    id: 'coastal-apex-stunt',
+    title: 'Sol Coast Stunt Showcase',
+    district: 'Everglade Edge',
+    category: 'RACE',
+    description: 'Chain four urban stunt jump ramps across Everglade Plaza, Port Sol, Marina Blvd, and Ocean Drive at high speed.',
+    startX: -650,
+    startZ: -245,
+    startRadius: 12,
+    timeLimitSec: 165,
+    rewardCash: 5500,
+    steps: [
+      { label: 'Launch the Everglade Stunt Plaza ramp at 60+ MPH', x: -695, z: -245, radius: 14, requireInCar: true, minSpeedMph: 60 },
+      { label: 'Hit the Port Sol Container Leap at 60+ MPH', x: -470, z: 258, radius: 14, requireInCar: true, minSpeedMph: 60 },
+      { label: 'Send it off the Marina Boulevard Kick at 60+ MPH', x: -200, z: 160, radius: 14, requireInCar: true, minSpeedMph: 60 },
+      { label: 'Finish big on the Ocean Drive Launch ramp at 65+ MPH', x: 140, z: 96, radius: 15, requireInCar: true, minSpeedMph: 65 },
+    ],
+  },
 ];
 
 export interface ActiveMissionState {
@@ -223,6 +635,7 @@ export interface MissionUpdateEvent {
   rewardCash?: number;
   missionId?: string;
   completionSec?: number;
+  setHeatLevel?: 0 | 1 | 2 | 3;
 }
 
 export class MissionManager {
@@ -289,9 +702,29 @@ export class MissionManager {
     return best;
   }
 
-  public getCurrentTarget(): { x: number; z: number; label: string; isActiveObjective: boolean } | null {
+  public getCurrentTarget(activeInteriorId?: InteriorId | null): {
+    x: number;
+    z: number;
+    label: string;
+    isActiveObjective: boolean;
+    isIndoorTarget?: boolean;
+  } | null {
     if (this.active) {
       const step = this.active.def.steps[this.active.stepIndex];
+      if (
+        step.requireInteriorId &&
+        activeInteriorId === step.requireInteriorId &&
+        step.interiorX !== undefined &&
+        step.interiorZ !== undefined
+      ) {
+        return {
+          x: step.interiorX,
+          z: step.interiorZ,
+          label: step.label,
+          isActiveObjective: true,
+          isIndoorTarget: true,
+        };
+      }
       return { x: step.x, z: step.z, label: step.label, isActiveObjective: true };
     }
     if (this.trackedMissionId) {
@@ -303,11 +736,42 @@ export class MissionManager {
     return null;
   }
 
+  public getInteractPrompt(
+    playerX: number,
+    playerZ: number,
+    vehicleId: string | null,
+    activeInteriorId: InteriorId | null = null,
+    heatLevel = 0,
+  ): string | null {
+    if (!this.active) return null;
+    const step = this.active.def.steps[this.active.stepIndex];
+    if (!step.requireInteract) return null;
+    if (step.requireInteriorId) {
+      if (activeInteriorId !== step.requireInteriorId) return null;
+      const ix = step.interiorX ?? 0;
+      const iz = step.interiorZ ?? 0;
+      const ir = step.interiorRadius ?? 4.2;
+      if (distXZ(playerX, playerZ, ix, iz) <= ir) {
+        return step.interactPrompt ?? step.label;
+      }
+      return null;
+    }
+    if (activeInteriorId) return null;
+    if (step.requireOnFoot && vehicleId !== null) return null;
+    if (step.requireInCar && vehicleId === null) return null;
+    if (step.requireZeroHeat && heatLevel > 0) return 'Lose City Heat first (hit a Respray Bay or evade patrol)';
+    if (distXZ(playerX, playerZ, step.x, step.z) <= step.radius) {
+      return step.interactPrompt ?? step.label;
+    }
+    return null;
+  }
+
   public update(
     dt: number,
     playerX: number,
     playerZ: number,
     vehicleId: string | null,
+    ctx?: MissionUpdateContext,
   ): MissionUpdateEvent | null {
     if (!this.active) return null;
 
@@ -319,14 +783,28 @@ export class MissionManager {
         this.active = null;
         return {
           type: 'fail',
+          setHeatLevel: 0,
           message: `${failedTitle} — Time expired! Head back to retry anytime.`,
         };
       }
     }
 
     const step = this.active.def.steps[this.active.stepIndex];
-    const d = distXZ(playerX, playerZ, step.x, step.z);
-    if (d <= step.radius) {
+    const activeInteriorId = ctx?.activeInteriorId ?? null;
+
+    let inRange = false;
+    if (step.requireInteriorId) {
+      if (activeInteriorId !== step.requireInteriorId) return null;
+      const ix = step.interiorX ?? 0;
+      const iz = step.interiorZ ?? 0;
+      const ir = step.interiorRadius ?? 4.2;
+      inRange = distXZ(playerX, playerZ, ix, iz) <= ir;
+    } else {
+      if (activeInteriorId !== null) return null;
+      inRange = distXZ(playerX, playerZ, step.x, step.z) <= step.radius;
+    }
+
+    if (inRange) {
       if (step.requireOnFoot && vehicleId !== null) {
         return null;
       }
@@ -334,6 +812,15 @@ export class MissionManager {
         return null;
       }
       if (step.requireVehicleId && vehicleId !== step.requireVehicleId) {
+        return null;
+      }
+      if (step.requireInteract && !ctx?.interactPressed) {
+        return null;
+      }
+      if (step.minSpeedMph !== undefined && (ctx?.speedMph ?? 0) < step.minSpeedMph) {
+        return null;
+      }
+      if (step.requireZeroHeat && (ctx?.heatLevel ?? 0) > 0) {
         return null;
       }
 
@@ -351,14 +838,18 @@ export class MissionManager {
           missionId: def.id,
           rewardCash: def.rewardCash,
           completionSec: sec,
-          message: `Mission Complete: ${def.title} (+$${def.rewardCash.toLocaleString()})`,
+          setHeatLevel: step.triggerHeatLevel ?? 0,
+          message: step.dialogue
+            ? `${step.dialogue} — Mission Complete: ${def.title} (+$${def.rewardCash.toLocaleString()})`
+            : `Mission Complete: ${def.title} (+$${def.rewardCash.toLocaleString()})`,
         };
       }
 
       const nextStep = this.active.def.steps[this.active.stepIndex];
       return {
         type: 'step',
-        message: `Checkpoint reached! Next: ${nextStep.label}`,
+        setHeatLevel: step.triggerHeatLevel,
+        message: step.dialogue ?? `Checkpoint reached! Next: ${nextStep.label}`,
       };
     }
 
@@ -368,7 +859,7 @@ export class MissionManager {
 
 export interface MissionBeaconRenderer {
   root: THREE.Group;
-  update: (elapsed: number, manager: MissionManager) => void;
+  update: (elapsed: number, manager: MissionManager, activeInteriorId?: InteriorId | null) => void;
 }
 
 export function createMissionBeacons(scene: THREE.Scene): MissionBeaconRenderer {
@@ -419,19 +910,23 @@ export function createMissionBeacons(scene: THREE.Scene): MissionBeaconRenderer 
     return { mission: m, group: b };
   });
 
-  // Active objective gold checkpoint beacon
+  // Active objective gold checkpoint beacon + compact indoor objective gem
   const activeBeacon = makeBeacon(0xffcf5c, 5.2, 62);
   activeBeacon.visible = false;
   root.add(activeBeacon);
+
+  const indoorBeacon = makeBeacon(0xffcf5c, 1.4, 3.2);
+  indoorBeacon.visible = false;
+  root.add(indoorBeacon);
 
   scene.add(root);
 
   return {
     root,
-    update(elapsed: number, manager: MissionManager) {
+    update(elapsed: number, manager: MissionManager, activeInteriorId: InteriorId | null = null) {
       const pulse = 1 + Math.sin(elapsed * 3.5) * 0.1;
       for (const item of startBeacons) {
-        item.group.visible = manager.active === null;
+        item.group.visible = manager.active === null && activeInteriorId === null;
         if (item.group.visible) {
           const isDone = manager.completedIds.has(item.mission.id);
           const color = isDone ? 0x46f7b4 : 0x2cf3ff;
@@ -449,14 +944,39 @@ export function createMissionBeacons(scene: THREE.Scene): MissionBeaconRenderer 
 
       if (manager.active) {
         const step = manager.active.def.steps[manager.active.stepIndex];
-        activeBeacon.visible = true;
-        activeBeacon.position.set(step.x, getGroundHeight(step.x, step.z), step.z);
-        const gem = activeBeacon.children[2];
-        gem.rotation.y = elapsed * 3.0;
-        gem.position.y = 4.0 + Math.sin(elapsed * 3.6) * 0.55;
-        activeBeacon.children[1].scale.set(pulse, pulse, 1);
+        if (
+          step.requireInteriorId &&
+          activeInteriorId === step.requireInteriorId &&
+          step.interiorX !== undefined &&
+          step.interiorZ !== undefined
+        ) {
+          const venue = INTERIORS.find((v) => v.id === step.requireInteriorId);
+          activeBeacon.visible = false;
+          if (venue) {
+            const wp = interiorLocalToWorld(venue, step.interiorX, INTERIOR_ORIGIN_Y, step.interiorZ, 0);
+            indoorBeacon.visible = true;
+            indoorBeacon.position.set(wp.x, wp.y, wp.z);
+            const gem = indoorBeacon.children[2];
+            gem.rotation.y = elapsed * 3.4;
+            gem.position.y = 1.6 + Math.sin(elapsed * 4.0) * 0.22;
+            indoorBeacon.children[1].scale.set(pulse, pulse, 1);
+          } else {
+            indoorBeacon.visible = false;
+          }
+        } else {
+          indoorBeacon.visible = false;
+          activeBeacon.visible = activeInteriorId === null;
+          if (activeBeacon.visible) {
+            activeBeacon.position.set(step.x, getGroundHeight(step.x, step.z), step.z);
+            const gem = activeBeacon.children[2];
+            gem.rotation.y = elapsed * 3.0;
+            gem.position.y = 4.0 + Math.sin(elapsed * 3.6) * 0.55;
+            activeBeacon.children[1].scale.set(pulse, pulse, 1);
+          }
+        }
       } else {
         activeBeacon.visible = false;
+        indoorBeacon.visible = false;
       }
     },
   };

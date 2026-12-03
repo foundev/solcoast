@@ -323,6 +323,68 @@ export const STROLL_ROUTES: { x: number; z: number }[][] = [
     { x: -280, z: -310 },
     { x: -280, z: -215 },
   ],
+  // 39. Bayview Heights — Bayview Blvd Promenade (West)
+  [
+    { x: -540, z: -639 },
+    { x: -370, z: -639 },
+    { x: -200, z: -639 },
+    { x: -30, z: -639 },
+  ],
+  // 40. Bayview Heights — Northline Pkwy Overlook
+  [
+    { x: -460, z: -729 },
+    { x: -280, z: -729 },
+    { x: -100, z: -729 },
+    { x: 110, z: -729 },
+  ],
+  // 41. Bayview Observatory Park Loop
+  [
+    { x: -182, z: -722 },
+    { x: -128, z: -722 },
+    { x: -128, z: -668 },
+    { x: -182, z: -668 },
+  ],
+  // 42. Everglade Edge — Everglade Way Sidewalk
+  [
+    { x: -639, z: -640 },
+    { x: -639, z: -420 },
+    { x: -639, z: -210 },
+    { x: -639, z: 90 },
+  ],
+  // 43. Everglade Edge — Palmetto Expressway Sidewalk
+  [
+    { x: -729, z: -550 },
+    { x: -729, z: -320 },
+    { x: -729, z: -110 },
+    { x: -729, z: 120 },
+  ],
+  // 44. Port Sol Cargo Terminal Waterfront Promenade
+  [
+    { x: -550, z: 196 },
+    { x: -550, z: 248 },
+    { x: -390, z: 248 },
+    { x: -390, z: 196 },
+  ],
+  // 45. Starlight Key — West Promenade
+  [
+    { x: 254, z: -435 },
+    { x: 254, z: -332 },
+  ],
+  // 46. Starlight Key — East Bay Overlook
+  [
+    { x: 398, z: -435 },
+    { x: 398, z: -332 },
+  ],
+  // 47. Starlight Key — South Lagoon Walk
+  [
+    { x: 270, z: -320 },
+    { x: 382, z: -320 },
+  ],
+  // 48. Starlight Key — North Resort Walk
+  [
+    { x: 270, z: -448 },
+    { x: 382, z: -448 },
+  ],
 ];
 
 const BASE_AVATAR_COUNT = 6;

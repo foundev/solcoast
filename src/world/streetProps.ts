@@ -127,7 +127,7 @@ function createBillboardTexture(headline: string, sub: string, gradA: string, gr
 }
 
 /**
- * Adds high-density GTA-style street-level realism across Sol Coast:
+ * Adds high-density open-world street-level realism across Sol Coast:
  * - Raised 3D concrete curbs framing city blocks
  * - Live cycling intersection traffic signal gantries
  * - Readable glowing Ocean Drive hotel marquees & roadside billboards

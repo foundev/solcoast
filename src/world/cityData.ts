@@ -24,10 +24,12 @@ import type {
   YachtSpec,
 } from './types';
 
-export const AVENUE_XS = [-560, -470, -380, -290, -200, -110, -20, 70, 140];
-export const STREET_ZS = [-560, -470, -380, -290, -200, -110, -20, 70, 160];
+export const AVENUE_XS = [-740, -650, -560, -470, -380, -290, -200, -110, -20, 70, 140];
+export const STREET_ZS = [-740, -650, -560, -470, -380, -290, -200, -110, -20, 70, 160];
 
 export const AVENUE_NAMES: Record<number, string> = {
+  [-740]: 'PALMETTO EXPWY',
+  [-650]: 'EVERGLADE WAY',
   [-560]: 'SUNSET RIDGE DR',
   [-470]: 'GROVE TERRACE',
   [-380]: 'CORAL WAY',
@@ -40,6 +42,8 @@ export const AVENUE_NAMES: Record<number, string> = {
 };
 
 export const STREET_NAMES: Record<number, string> = {
+  [-740]: 'NORTHLINE PKWY',
+  [-650]: 'BAYVIEW BLVD',
   [-560]: 'HIGHLAND PKWY',
   [-470]: 'VISTA CREST RD',
   [-380]: 'NORTH BAY RD',
@@ -52,11 +56,165 @@ export const STREET_NAMES: Record<number, string> = {
 };
 
 export const MAINLAND_BOUNDS = {
-  minX: -608,
+  minX: -788,
   maxX: 156,
-  minZ: -590,
+  minZ: -770,
   maxZ: 192.8,
 };
+
+export const PORT_SOL_BOUNDS = {
+  minX: -620,
+  maxX: -340,
+  minZ: 192,
+  maxZ: 288,
+  baseY: 0.35,
+};
+
+export const STARLIGHT_KEY_BOUNDS = {
+  minX: 246,
+  maxX: 410,
+  minZ: -458,
+  maxZ: -312,
+  baseY: 0.65,
+};
+
+export const NORTH_CAUSEWAY = {
+  startX: 150,
+  endX: 250,
+  centerZ: -380,
+  halfWidth: 9.5,
+  peakY: 4.4,
+};
+
+export const ISLAND_LINK_BRIDGE = {
+  centerX: 338,
+  startZ: -316,
+  endZ: -268,
+  halfWidth: 8.0,
+  peakY: 2.8,
+};
+
+export interface StuntRampSpec {
+  id: string;
+  name: string;
+  district: DistrictId;
+  x: number;
+  z: number;
+  /** Direction the ramp launches along (yaw radians: 0 = -Z North, PI/2 = +X East, PI = +Z South, -PI/2 = -X West) */
+  yaw: number;
+  width: number;
+  length: number;
+  height: number;
+  targetDistM: number;
+  rewardCash: number;
+}
+
+export const STUNT_RAMPS: StuntRampSpec[] = [
+  {
+    id: 'ramp-ocean-south',
+    name: 'Ocean Drive Launch',
+    district: 'ocean-drive',
+    x: 140,
+    z: 96,
+    yaw: 0,
+    width: 5.6,
+    length: 11.0,
+    height: 2.15,
+    targetDistM: 28,
+    rewardCash: 800,
+  },
+  {
+    id: 'ramp-everglade-plaza',
+    name: 'Everglade Stunt Yard',
+    district: 'everglade-edge',
+    x: -695,
+    z: -245,
+    yaw: 0,
+    width: 6.2,
+    length: 11.5,
+    height: 2.35,
+    targetDistM: 32,
+    rewardCash: 950,
+  },
+  {
+    id: 'ramp-port-sol',
+    name: 'Port Sol Container Leap',
+    district: 'port-sol',
+    x: -470,
+    z: 258,
+    yaw: Math.PI * 0.5,
+    width: 5.6,
+    length: 11.0,
+    height: 2.2,
+    targetDistM: 30,
+    rewardCash: 900,
+  },
+  {
+    id: 'ramp-marina-boulevard',
+    name: 'Marina Boulevard Kick',
+    district: 'marina-cove',
+    x: -200,
+    z: 160,
+    yaw: Math.PI * 0.5,
+    width: 5.6,
+    length: 11.0,
+    height: 2.05,
+    targetDistM: 28,
+    rewardCash: 850,
+  },
+  {
+    id: 'ramp-starlight-strip',
+    name: 'Starlight Key Overpass',
+    district: 'starlight-key',
+    x: 326,
+    z: -440,
+    yaw: Math.PI * 0.5,
+    width: 5.6,
+    length: 11.0,
+    height: 2.25,
+    targetDistM: 30,
+    rewardCash: 1000,
+  },
+  {
+    id: 'ramp-bayview-crest',
+    name: 'Bayview Ridge Drop',
+    district: 'bayview-heights',
+    x: -290,
+    z: -650,
+    yaw: Math.PI * 0.5,
+    width: 5.6,
+    length: 11.0,
+    height: 2.25,
+    targetDistM: 34,
+    rewardCash: 1100,
+  },
+  {
+    id: 'ramp-sunset-ridge',
+    name: 'Sunset Ridge Express',
+    district: 'sunset-hills',
+    x: -560,
+    z: -425,
+    yaw: Math.PI,
+    width: 5.6,
+    length: 11.0,
+    height: 2.2,
+    targetDistM: 32,
+    rewardCash: 1000,
+  },
+  {
+    id: 'ramp-south-pier',
+    name: 'South Pier Jetty Jump',
+    district: 'south-pier',
+    x: 215,
+    z: 160,
+    yaw: Math.PI * 0.5,
+    width: 5.4,
+    length: 10.5,
+    height: 2.0,
+    targetDistM: 26,
+    rewardCash: 900,
+  },
+];
 
 export const ROAD_WIDTH = 16;
 export const SIDEWALK_WIDTH = 4;
@@ -69,12 +227,18 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-// Level architectural pads around the 4 enterable multi-room buildings & landmark flat parks/arena
+// Level architectural pads around all 10 enterable multi-room buildings & landmark flat parks/arena
 const TERRAIN_FLAT_PADS = [
   { minX: 88, maxX: 136, minZ: -96, maxZ: -28 }, // Hotel Solaire
   { minX: -16, maxX: 66, minZ: -104, maxZ: -24 }, // Club Neon + Rear VIP Parking Lot
   { minX: -286, maxX: -236, minZ: -14, maxZ: 44 }, // Café Habana
   { minX: -198, maxX: -142, minZ: -266, maxZ: -204 }, // Wynwood Art Gallery
+  { minX: -644, maxX: -566, minZ: -194, maxZ: -116 }, // Sol Coast Customs Garage
+  { minX: -194, maxX: -116, minZ: -104, maxZ: -26 }, // Biscayne Reserve Bank
+  { minX: -104, maxX: -26, minZ: 76, maxZ: 154 }, // Marina Cove Yacht Club
+  { minX: -14, maxX: 64, minZ: -284, maxZ: -206 }, // Sunset Arcade & Vinyl Lounge
+  { minX: -104, maxX: -26, minZ: -644, maxZ: -566 }, // Bayview Sky Lounge & Boutique
+  { minX: -734, maxX: -656, minZ: -284, maxZ: -206 }, // Everglade Stunt Plaza
   { minX: -12, maxX: 62, minZ: -12, maxZ: 62 }, // Palm Plaza Central Park
   { minX: -372, maxX: -298, minZ: -12, maxZ: 62 }, // Coral Park & Basketball Courts
   { minX: -372, maxX: -298, minZ: -282, maxZ: -208 }, // Sol Coast Stadium / Arena
@@ -82,17 +246,18 @@ const TERRAIN_FLAT_PADS = [
 
 /**
  * Continuous, deterministic real-world mainland terrain elevation (meters above sea level).
- * Stays level (0.0m) along Ocean Drive, Marina Cove, North Bay seawalls, and the 4 enterable building pads,
- * while rising smoothly into rolling inland streets, Coconut Grove terraces, North Bay Highlands, and Sunset Hills!
+ * Stays level (0.0m) along Ocean Drive, Marina Cove, North Bay seawalls, and all enterable building pads,
+ * while rising smoothly into rolling inland streets, Coconut Grove terraces, North Bay Highlands,
+ * Bayview Heights, and Sunset Hills!
  */
 export function getTerrainHeight(x: number, z: number): number {
-  if (x >= 104 || z >= 154 || x <= -592 || z <= -575) return 0;
+  if (x >= 104 || z >= 154 || x <= -772 || z <= -755) return 0;
 
   // Smooth coastal & seawall edge falloff so shorelines and waterfront promenades stay cleanly at sea level
   const eastMask = smoothstep(104, 48, x);
   const southMask = smoothstep(154, 102, z);
-  const northRimMask = smoothstep(-575, -515, z);
-  const westRimMask = smoothstep(-592, -530, x);
+  const northRimMask = smoothstep(-755, -695, z);
+  const westRimMask = smoothstep(-772, -710, x);
   let mask = eastMask * southMask * northRimMask * westRimMask;
   if (mask <= 0.0005) return 0;
 
@@ -289,14 +454,58 @@ export const DISTRICTS: Record<DistrictId, DistrictInfo> = {
     name: 'North Bay Highlands',
     tagline: 'Elevated northern coastal bluffs & resort overlooks',
   },
+  'starlight-key': {
+    id: 'starlight-key',
+    name: 'Starlight Key',
+    tagline: 'Offshore resort island, twin-causeway loop & bay overlook',
+  },
+  'port-sol': {
+    id: 'port-sol',
+    name: 'Port Sol',
+    tagline: 'Harbor cargo terminal, shipping yards & waterfront docks',
+  },
+  'everglade-edge': {
+    id: 'everglade-edge',
+    name: 'Everglade Edge',
+    tagline: 'Western expressway, custom auto shops & stunt plaza',
+  },
+  'bayview-heights': {
+    id: 'bayview-heights',
+    name: 'Bayview Heights',
+    tagline: 'Northern coastal ridge, observatory park & sky lounges',
+  },
 };
 
 export const ALL_DISTRICT_IDS = Object.keys(DISTRICTS) as DistrictId[];
 
 /**
- * Computes walkable/drivable ground elevation at world coordinate (x, z).
+ * Computes optional stunt-ramp height lift above base ground at (x, z).
+ * Returns 0 when not on a ramp.
  */
-export function getGroundHeight(x: number, z: number): number {
+export function getStuntRampLift(x: number, z: number): number {
+  for (const r of STUNT_RAMPS) {
+    const dx = x - r.x;
+    const dz = z - r.z;
+    if (dx * dx + dz * dz > (r.length + r.width) * (r.length + r.width)) continue;
+    // Forward direction along launch yaw: (sin(yaw), -cos(yaw))
+    const fx = Math.sin(r.yaw);
+    const fz = -Math.cos(r.yaw);
+    const rx = Math.cos(r.yaw);
+    const rz = Math.sin(r.yaw);
+    const along = dx * fx + dz * fz;
+    const across = dx * rx + dz * rz;
+    if (Math.abs(across) <= r.width * 0.52 && along >= -r.length * 0.5 && along <= r.length * 0.5) {
+      const t = clamp((along + r.length * 0.5) / r.length, 0, 1);
+      return 0.08 + t * (r.height - 0.08);
+    }
+  }
+  return 0;
+}
+
+/**
+ * Computes base walkable/drivable ground elevation at world coordinate (x, z) before stunt ramps.
+ */
+function getBaseGroundHeight(x: number, z: number): number {
   // South Pier (smooth ramp rising from boardwalk deck up to elevated pier deck)
   if (
     x >= SOUTH_PIER.startX &&
@@ -322,6 +531,30 @@ export function getGroundHeight(x: number, z: number): number {
     return baseBlend + arch;
   }
 
+  // North Bay Causeway bridge arch to Starlight Key
+  if (
+    x >= NORTH_CAUSEWAY.startX &&
+    x <= NORTH_CAUSEWAY.endX &&
+    Math.abs(z - NORTH_CAUSEWAY.centerZ) <= NORTH_CAUSEWAY.halfWidth
+  ) {
+    const t = (x - NORTH_CAUSEWAY.startX) / (NORTH_CAUSEWAY.endX - NORTH_CAUSEWAY.startX);
+    const arch = Math.sin(t * Math.PI) * NORTH_CAUSEWAY.peakY;
+    const baseBlend = t * STARLIGHT_KEY_BOUNDS.baseY;
+    return baseBlend + arch;
+  }
+
+  // Island Link Bridge connecting Key Sol North to Starlight Key South
+  if (
+    z >= ISLAND_LINK_BRIDGE.startZ &&
+    z <= ISLAND_LINK_BRIDGE.endZ &&
+    Math.abs(x - ISLAND_LINK_BRIDGE.centerX) <= ISLAND_LINK_BRIDGE.halfWidth
+  ) {
+    const t = (z - ISLAND_LINK_BRIDGE.startZ) / (ISLAND_LINK_BRIDGE.endZ - ISLAND_LINK_BRIDGE.startZ);
+    const arch = Math.sin(t * Math.PI) * ISLAND_LINK_BRIDGE.peakY;
+    const baseBlend = STARLIGHT_KEY_BOUNDS.baseY * (1 - t) + KEY_SOL_BOUNDS.baseY * t;
+    return baseBlend + arch;
+  }
+
   // Key Sol luxury island
   if (
     x >= KEY_SOL_BOUNDS.minX - 4 &&
@@ -330,6 +563,30 @@ export function getGroundHeight(x: number, z: number): number {
     z <= KEY_SOL_BOUNDS.maxZ + 4
   ) {
     return KEY_SOL_BOUNDS.baseY;
+  }
+
+  // Starlight Key offshore resort island
+  if (
+    x >= STARLIGHT_KEY_BOUNDS.minX - 4 &&
+    x <= STARLIGHT_KEY_BOUNDS.maxX + 4 &&
+    z >= STARLIGHT_KEY_BOUNDS.minZ - 4 &&
+    z <= STARLIGHT_KEY_BOUNDS.maxZ + 4
+  ) {
+    return STARLIGHT_KEY_BOUNDS.baseY;
+  }
+
+  // Port Sol Cargo Terminal peninsula (smooth approach off Marina Blvd)
+  if (
+    x >= PORT_SOL_BOUNDS.minX &&
+    x <= PORT_SOL_BOUNDS.maxX &&
+    z >= PORT_SOL_BOUNDS.minZ - 2 &&
+    z <= PORT_SOL_BOUNDS.maxZ
+  ) {
+    if (z < PORT_SOL_BOUNDS.minZ + 6) {
+      const t = clamp((z - (PORT_SOL_BOUNDS.minZ - 2)) / 8, 0, 1);
+      return t * PORT_SOL_BOUNDS.baseY;
+    }
+    return PORT_SOL_BOUNDS.baseY;
   }
 
   // Marina Cove wooden yacht piers & smooth approach ramps from promenade
@@ -372,6 +629,15 @@ export function getGroundHeight(x: number, z: number): number {
   }
 
   return baseTerrainY;
+}
+
+/**
+ * Computes walkable/drivable ground elevation at world coordinate (x, z).
+ */
+export function getGroundHeight(x: number, z: number): number {
+  const base = getBaseGroundHeight(x, z);
+  const rampLift = getStuntRampLift(x, z);
+  return base + rampLift;
 }
 
 export function isOnCityBlockSidewalk(x: number, z: number): boolean {
@@ -425,12 +691,50 @@ export function isDeepWater(x: number, z: number): boolean {
     return false;
   }
 
+  // On North Bay Causeway
+  if (
+    x >= NORTH_CAUSEWAY.startX &&
+    x <= NORTH_CAUSEWAY.endX &&
+    Math.abs(z - NORTH_CAUSEWAY.centerZ) <= NORTH_CAUSEWAY.halfWidth
+  ) {
+    return false;
+  }
+
+  // On Island Link Bridge (Key Sol <-> Starlight Key)
+  if (
+    z >= ISLAND_LINK_BRIDGE.startZ &&
+    z <= ISLAND_LINK_BRIDGE.endZ &&
+    Math.abs(x - ISLAND_LINK_BRIDGE.centerX) <= ISLAND_LINK_BRIDGE.halfWidth
+  ) {
+    return false;
+  }
+
   // On Key Sol Island
   if (
     x >= KEY_SOL_BOUNDS.minX &&
     x <= KEY_SOL_BOUNDS.maxX &&
     z >= KEY_SOL_BOUNDS.minZ &&
     z <= KEY_SOL_BOUNDS.maxZ
+  ) {
+    return false;
+  }
+
+  // On Starlight Key Island
+  if (
+    x >= STARLIGHT_KEY_BOUNDS.minX &&
+    x <= STARLIGHT_KEY_BOUNDS.maxX &&
+    z >= STARLIGHT_KEY_BOUNDS.minZ &&
+    z <= STARLIGHT_KEY_BOUNDS.maxZ
+  ) {
+    return false;
+  }
+
+  // On Port Sol Cargo Terminal Peninsula
+  if (
+    x >= PORT_SOL_BOUNDS.minX &&
+    x <= PORT_SOL_BOUNDS.maxX &&
+    z >= PORT_SOL_BOUNDS.minZ &&
+    z <= PORT_SOL_BOUNDS.maxZ
   ) {
     return false;
   }
@@ -448,7 +752,7 @@ export function isDeepWater(x: number, z: number): boolean {
     z >= MAINLAND_BOUNDS.minZ &&
     z <= MAINLAND_BOUNDS.maxZ;
   if (onMainland) {
-    // Cutout North Bay inlet east of Ocean Drive (north of Z = -182) so Key Sol Causeway crosses open water
+    // Cutout North Bay inlet east of Ocean Drive (north of Z = -182) so Causeways cross open water
     if (x > 156 && z < -182) {
       return true;
     }
@@ -459,10 +763,14 @@ export function isDeepWater(x: number, z: number): boolean {
 }
 
 export function getDistrictAt(x: number, z: number): DistrictInfo {
+  if (x >= 180 && z <= -300) return DISTRICTS['starlight-key'];
   if (x >= 180 && z <= -115) return DISTRICTS['key-sol'];
   if (x >= 216 && Math.abs(z - SOUTH_PIER.centerZ) <= 22) return DISTRICTS['south-pier'];
+  if (z >= 190 && x >= PORT_SOL_BOUNDS.minX - 10 && x <= PORT_SOL_BOUNDS.maxX + 10) return DISTRICTS['port-sol'];
   if (z >= 168 && x < 216) return DISTRICTS['marina-cove'];
   if (x >= 152 && z > -186) return DISTRICTS['sol-beach'];
+  if (z < -570) return DISTRICTS['bayview-heights'];
+  if (x < -570) return DISTRICTS['everglade-edge'];
   if (x < -385) {
     return z < -200 ? DISTRICTS['sunset-hills'] : DISTRICTS['coconut-grove'];
   }
@@ -483,19 +791,32 @@ export function getDistrictAt(x: number, z: number): DistrictInfo {
 
 export function isOnRoad(x: number, z: number): boolean {
   const half = ROAD_WIDTH * 0.5 + 1.5;
-  // Main avenues
+  // Main avenues (11 avenues spanning -740..140, Z: -740..160)
   for (const ax of AVENUE_XS) {
-    if (Math.abs(x - ax) <= half && z >= -568 && z <= 168) return true;
+    if (Math.abs(x - ax) <= half && z >= -748 && z <= 168) return true;
   }
-  // Main streets
+  // Main streets (11 streets spanning -740..160, X: -740..140)
   for (const sz of STREET_ZS) {
-    if (Math.abs(z - sz) <= half && x >= -568 && x <= 148) return true;
+    if (Math.abs(z - sz) <= half && x >= -748 && x <= 148) return true;
   }
-  // Causeway & Key Sol loop
+  // Port Sol Cargo Terminal access roads & waterfront yard avenue
+  if (z >= 160 && z <= 266) {
+    if (Math.abs(x - -560) <= half || Math.abs(x - -380) <= half) return true;
+  }
+  if (Math.abs(z - 258) <= half && x >= -568 && x <= -372) return true;
+
+  // Key Sol Causeway & island loop
   if (Math.abs(z - CAUSEWAY.centerZ) <= half && x >= 140 && x <= 268) return true;
   if (x >= 254 && x <= 346 && z >= -263 && z <= -137) {
     if (Math.abs(x - 262) <= half || Math.abs(x - 338) <= half) return true;
     if (Math.abs(z - -255) <= half || Math.abs(z - -145) <= half) return true;
+  }
+  // North Bay Causeway, Island Link Bridge & Starlight Key perimeter loop
+  if (Math.abs(z - NORTH_CAUSEWAY.centerZ) <= half && x >= 140 && x <= 268) return true;
+  if (Math.abs(x - ISLAND_LINK_BRIDGE.centerX) <= half && z >= -332 && z <= -250) return true;
+  if (x >= 254 && x <= 398 && z >= -448 && z <= -320) {
+    if (Math.abs(x - 262) <= half || Math.abs(x - 390) <= half) return true;
+    if (Math.abs(z - -440) <= half || Math.abs(z - -328) <= half) return true;
   }
   return false;
 }
@@ -531,20 +852,32 @@ export function createCityBlueprint(): CityBlueprint {
   const billboards: OutdoorBillboardSpec[] = [];
   const marquees: OutdoorMarqueeSpec[] = [];
 
-  // 1. Road network segments (expanded 9x9 coastal metropolis grid!)
+  // 1. Road network segments (expanded 11x11 coastal metropolis grid + twin causeways + Starlight Key + Port Sol!)
   for (const ax of AVENUE_XS) {
-    roads.push({ x1: ax, z1: -560, x2: ax, z2: 160, width: ROAD_WIDTH });
+    roads.push({ x1: ax, z1: -740, x2: ax, z2: 160, width: ROAD_WIDTH });
   }
   for (const sz of STREET_ZS) {
-    roads.push({ x1: -560, z1: sz, x2: 140, z2: sz, width: ROAD_WIDTH });
+    roads.push({ x1: -740, z1: sz, x2: 140, z2: sz, width: ROAD_WIDTH });
   }
-  // Key Sol Causeway bridge
+  // Port Sol Cargo Terminal waterfront access & container yard loop
+  roads.push({ x1: -560, z1: 160, x2: -560, z2: 258, width: 15 });
+  roads.push({ x1: -380, z1: 160, x2: -380, z2: 258, width: 15 });
+  roads.push({ x1: -560, z1: 258, x2: -380, z2: 258, width: 15 });
+
+  // Key Sol Causeway bridge & perimeter loop
   roads.push({ x1: 140, z1: -200, x2: 262, z2: -200, width: ROAD_WIDTH, isBridge: true });
-  // Key Sol perimeter loop
   roads.push({ x1: 262, z1: -255, x2: 338, z2: -255, width: 13 });
   roads.push({ x1: 262, z1: -145, x2: 338, z2: -145, width: 13 });
   roads.push({ x1: 262, z1: -255, x2: 262, z2: -145, width: 13 });
   roads.push({ x1: 338, z1: -255, x2: 338, z2: -145, width: 13 });
+
+  // North Bay Causeway bridge, Island Link Bridge & Starlight Key perimeter loop
+  roads.push({ x1: 140, z1: -380, x2: 262, z2: -380, width: ROAD_WIDTH, isBridge: true });
+  roads.push({ x1: 338, z1: -255, x2: 338, z2: -328, width: 14, isBridge: true });
+  roads.push({ x1: 262, z1: -440, x2: 390, z2: -440, width: 13 });
+  roads.push({ x1: 262, z1: -328, x2: 390, z2: -328, width: 13 });
+  roads.push({ x1: 262, z1: -440, x2: 262, z2: -328, width: 13 });
+  roads.push({ x1: 390, z1: -440, x2: 390, z2: -328, width: 13 });
 
   // 2. City block buildings (36 blocks spanning 11 distinct districts & 9 architectural styles!)
   const margin = ROAD_WIDTH * 0.5 + SIDEWALK_WIDTH + 3; // 15m from road center
@@ -660,6 +993,31 @@ export function createCityBlueprint(): CityBlueprint {
             seed: rng() * 100,
           });
         }
+        continue;
+      }
+
+      // Landmark Open Park 4: Bayview Observatory Park (-200..-110, -740..-650) in Bayview Heights
+      if (AVENUE_XS[bx] === -200 && STREET_ZS[bz] === -740) {
+        for (let i = 0; i < 10; i++) {
+          const angle = (i / 10) * Math.PI * 2;
+          const r = 24;
+          const px = centerX + Math.cos(angle) * r;
+          const pz = centerZ + Math.sin(angle) * r;
+          palms.push({
+            x: px,
+            y: getGroundHeight(px, pz),
+            z: pz,
+            height: 9.5 + rng() * 3.0,
+            leanX: (rng() - 0.5) * 0.12,
+            leanZ: (rng() - 0.5) * 0.12,
+            seed: rng() * 100,
+          });
+        }
+        continue;
+      }
+
+      // Landmark Open Plaza 5: Everglade Stunt & Drift Plaza (-740..-650, -290..-200)
+      if (AVENUE_XS[bx] === -740 && STREET_ZS[bz] === -290) {
         continue;
       }
 
@@ -789,14 +1147,19 @@ export function createCityBlueprint(): CityBlueprint {
     }
   }
 
-  // 2b. Replace procedural box buildings on the 4 enterable venue blocks (after all block rng() calls complete
+  // 2b. Replace procedural box buildings on all 9 mainland enterable venue blocks (after all block rng() calls complete
   //     so deterministic RNG state is 100% preserved) with the exact multi-wing world-space colliders of the
-  //     unified inside/outside 3D venue buildings (Hotel Solaire, Club Neon, Café Habana, Wynwood Art Gallery)!
+  //     unified inside/outside 3D venue buildings!
   const VENUE_HOST_BLOCKS = [
     { minX: 74, maxX: 135, minZ: -105, maxZ: -22 }, // Hotel Solaire block
     { minX: -15, maxX: 65, minZ: -105, maxZ: -22 }, // Club Neon block
     { minX: -285, maxX: -202, minZ: -35, maxZ: 65 }, // Café Habana block
     { minX: -195, maxX: -112, minZ: -285, maxZ: -202 }, // Wynwood Art Gallery block
+    { minX: -646, maxX: -564, minZ: -196, maxZ: -114 }, // Sol Coast Customs Garage block
+    { minX: -196, maxX: -114, minZ: -106, maxZ: -24 }, // Biscayne Reserve Bank block
+    { minX: -106, maxX: -24, minZ: 74, maxZ: 156 }, // Marina Cove Yacht Club block
+    { minX: -16, maxX: 66, minZ: -286, maxZ: -204 }, // Sunset Arcade & Vinyl Lounge block
+    { minX: -106, maxX: -24, minZ: -646, maxZ: -564 }, // Bayview Sky Lounge & Boutique block
   ];
   for (let i = buildings.length - 1; i >= 0; i--) {
     const b = buildings[i];
@@ -810,11 +1173,17 @@ export function createCityBlueprint(): CityBlueprint {
     }
   }
 
-  // Exact world-space building specs & multi-wing exterior wall footprint colliders for the 4 unified enterable buildings
+  // Exact world-space building specs & multi-wing exterior wall footprint colliders for all 10 unified enterable buildings
   const hotelMainCol: AABB = { minX: 108.0, maxX: 124.0, minZ: -72.0, maxZ: -40.0, minY: 0, maxY: 16.0 };
   const clubMainCol: AABB = { minX: -1.8, maxX: 7.2, minZ: -52.4, maxZ: -44.4, minY: 0, maxY: 5.0 };
   const cafeMainCol: AABB = { minX: -272.9, maxX: -251.9, minZ: 0.4, maxZ: 16.4, minY: 0, maxY: 5.5 };
   const galleryMainCol: AABB = { minX: -183.6, maxX: -167.6, minZ: -239.4, maxZ: -217.4, minY: 0, maxY: 7.0 };
+  const customsMainCol: AABB = { minX: -588.0, maxX: -578.0, minZ: -165.0, maxZ: -145.0, minY: 0, maxY: 6.2 };
+  const bankMainCol: AABB = { minX: -140.0, maxX: -128.0, minZ: -76.0, maxZ: -54.0, minY: 0, maxY: 7.2 };
+  const charterMainCol: AABB = { minX: -48.0, maxX: -38.0, minZ: 105.0, maxZ: 125.0, minY: 0, maxY: 5.8 };
+  const arcadeMainCol: AABB = { minX: -2.0, maxX: 10.0, minZ: -256.0, maxZ: -234.0, minY: 0, maxY: 6.0 };
+  const safehouseMainCol: AABB = { minX: 276.0, maxX: 286.0, minZ: -230.0, maxZ: -214.0, minY: KEY_SOL_BOUNDS.baseY, maxY: KEY_SOL_BOUNDS.baseY + 5.6 };
+  const bayviewMainCol: AABB = { minX: -48.0, maxX: -38.0, minZ: -615.0, maxZ: -595.0, minY: 0, maxY: 6.8 };
 
   buildings.push(
     {
@@ -875,6 +1244,94 @@ export function createCityBlueprint(): CityBlueprint {
       hasRoofSign: true,
       collider: galleryMainCol,
     },
+    {
+      id: 'b-customs',
+      x: -583.0,
+      z: -155.0,
+      width: 10.0,
+      depth: 20.0,
+      height: 6.0,
+      baseY: SIDEWALK_HEIGHT,
+      style: 'warehouse-mural',
+      wallColor: 0x242a34,
+      accentColor: 0xff8a3d,
+      neonColor: 0x2cf3ff,
+      hasRoofSign: true,
+      collider: customsMainCol,
+    },
+    {
+      id: 'b-bank',
+      x: -134.0,
+      z: -65.0,
+      width: 12.0,
+      depth: 22.0,
+      height: 7.0,
+      baseY: SIDEWALK_HEIGHT,
+      style: 'art-deco',
+      wallColor: 0xede8dc,
+      accentColor: 0xd6a54b,
+      neonColor: 0x46f7b4,
+      hasRoofSign: true,
+      collider: bankMainCol,
+    },
+    {
+      id: 'b-charter',
+      x: -43.0,
+      z: 115.0,
+      width: 10.0,
+      depth: 20.0,
+      height: 5.6,
+      baseY: SIDEWALK_HEIGHT,
+      style: 'mediterranean',
+      wallColor: 0xf2f6fa,
+      accentColor: 0x1ea8c6,
+      neonColor: 0x2cf3ff,
+      collider: charterMainCol,
+    },
+    {
+      id: 'b-arcade',
+      x: 4.0,
+      z: -245.0,
+      width: 12.0,
+      depth: 22.0,
+      height: 5.8,
+      baseY: SIDEWALK_HEIGHT,
+      style: 'neon-club',
+      wallColor: 0x1b1533,
+      accentColor: 0xff2e93,
+      neonColor: 0xff2e93,
+      hasRoofSign: true,
+      collider: arcadeMainCol,
+    },
+    {
+      id: 'b-safehouse',
+      x: 281.0,
+      z: -222.0,
+      width: 10.0,
+      depth: 16.0,
+      height: 5.4,
+      baseY: KEY_SOL_BOUNDS.baseY,
+      style: 'villa',
+      wallColor: 0xf8f4ec,
+      accentColor: 0x3ce8f5,
+      neonColor: 0x3ce8f5,
+      collider: safehouseMainCol,
+    },
+    {
+      id: 'b-bayview',
+      x: -43.0,
+      z: -605.0,
+      width: 10.0,
+      depth: 20.0,
+      height: 6.6,
+      baseY: SIDEWALK_HEIGHT,
+      style: 'resort-tower',
+      wallColor: 0xeef3f8,
+      accentColor: 0xffcf5c,
+      neonColor: 0xffcf5c,
+      hasRoofSign: true,
+      collider: bayviewMainCol,
+    },
   );
 
   colliders.push(
@@ -895,12 +1352,35 @@ export function createCityBlueprint(): CityBlueprint {
     galleryMainCol,
     { minX: -181.6, maxX: -165.6, minZ: -252.4, maxZ: -239.4, minY: 0, maxY: 6.2 },
     { minX: -167.6, maxX: -155.6, minZ: -238.4, maxZ: -218.4, minY: 0, maxY: 5.8 },
+    // Sol Coast Customs (Everglade Edge): Showroom, Dual-Bay Workshop & Paint Office
+    customsMainCol,
+    { minX: -606.0, maxX: -588.0, minZ: -167.0, maxZ: -143.0, minY: 0, maxY: 6.4 },
+    { minX: -602.0, maxX: -586.0, minZ: -177.0, maxZ: -165.0, minY: 0, maxY: 5.4 },
+    // Biscayne Reserve Bank (Downtown Biscayne): Teller Hall, Executive Boardroom & Steel Vault
+    bankMainCol,
+    { minX: -146.0, maxX: -130.0, minZ: -54.0, maxZ: -42.0, minY: 0, maxY: 6.0 },
+    { minX: -156.0, maxX: -140.0, minZ: -74.0, maxZ: -56.0, minY: 0, maxY: 6.4 },
+    // Marina Cove Yacht Club (Marina Cove): Charter Desk, Captains' Lounge & Harbor Deck Bar
+    charterMainCol,
+    { minX: -62.0, maxX: -48.0, minZ: 105.0, maxZ: 125.0, minY: 0, maxY: 5.8 },
+    { minX: -60.0, maxX: -44.0, minZ: 93.0, maxZ: 105.0, minY: 0, maxY: 5.4 },
+    // Sunset Arcade & Vinyl Lounge (North Beach): Arcade Floor, Retro Diner & Vinyl Lounge
+    arcadeMainCol,
+    { minX: 10.0, maxX: 24.0, minZ: -255.0, maxZ: -235.0, minY: 0, maxY: 5.8 },
+    { minX: 2.0, maxX: 18.0, minZ: -234.0, maxZ: -222.0, minY: 0, maxY: 5.4 },
+    // Key Sol Villa Safehouse (Key Sol Island): Living Room, Ops Den & Master Suite
+    safehouseMainCol,
+    { minX: 286.0, maxX: 298.0, minZ: -230.0, maxZ: -214.0, minY: KEY_SOL_BOUNDS.baseY, maxY: KEY_SOL_BOUNDS.baseY + 5.6 },
+    { minX: 282.0, maxX: 296.0, minZ: -214.0, maxZ: -204.0, minY: KEY_SOL_BOUNDS.baseY, maxY: KEY_SOL_BOUNDS.baseY + 5.2 },
+    // Bayview Sky Lounge & Boutique (Bayview Heights): Luxury Boutique, Cocktail Terrace & VIP Backroom
+    bayviewMainCol,
+    { minX: -62.0, maxX: -48.0, minZ: -616.0, maxZ: -594.0, minY: 0, maxY: 6.8 },
+    { minX: -60.0, maxX: -44.0, minZ: -594.0, maxZ: -584.0, minY: 0, maxY: 5.8 },
   );
 
-  // 3. Key Sol luxury coastal villas inside the island loop
+  // 3. Key Sol luxury coastal villas inside the island loop (NW slot hosts the enterable Key Sol Villa Safehouse!)
   const villaCoords = [
-    { x: 288, z: -225, w: 22, d: 18, h: 9.5 },
-    { x: 314, z: -225, w: 20, d: 17, h: 11 },
+    { x: 316, z: -225, w: 20, d: 17, h: 11 },
     { x: 288, z: -176, w: 21, d: 19, h: 10 },
     { x: 315, z: -176, w: 22, d: 18, h: 8.5 },
   ];
@@ -925,6 +1405,72 @@ export function createCityBlueprint(): CityBlueprint {
       wallColor: VILLA_WALLS[Math.floor(rng() * VILLA_WALLS.length)],
       accentColor: 0x3ce8f5,
       neonColor: 0x3ce8f5,
+      collider,
+    });
+    colliders.push(collider);
+  }
+
+  // 3b. Starlight Key offshore luxury resort towers & coastal estates
+  const starlightBuildings = [
+    { x: 294, z: -410, w: 24, d: 20, h: 14, style: 'villa' as BuildingStyle },
+    { x: 356, z: -410, w: 26, d: 22, h: 22, style: 'resort-tower' as BuildingStyle },
+    { x: 294, z: -358, w: 22, d: 18, h: 11, style: 'villa' as BuildingStyle },
+    { x: 358, z: -358, w: 22, d: 20, h: 13, style: 'villa' as BuildingStyle },
+  ];
+  for (const sb of starlightBuildings) {
+    const collider: AABB = {
+      minX: sb.x - sb.w * 0.5,
+      maxX: sb.x + sb.w * 0.5,
+      minZ: sb.z - sb.d * 0.5,
+      maxZ: sb.z + sb.d * 0.5,
+      minY: STARLIGHT_KEY_BOUNDS.baseY,
+      maxY: STARLIGHT_KEY_BOUNDS.baseY + sb.h,
+    };
+    buildings.push({
+      id: `starlight-${buildingIdx++}`,
+      x: sb.x,
+      z: sb.z,
+      width: sb.w,
+      depth: sb.d,
+      height: sb.h,
+      baseY: STARLIGHT_KEY_BOUNDS.baseY,
+      style: sb.style,
+      wallColor: sb.style === 'resort-tower' ? 0xf2f7fb : 0xfff5e9,
+      accentColor: 0x2cf3ff,
+      neonColor: sb.style === 'resort-tower' ? 0xff70a6 : 0x3ce8f5,
+      hasRoofSign: sb.style === 'resort-tower',
+      collider,
+    });
+    colliders.push(collider);
+  }
+
+  // 3c. Port Sol Industrial Harbor Cargo Warehouses & Shipping Containers
+  const portBuildings = [
+    { x: -515, z: 224, w: 34, d: 22, h: 11, wall: 0x384454, acc: 0xff8a3d },
+    { x: -425, z: 224, w: 34, d: 22, h: 11, wall: 0x2e3b4a, acc: 0x2cf3ff },
+    { x: -592, z: 230, w: 18, d: 34, h: 9.5, wall: 0x453d38, acc: 0xffcf5c },
+  ];
+  for (const pb of portBuildings) {
+    const collider: AABB = {
+      minX: pb.x - pb.w * 0.5,
+      maxX: pb.x + pb.w * 0.5,
+      minZ: pb.z - pb.d * 0.5,
+      maxZ: pb.z + pb.d * 0.5,
+      minY: PORT_SOL_BOUNDS.baseY,
+      maxY: PORT_SOL_BOUNDS.baseY + pb.h,
+    };
+    buildings.push({
+      id: `port-${buildingIdx++}`,
+      x: pb.x,
+      z: pb.z,
+      width: pb.w,
+      depth: pb.d,
+      height: pb.h,
+      baseY: PORT_SOL_BOUNDS.baseY,
+      style: 'warehouse-mural',
+      wallColor: pb.wall,
+      accentColor: pb.acc,
+      neonColor: pb.acc,
       collider,
     });
     colliders.push(collider);
@@ -1004,9 +1550,9 @@ export function createCityBlueprint(): CityBlueprint {
     }
   }
 
-  // Avenue sidewalk palms along Grove Terrace, Coral Blvd, Collins Way, Neon Ave & North Bay Promenade
-  for (const ax of [-470, -290, -110, -20, 70]) {
-    for (let z = -535; z <= 135; z += 36) {
+  // Avenue sidewalk palms along Palmetto, Sunset Ridge, Grove Terrace, Coral Blvd, Collins Way & Neon Ave
+  for (const ax of [-650, -470, -290, -110, -20, 70]) {
+    for (let z = -715; z <= 135; z += 36) {
       if (STREET_ZS.some((sz) => Math.abs(z - sz) < 16)) continue;
       const px = ax + 11.2;
       palms.push({
@@ -1020,8 +1566,9 @@ export function createCityBlueprint(): CityBlueprint {
       });
     }
   }
-  // North Bay waterfront palms (overlooking Key Sol across turquoise water)
-  for (let z = -572; z <= -220; z += 22) {
+  // North Bay waterfront palms (overlooking Key Sol & Starlight Key across turquoise water)
+  for (let z = -742; z <= -220; z += 24) {
+    if (Math.abs(z - NORTH_CAUSEWAY.centerZ) < 16) continue;
     palms.push({
       x: 151.5,
       y: getGroundHeight(151.5, z),
@@ -1033,8 +1580,9 @@ export function createCityBlueprint(): CityBlueprint {
     });
   }
 
-  // Marina Cove waterfront palms (extended west along Coral Heights & Coconut Grove harbor!)
-  for (let x = -575; x <= 115; x += 26) {
+  // Marina Cove waterfront palms (extended west along Coral Heights, Coconut Grove & Everglade harbor!)
+  for (let x = -755; x <= 115; x += 28) {
+    if (x >= PORT_SOL_BOUNDS.minX - 6 && x <= PORT_SOL_BOUNDS.maxX + 6) continue;
     palms.push({
       x,
       y: getGroundHeight(x, 184),
@@ -1046,17 +1594,19 @@ export function createCityBlueprint(): CityBlueprint {
     });
   }
 
-  // Key Sol Island perimeter palms
+  // Key Sol Island perimeter palms (keep Island Link Bridge at x = 338 clear!)
   for (let x = 252; x <= 348; x += 20) {
-    palms.push({
-      x,
-      y: KEY_SOL_BOUNDS.baseY,
-      z: -266,
-      height: 9 + rng() * 3,
-      leanX: (rng() - 0.5) * 0.1,
-      leanZ: -0.09,
-      seed: rng() * 100,
-    });
+    if (Math.abs(x - ISLAND_LINK_BRIDGE.centerX) > 12) {
+      palms.push({
+        x,
+        y: KEY_SOL_BOUNDS.baseY,
+        z: -266,
+        height: 9 + rng() * 3,
+        leanX: (rng() - 0.5) * 0.1,
+        leanZ: -0.09,
+        seed: rng() * 100,
+      });
+    }
     palms.push({
       x,
       y: KEY_SOL_BOUNDS.baseY,
@@ -1068,9 +1618,33 @@ export function createCityBlueprint(): CityBlueprint {
     });
   }
 
-  // 6. Streetlights along avenues & Causeway (grounded dynamically on rolling hills!)
+  // Starlight Key Island perimeter palms
+  for (let x = 256; x <= 402; x += 22) {
+    palms.push({
+      x,
+      y: STARLIGHT_KEY_BOUNDS.baseY,
+      z: -452,
+      height: 9.5 + rng() * 3,
+      leanX: (rng() - 0.5) * 0.1,
+      leanZ: -0.09,
+      seed: rng() * 100,
+    });
+    if (Math.abs(x - ISLAND_LINK_BRIDGE.centerX) > 12) {
+      palms.push({
+        x,
+        y: STARLIGHT_KEY_BOUNDS.baseY,
+        z: -318,
+        height: 9.5 + rng() * 3,
+        leanX: (rng() - 0.5) * 0.1,
+        leanZ: 0.09,
+        seed: rng() * 100,
+      });
+    }
+  }
+
+  // 6. Streetlights along avenues & Twin Causeways (grounded dynamically on rolling hills!)
   for (const ax of AVENUE_XS) {
-    for (let z = -540; z <= 145; z += 54) {
+    for (let z = -720; z <= 145; z += 54) {
       if (STREET_ZS.some((sz) => Math.abs(z - sz) < 14)) continue;
       const sx = ax - 10.5;
       streetLights.push({
@@ -1082,23 +1656,25 @@ export function createCityBlueprint(): CityBlueprint {
       });
     }
   }
-  // Causeway arch lights
-  for (let x = 165; x <= 235; x += 17.5) {
-    const y = getGroundHeight(x, CAUSEWAY.centerZ);
-    streetLights.push({
-      x,
-      y,
-      z: CAUSEWAY.centerZ - 8.6,
-      yaw: Math.PI,
-      color: 0x3ef2ff,
-    });
-    streetLights.push({
-      x,
-      y,
-      z: CAUSEWAY.centerZ + 8.6,
-      yaw: 0,
-      color: 0xff6da3,
-    });
+  // Key Sol & North Bay Causeway arch lights
+  for (const cw of [CAUSEWAY, NORTH_CAUSEWAY]) {
+    for (let x = 165; x <= 235; x += 17.5) {
+      const y = getGroundHeight(x, cw.centerZ);
+      streetLights.push({
+        x,
+        y,
+        z: cw.centerZ - 8.6,
+        yaw: Math.PI,
+        color: 0x3ef2ff,
+      });
+      streetLights.push({
+        x,
+        y,
+        z: cw.centerZ + 8.6,
+        yaw: 0,
+        color: 0xff6da3,
+      });
+    }
   }
 
   // 7. Beach lifeguard towers & umbrellas following the curving shoreline
@@ -1180,14 +1756,37 @@ export function createCityBlueprint(): CityBlueprint {
   const baseIdx = trafficNodes.length;
   const causewayStreetIdx = STREET_ZS.indexOf(-200);
   const oceanNorthIdx = gridNodeId(AVENUE_XS.length - 1, causewayStreetIdx); // (140, -200)
+  const northCausewayStreetIdx = STREET_ZS.indexOf(-380);
+  const oceanNorthBayIdx = gridNodeId(AVENUE_XS.length - 1, northCausewayStreetIdx); // (140, -380)
+
   trafficNodes.push(
     { id: baseIdx + 0, x: 262, z: -200, neighbors: [oceanNorthIdx, baseIdx + 1, baseIdx + 4] },
     { id: baseIdx + 1, x: 262, z: -255, neighbors: [baseIdx + 0, baseIdx + 2] },
-    { id: baseIdx + 2, x: 338, z: -255, neighbors: [baseIdx + 1, baseIdx + 3] },
+    { id: baseIdx + 2, x: 338, z: -255, neighbors: [baseIdx + 1, baseIdx + 3, baseIdx + 10] }, // Links north to Starlight Key!
     { id: baseIdx + 3, x: 338, z: -145, neighbors: [baseIdx + 2, baseIdx + 4] },
     { id: baseIdx + 4, x: 262, z: -145, neighbors: [baseIdx + 3, baseIdx + 0] },
+    // Starlight Key island loop + North Bay Causeway + Island Link Bridge
+    { id: baseIdx + 5, x: 262, z: -380, neighbors: [oceanNorthBayIdx, baseIdx + 6, baseIdx + 9] },
+    { id: baseIdx + 6, x: 262, z: -440, neighbors: [baseIdx + 5, baseIdx + 7] },
+    { id: baseIdx + 7, x: 390, z: -440, neighbors: [baseIdx + 6, baseIdx + 8] },
+    { id: baseIdx + 8, x: 390, z: -328, neighbors: [baseIdx + 7, baseIdx + 10] },
+    { id: baseIdx + 9, x: 262, z: -328, neighbors: [baseIdx + 5, baseIdx + 10] },
+    { id: baseIdx + 10, x: 338, z: -328, neighbors: [baseIdx + 8, baseIdx + 9, baseIdx + 2] },
   );
   trafficNodes[oceanNorthIdx].neighbors.push(baseIdx + 0);
+  trafficNodes[oceanNorthBayIdx].neighbors.push(baseIdx + 5);
+
+  // Connect Port Sol Cargo Terminal loop into traffic network
+  const portBase = trafficNodes.length;
+  const marinaStreetIdx = STREET_ZS.indexOf(160);
+  const sunsetMarinaIdx = gridNodeId(AVENUE_XS.indexOf(-560), marinaStreetIdx);
+  const coralMarinaIdx = gridNodeId(AVENUE_XS.indexOf(-380), marinaStreetIdx);
+  trafficNodes.push(
+    { id: portBase + 0, x: -560, z: 258, neighbors: [sunsetMarinaIdx, portBase + 1] },
+    { id: portBase + 1, x: -380, z: 258, neighbors: [coralMarinaIdx, portBase + 0] },
+  );
+  trafficNodes[sunsetMarinaIdx].neighbors.push(portBase + 0);
+  trafficNodes[coralMarinaIdx].neighbors.push(portBase + 1);
 
   // 10. Deterministic Street, Park, Beach, Pier & Storefront Props + Tight 2D OBB Colliders!
   //     Every physical outdoor object shares ONE single source of truth for visuals & modern OBB collision!
@@ -1369,6 +1968,24 @@ export function createCityBlueprint(): CityBlueprint {
     // Wynwood Art Gallery (wallX: -183.6, centerZ: -228.4, facing -X)
     { cx: -185.2, cz: -231.6, halfW: 0.28, halfD: 0.28, rotY: 0 },
     { cx: -185.2, cz: -225.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    // Sol Coast Customs (wallX: -578.0, centerZ: -155.0, facing +X)
+    { cx: -576.4, cz: -158.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    { cx: -576.4, cz: -151.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    // Biscayne Reserve Bank (wallX: -128.0, centerZ: -65.0, facing +X)
+    { cx: -126.4, cz: -68.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    { cx: -126.4, cz: -61.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    // Marina Cove Yacht Club (wallX: -38.0, centerZ: 115.0, facing +X)
+    { cx: -36.4, cz: 111.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    { cx: -36.4, cz: 118.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    // Sunset Arcade & Vinyl Lounge (wallX: -2.0, centerZ: -245.0, facing -X)
+    { cx: -3.6, cz: -248.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    { cx: -3.6, cz: -241.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    // Key Sol Villa Safehouse (wallX: 276.0, centerZ: -222.0, facing -X)
+    { cx: 274.4, cz: -225.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    { cx: 274.4, cz: -218.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    // Bayview Sky Lounge & Boutique (wallX: -38.0, centerZ: -605.0, facing +X)
+    { cx: -36.4, cz: -608.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    { cx: -36.4, cz: -601.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
   ];
   propObbs.push(...storefrontPropObbs);
 

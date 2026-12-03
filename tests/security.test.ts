@@ -104,4 +104,23 @@ describe('Asset Pipeline Security Helpers (safe-net)', () => {
       fs.rmSync(tmpBase, { recursive: true, force: true });
     }
   });
+
+  it('contains zero third-party franchise trademark references across source and UI files', () => {
+    const repoRoot = path.resolve(__dirname, '..');
+    const forbidden = /\b(gta|grand\s+theft|rockstar|vice\s+city)\b/i;
+    const scanDir = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          scanDir(full);
+        } else if (/\.(ts|tsx|css|html|md)$/.test(entry.name)) {
+          const text = String(fs.readFileSync(full, 'utf8'));
+          expect(forbidden.test(text), `Unexpected trademark reference in ${full}`).toBe(false);
+        }
+      }
+    };
+    scanDir(path.join(repoRoot, 'src'));
+    expect(forbidden.test(String(fs.readFileSync(path.join(repoRoot, 'index.html'), 'utf8')))).toBe(false);
+    expect(forbidden.test(String(fs.readFileSync(path.join(repoRoot, 'README.md'), 'utf8')))).toBe(false);
+  });
 });

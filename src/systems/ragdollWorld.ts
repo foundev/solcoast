@@ -186,7 +186,7 @@ export class RagdollPhysicsWorld {
 
   public static async create(blueprint: CityBlueprint): Promise<RagdollPhysicsWorld> {
     await RAPIER.init();
-    // Slightly punchier gravity (-15.5 m/s²) gives weighty, grounded GTA-style impacts without floatiness
+    // Slightly punchier gravity (-15.5 m/s²) gives weighty, grounded impacts without floatiness
     const world = new RAPIER.World({ x: 0, y: -15.5, z: 0 });
     const instance = new RagdollPhysicsWorld(world);
     instance.buildStaticWorldColliders(blueprint);
@@ -744,7 +744,7 @@ export class RagdollPhysicsWorld {
     }
 
     // Apply Rapier body world rotations in strict parent->child order WITH anatomical limits & active muscle tone!
-    // This keeps GTA-style realistic body cohesion so necks, spines, elbows, and knees NEVER look broken!
+    // This keeps realistic body cohesion so necks, spines, elbows, and knees NEVER look broken!
     for (const limb of r.limbs) {
       const rot = limb.body.rotation();
       _qBody.set(rot.x, rot.y, rot.z, rot.w);

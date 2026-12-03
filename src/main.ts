@@ -38,6 +38,7 @@ import {
   createVehicleState,
   getModelDisplayName,
   resolveVehiclePairCollisions,
+  speedToMph,
   stepVehiclePhysics,
   type VehicleMeshHandles,
   type VehicleState,
@@ -51,6 +52,8 @@ import {
   saveWorld,
   serializeWorldState,
 } from './systems/persistence';
+import { PursuitManager, createPursuitRenderer } from './systems/pursuit';
+import { WorldActivityManager, createWorldActivityVisuals } from './systems/worldActivities';
 // Type-only: the real module (and its 4.3 MB Rapier3D WASM chunk) is
 // dynamic-imported lazily in bootstrap() — see ensureRagdollWorld().
 import type { RagdollPhysicsWorld } from './systems/ragdollWorld';
@@ -100,10 +103,10 @@ async function bootstrap(): Promise<void> {
   const hudEl = document.getElementById('hud');
 
   const tips = [
-    'Tip: Press [E] at Hotel Solaire, Club Neon, Café Habana, or Wynwood Gallery to step inside.',
-    'Tip: Pull straight into Club Neon’s rear VIP Parking Lot off the east avenue or north street.',
-    'Tip: Check in with Concierge Elena at Hotel Solaire’s 1F front desk to unlock Suite 201 & the 3F Penthouse.',
-    'Tip: Press [T] anytime to cycle between Sunset Golden Hour, Midday, and Neon Midnight.',
+    'Tip: Explore 10 enterable multi-room buildings across 18 districts — from Biscayne Reserve Bank to Sol Coast Customs.',
+    'Tip: Pull into any orange Respray Bay in a car and press [E] to swap paint and clear City Heat.',
+    'Tip: Hunt down 14 spinning Cash Stashes, 8 Stunt Jump Ramps, and 8 Speed Traps across Sol Coast and Starlight Key.',
+    'Tip: Take on multi-stage Heist, Smuggler & Pursuit missions by approaching cyan beacons and pressing [E].',
   ];
   if (loadingTip) {
     loadingTip.textContent = tips[Math.floor(Math.random() * tips.length)];
@@ -149,6 +152,8 @@ async function bootstrap(): Promise<void> {
   const streetProps = buildStreetProps(scene, blueprint);
   const beaconRenderer = createMissionBeacons(scene);
   const interiorSystem = createInteriorSystem(scene);
+  const worldActivityVisuals = createWorldActivityVisuals(scene);
+  const pursuitRenderer = createPursuitRenderer(scene);
 
   // Create all drivable vehicles: 8 coastal fleet cars + 7 Club Neon VIP Parking Lot cars!
   const vipLotConfigs = blueprint.parkedLotCars.map((pc, idx) =>
@@ -170,8 +175,11 @@ async function bootstrap(): Promise<void> {
   const activeHeadlights = createActiveHeadlightRig(scene);
   let commandeeredCounter = 0;
 
-  // Player, missions & persistent world state
+  // Player, missions, world activities, pursuit & persistent world state
   const missions = new MissionManager();
+  const worldActivities = new WorldActivityManager();
+  const pursuit = new PursuitManager();
+  let sprintBoostTimer = 0;
   let cash = 1500;
   let timeOfDayHours = TIME_PRESETS[0].hour;
   let timePresetIdx = 0;
@@ -222,15 +230,17 @@ async function bootstrap(): Promise<void> {
     }
     saved.discoveredDistricts.forEach((d) => discoveredDistricts.add(d));
     saved.hotelKeycards?.forEach((k) => ownedKeycards.add(k));
+    saved.collectedStashes?.forEach((s) => worldActivities.collectedStashes.add(s));
+    saved.completedRamps?.forEach((r) => worldActivities.completedRamps.add(r));
   }
 
   const playerMesh = createPlayerMesh(scene);
 
-  // Ambient AI traffic cars (68 across 7 real 3D models with invisible horizon streaming),
-  // 144 varied locals & joggers across 36 citywide stroll corridors, & 13 coastal boats/ships
-  const trafficCars = createTrafficCars(blueprint.trafficNodes, 68);
+  // Ambient AI traffic cars (96 across 7 real 3D models with invisible horizon streaming),
+  // 192 varied locals & joggers across 48 citywide stroll corridors, & 13 coastal boats/ships
+  const trafficCars = createTrafficCars(blueprint.trafficNodes, 96);
   const trafficMeshes = createTrafficMeshes(trafficCars, scene);
-  const pedestrians = createPedestrians(144);
+  const pedestrians = createPedestrians(192);
   const pedestrianMeshes = createPedestrianMeshes(pedestrians, scene);
   const coastalBoats = createCoastalBoatFleet();
   const boatMeshes = createCoastalBoatMeshes(coastalBoats, scene, () => cityHandles.hideFallbackYachts());
@@ -281,6 +291,7 @@ async function bootstrap(): Promise<void> {
   }
 
   trafficMeshes.attachGltfCars((kind) => assets.cloneCarModel(kind));
+  pursuitRenderer.attachGltfCars((kind) => assets.cloneCarModel(kind));
   cityHandles.attachParkedLotCars((kind) => assets.cloneCarModel(kind));
   boatMeshes.attachGltfBoats((kind) => assets.cloneBoatModel(kind));
 
@@ -302,6 +313,7 @@ async function bootstrap(): Promise<void> {
     cityHandles.attachShowcaseBuildings(propsMap);
     cityHandles.attachWorldProps(propsMap);
     streetProps.attachGltfProps(propsMap);
+    worldActivityVisuals.attachProps(propsMap);
   }
   interiorSystem.applyPbrTextures(interiorTexMap);
   cityHandles.applyShowcaseTextures(interiorTexMap);
@@ -356,6 +368,8 @@ async function bootstrap(): Promise<void> {
     pedestrianMeshes.root.visible = visible;
     boatMeshes.root.visible = visible;
     beaconRenderer.root.visible = visible;
+    worldActivityVisuals.root.visible = visible;
+    pursuitRenderer.root.visible = visible;
     for (const vm of vehicleMeshes.values()) {
       vm.root.visible = visible;
     }
@@ -382,6 +396,8 @@ async function bootstrap(): Promise<void> {
       missions,
       discoveredDistricts,
       hotelKeycards: ownedKeycards,
+      collectedStashes: worldActivities.collectedStashes,
+      completedRamps: worldActivities.completedRamps,
     });
     if (saveWorld(payload) && showBadge) {
       hud.flashSaved();
@@ -539,9 +555,37 @@ async function bootstrap(): Promise<void> {
     if (snap.cancelMissionPressed && missions.active) {
       const cancelled = missions.cancelMission();
       if (cancelled) {
+        pursuit.clearHeat();
         hud.showToast(`Cancelled ${cancelled.title} — back to free roam.`, 'warn');
       }
     }
+
+    if (sprintBoostTimer > 0) {
+      sprintBoostTimer = Math.max(0, sprintBoostTimer - dt);
+    }
+
+    const handleMissionEvent = (
+      missionEvent: ReturnType<MissionManager['update']>,
+      wx: number,
+      wz: number,
+    ) => {
+      if (!missionEvent) return;
+      if (missionEvent.setHeatLevel !== undefined) {
+        pursuit.setHeat(missionEvent.setHeatLevel, blueprint.trafficNodes, wx, wz);
+      }
+      if (missionEvent.type === 'complete') {
+        cash += missionEvent.rewardCash ?? 0;
+        sound.playChime('complete');
+        hud.showToast(missionEvent.message, 'success');
+        persistNow(true);
+      } else if (missionEvent.type === 'step') {
+        sound.playChime('checkpoint');
+        hud.showToast(missionEvent.message, 'info');
+      } else if (missionEvent.type === 'fail') {
+        sound.playChime('fail');
+        hud.showToast(missionEvent.message, 'warn');
+      }
+    };
 
     cameraCtrl.applyLookInput(snap.mouseDX, snap.mouseDY, snap.wheelDelta);
     if (interiorTransitionCooldown > 0) {
@@ -567,8 +611,18 @@ async function bootstrap(): Promise<void> {
         (e) => !e.requiredKeycard || ownedKeycards.has(e.requiredKeycard),
       );
 
+      const indoorMissionPrompt = missions.getInteractPrompt(
+        player.x,
+        player.z,
+        null,
+        def.id,
+        pursuit.heatLevel,
+      );
+
       let promptText: string | null = null;
-      if (nearExit) {
+      if (indoorMissionPrompt) {
+        promptText = indoorMissionPrompt;
+      } else if (nearExit) {
         promptText = `Exit to ${def.districtLabel}`;
       } else if (nearbyElevator && def.elevators && def.elevators.length > 1) {
         const curIdx = accessibleElevators.findIndex((e) => e.floor === currentFloor);
@@ -648,7 +702,15 @@ async function bootstrap(): Promise<void> {
       }
 
       if (snap.interactPressed && interiorTransitionCooldown <= 0) {
-        if (nearExit) {
+        if (indoorMissionPrompt) {
+          interactConsumed = true;
+          const mEv = missions.update(0, player.x, player.z, null, {
+            activeInteriorId: def.id,
+            interactPressed: true,
+            heatLevel: pursuit.heatLevel,
+          });
+          handleMissionEvent(mEv, def.entranceX, def.entranceZ);
+        } else if (nearExit) {
           // Step back outside onto the city sidewalk — consume interact so we NEVER re-enter on the same frame!
           interactConsumed = true;
           interiorTransitionCooldown = 0.4;
@@ -711,7 +773,31 @@ async function bootstrap(): Promise<void> {
           const count = npcTalkCounts.get(nearbyNpc.id) ?? 0;
           npcTalkCounts.set(nearbyNpc.id, count + 1);
 
-          if (nearbyNpc.id === 'solaire-concierge' && !ownedKeycards.has('hotel-suite-201')) {
+          if (nearbyNpc.id === 'safehouse-mina') {
+            if (pursuit.heatLevel > 0) {
+              pursuit.clearHeat();
+              sound.playChime('complete');
+              hud.showToast('Mina: "Laid low at Key Sol Villa — City Heat cleared & world saved!"', 'success');
+            } else {
+              sound.playChime('checkpoint');
+              hud.showToast(nearbyNpc.lines[count % nearbyNpc.lines.length], 'info');
+            }
+            persistNow(true);
+          } else if (nearbyNpc.id === 'customs-rico') {
+            if (cash >= 100) {
+              cash -= 100;
+              pursuit.clearHeat();
+              sound.playChime('paint');
+              hud.showToast(
+                'Rico tuned your specs & wiped your city alert profile (-$100)! Pull into the orange bay outside for a fresh coat.',
+                'success',
+              );
+              persistNow(false);
+            } else {
+              sound.playChime('checkpoint');
+              hud.showToast(nearbyNpc.lines[count % nearbyNpc.lines.length], 'info');
+            }
+          } else if (nearbyNpc.id === 'solaire-concierge' && !ownedKeycards.has('hotel-suite-201')) {
             if (cash >= 150) {
               cash -= 150;
               ownedKeycards.add('hotel-suite-201');
@@ -817,6 +903,15 @@ async function bootstrap(): Promise<void> {
         trafficMeshes.syncFromState(trafficCars, skyRes.nightFactor, pWorld.x, pWorld.z);
         pedestrianMeshes.syncFromState(pedestrians, dt, pWorld.x, pWorld.z, ragdollWorld);
         boatMeshes.update(elapsed, dt, skyRes.nightFactor);
+        beaconRenderer.update(elapsed, missions, activeInterior.id);
+        const indoorAutoEv = missions.update(dt, player.x, player.z, null, {
+          activeInteriorId: activeInterior.id,
+          interactPressed: false,
+          heatLevel: pursuit.heatLevel,
+        });
+        handleMissionEvent(indoorAutoEv, activeInterior.entranceX, activeInterior.entranceZ);
+        pursuit.update(dt, activeInterior.entranceX, activeInterior.entranceZ, blueprint.trafficNodes, blueprint.colliders, true);
+        pursuitRenderer.sync(pursuit, elapsed);
 
         interiorSystem.update(
           elapsed,
@@ -910,6 +1005,9 @@ async function bootstrap(): Promise<void> {
           vehicles,
           missions,
           promptText,
+          heatLevel: pursuit.heatLevel,
+          collectedStashCount: worldActivities.collectedStashes.size,
+          activeInteriorId: activeInterior.id,
           fps: currentFps,
           drawCalls: lastDrawCalls,
         });
@@ -922,6 +1020,8 @@ async function bootstrap(): Promise<void> {
           activeInterior,
           openDoorIds,
           ownedKeycards,
+          worldActivities.collectedStashes,
+          pursuit.cruisers,
         );
 
         renderer.render(scene, camera);
@@ -946,7 +1046,16 @@ async function bootstrap(): Promise<void> {
       }
     }
 
+    const outdoorMissionPrompt = missions.getInteractPrompt(
+      player.x,
+      player.z,
+      player.vehicleId,
+      null,
+      pursuit.heatLevel,
+    );
     const nearbyMission = missions.findNearbyStartBeacon(player.x, player.z);
+    const nearbyResprayBay = activeVehicle ? worldActivities.findNearbyResprayBay(activeVehicle.x, activeVehicle.z) : null;
+    const nearbyStation = !activeVehicle && !player.rapierControlled ? worldActivities.findNearbyStation(player.x, player.z) : null;
     const nearbyEntrance =
       !activeVehicle && !player.rapierControlled ? findNearbyBuildingEntrance(player.x, player.z) : null;
     const nearbyCar = activeVehicle ? null : findNearestVehicle(player.x, player.z, vehicles);
@@ -955,9 +1064,15 @@ async function bootstrap(): Promise<void> {
       nearbyTraffic !== null && (nearbyCar === null || nearbyTraffic.dist < nearbyCar.dist);
 
     let promptText: string | null = null;
-    if (nearbyMission) {
+    if (outdoorMissionPrompt) {
+      promptText = outdoorMissionPrompt;
+    } else if (nearbyMission) {
       const doneTag = missions.completedIds.has(nearbyMission.id) ? ' (Replay)' : '';
       promptText = `Start Mission: ${nearbyMission.title}${doneTag} — $${nearbyMission.rewardCash.toLocaleString()}`;
+    } else if (nearbyResprayBay) {
+      promptText = `${nearbyResprayBay.name} — Respray & Clear Heat ($${nearbyResprayBay.cost})`;
+    } else if (nearbyStation) {
+      promptText = nearbyStation.prompt;
     } else if (nearbyEntrance) {
       promptText = `Enter ${nearbyEntrance.name}`;
     } else if (!activeVehicle && preferTraffic && nearbyTraffic) {
@@ -969,13 +1084,64 @@ async function bootstrap(): Promise<void> {
     }
 
     if (snap.interactPressed && !interactConsumed) {
-      if (nearbyMission) {
+      if (outdoorMissionPrompt) {
+        interactConsumed = true;
+        const speedMph = activeVehicle ? speedToMph(activeVehicle.speed) : 0;
+        const mEv = missions.update(0, player.x, player.z, player.vehicleId, {
+          activeInteriorId: null,
+          interactPressed: true,
+          speedMph,
+          heatLevel: pursuit.heatLevel,
+        });
+        handleMissionEvent(mEv, player.x, player.z);
+      } else if (nearbyMission) {
         const started = missions.startMission(nearbyMission.id);
         if (started) {
           sound.playChime('checkpoint');
           hud.showToast(`Mission Started: ${started.title} — ${started.description}`, 'success');
         }
+      } else if (nearbyResprayBay && activeVehicle) {
+        interactConsumed = true;
+        const ev = worldActivities.interactResprayBay(nearbyResprayBay, cash);
+        if (ev.costCash) {
+          cash -= ev.costCash;
+          if (ev.cyclePaint) {
+            activeVehicle.paintIndex = (activeVehicle.paintIndex + 1) % PAINT_FINISHES.length;
+            vehicleMeshes.get(activeVehicle.id)?.applyPaint(activeVehicle.paintIndex);
+          }
+          if (ev.clearHeat) {
+            pursuit.clearHeat();
+          }
+          sound.playChime('complete');
+          hud.showToast(ev.message, 'success');
+          persistNow(false);
+        } else {
+          sound.playChime('fail');
+          hud.showToast(ev.message, 'warn');
+        }
+      } else if (nearbyStation) {
+        interactConsumed = true;
+        const ev = worldActivities.interactStation(nearbyStation, cash);
+        if (ev.costCash) cash -= ev.costCash;
+        if (ev.rewardCash) cash += ev.rewardCash;
+        if (ev.sprintBoostSec) sprintBoostTimer = Math.max(sprintBoostTimer, ev.sprintBoostSec);
+        if (ev.teleportTo) {
+          player.x = ev.teleportTo.x;
+          player.z = ev.teleportTo.z;
+          player.y = getGroundHeight(ev.teleportTo.x, ev.teleportTo.z);
+          player.yaw = ev.teleportTo.yaw;
+          cameraCtrl.yaw = ev.teleportTo.yaw;
+          cameraCtrl.snap();
+        }
+        sound.playChime(ev.rewardCash || ev.costCash ? 'complete' : 'checkpoint');
+        hud.showToast(ev.message, ev.rewardCash || ev.costCash ? 'success' : 'info');
+        persistNow(false);
       } else if (nearbyEntrance && interiorTransitionCooldown <= 0) {
+        // Stepping inside Key Sol Villa Safehouse automatically lays low and clears City Heat!
+        if (nearbyEntrance.id === 'keysol-safehouse' && pursuit.heatLevel > 0) {
+          pursuit.clearHeat();
+          hud.showToast('Laid low inside Key Sol Villa Safehouse — City Heat cleared!', 'success');
+        }
         // Step inside the building interior (keep the live outdoor 3D world visible outside the windows!)
         interiorTransitionCooldown = 0.4;
         activeInterior = nearbyEntrance;
@@ -1191,7 +1357,7 @@ async function bootstrap(): Promise<void> {
         {
           forward: snap.forward,
           right: snap.right,
-          sprint: snap.sprint,
+          sprint: snap.sprint || sprintBoostTimer > 0,
           jump: snap.handbrakeOrJump,
           cameraYaw: cameraCtrl.yaw,
         },
@@ -1306,19 +1472,41 @@ async function bootstrap(): Promise<void> {
       }
     }
 
-    const missionEvent = missions.update(dt, player.x, player.z, player.vehicleId);
-    if (missionEvent) {
-      if (missionEvent.type === 'complete') {
-        cash += missionEvent.rewardCash ?? 0;
+    const speedMph = activeVehicle ? speedToMph(activeVehicle.speed) : 0;
+    const missionEvent = missions.update(dt, player.x, player.z, player.vehicleId, {
+      activeInteriorId: null,
+      interactPressed: false,
+      speedMph,
+      heatLevel: pursuit.heatLevel,
+    });
+    handleMissionEvent(missionEvent, player.x, player.z);
+
+    // Update interactive world activities (Cash Stashes, Stunt Jump Ramps, Speed Traps)
+    const activityEvent = worldActivities.update(dt, player.x, player.y, player.z, activeVehicle);
+    if (activityEvent) {
+      if (activityEvent.rewardCash) cash += activityEvent.rewardCash;
+      sound.playChime(activityEvent.type === 'stash' || activityEvent.type === 'stunt' ? 'complete' : 'checkpoint');
+      hud.showToast(activityEvent.message, 'success');
+      persistNow(false);
+    }
+
+    // Update active Patrol Pursuit Interceptors when City Heat > 0
+    const pursuitEvent = pursuit.update(
+      dt,
+      player.x,
+      player.z,
+      blueprint.trafficNodes,
+      blueprint.colliders,
+      false,
+    );
+    if (pursuitEvent?.message) {
+      if (pursuitEvent.type === 'evaded' || pursuitEvent.type === 'heat-dropped') {
         sound.playChime('complete');
-        hud.showToast(missionEvent.message, 'success');
-        persistNow(true);
-      } else if (missionEvent.type === 'step') {
-        sound.playChime('checkpoint');
-        hud.showToast(missionEvent.message, 'info');
-      } else if (missionEvent.type === 'fail') {
-        sound.playChime('fail');
-        hud.showToast(missionEvent.message, 'warn');
+        hud.showToast(pursuitEvent.message, 'success');
+      } else if (pursuitEvent.type === 'contact') {
+        sound.playImpact('car', 0.65);
+        cameraCtrl.addImpactShake(0.24);
+        hud.showToast(pursuitEvent.message, 'warn');
       }
     }
 
@@ -1366,7 +1554,9 @@ async function bootstrap(): Promise<void> {
     trafficMeshes.syncFromState(trafficCars, skyRes.nightFactor, player.x, player.z);
     pedestrianMeshes.syncFromState(pedestrians, dt, player.x, player.z, ragdollWorld);
     boatMeshes.update(elapsed, dt, skyRes.nightFactor);
-    beaconRenderer.update(elapsed, missions);
+    beaconRenderer.update(elapsed, missions, null);
+    worldActivityVisuals.update(elapsed, worldActivities, player.x, player.z);
+    pursuitRenderer.sync(pursuit, elapsed);
     interiorSystem.update(elapsed, dt, null, player.x, player.z);
 
     cameraCtrl.update(camera, dt, player, activeVehicle);
@@ -1454,10 +1644,24 @@ async function bootstrap(): Promise<void> {
       vehicles,
       missions,
       promptText,
+      heatLevel: pursuit.heatLevel,
+      collectedStashCount: worldActivities.collectedStashes.size,
+      activeInteriorId: null,
       fps: currentFps,
       drawCalls: lastDrawCalls,
     });
-    minimap.render(blueprint, player, vehicles, trafficCars, missions);
+    minimap.render(
+      blueprint,
+      player,
+      vehicles,
+      trafficCars,
+      missions,
+      null,
+      openDoorIds,
+      ownedKeycards,
+      worldActivities.collectedStashes,
+      pursuit.cruisers,
+    );
 
     renderer.render(scene, camera);
     lastDrawCalls = renderer.info.render.calls;

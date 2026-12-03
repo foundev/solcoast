@@ -120,6 +120,29 @@ body {
   border: 1px solid rgba(44, 243, 255, 0.32);
 }
 
+.heat-badge {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 42, 85, 0.24);
+  color: #ff6b8b;
+  border: 1px solid rgba(255, 42, 85, 0.65);
+  animation: heatPulse 0.8s ease-in-out infinite alternate;
+}
+
+@keyframes heatPulse {
+  from {
+    box-shadow: 0 0 6px rgba(255, 42, 85, 0.35);
+    color: #ff7a96;
+  }
+  to {
+    box-shadow: 0 0 14px rgba(44, 243, 255, 0.55);
+    color: #8af7ff;
+  }
+}
+
 .pill-time {
   background: rgba(255, 94, 142, 0.18);
   color: #ffc2d4;

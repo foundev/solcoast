@@ -258,7 +258,7 @@ export function resolveCarVsCarSAT(a: RigidCarBody, b: RigidCarBody): CarCollisi
   // So rotational velocity at (rx, rz) is: vx_rot = -yawRate * rz, vz_rot = +yawRate * rx!
   // And torque from force (fx, fz) at (rx, rz) is: tau = rx * fz - rz * fx!
   // Effective automotive yaw inertia (heavy front engine + chassis frame resists over-spinning
-  // while transferring punchy GTA-style linear shove AND crisp PIT-maneuver spin!)
+  // while transferring punchy arcade-sim linear shove AND crisp PIT-maneuver spin!)
   const wA = hwA * 2;
   const lA = hlA * 2;
   const wB = hwB * 2;

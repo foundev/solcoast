@@ -14,7 +14,11 @@ export type DistrictId =
   | 'north-beach'
   | 'sunset-hills'
   | 'coconut-grove'
-  | 'north-highlands';
+  | 'north-highlands'
+  | 'starlight-key'
+  | 'port-sol'
+  | 'everglade-edge'
+  | 'bayview-heights';
 
 export interface DistrictInfo {
   id: DistrictId;

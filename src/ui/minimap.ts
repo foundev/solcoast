@@ -1,7 +1,16 @@
 import type { PlayerState } from '../entities/player';
 import type { TrafficCarState } from '../entities/traffic';
 import type { VehicleState } from '../entities/vehicle';
-import { CAUSEWAY, KEY_SOL_BOUNDS, SOUTH_PIER } from '../world/cityData';
+import {
+  CAUSEWAY,
+  ISLAND_LINK_BRIDGE,
+  KEY_SOL_BOUNDS,
+  MAINLAND_BOUNDS,
+  NORTH_CAUSEWAY,
+  PORT_SOL_BOUNDS,
+  SOUTH_PIER,
+  STARLIGHT_KEY_BOUNDS,
+} from '../world/cityData';
 import {
   INTERIORS,
   getFloorFromPlayerY,
@@ -10,12 +19,14 @@ import {
 } from '../world/interiors';
 import type { CityBlueprint } from '../world/types';
 import { MISSIONS, type MissionManager } from '../systems/missions';
+import type { PursuitCruiser } from '../systems/pursuit';
+import { CASH_STASHES, RESPRAY_BAYS } from '../systems/worldActivities';
 
-const WORLD_MIN_X = -640;
-const WORLD_MAX_X = 430;
-const WORLD_MIN_Z = -630;
-const WORLD_MAX_Z = 320;
-const CACHE_SCALE = 0.55; // pixels per meter on pre-rendered static map
+const WORLD_MIN_X = -820;
+const WORLD_MAX_X = 460;
+const WORLD_MIN_Z = -800;
+const WORLD_MAX_Z = 340;
+const CACHE_SCALE = 0.5; // pixels per meter on pre-rendered static map
 
 export class MinimapRenderer {
   private readonly ctx: CanvasRenderingContext2D;
@@ -44,7 +55,21 @@ export class MinimapRenderer {
     ctx.fillRect(0, 0, w, h);
 
     ctx.fillStyle = '#1b263b';
-    ctx.fillRect(px(-608), pz(-590), 764 * CACHE_SCALE, 782 * CACHE_SCALE);
+    ctx.fillRect(
+      px(MAINLAND_BOUNDS.minX),
+      pz(MAINLAND_BOUNDS.minZ),
+      (MAINLAND_BOUNDS.maxX - MAINLAND_BOUNDS.minX) * CACHE_SCALE,
+      (MAINLAND_BOUNDS.maxZ - MAINLAND_BOUNDS.minZ) * CACHE_SCALE,
+    );
+
+    // Port Sol Cargo Terminal Peninsula
+    ctx.fillStyle = '#2d3748';
+    ctx.fillRect(
+      px(PORT_SOL_BOUNDS.minX),
+      pz(PORT_SOL_BOUNDS.minZ),
+      (PORT_SOL_BOUNDS.maxX - PORT_SOL_BOUNDS.minX) * CACHE_SCALE,
+      (PORT_SOL_BOUNDS.maxZ - PORT_SOL_BOUNDS.minZ) * CACHE_SCALE,
+    );
 
     ctx.fillStyle = '#a98e62';
     ctx.fillRect(px(165), pz(-184), 46 * CACHE_SCALE, 376 * CACHE_SCALE);
@@ -56,12 +81,23 @@ export class MinimapRenderer {
       (KEY_SOL_BOUNDS.maxX - KEY_SOL_BOUNDS.minX) * CACHE_SCALE,
       (KEY_SOL_BOUNDS.maxZ - KEY_SOL_BOUNDS.minZ) * CACHE_SCALE,
     );
+    // Starlight Key Resort Island
+    ctx.fillRect(
+      px(STARLIGHT_KEY_BOUNDS.minX),
+      pz(STARLIGHT_KEY_BOUNDS.minZ),
+      (STARLIGHT_KEY_BOUNDS.maxX - STARLIGHT_KEY_BOUNDS.minX) * CACHE_SCALE,
+      (STARLIGHT_KEY_BOUNDS.maxZ - STARLIGHT_KEY_BOUNDS.minZ) * CACHE_SCALE,
+    );
 
-    // Palm Plaza, Coral Park & Grove Botanical Park green squares
+    // Palm Plaza, Coral Park, Grove Botanical Park, Bayview Observatory Park green squares
     ctx.fillStyle = '#235e45';
     ctx.fillRect(px(-8), pz(-8), 66 * CACHE_SCALE, 66 * CACHE_SCALE);
     ctx.fillRect(px(-368), pz(-8), 66 * CACHE_SCALE, 66 * CACHE_SCALE);
     ctx.fillRect(px(-548), pz(-98), 66 * CACHE_SCALE, 66 * CACHE_SCALE);
+    ctx.fillRect(px(-188), pz(-728), 66 * CACHE_SCALE, 66 * CACHE_SCALE);
+    // Everglade Stunt Plaza
+    ctx.fillStyle = '#2c3445';
+    ctx.fillRect(px(-728), pz(-278), 66 * CACHE_SCALE, 66 * CACHE_SCALE);
 
     ctx.fillStyle = '#8b6546';
     ctx.fillRect(
@@ -81,11 +117,24 @@ export class MinimapRenderer {
       ctx.stroke();
     }
 
+    // Twin Neon Causeways & Island Link Bridge
     ctx.strokeStyle = '#53c8df';
     ctx.lineWidth = 5;
     ctx.beginPath();
     ctx.moveTo(px(CAUSEWAY.startX), pz(CAUSEWAY.centerZ));
     ctx.lineTo(px(CAUSEWAY.endX), pz(CAUSEWAY.centerZ));
+    ctx.stroke();
+
+    ctx.strokeStyle = '#ffcf5c';
+    ctx.beginPath();
+    ctx.moveTo(px(NORTH_CAUSEWAY.startX), pz(NORTH_CAUSEWAY.centerZ));
+    ctx.lineTo(px(NORTH_CAUSEWAY.endX), pz(NORTH_CAUSEWAY.centerZ));
+    ctx.stroke();
+
+    ctx.strokeStyle = '#ff6da3';
+    ctx.beginPath();
+    ctx.moveTo(px(ISLAND_LINK_BRIDGE.centerX), pz(ISLAND_LINK_BRIDGE.startZ));
+    ctx.lineTo(px(ISLAND_LINK_BRIDGE.centerX), pz(ISLAND_LINK_BRIDGE.endZ));
     ctx.stroke();
 
     ctx.fillStyle = 'rgba(130, 155, 195, 0.36)';
@@ -111,6 +160,8 @@ export class MinimapRenderer {
     activeInterior?: InteriorDef | null,
     openDoorIds?: ReadonlySet<string>,
     ownedKeycards?: ReadonlySet<string>,
+    collectedStashes?: ReadonlySet<string>,
+    pursuitCruisers?: readonly PursuitCruiser[],
   ): void {
     // Throttle 2D minimap redraws to every 2nd frame (~30 Hz) for near-zero CPU overhead
     this.frameSkip = (this.frameSkip + 1) % 2;
@@ -240,6 +291,16 @@ export class MinimapRenderer {
         ctx.fill();
       }
 
+      // 6b. Active indoor mission objective target (pulsing bright amber ring!)
+      const indoorTarget = missions.getCurrentTarget(activeInterior.id);
+      if (indoorTarget?.isIndoorTarget && floor === 0) {
+        ctx.strokeStyle = '#ffcf5c';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(ix(indoorTarget.x), iz(indoorTarget.z), 6.2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
       // 7. Player directional arrow
       ctx.save();
       ctx.translate(ix(player.x), iz(player.z));
@@ -317,6 +378,36 @@ export class MinimapRenderer {
       ctx.rotate(Math.PI * 0.25);
       ctx.fillRect(-3.2, -3.2, 6.4, 6.4);
       ctx.restore();
+    }
+
+    // Drive-in Respray & Heat-Clear Bays (orange bordered squares)
+    ctx.fillStyle = '#ff8a3d';
+    for (const bay of RESPRAY_BAYS) {
+      const bp = toMap(bay.x, bay.z);
+      ctx.fillRect(bp.mx - 2.6, bp.my - 2.6, 5.2, 5.2);
+    }
+
+    // Uncollected Cash Stashes (small mint green pips)
+    ctx.fillStyle = '#46f7b4';
+    for (const stash of CASH_STASHES) {
+      if (collectedStashes?.has(stash.id)) continue;
+      const sp = toMap(stash.x, stash.z);
+      ctx.beginPath();
+      ctx.arc(sp.mx, sp.my, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Active Patrol Pursuit Cruisers (flashing crimson / cyan dots!)
+    if (pursuitCruisers) {
+      const flash = Math.floor(performance.now() / 160) % 2 === 0;
+      ctx.fillStyle = flash ? '#ff2a55' : '#2cf3ff';
+      for (const c of pursuitCruisers) {
+        if (!c.active) continue;
+        const cp = toMap(c.x, c.z);
+        ctx.beginPath();
+        ctx.arc(cp.mx, cp.my, 4.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     const target = missions.getCurrentTarget();

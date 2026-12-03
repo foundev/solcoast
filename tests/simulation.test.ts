@@ -570,7 +570,7 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     expect(ragdollWorld.getActiveCount()).toBe(0);
   });
 
-  it('simulates GTA-style car yaw momentum, suspension squat/roll, and airborne jumps over ramps', () => {
+  it('simulates arcade-sim car yaw momentum, suspension squat/roll, and airborne jumps over ramps', () => {
     const car = createVehicleState(DEFAULT_VEHICLES[0]);
     // 1. Hard acceleration squats the rear suspension (nose lifts -> positive pitchTilt)
     for (let i = 0; i < 20; i++) {
@@ -799,7 +799,7 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
 
     const propsDir = path.resolve(__dirname, '../public/assets/props');
     const dec = new TextDecoder();
-    expect(INTERIOR_PROP_KINDS.length).toBe(68);
+    expect(INTERIOR_PROP_KINDS.length).toBe(82);
     for (const kind of INTERIOR_PROP_KINDS) {
       const buf = fs.readFileSync(path.resolve(propsDir, `${kind}.glb`));
       expect(buf.byteLength, `${kind}.glb non-empty`).toBeGreaterThan(5_000);

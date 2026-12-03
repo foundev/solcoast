@@ -11,6 +11,11 @@ declare module 'node:fs' {
   export function writeFileSync(path: string, data: string | Uint8Array): void;
   export function symlinkSync(target: string, path: string): void;
   export function chmodSync(path: string, mode: number): void;
+  export interface DirentLike {
+    name: string;
+    isDirectory(): boolean;
+  }
+  export function readdirSync(path: string, options: { withFileTypes: true }): DirentLike[];
   export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void;
   const fs: {
     readFileSync: typeof readFileSync;
@@ -19,6 +24,7 @@ declare module 'node:fs' {
     writeFileSync: typeof writeFileSync;
     symlinkSync: typeof symlinkSync;
     chmodSync: typeof chmodSync;
+    readdirSync: typeof readdirSync;
     rmSync: typeof rmSync;
   };
   export default fs;

@@ -4,15 +4,21 @@ import { MISSIONS } from '../src/systems/missions';
 import {
   BOARDWALK_HEIGHT,
   CAUSEWAY,
+  ISLAND_LINK_BRIDGE,
   KEY_SOL_BOUNDS,
+  NORTH_CAUSEWAY,
+  PORT_SOL_BOUNDS,
   SEAWALL_HEIGHT,
   SIDEWALK_HEIGHT,
   SOUTH_PIER,
+  STARLIGHT_KEY_BOUNDS,
+  STUNT_RAMPS,
   createCityBlueprint,
   getBeachHeight,
   getDistrictAt,
   getGroundHeight,
   getShorelineX,
+  getStuntRampLift,
   getTerrainHeight,
   isDeepWater,
   isOnRoad,
@@ -22,14 +28,14 @@ import { INTERIORS, INTERIOR_ORIGIN_Y, interiorLocalToWorld } from '../src/world
 describe('Sol Coast World Blueprint', () => {
   const blueprint = createCityBlueprint();
 
-  it('builds a dense expanded coastal metropolis with 14 districts, varied building styles, terrain variance, street signs, palms, and 86-node traffic graph', () => {
-    expect(blueprint.roads.length).toBeGreaterThanOrEqual(22);
-    expect(blueprint.buildings.length).toBeGreaterThanOrEqual(160);
-    expect(blueprint.palms.length).toBeGreaterThanOrEqual(110);
-    expect(blueprint.trafficNodes.length).toBe(86); // 9x9 grid + 5 Key Sol island loop nodes
-    expect(blueprint.streetSigns.length).toBe(81); // 9x9 intersection corner street-name signs!
+  it('builds an expanded 11x11 coastal metropolis with 18 districts, twin causeways, Starlight Key, Port Sol, and 134-node traffic graph', () => {
+    expect(blueprint.roads.length).toBeGreaterThanOrEqual(34);
+    expect(blueprint.buildings.length).toBeGreaterThanOrEqual(220);
+    expect(blueprint.palms.length).toBeGreaterThanOrEqual(150);
+    expect(blueprint.trafficNodes.length).toBe(134); // 11x11 grid + 5 Key Sol + 6 Starlight Key + 2 Port Sol
+    expect(blueprint.streetSigns.length).toBe(121); // 11x11 intersection corner street-name signs!
     expect(blueprint.streetSigns.some((s) => s.avenueName === 'OCEAN DR' && s.streetName === '5TH ST')).toBe(true);
-    expect(blueprint.streetSigns.some((s) => s.avenueName === 'SUNSET RIDGE DR' && s.streetName === 'HIGHLAND PKWY')).toBe(true);
+    expect(blueprint.streetSigns.some((s) => s.avenueName === 'PALMETTO EXPWY' && s.streetName === 'NORTHLINE PKWY')).toBe(true);
     const styles = new Set(blueprint.buildings.map((b) => b.style));
     expect(styles.has('art-deco')).toBe(true);
     expect(styles.has('skyscraper')).toBe(true);
@@ -82,17 +88,32 @@ describe('Sol Coast World Blueprint', () => {
     expect(hillSidewalkY - getTerrainHeight(-450, -450)).toBeCloseTo(SIDEWALK_HEIGHT, 3);
   });
 
-  it('classifies water boundaries accurately while keeping pier, causeway, island, and marina docks dry', () => {
+  it('classifies water boundaries accurately while keeping piers, twin causeways, islands, port, and marina docks dry', () => {
     expect(isDeepWater(140, 0)).toBe(false); // Ocean Drive
     expect(isDeepWater(240, SOUTH_PIER.centerZ)).toBe(false); // On South Pier
-    expect(isDeepWater(200, CAUSEWAY.centerZ)).toBe(false); // On Causeway bridge
+    expect(isDeepWater(200, CAUSEWAY.centerZ)).toBe(false); // On Key Sol Causeway bridge
+    expect(isDeepWater(200, NORTH_CAUSEWAY.centerZ)).toBe(false); // On North Bay Causeway bridge
+    expect(isDeepWater(ISLAND_LINK_BRIDGE.centerX, -292)).toBe(false); // On Island Link Bridge
     expect(isDeepWater(300, -200)).toBe(false); // On Key Sol
+    expect(isDeepWater(326, -384)).toBe(false); // On Starlight Key
+    expect(isDeepWater(-470, 258)).toBe(false); // On Port Sol Cargo Terminal
     expect(isDeepWater(-75, 220)).toBe(false); // Marina dock
     expect(isDeepWater(310, 40)).toBe(true); // Open Atlantic Ocean
     expect(isDeepWater(200, -230)).toBe(true); // North Bay water beside causeway
+
+    expect(getGroundHeight(200, NORTH_CAUSEWAY.centerZ)).toBeGreaterThan(4.0);
+    expect(getGroundHeight(ISLAND_LINK_BRIDGE.centerX, -292)).toBeGreaterThan(3.0);
+    expect(getGroundHeight(326, -384)).toBeCloseTo(STARLIGHT_KEY_BOUNDS.baseY, 3);
+    expect(getGroundHeight(-470, 240)).toBeCloseTo(PORT_SOL_BOUNDS.baseY, 3);
+
+    // Every stunt ramp provides smooth upward lift from entry to launch lip
+    expect(STUNT_RAMPS.length).toBeGreaterThanOrEqual(8);
+    for (const r of STUNT_RAMPS) {
+      expect(getStuntRampLift(r.x, r.z)).toBeGreaterThan(0.8);
+    }
   });
 
-  it('maps all 14 coastal districts accurately', () => {
+  it('maps all 18 coastal districts accurately', () => {
     expect(getDistrictAt(140, 20).id).toBe('ocean-drive');
     expect(getDistrictAt(185, 20).id).toBe('sol-beach');
     expect(getDistrictAt(260, SOUTH_PIER.centerZ).id).toBe('south-pier');
@@ -100,6 +121,10 @@ describe('Sol Coast World Blueprint', () => {
     expect(getDistrictAt(-20, -40).id).toBe('neon-strip');
     expect(getDistrictAt(-190, -50).id).toBe('downtown-biscayne');
     expect(getDistrictAt(300, -200).id).toBe('key-sol');
+    expect(getDistrictAt(326, -384).id).toBe('starlight-key');
+    expect(getDistrictAt(-470, 258).id).toBe('port-sol');
+    expect(getDistrictAt(-680, -200).id).toBe('everglade-edge');
+    expect(getDistrictAt(-155, -695).id).toBe('bayview-heights');
     expect(getDistrictAt(0, 180).id).toBe('marina-cove');
     expect(getDistrictAt(-160, -290).id).toBe('wynwood-arts');
     expect(getDistrictAt(-335, 25).id).toBe('coral-heights');
@@ -124,8 +149,8 @@ describe('Sol Coast World Blueprint', () => {
     }
   });
 
-  it('bolts every enterable storefront flush onto a real building facade with dry sidewalk access and 3+ connected rooms', () => {
-    expect(INTERIORS.length).toBeGreaterThanOrEqual(4);
+  it('bolts all 10 enterable storefronts flush onto real building facades with dry sidewalk access and 3+ connected rooms', () => {
+    expect(INTERIORS.length).toBeGreaterThanOrEqual(10);
     for (const venue of INTERIORS) {
       // Sidewalk doorway is on dry land and clear of building colliders
       expect(isDeepWater(venue.entranceX, venue.entranceZ), `${venue.id} entrance in water`).toBe(false);

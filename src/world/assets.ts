@@ -81,7 +81,21 @@ export type InteriorPropKind =
   | 'prop_sidewalk_cafe'
   | 'prop_street_lamp'
   | 'prop_traffic_signal'
-  | 'prop_bollard';
+  | 'prop_bollard'
+  | 'garage_car_lift'
+  | 'garage_toolbox'
+  | 'garage_tire_rack'
+  | 'arcade_cabinet'
+  | 'pool_table'
+  | 'bank_vault_door'
+  | 'atm_terminal'
+  | 'display_pedestal_glass'
+  | 'tactical_workbench'
+  | 'boat_helm_console'
+  | 'record_turntable_rack'
+  | 'diner_booth'
+  | 'stunt_ramp_steel'
+  | 'cash_stash_briefcase';
 
 export type NpcUniformKind = 'concierge' | 'bellhop' | 'maid' | 'bartender' | 'waiter' | 'security';
 
@@ -154,6 +168,20 @@ export const INTERIOR_PROP_KINDS: InteriorPropKind[] = [
   'prop_street_lamp',
   'prop_traffic_signal',
   'prop_bollard',
+  'garage_car_lift',
+  'garage_toolbox',
+  'garage_tire_rack',
+  'arcade_cabinet',
+  'pool_table',
+  'bank_vault_door',
+  'atm_terminal',
+  'display_pedestal_glass',
+  'tactical_workbench',
+  'boat_helm_console',
+  'record_turntable_rack',
+  'diner_booth',
+  'stunt_ramp_steel',
+  'cash_stash_briefcase',
 ];
 
 export interface LoadedPbrTextures {

@@ -397,7 +397,7 @@ export function createVehicleState(cfg: VehicleConfig): VehicleState {
 }
 
 /**
- * GTA-style dynamic vehicle physics model:
+ * Arcade-sim dynamic vehicle physics model:
  * - True yaw angular momentum (`yawRate`) with front/rear tire slip-angle grip & powerslides
  * - Controllable handbrake drifts, RWD exit oversteer, & counter-steer recovery
  * - Real 3D airborne jumps off bridges/ramps/dunes under gravity (-21 m/s²)
@@ -487,7 +487,7 @@ export function stepVehiclePhysics(
 
     forwardSpeed = clamp(forwardSpeed, -17, v.config.maxSpeed);
 
-    // 2. GTA-style yaw rotational inertia & per-car tire slip/drift personality!
+    // 2. Dynamic yaw rotational inertia & per-car tire slip/drift personality!
     const dirSign = forwardSpeed >= -0.1 ? 1 : -1;
     const speedEngage = clamp(Math.abs(forwardSpeed) / 6.5, 0, 1);
     const highSpeedTrim = 1.0 - clamp(Math.abs(forwardSpeed) / (v.config.maxSpeed * 1.55), 0, 0.36);
@@ -528,7 +528,7 @@ export function stepVehiclePhysics(
         ? 3.6 / Math.max(0.9, v.config.driftBias)
         : lerp(baseGrip, baseGrip * 0.52, slipRatio * 0.65);
 
-    // Slight rear kickout during handbrake/power-slide adds authentic GTA drift angle!
+    // Slight rear kickout during handbrake/power-slide adds authentic arcade drift angle!
     const driftKick =
       (input.handbrake || powerOversteer) && absSpeed > 8
         ? -input.steer * absSpeed * (input.handbrake ? 0.14 : 0.055) * safeDt

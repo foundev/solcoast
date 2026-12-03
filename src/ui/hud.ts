@@ -8,7 +8,9 @@ import {
 } from '../entities/vehicle';
 import { MISSIONS, type MissionManager } from '../systems/missions';
 import { computePlayerRank } from '../systems/persistence';
+import { CASH_STASHES } from '../systems/worldActivities';
 import { ALL_DISTRICT_IDS } from '../world/cityData';
+import type { InteriorId } from '../world/interiors';
 import type { DistrictInfo } from '../world/types';
 
 export class HudController {
@@ -17,6 +19,7 @@ export class HudController {
   private readonly cashEl = document.getElementById('hud-cash')!;
   private readonly rankEl = document.getElementById('hud-rank')!;
   private readonly modeEl = document.getElementById('hud-mode')!;
+  private readonly heatEl = document.getElementById('hud-heat');
   private readonly progressEl = document.getElementById('hud-progress')!;
 
   private readonly missionPanel = document.getElementById('mission-panel')!;
@@ -149,6 +152,9 @@ export class HudController {
     vehicles: VehicleState[];
     missions: MissionManager;
     promptText: string | null;
+    heatLevel?: number;
+    collectedStashCount?: number;
+    activeInteriorId?: InteriorId | null;
     fps?: number;
     drawCalls?: number;
   }): void {
@@ -162,6 +168,9 @@ export class HudController {
       vehicles,
       missions,
       promptText,
+      heatLevel = 0,
+      collectedStashCount = 0,
+      activeInteriorId = null,
       fps,
       drawCalls,
     } = params;
@@ -170,24 +179,37 @@ export class HudController {
     this.setText(this.districtEl, district.name.toUpperCase());
     this.setText(this.cashEl, `$${cash.toLocaleString()}`);
     this.setText(this.rankEl, computePlayerRank(cash, missions.completedIds.size));
-    this.setText(this.modeEl, activeVehicle ? 'DRIVING' : 'ON FOOT');
+    this.setText(this.modeEl, activeVehicle ? 'DRIVING' : activeInteriorId ? 'INDOORS' : 'ON FOOT');
+    if (this.heatEl) {
+      this.setHidden(this.heatEl, heatLevel <= 0);
+      if (heatLevel > 0) {
+        this.setText(this.heatEl, `HEAT ${'★'.repeat(heatLevel)}`);
+      }
+    }
     const perfStr = fps !== undefined ? ` · ${fps} FPS (${drawCalls ?? 0} draws)` : '';
     this.setText(
       this.progressEl,
-      `Missions ${missions.completedIds.size}/${MISSIONS.length} · Districts ${discoveredCount}/${ALL_DISTRICT_IDS.length}${perfStr}`,
+      `Missions ${missions.completedIds.size}/${MISSIONS.length} · Districts ${discoveredCount}/${ALL_DISTRICT_IDS.length} · Stashes ${collectedStashCount}/${CASH_STASHES.length}${perfStr}`,
     );
 
     // Mission panel
     if (missions.active) {
       const m = missions.active;
       const step = m.def.steps[m.stepIndex];
-      const dist = Math.round(distXZ(player.x, player.z, step.x, step.z));
+      const useIndoor =
+        step.requireInteriorId &&
+        activeInteriorId === step.requireInteriorId &&
+        step.interiorX !== undefined &&
+        step.interiorZ !== undefined;
+      const tx = useIndoor ? step.interiorX! : step.x;
+      const tz = useIndoor ? step.interiorZ! : step.z;
+      const dist = Math.round(distXZ(player.x, player.z, tx, tz));
       this.setHidden(this.missionPanel, false);
       this.setText(this.missionCatEl, m.def.category);
       this.setText(this.missionTitleEl, m.def.title.toUpperCase());
       this.setText(this.missionObjEl, step.label);
       this.setText(this.missionStepEl, `Objective ${m.stepIndex + 1} / ${m.def.steps.length}`);
-      this.setText(this.missionDistEl, `${dist}m`);
+      this.setText(this.missionDistEl, useIndoor ? `${dist}m (Inside)` : `${dist}m`);
       if (m.def.timeLimitSec > 0) {
         const secs = Math.max(0, Math.ceil(m.remainingSec));
         const mm = Math.floor(secs / 60);

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
 /**
- * GTA Miami-inspired cinematic post-processing pass:
+ * Sol Coast Miami-inspired cinematic post-processing pass:
  * subtle warm highlights / cool coastal shadows split-toning, crisp micro-contrast,
  * gentle vignette, and faint atmospheric glare.
  */
@@ -29,7 +29,7 @@ const CINEMATIC_GRADE_SHADER = {
       vec2 centered = vUv - 0.5;
       float r2 = dot(centered, centered);
 
-      // Subtle high-speed radial edge chromatic aberration (like GTA V top-speed camera)
+      // Subtle high-speed radial edge chromatic aberration for top-speed sensation
       float ca = uSpeedNorm * 0.0022 * r2;
       float r = texture2D(tDiffuse, vUv + centered * ca).r;
       float g = texture2D(tDiffuse, vUv).g;

@@ -3,6 +3,7 @@ import type { VehicleState } from '../entities/vehicle';
 import { ALL_DISTRICT_IDS } from '../world/cityData';
 import type { DistrictId } from '../world/types';
 import { MISSIONS, type MissionManager } from './missions';
+import { VALID_CASH_STASH_IDS, VALID_STUNT_RAMP_IDS } from './worldActivities';
 
 export const SAVE_STORAGE_KEY = 'solcoast_world_save_v1';
 export const SAVE_VERSION = 1;
@@ -10,14 +11,16 @@ export const MAX_SAVE_LENGTH = 256 * 1024;
 
 const VALID_DISTRICT_SET = new Set<string>(ALL_DISTRICT_IDS);
 const VALID_MISSION_SET = new Set<string>(MISSIONS.map((m) => m.id));
+const VALID_STASH_SET = new Set<string>(VALID_CASH_STASH_IDS);
+const VALID_RAMP_SET = new Set<string>(VALID_STUNT_RAMP_IDS);
 export const VALID_HOTEL_KEYCARDS = ['hotel-suite-201', 'hotel-penthouse'] as const;
 const VALID_KEYCARD_SET = new Set<string>(VALID_HOTEL_KEYCARDS);
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
-const WORLD_MIN_X = -640;
-const WORLD_MAX_X = 430;
-const WORLD_MIN_Z = -630;
-const WORLD_MAX_Z = 320;
+const WORLD_MIN_X = -820;
+const WORLD_MAX_X = 460;
+const WORLD_MIN_Z = -800;
+const WORLD_MAX_Z = 340;
 const MAX_CASH = 1_000_000_000;
 const MAX_DISTANCE = 100_000_000;
 const MAX_VEHICLES = 64;
@@ -50,6 +53,8 @@ export interface WorldSaveData {
   bestTimes: Record<string, number>;
   discoveredDistricts: DistrictId[];
   hotelKeycards?: string[];
+  collectedStashes?: string[];
+  completedRamps?: string[];
 }
 
 export interface StorageLike {
@@ -83,6 +88,8 @@ export function serializeWorldState(params: {
   missions: MissionManager;
   discoveredDistricts: Set<DistrictId>;
   hotelKeycards?: Set<string>;
+  collectedStashes?: Set<string>;
+  completedRamps?: Set<string>;
 }): WorldSaveData {
   const bestTimes: Record<string, number> = {};
   for (const [key, val] of Object.entries(params.missions.bestTimes)) {
@@ -116,6 +123,8 @@ export function serializeWorldState(params: {
     bestTimes,
     discoveredDistricts: Array.from(params.discoveredDistricts),
     hotelKeycards: params.hotelKeycards ? Array.from(params.hotelKeycards) : [],
+    collectedStashes: params.collectedStashes ? Array.from(params.collectedStashes) : [],
+    completedRamps: params.completedRamps ? Array.from(params.completedRamps) : [],
   };
 }
 
@@ -232,6 +241,28 @@ export function parseAndValidateSaveData(raw: string): WorldSaveData | null {
     }
   }
 
+  const collectedStashes: string[] = [];
+  if (Array.isArray(parsed.collectedStashes)) {
+    const seen = new Set<string>();
+    for (const s of parsed.collectedStashes.slice(0, 64)) {
+      if (typeof s === 'string' && VALID_STASH_SET.has(s) && !seen.has(s)) {
+        seen.add(s);
+        collectedStashes.push(s);
+      }
+    }
+  }
+
+  const completedRamps: string[] = [];
+  if (Array.isArray(parsed.completedRamps)) {
+    const seen = new Set<string>();
+    for (const r of parsed.completedRamps.slice(0, 64)) {
+      if (typeof r === 'string' && VALID_RAMP_SET.has(r) && !seen.has(r)) {
+        seen.add(r);
+        completedRamps.push(r);
+      }
+    }
+  }
+
   const savedAt =
     typeof parsed.savedAt === 'string' && parsed.savedAt.length <= 64 ? parsed.savedAt : '';
 
@@ -253,6 +284,8 @@ export function parseAndValidateSaveData(raw: string): WorldSaveData | null {
     bestTimes,
     discoveredDistricts,
     hotelKeycards,
+    collectedStashes,
+    completedRamps,
   };
 }
 

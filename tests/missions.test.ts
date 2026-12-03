@@ -13,6 +13,15 @@ import {
   serializeWorldState,
   type StorageLike,
 } from '../src/systems/persistence';
+import { PursuitManager } from '../src/systems/pursuit';
+import {
+  CASH_STASHES,
+  RESPRAY_BAYS,
+  SPEED_TRAPS,
+  WORLD_STATIONS,
+  WorldActivityManager,
+} from '../src/systems/worldActivities';
+import { createCityBlueprint } from '../src/world/cityData';
 import type { DistrictId } from '../src/world/types';
 
 function createMemoryStorage(): StorageLike {
@@ -202,5 +211,99 @@ describe('Mission System & World Persistence', () => {
         }),
       ),
     ).toBeNull();
+  });
+
+  it('completes multi-stage indoor/outdoor Heist missions with Heat triggers and zero-heat escape gates', () => {
+    expect(MISSIONS.length).toBeGreaterThanOrEqual(17);
+    const mgr = new MissionManager();
+    const pursuit = new PursuitManager();
+    const blueprint = createCityBlueprint();
+
+    const heist = mgr.startMission('vault-job-biscayne')!;
+    expect(heist.category).toBe('HEIST');
+    expect(heist.steps.length).toBe(5);
+
+    // Step 1: Meet Valeria inside Bayview Sky Lounge (requires interior + interact)
+    const s0 = heist.steps[0];
+    expect(mgr.update(0.5, s0.x, s0.z, null, { activeInteriorId: null, interactPressed: true })).toBeNull();
+    const ev0 = mgr.update(0.5, s0.interiorX!, s0.interiorZ!, null, {
+      activeInteriorId: 'bayview-penthouse',
+      interactPressed: true,
+    });
+    expect(ev0?.type).toBe('step');
+
+    // Step 2: Port Sol thermal kit
+    const s1 = heist.steps[1];
+    const ev1 = mgr.update(0.5, s1.x, s1.z, null, { activeInteriorId: null, interactPressed: true });
+    expect(ev1?.type).toBe('step');
+
+    // Step 3: Crack Biscayne Reserve Vault -> triggers Heat Level 3!
+    const s2 = heist.steps[2];
+    const ev2 = mgr.update(0.5, s2.interiorX!, s2.interiorZ!, null, {
+      activeInteriorId: 'biscayne-vault',
+      interactPressed: true,
+    });
+    expect(ev2?.type).toBe('step');
+    expect(ev2?.setHeatLevel).toBe(3);
+    pursuit.setHeat(ev2!.setHeatLevel!, blueprint.trafficNodes, s2.x, s2.z);
+    expect(pursuit.heatLevel).toBe(3);
+    expect(pursuit.cruisers.filter((c) => c.active).length).toBe(6);
+
+    // Step 4: Requires zero heat at Sol Coast Customs Bay
+    const s3 = heist.steps[3];
+    expect(mgr.update(0.5, s3.x, s3.z, 'solstice-gt', { heatLevel: pursuit.heatLevel })).toBeNull();
+    pursuit.clearHeat();
+    expect(pursuit.heatLevel).toBe(0);
+    const ev3 = mgr.update(0.5, s3.x, s3.z, 'solstice-gt', { heatLevel: pursuit.heatLevel });
+    expect(ev3?.type).toBe('step');
+
+    // Step 5: Deliver inside Key Sol Villa Safehouse -> complete with $12,000 payout!
+    const s4 = heist.steps[4];
+    const done = mgr.update(0.5, s4.interiorX!, s4.interiorZ!, null, {
+      activeInteriorId: 'keysol-safehouse',
+      interactPressed: true,
+    });
+    expect(done?.type).toBe('complete');
+    expect(done?.rewardCash).toBe(12000);
+  });
+
+  it('tracks interactive Cash Stashes, Speed Traps, Respray Bays, and Street Stations cleanly', () => {
+    const activities = new WorldActivityManager();
+    expect(CASH_STASHES.length).toBeGreaterThanOrEqual(14);
+    expect(RESPRAY_BAYS.length).toBeGreaterThanOrEqual(6);
+    expect(SPEED_TRAPS.length).toBeGreaterThanOrEqual(8);
+    expect(WORLD_STATIONS.length).toBeGreaterThanOrEqual(10);
+
+    // Collect first Cash Stash on proximity
+    const firstStash = CASH_STASHES[0];
+    const stashEv = activities.update(0.016, firstStash.x, 1, firstStash.z, null);
+    expect(stashEv?.type).toBe('stash');
+    expect(stashEv?.rewardCash).toBe(firstStash.rewardCash);
+    expect(activities.collectedStashes.has(firstStash.id)).toBe(true);
+    // Cannot double-collect same stash
+    expect(activities.update(0.016, firstStash.x, 1, firstStash.z, null)).toBeNull();
+
+    // Trigger Speed Trap above target MPH
+    const trap = SPEED_TRAPS[0];
+    const car = createVehicleState(DEFAULT_VEHICLES[0]);
+    car.x = trap.x;
+    car.z = trap.z;
+    car.speed = 60; // ~134 MPH
+    const trapEv = activities.update(0.016, car.x, car.y, car.z, car);
+    expect(trapEv?.type).toBe('speedtrap');
+    expect(trapEv?.rewardCash).toBe(trap.rewardCash);
+
+    // Interact with Respray Bay clears heat & cycles paint
+    const bay = RESPRAY_BAYS[0];
+    const bayEv = activities.interactResprayBay(bay, 500);
+    expect(bayEv.clearHeat).toBe(true);
+    expect(bayEv.cyclePaint).toBe(true);
+    expect(bayEv.costCash).toBe(bay.cost);
+
+    // Interact with Ferry Charter returns bay destination teleport
+    const ferry = WORLD_STATIONS.find((s) => s.kind === 'ferry')!;
+    const ferryEv = activities.interactStation(ferry, 500);
+    expect(ferryEv.teleportTo).toBeDefined();
+    expect(ferryEv.costCash).toBe(ferry.cost);
   });
 });

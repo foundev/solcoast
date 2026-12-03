@@ -4,11 +4,15 @@ import type { CarModelKind, InteriorPropKind, InteriorTextureMap, LoadedGameAsse
 import {
   BOARDWALK_HEIGHT,
   CAUSEWAY,
+  ISLAND_LINK_BRIDGE,
   KEY_SOL_BOUNDS,
   MAINLAND_BOUNDS,
+  NORTH_CAUSEWAY,
+  PORT_SOL_BOUNDS,
   SEAWALL_HEIGHT,
   SIDEWALK_HEIGHT,
   SOUTH_PIER,
+  STARLIGHT_KEY_BOUNDS,
   getBeachHeight,
   getGroundHeight,
   getShorelineX,
@@ -280,11 +284,13 @@ function createCanonicalPalmTrunkGeometry(): { geo: THREE.BufferGeometry; tipOff
 function buildArchedCauseway(
   asphaltPbr: ReturnType<typeof createAsphaltPbrSet>,
   neonMaterials: THREE.MeshStandardMaterial[],
+  bridge: { startX: number; endX: number; centerZ: number; halfWidth: number } = CAUSEWAY,
+  neonHex = 0x3ef2ff,
 ): THREE.Group {
   const group = new THREE.Group();
   const segments = 26;
-  const startX = CAUSEWAY.startX;
-  const endX = CAUSEWAY.endX;
+  const startX = bridge.startX;
+  const endX = bridge.endX;
   const segLen = (endX - startX) / segments;
 
   const deckTex = asphaltPbr.map.clone();
@@ -309,14 +315,14 @@ function buildArchedCauseway(
     roughness: 0.62,
   });
   const neonRailMat = new THREE.MeshStandardMaterial({
-    color: 0x3ef2ff,
-    emissive: 0x3ef2ff,
+    color: neonHex,
+    emissive: neonHex,
     emissiveIntensity: 1.4,
     roughness: 0.25,
   });
   neonMaterials.push(neonRailMat);
 
-  // Merge all 26 bridge segments + rails + pillars + neon trims into 3 draw calls (was 142!)
+  // Merge all 26 bridge segments + rails + pillars + neon trims into 3 draw calls
   const slabGeos: THREE.BufferGeometry[] = [];
   const concreteGeos: THREE.BufferGeometry[] = [];
   const neonGeos: THREE.BufferGeometry[] = [];
@@ -325,33 +331,33 @@ function buildArchedCauseway(
     const x0 = startX + i * segLen;
     const x1 = x0 + segLen;
     const xm = (x0 + x1) * 0.5;
-    const y0 = getGroundHeight(x0, CAUSEWAY.centerZ);
-    const y1 = getGroundHeight(x1, CAUSEWAY.centerZ);
+    const y0 = getGroundHeight(x0, bridge.centerZ);
+    const y1 = getGroundHeight(x1, bridge.centerZ);
     const ym = (y0 + y1) * 0.5;
     const slope = Math.atan2(y1 - y0, segLen);
     const hyp = Math.hypot(segLen, y1 - y0) + 0.16;
 
-    const slabGeo = new THREE.BoxGeometry(hyp, 0.6, CAUSEWAY.halfWidth * 2);
+    const slabGeo = new THREE.BoxGeometry(hyp, 0.6, bridge.halfWidth * 2);
     slabGeo.rotateZ(slope);
-    slabGeo.translate(xm, ym - 0.3, CAUSEWAY.centerZ);
+    slabGeo.translate(xm, ym - 0.3, bridge.centerZ);
     slabGeos.push(slabGeo);
 
     for (const side of [-1, 1]) {
       const railGeo = new THREE.BoxGeometry(hyp, 0.85, 0.55);
       railGeo.rotateZ(slope);
-      railGeo.translate(xm, ym + 0.35, CAUSEWAY.centerZ + side * (CAUSEWAY.halfWidth - 0.35));
+      railGeo.translate(xm, ym + 0.35, bridge.centerZ + side * (bridge.halfWidth - 0.35));
       concreteGeos.push(railGeo);
 
       const trimGeo = new THREE.BoxGeometry(hyp, 0.12, 0.16);
       trimGeo.rotateZ(slope);
-      trimGeo.translate(xm, ym + 0.82, CAUSEWAY.centerZ + side * (CAUSEWAY.halfWidth - 0.35));
+      trimGeo.translate(xm, ym + 0.82, bridge.centerZ + side * (bridge.halfWidth - 0.35));
       neonGeos.push(trimGeo);
     }
 
     if (i > 1 && i < segments - 2 && i % 4 === 0) {
       for (const side of [-5.8, 5.8]) {
         const pillarGeo = new THREE.CylinderGeometry(0.72, 0.98, ym + 5.5, 12);
-        pillarGeo.translate(xm, (ym - 5.5) * 0.5, CAUSEWAY.centerZ + side);
+        pillarGeo.translate(xm, (ym - 5.5) * 0.5, bridge.centerZ + side);
         concreteGeos.push(pillarGeo);
       }
     }
@@ -361,6 +367,77 @@ function buildArchedCauseway(
   addMergedGroup(group, concreteGeos, concreteMat);
   addMergedGroup(group, neonGeos, neonRailMat);
 
+  return group;
+}
+
+function buildIslandLinkBridge(
+  asphaltPbr: ReturnType<typeof createAsphaltPbrSet>,
+  neonMaterials: THREE.MeshStandardMaterial[],
+): THREE.Group {
+  const group = new THREE.Group();
+  const segments = 18;
+  const startZ = ISLAND_LINK_BRIDGE.startZ;
+  const endZ = ISLAND_LINK_BRIDGE.endZ;
+  const segLen = (endZ - startZ) / segments;
+  const cx = ISLAND_LINK_BRIDGE.centerX;
+
+  const deckMat = new THREE.MeshStandardMaterial({
+    map: asphaltPbr.map,
+    normalMap: asphaltPbr.normalMap,
+    roughness: 0.78,
+  });
+  const concreteMat = new THREE.MeshStandardMaterial({ color: 0xe6eaf2, roughness: 0.62 });
+  const neonRailMat = new THREE.MeshStandardMaterial({
+    color: 0xff6da3,
+    emissive: 0xff6da3,
+    emissiveIntensity: 1.4,
+    roughness: 0.25,
+  });
+  neonMaterials.push(neonRailMat);
+
+  const slabGeos: THREE.BufferGeometry[] = [];
+  const concreteGeos: THREE.BufferGeometry[] = [];
+  const neonGeos: THREE.BufferGeometry[] = [];
+
+  for (let i = 0; i < segments; i++) {
+    const z0 = startZ + i * segLen;
+    const z1 = z0 + segLen;
+    const zm = (z0 + z1) * 0.5;
+    const y0 = getGroundHeight(cx, z0);
+    const y1 = getGroundHeight(cx, z1);
+    const ym = (y0 + y1) * 0.5;
+    const slope = Math.atan2(y1 - y0, segLen);
+    const hyp = Math.hypot(segLen, y1 - y0) + 0.16;
+
+    const slabGeo = new THREE.BoxGeometry(ISLAND_LINK_BRIDGE.halfWidth * 2, 0.55, hyp);
+    slabGeo.rotateX(-slope);
+    slabGeo.translate(cx, ym - 0.28, zm);
+    slabGeos.push(slabGeo);
+
+    for (const side of [-1, 1]) {
+      const railGeo = new THREE.BoxGeometry(0.5, 0.8, hyp);
+      railGeo.rotateX(-slope);
+      railGeo.translate(cx + side * (ISLAND_LINK_BRIDGE.halfWidth - 0.3), ym + 0.34, zm);
+      concreteGeos.push(railGeo);
+
+      const trimGeo = new THREE.BoxGeometry(0.14, 0.12, hyp);
+      trimGeo.rotateX(-slope);
+      trimGeo.translate(cx + side * (ISLAND_LINK_BRIDGE.halfWidth - 0.3), ym + 0.78, zm);
+      neonGeos.push(trimGeo);
+    }
+
+    if (i > 1 && i < segments - 2 && i % 4 === 0) {
+      for (const side of [-5.2, 5.2]) {
+        const pillarGeo = new THREE.CylinderGeometry(0.65, 0.9, ym + 5.0, 10);
+        pillarGeo.translate(cx + side, (ym - 5.0) * 0.5, zm);
+        concreteGeos.push(pillarGeo);
+      }
+    }
+  }
+
+  addMergedGroup(group, slabGeos, deckMat, false, true);
+  addMergedGroup(group, concreteGeos, concreteMat);
+  addMergedGroup(group, neonGeos, neonRailMat);
   return group;
 }
 
@@ -892,7 +969,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     uFogColor: { value: new THREE.Color(0xd78f8c) },
     uNightFactor: { value: 0.15 },
   };
-  const oceanGeo = new THREE.PlaneGeometry(4200, 4200, 64, 64);
+  const oceanGeo = new THREE.PlaneGeometry(5800, 5800, 72, 72);
   oceanGeo.rotateX(-Math.PI * 0.5);
   const oceanMat = new THREE.ShaderMaterial({
     vertexShader: OCEAN_VERTEX_SHADER,
@@ -901,11 +978,10 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     transparent: true,
   });
   const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
-  oceanMesh.position.set(160, -0.55, 0);
+  oceanMesh.position.set(-120, -0.55, -220);
   root.add(oceanMesh);
 
-  // 2. Expanded Rolling Mainland Peninsula Terrain (Sunset Hills, Coconut Grove, North Bay Highlands,
-  //    Wynwood, Coral Heights, North Beach, Downtown, Neon Strip, Ocean Drive — 764m x 782m!)
+  // 2. Expanded Rolling Mainland Peninsula Terrain (11x11 coastal metropolis — 944m x 963m!)
   const mainlandMat = new THREE.MeshStandardMaterial({
     map: sidewalkPbr.map,
     normalMap: sidewalkPbr.normalMap,
@@ -917,7 +993,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   const mlD = MAINLAND_BOUNDS.maxZ - MAINLAND_BOUNDS.minZ;
   const mlCX = (MAINLAND_BOUNDS.minX + MAINLAND_BOUNDS.maxX) * 0.5;
   const mlCZ = (MAINLAND_BOUNDS.minZ + MAINLAND_BOUNDS.maxZ) * 0.5;
-  const mainlandGeo = new THREE.PlaneGeometry(mlW, mlD, 128, 128);
+  const mainlandGeo = new THREE.PlaneGeometry(mlW, mlD, 144, 144);
   mainlandGeo.rotateX(-Math.PI * 0.5);
   const mlPos = mainlandGeo.attributes.position;
   for (let i = 0; i < mlPos.count; i++) {
@@ -1116,6 +1192,101 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   keySand.receiveShadow = true;
   root.add(keySand);
 
+  // 5b. Starlight Key Offshore Luxury Resort Island + Tapered Sandy Beach & Helipad Overlook!
+  const skW = STARLIGHT_KEY_BOUNDS.maxX - STARLIGHT_KEY_BOUNDS.minX;
+  const skD = STARLIGHT_KEY_BOUNDS.maxZ - STARLIGHT_KEY_BOUNDS.minZ;
+  const skCX = (STARLIGHT_KEY_BOUNDS.minX + STARLIGHT_KEY_BOUNDS.maxX) * 0.5;
+  const skCZ = (STARLIGHT_KEY_BOUNDS.minZ + STARLIGHT_KEY_BOUNDS.maxZ) * 0.5;
+  const starKeyMesh = new THREE.Mesh(new THREE.BoxGeometry(skW, 2.4, skD), keySolMat);
+  starKeyMesh.position.set(skCX, STARLIGHT_KEY_BOUNDS.baseY - 1.22, skCZ);
+  starKeyMesh.receiveShadow = true;
+  root.add(starKeyMesh);
+
+  const skSandGeo = new THREE.PlaneGeometry(skW + 28, skD + 28, 22, 22);
+  skSandGeo.rotateX(-Math.PI * 0.5);
+  const skPos = skSandGeo.attributes.position;
+  for (let i = 0; i < skPos.count; i++) {
+    const lx = Math.abs(skPos.getX(i));
+    const lz = Math.abs(skPos.getZ(i));
+    const dxOut = Math.max(0, lx - skW * 0.5);
+    const dzOut = Math.max(0, lz - skD * 0.5);
+    const edgeDist = Math.hypot(dxOut, dzOut);
+    skPos.setY(i, STARLIGHT_KEY_BOUNDS.baseY - 0.06 - Math.min(1.85, edgeDist * 0.14));
+  }
+  skSandGeo.computeVertexNormals();
+  const skSand = new THREE.Mesh(skSandGeo, keySandMat);
+  skSand.position.set(skCX, 0, skCZ);
+  skSand.receiveShadow = true;
+  root.add(skSand);
+
+  // Starlight Key scenic helipad circle at (326, -384)
+  const heliPad = new THREE.Mesh(
+    new THREE.CylinderGeometry(7.2, 7.6, 0.16, 28),
+    new THREE.MeshStandardMaterial({ color: 0x262d3c, roughness: 0.72 }),
+  );
+  heliPad.position.set(326, STARLIGHT_KEY_BOUNDS.baseY + 0.08, -384);
+  heliPad.receiveShadow = true;
+  const heliRing = new THREE.Mesh(
+    new THREE.RingGeometry(5.8, 6.4, 28),
+    new THREE.MeshStandardMaterial({
+      color: 0xffcf5c,
+      emissive: 0xffcf5c,
+      emissiveIntensity: 0.9,
+      side: THREE.DoubleSide,
+    }),
+  );
+  heliRing.rotation.x = -Math.PI * 0.5;
+  heliRing.position.set(326, STARLIGHT_KEY_BOUNDS.baseY + 0.17, -384);
+  neonMaterials.push(heliRing.material);
+  root.add(heliPad, heliRing);
+
+  // 5c. Port Sol Industrial Cargo Terminal Quay, Shipping Containers & Gantry Cranes!
+  const psW = PORT_SOL_BOUNDS.maxX - PORT_SOL_BOUNDS.minX;
+  const psD = PORT_SOL_BOUNDS.maxZ - PORT_SOL_BOUNDS.minZ;
+  const psCX = (PORT_SOL_BOUNDS.minX + PORT_SOL_BOUNDS.maxX) * 0.5;
+  const psCZ = (PORT_SOL_BOUNDS.minZ + PORT_SOL_BOUNDS.maxZ) * 0.5;
+  const portDeck = new THREE.Mesh(
+    new THREE.BoxGeometry(psW, 2.2, psD),
+    new THREE.MeshStandardMaterial({ color: 0x4b535e, roughness: 0.88 }),
+  );
+  portDeck.position.set(psCX, PORT_SOL_BOUNDS.baseY - 1.1, psCZ);
+  portDeck.receiveShadow = true;
+  root.add(portDeck);
+
+  // Industrial cargo containers & yellow harbor gantry crane silhouettes
+  const containerCols = [0xc93b2b, 0x1d6ea8, 0xd88a1e, 0x1f8a65];
+  const portContainerSpecs = [
+    { x: -495, z: 274, ry: 0, c: 0 },
+    { x: -480, z: 274, ry: 0, c: 1 },
+    { x: -435, z: 274, ry: 0, c: 2 },
+    { x: -420, z: 274, ry: 0, c: 3 },
+    { x: -532, z: 274, ry: 0, c: 1 },
+    { x: -362, z: 224, ry: Math.PI * 0.5, c: 0 },
+  ];
+  for (const cs of portContainerSpecs) {
+    const cMat = new THREE.MeshStandardMaterial({ color: containerCols[cs.c], roughness: 0.62, metalness: 0.35 });
+    const box = new THREE.Mesh(new THREE.BoxGeometry(11.5, 2.8, 3.2), cMat);
+    box.position.set(cs.x, PORT_SOL_BOUNDS.baseY + 1.4, cs.z);
+    box.rotation.y = cs.ry;
+    box.castShadow = true;
+    box.receiveShadow = true;
+    root.add(box);
+  }
+  const craneMat = new THREE.MeshStandardMaterial({ color: 0xf0a828, roughness: 0.45, metalness: 0.6 });
+  for (const cx of [-510, -430]) {
+    const crane = new THREE.Group();
+    crane.position.set(cx, PORT_SOL_BOUNDS.baseY, 282);
+    for (const sx of [-5.5, 5.5]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(1.1, 18, 1.1), craneMat);
+      leg.position.set(sx, 9, 0);
+      crane.add(leg);
+    }
+    const boom = new THREE.Mesh(new THREE.BoxGeometry(16, 1.4, 24), craneMat);
+    boom.position.set(0, 18.2, 5);
+    crane.add(boom);
+    root.add(crane);
+  }
+
   // 6. PBR Normal- & Roughness-Mapped Asphalt Road Network (all 22 segments merged into 1 single draw call & 1 shared material!)
   const roadMat = new THREE.MeshStandardMaterial({
     map: asphaltPbr.map,
@@ -1152,13 +1323,30 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     polygonOffsetUnits: -2,
   });
 
-  // Helper to drape any road ribbon or lane stripe geometry smoothly onto getTerrainHeight(x, z)!
-  const drapeRibbonOnTerrain = (geo: THREE.PlaneGeometry, cx: number, cz: number, yOffset: number, isKeySol: boolean) => {
+  // Helper to drape any road ribbon or lane stripe geometry smoothly onto terrain / islands / port!
+  const drapeRibbonOnTerrain = (
+    geo: THREE.PlaneGeometry,
+    cx: number,
+    cz: number,
+    yOffset: number,
+    surfaceKind: 'mainland' | 'keysol' | 'starlight' | 'port',
+  ) => {
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const wx = pos.getX(i) + cx;
       const wz = pos.getZ(i) + cz;
-      const gy = isKeySol ? KEY_SOL_BOUNDS.baseY : getTerrainHeight(wx, wz);
+      const gy =
+        surfaceKind === 'keysol'
+          ? KEY_SOL_BOUNDS.baseY
+          : surfaceKind === 'starlight'
+            ? STARLIGHT_KEY_BOUNDS.baseY
+            : surfaceKind === 'port'
+              ? wz > PORT_SOL_BOUNDS.minZ + 6
+                ? PORT_SOL_BOUNDS.baseY
+                : wz < PORT_SOL_BOUNDS.minZ - 2
+                  ? getTerrainHeight(wx, wz)
+                  : ((wz - (PORT_SOL_BOUNDS.minZ - 2)) / 8) * PORT_SOL_BOUNDS.baseY
+              : getTerrainHeight(wx, wz);
       pos.setY(i, gy + yOffset);
     }
     geo.computeVertexNormals();
@@ -1175,28 +1363,36 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     const len = Math.hypot(dx, dz);
     const xm = (road.x1 + road.x2) * 0.5;
     const zm = (road.z1 + road.z2) * 0.5;
-    const isKeySol = xm > 230;
+    const surfaceKind: 'mainland' | 'keysol' | 'starlight' | 'port' =
+      xm > 230
+        ? zm < -300
+          ? 'starlight'
+          : 'keysol'
+        : Math.max(road.z1, road.z2) > 190
+          ? 'port'
+          : 'mainland';
+    const isFlatIsland = surfaceKind === 'keysol' || surfaceKind === 'starlight';
     const rep = Math.max(1, len / 18);
 
     const isHoriz = Math.abs(dx) > Math.abs(dz);
-    const segs = isKeySol ? 2 : Math.max(24, Math.round(len / 4));
-    const widthSegs = isKeySol ? 2 : 4;
+    const segs = isFlatIsland ? 2 : Math.max(24, Math.round(len / 4));
+    const widthSegs = isFlatIsland ? 2 : 4;
     const geo = new THREE.PlaneGeometry(road.width, len, widthSegs, segs);
     scaleGeoUvs(geo, 1, rep);
     geo.rotateX(-Math.PI * 0.5);
     if (isHoriz) geo.rotateY(Math.PI * 0.5);
-    drapeRibbonOnTerrain(geo, xm, zm, isKeySol ? 0.03 : 0.032, isKeySol);
+    drapeRibbonOnTerrain(geo, xm, zm, isFlatIsland ? 0.03 : 0.032, surfaceKind);
     geo.translate(xm, 0, zm);
     roadRibbonGeos.push(geo);
 
     // Painted double-yellow centerline & white shoulder decals draped smoothly over hills & merged into 2 single draw calls!
-    const lineOff = isKeySol ? 0.044 : 0.048;
+    const lineOff = isFlatIsland ? 0.044 : 0.048;
     for (const side of [-1, 1]) {
       const shX = xm + (isHoriz ? 0 : side * (road.width * 0.5 - 0.65));
       const shZ = zm + (isHoriz ? side * (road.width * 0.5 - 0.65) : 0);
       const shGeo = new THREE.PlaneGeometry(isHoriz ? len : 0.22, isHoriz ? 0.22 : len, isHoriz ? segs : 1, isHoriz ? 1 : segs);
       shGeo.rotateX(-Math.PI * 0.5);
-      drapeRibbonOnTerrain(shGeo, shX, shZ, lineOff, isKeySol);
+      drapeRibbonOnTerrain(shGeo, shX, shZ, lineOff, surfaceKind);
       shGeo.translate(shX, 0, shZ);
       whiteStripeGeos.push(shGeo);
 
@@ -1204,7 +1400,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       const csZ = zm + (isHoriz ? side * 0.16 : 0);
       const csGeo = new THREE.PlaneGeometry(isHoriz ? len : 0.14, isHoriz ? 0.14 : len, isHoriz ? segs : 1, isHoriz ? 1 : segs);
       csGeo.rotateX(-Math.PI * 0.5);
-      drapeRibbonOnTerrain(csGeo, csX, csZ, lineOff, isKeySol);
+      drapeRibbonOnTerrain(csGeo, csX, csZ, lineOff, surfaceKind);
       csGeo.translate(csX, 0, csZ);
       yellowStripeGeos.push(csGeo);
     }
@@ -1253,7 +1449,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     for (const sz of blueprint.streetZs) {
       const pGeo = new THREE.PlaneGeometry(blueprint.roadWidth + 0.6, blueprint.roadWidth + 0.6, 4, 4);
       pGeo.rotateX(-Math.PI * 0.5);
-      drapeRibbonOnTerrain(pGeo, ax, sz, 0.038, false);
+      drapeRibbonOnTerrain(pGeo, ax, sz, 0.038, 'mainland');
       pGeo.translate(ax, 0, sz);
       intersectionPadGeos.push(pGeo);
 
@@ -1281,7 +1477,9 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   root.add(barInst);
 
   // 7. Key Sol Causeway Arch Bridge
-  root.add(buildArchedCauseway(asphaltPbr, neonMaterials));
+  root.add(buildArchedCauseway(asphaltPbr, neonMaterials, CAUSEWAY, 0x3ef2ff));
+  root.add(buildArchedCauseway(asphaltPbr, neonMaterials, NORTH_CAUSEWAY, 0xffcf5c));
+  root.add(buildIslandLinkBridge(asphaltPbr, neonMaterials));
 
   // 8. South Pier (smooth ramp rising from boardwalk deck + elevated timber deck + pilings + lighthouse)
   const pilingMat = new THREE.MeshStandardMaterial({ color: 0x523c28, roughness: 0.94 });
@@ -1516,6 +1714,33 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   groveGrass.receiveShadow = true;
   root.add(groveGrass);
 
+  // 10d. Bayview Observatory Park rolling hilltop lawn (-200..-110, -740..-650 -> center -155, -695)
+  const bayviewGeo = new THREE.PlaneGeometry(66, 66, 12, 12);
+  bayviewGeo.rotateX(-Math.PI * 0.5);
+  const bvPos = bayviewGeo.attributes.position;
+  for (let i = 0; i < bvPos.count; i++) {
+    const wx = bvPos.getX(i) - 155;
+    const wz = bvPos.getZ(i) - 695;
+    bvPos.setY(i, getTerrainHeight(wx, wz) + SIDEWALK_HEIGHT + 0.03);
+  }
+  bayviewGeo.computeVertexNormals();
+  const bayviewGrass = new THREE.Mesh(
+    bayviewGeo,
+    new THREE.MeshStandardMaterial({ color: 0x348c52, roughness: 0.9 }),
+  );
+  bayviewGrass.position.set(-155, 0, -695);
+  bayviewGrass.receiveShadow = true;
+  root.add(bayviewGrass);
+
+  // 10e. Everglade Stunt & Drift Plaza paved arena (-740..-650, -290..-200 -> center -695, -245)
+  const stuntPlazaPad = new THREE.Mesh(
+    new THREE.BoxGeometry(66, 0.06, 66),
+    new THREE.MeshStandardMaterial({ color: 0x252a36, roughness: 0.84 }),
+  );
+  stuntPlazaPad.position.set(-695, SIDEWALK_HEIGHT + 0.025, -245);
+  stuntPlazaPad.receiveShadow = true;
+  root.add(stuntPlazaPad);
+
   // 11. PBR Buildings with Real Transparent Glass Lobbies, Balconies, Villas & Penthouses!
   const facadeCache = new Map<string, THREE.MeshStandardMaterial>();
   const lobbyGlassMat = new THREE.MeshPhysicalMaterial({
@@ -1558,6 +1783,18 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     'b-30': 'building_cafe_habana',
     'b-43': 'building_wynwood_gallery',
   };
+  const UNIFIED_VENUE_IDS = new Set([
+    'b-108',
+    'b-89',
+    'b-30',
+    'b-43',
+    'b-customs',
+    'b-bank',
+    'b-charter',
+    'b-arcade',
+    'b-safehouse',
+    'b-bayview',
+  ]);
   const showcaseBuildingsRoot = new THREE.Group();
   root.add(showcaseBuildingsRoot);
   let fallbackLighthouseMesh: THREE.Object3D | null = null;
@@ -1577,7 +1814,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       sharedBuildingMats,
     );
     root.add(built.group);
-    const isShowcase = b.id in SHOWCASE_BUILDING_MAP;
+    const isShowcase = b.id in SHOWCASE_BUILDING_MAP || UNIFIED_VENUE_IDS.has(b.id);
     if (isShowcase) {
       built.group.visible = false;
     }
