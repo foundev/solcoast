@@ -94,6 +94,30 @@ export const ISLAND_LINK_BRIDGE = {
   peakY: 2.8,
 };
 
+export const EMERALD_CAY_BOUNDS = {
+  minX: 455,
+  maxX: 615,
+  minZ: -272,
+  maxZ: -128,
+  baseY: 0.7,
+};
+
+export const EMERALD_CAUSEWAY = {
+  startX: 344,
+  endX: 462,
+  centerZ: -200,
+  halfWidth: 9.0,
+  peakY: 4.5,
+};
+
+export const AIRFIELD_BOUNDS = {
+  minX: -940,
+  maxX: -784,
+  minZ: -560,
+  maxZ: -190,
+  baseY: 0.25,
+};
+
 export interface StuntRampSpec {
   id: string;
   name: string;
@@ -214,6 +238,58 @@ export const STUNT_RAMPS: StuntRampSpec[] = [
     targetDistM: 26,
     rewardCash: 900,
   },
+  {
+    id: 'ramp-airfield-runway',
+    name: 'Airfield Runway Lift-Off',
+    district: 'sol-airfield',
+    x: -860,
+    z: -330,
+    yaw: 0,
+    width: 6.4,
+    length: 12.0,
+    height: 2.45,
+    targetDistM: 38,
+    rewardCash: 1250,
+  },
+  {
+    id: 'ramp-emerald-cay',
+    name: 'Emerald Cay Casino Launch',
+    district: 'emerald-cay',
+    x: 596,
+    z: -200,
+    yaw: 0,
+    width: 5.6,
+    length: 11.0,
+    height: 2.25,
+    targetDistM: 32,
+    rewardCash: 1150,
+  },
+  {
+    id: 'ramp-palmetto-north',
+    name: 'Palmetto North Overpass',
+    district: 'everglade-edge',
+    x: -740,
+    z: -515,
+    yaw: 0,
+    width: 5.6,
+    length: 11.0,
+    height: 2.2,
+    targetDistM: 30,
+    rewardCash: 950,
+  },
+  {
+    id: 'ramp-civic-avenue',
+    name: 'Civic Plaza Leap',
+    district: 'midtown-medical',
+    x: -290,
+    z: -155,
+    yaw: 0,
+    width: 5.6,
+    length: 11.0,
+    height: 2.1,
+    targetDistM: 28,
+    rewardCash: 900,
+  },
 ];
 
 export const ROAD_WIDTH = 16;
@@ -238,6 +314,9 @@ const TERRAIN_FLAT_PADS = [
   { minX: -104, maxX: -26, minZ: 76, maxZ: 154 }, // Marina Cove Yacht Club
   { minX: -14, maxX: 64, minZ: -284, maxZ: -206 }, // Sunset Arcade & Vinyl Lounge
   { minX: -104, maxX: -26, minZ: -644, maxZ: -566 }, // Bayview Sky Lounge & Boutique
+  { minX: -284, maxX: -206, minZ: -194, maxZ: -116 }, // Sol Coast Metro Precinct
+  { minX: -284, maxX: -206, minZ: -104, maxZ: -26 }, // Biscayne Coastal Medical Center
+  { minX: 76, maxX: 134, minZ: 76, maxZ: 154 }, // Sol Beach Iron & Surf Club
   { minX: -734, maxX: -656, minZ: -284, maxZ: -206 }, // Everglade Stunt Plaza
   { minX: -12, maxX: 62, minZ: -12, maxZ: 62 }, // Palm Plaza Central Park
   { minX: -372, maxX: -298, minZ: -12, maxZ: 62 }, // Coral Park & Basketball Courts
@@ -474,6 +553,21 @@ export const DISTRICTS: Record<DistrictId, DistrictInfo> = {
     name: 'Bayview Heights',
     tagline: 'Northern coastal ridge, observatory park & sky lounges',
   },
+  'emerald-cay': {
+    id: 'emerald-cay',
+    name: 'Emerald Cay',
+    tagline: 'Offshore casino resort island, grand promenade & yacht bay',
+  },
+  'sol-airfield': {
+    id: 'sol-airfield',
+    name: 'Sol Coast Airfield',
+    tagline: 'Executive coastal runway, private hangars & high-speed tarmac',
+  },
+  'midtown-medical': {
+    id: 'midtown-medical',
+    name: 'Biscayne Civic & Medical',
+    tagline: 'Metro precinct headquarters, coastal medical center & civic avenue',
+  },
 };
 
 export const ALL_DISTRICT_IDS = Object.keys(DISTRICTS) as DistrictId[];
@@ -555,6 +649,18 @@ function getBaseGroundHeight(x: number, z: number): number {
     return baseBlend + arch;
   }
 
+  // Emerald Causeway Bridge connecting Key Sol East to Emerald Cay
+  if (
+    x >= EMERALD_CAUSEWAY.startX &&
+    x <= EMERALD_CAUSEWAY.endX &&
+    Math.abs(z - EMERALD_CAUSEWAY.centerZ) <= EMERALD_CAUSEWAY.halfWidth
+  ) {
+    const t = (x - EMERALD_CAUSEWAY.startX) / (EMERALD_CAUSEWAY.endX - EMERALD_CAUSEWAY.startX);
+    const arch = Math.sin(t * Math.PI) * EMERALD_CAUSEWAY.peakY;
+    const baseBlend = KEY_SOL_BOUNDS.baseY * (1 - t) + EMERALD_CAY_BOUNDS.baseY * t;
+    return baseBlend + arch;
+  }
+
   // Key Sol luxury island
   if (
     x >= KEY_SOL_BOUNDS.minX - 4 &&
@@ -565,6 +671,16 @@ function getBaseGroundHeight(x: number, z: number): number {
     return KEY_SOL_BOUNDS.baseY;
   }
 
+  // Emerald Cay luxury casino resort island
+  if (
+    x >= EMERALD_CAY_BOUNDS.minX - 4 &&
+    x <= EMERALD_CAY_BOUNDS.maxX + 4 &&
+    z >= EMERALD_CAY_BOUNDS.minZ - 4 &&
+    z <= EMERALD_CAY_BOUNDS.maxZ + 4
+  ) {
+    return EMERALD_CAY_BOUNDS.baseY;
+  }
+
   // Starlight Key offshore resort island
   if (
     x >= STARLIGHT_KEY_BOUNDS.minX - 4 &&
@@ -573,6 +689,20 @@ function getBaseGroundHeight(x: number, z: number): number {
     z <= STARLIGHT_KEY_BOUNDS.maxZ + 4
   ) {
     return STARLIGHT_KEY_BOUNDS.baseY;
+  }
+
+  // Sol Coast Airfield Executive Tarmac & Runway (smooth approach off Palmetto Expwy)
+  if (
+    x >= AIRFIELD_BOUNDS.minX &&
+    x <= AIRFIELD_BOUNDS.maxX + 2 &&
+    z >= AIRFIELD_BOUNDS.minZ &&
+    z <= AIRFIELD_BOUNDS.maxZ
+  ) {
+    if (x > AIRFIELD_BOUNDS.maxX - 6) {
+      const t = clamp((AIRFIELD_BOUNDS.maxX + 2 - x) / 8, 0, 1);
+      return t * AIRFIELD_BOUNDS.baseY;
+    }
+    return AIRFIELD_BOUNDS.baseY;
   }
 
   // Port Sol Cargo Terminal peninsula (smooth approach off Marina Blvd)
@@ -709,6 +839,15 @@ export function isDeepWater(x: number, z: number): boolean {
     return false;
   }
 
+  // On Emerald Causeway Bridge
+  if (
+    x >= EMERALD_CAUSEWAY.startX &&
+    x <= EMERALD_CAUSEWAY.endX &&
+    Math.abs(z - EMERALD_CAUSEWAY.centerZ) <= EMERALD_CAUSEWAY.halfWidth
+  ) {
+    return false;
+  }
+
   // On Key Sol Island
   if (
     x >= KEY_SOL_BOUNDS.minX &&
@@ -719,12 +858,32 @@ export function isDeepWater(x: number, z: number): boolean {
     return false;
   }
 
+  // On Emerald Cay Island
+  if (
+    x >= EMERALD_CAY_BOUNDS.minX &&
+    x <= EMERALD_CAY_BOUNDS.maxX &&
+    z >= EMERALD_CAY_BOUNDS.minZ &&
+    z <= EMERALD_CAY_BOUNDS.maxZ
+  ) {
+    return false;
+  }
+
   // On Starlight Key Island
   if (
     x >= STARLIGHT_KEY_BOUNDS.minX &&
     x <= STARLIGHT_KEY_BOUNDS.maxX &&
     z >= STARLIGHT_KEY_BOUNDS.minZ &&
     z <= STARLIGHT_KEY_BOUNDS.maxZ
+  ) {
+    return false;
+  }
+
+  // On Sol Coast Airfield
+  if (
+    x >= AIRFIELD_BOUNDS.minX &&
+    x <= AIRFIELD_BOUNDS.maxX + 4 &&
+    z >= AIRFIELD_BOUNDS.minZ &&
+    z <= AIRFIELD_BOUNDS.maxZ
   ) {
     return false;
   }
@@ -763,9 +922,11 @@ export function isDeepWater(x: number, z: number): boolean {
 }
 
 export function getDistrictAt(x: number, z: number): DistrictInfo {
+  if (x >= 410 && z >= -285 && z <= -115) return DISTRICTS['emerald-cay'];
   if (x >= 180 && z <= -300) return DISTRICTS['starlight-key'];
   if (x >= 180 && z <= -115) return DISTRICTS['key-sol'];
   if (x >= 216 && Math.abs(z - SOUTH_PIER.centerZ) <= 22) return DISTRICTS['south-pier'];
+  if (x <= -780 && z >= -570 && z <= -180) return DISTRICTS['sol-airfield'];
   if (z >= 190 && x >= PORT_SOL_BOUNDS.minX - 10 && x <= PORT_SOL_BOUNDS.maxX + 10) return DISTRICTS['port-sol'];
   if (z >= 168 && x < 216) return DISTRICTS['marina-cove'];
   if (x >= 152 && z > -186) return DISTRICTS['sol-beach'];
@@ -782,6 +943,7 @@ export function getDistrictAt(x: number, z: number): DistrictInfo {
     if (x >= -335) return DISTRICTS['wynwood-arts'];
     return DISTRICTS['coral-heights'];
   }
+  if (x >= -292 && x <= -202 && z >= -202 && z <= -18) return DISTRICTS['midtown-medical'];
   if (x < -245) return DISTRICTS['coral-heights'];
   if (x >= -12 && x <= 62 && z >= -12 && z <= 62) return DISTRICTS['palm-plaza'];
   if (x >= 60 && x < 152) return DISTRICTS['ocean-drive'];
@@ -799,6 +961,12 @@ export function isOnRoad(x: number, z: number): boolean {
   for (const sz of STREET_ZS) {
     if (Math.abs(z - sz) <= half && x >= -748 && x <= 148) return true;
   }
+  // Sol Coast Airfield access taxiways & 320m Executive Runway
+  if (x >= -872 && x <= -740) {
+    if (Math.abs(z - -470) <= half || Math.abs(z - -290) <= half) return true;
+  }
+  if (Math.abs(x - -860) <= 13 && z >= -535 && z <= -205) return true;
+
   // Port Sol Cargo Terminal access roads & waterfront yard avenue
   if (z >= 160 && z <= 266) {
     if (Math.abs(x - -560) <= half || Math.abs(x - -380) <= half) return true;
@@ -810,6 +978,12 @@ export function isOnRoad(x: number, z: number): boolean {
   if (x >= 254 && x <= 346 && z >= -263 && z <= -137) {
     if (Math.abs(x - 262) <= half || Math.abs(x - 338) <= half) return true;
     if (Math.abs(z - -255) <= half || Math.abs(z - -145) <= half) return true;
+  }
+  // Emerald Causeway & Emerald Cay resort loop
+  if (Math.abs(z - EMERALD_CAUSEWAY.centerZ) <= half && x >= 338 && x <= 480) return true;
+  if (x >= 464 && x <= 604 && z >= -264 && z <= -136) {
+    if (Math.abs(x - 472) <= half || Math.abs(x - 596) <= half) return true;
+    if (Math.abs(z - -256) <= half || Math.abs(z - -144) <= half) return true;
   }
   // North Bay Causeway, Island Link Bridge & Starlight Key perimeter loop
   if (Math.abs(z - NORTH_CAUSEWAY.centerZ) <= half && x >= 140 && x <= 268) return true;
@@ -864,12 +1038,24 @@ export function createCityBlueprint(): CityBlueprint {
   roads.push({ x1: -380, z1: 160, x2: -380, z2: 258, width: 15 });
   roads.push({ x1: -560, z1: 258, x2: -380, z2: 258, width: 15 });
 
+  // Sol Coast Airfield taxiways & 320m Executive Runway
+  roads.push({ x1: -740, z1: -470, x2: -860, z2: -470, width: 15 });
+  roads.push({ x1: -740, z1: -290, x2: -860, z2: -290, width: 15 });
+  roads.push({ x1: -860, z1: -530, x2: -860, z2: -210, width: 22 });
+
   // Key Sol Causeway bridge & perimeter loop
   roads.push({ x1: 140, z1: -200, x2: 262, z2: -200, width: ROAD_WIDTH, isBridge: true });
   roads.push({ x1: 262, z1: -255, x2: 338, z2: -255, width: 13 });
   roads.push({ x1: 262, z1: -145, x2: 338, z2: -145, width: 13 });
   roads.push({ x1: 262, z1: -255, x2: 262, z2: -145, width: 13 });
   roads.push({ x1: 338, z1: -255, x2: 338, z2: -145, width: 13 });
+
+  // Emerald Causeway bridge & Emerald Cay casino island loop
+  roads.push({ x1: 338, z1: -200, x2: 472, z2: -200, width: ROAD_WIDTH, isBridge: true });
+  roads.push({ x1: 472, z1: -256, x2: 596, z2: -256, width: 13 });
+  roads.push({ x1: 472, z1: -144, x2: 596, z2: -144, width: 13 });
+  roads.push({ x1: 472, z1: -256, x2: 472, z2: -144, width: 13 });
+  roads.push({ x1: 596, z1: -256, x2: 596, z2: -144, width: 13 });
 
   // North Bay Causeway bridge, Island Link Bridge & Starlight Key perimeter loop
   roads.push({ x1: 140, z1: -380, x2: 262, z2: -380, width: ROAD_WIDTH, isBridge: true });
@@ -1160,6 +1346,9 @@ export function createCityBlueprint(): CityBlueprint {
     { minX: -106, maxX: -24, minZ: 74, maxZ: 156 }, // Marina Cove Yacht Club block
     { minX: -16, maxX: 66, minZ: -286, maxZ: -204 }, // Sunset Arcade & Vinyl Lounge block
     { minX: -106, maxX: -24, minZ: -646, maxZ: -564 }, // Bayview Sky Lounge & Boutique block
+    { minX: -286, maxX: -204, minZ: -196, maxZ: -114 }, // Sol Coast Metro Precinct block
+    { minX: -286, maxX: -204, minZ: -106, maxZ: -24 }, // Biscayne Coastal Medical Center block
+    { minX: 74, maxX: 136, minZ: 74, maxZ: 156 }, // Sol Beach Iron & Surf Club block
   ];
   for (let i = buildings.length - 1; i >= 0; i--) {
     const b = buildings[i];
@@ -1184,6 +1373,12 @@ export function createCityBlueprint(): CityBlueprint {
   const arcadeMainCol: AABB = { minX: -2.0, maxX: 10.0, minZ: -256.0, maxZ: -234.0, minY: 0, maxY: 6.0 };
   const safehouseMainCol: AABB = { minX: 276.0, maxX: 286.0, minZ: -230.0, maxZ: -214.0, minY: KEY_SOL_BOUNDS.baseY, maxY: KEY_SOL_BOUNDS.baseY + 5.6 };
   const bayviewMainCol: AABB = { minX: -48.0, maxX: -38.0, minZ: -615.0, maxZ: -595.0, minY: 0, maxY: 6.8 };
+  const casinoMainCol: AABB = { minX: 486.0, maxX: 498.0, minZ: -212.0, maxZ: -188.0, minY: EMERALD_CAY_BOUNDS.baseY, maxY: EMERALD_CAY_BOUNDS.baseY + 6.8 };
+  const precinctMainCol: AABB = { minX: -228.0, maxX: -218.0, minZ: -165.0, maxZ: -145.0, minY: 0, maxY: 6.4 };
+  const medicalMainCol: AABB = { minX: -228.0, maxX: -218.0, minZ: -75.0, maxZ: -55.0, minY: 0, maxY: 6.2 };
+  const gymMainCol: AABB = { minX: 112.0, maxX: 122.0, minZ: 105.0, maxZ: 125.0, minY: 0, maxY: 5.8 };
+  const studioMainCol: AABB = { minX: 276.0, maxX: 286.0, minZ: -415.0, maxZ: -395.0, minY: STARLIGHT_KEY_BOUNDS.baseY, maxY: STARLIGHT_KEY_BOUNDS.baseY + 6.2 };
+  const hangarMainCol: AABB = { minX: -812.0, maxX: -802.0, minZ: -390.0, maxZ: -370.0, minY: AIRFIELD_BOUNDS.baseY, maxY: AIRFIELD_BOUNDS.baseY + 6.4 };
 
   buildings.push(
     {
@@ -1332,6 +1527,92 @@ export function createCityBlueprint(): CityBlueprint {
       hasRoofSign: true,
       collider: bayviewMainCol,
     },
+    {
+      id: 'b-casino',
+      x: 492.0,
+      z: -200.0,
+      width: 12.0,
+      depth: 24.0,
+      height: 6.6,
+      baseY: EMERALD_CAY_BOUNDS.baseY,
+      style: 'art-deco',
+      wallColor: 0x0e2824,
+      accentColor: 0x46f7b4,
+      neonColor: 0x46f7b4,
+      hasRoofSign: true,
+      collider: casinoMainCol,
+    },
+    {
+      id: 'b-precinct',
+      x: -223.0,
+      z: -155.0,
+      width: 10.0,
+      depth: 20.0,
+      height: 6.2,
+      baseY: SIDEWALK_HEIGHT,
+      style: 'skyscraper',
+      wallColor: 0x263448,
+      accentColor: 0x2cf3ff,
+      neonColor: 0x2cf3ff,
+      collider: precinctMainCol,
+    },
+    {
+      id: 'b-medical',
+      x: -223.0,
+      z: -65.0,
+      width: 10.0,
+      depth: 20.0,
+      height: 6.0,
+      baseY: SIDEWALK_HEIGHT,
+      style: 'resort-tower',
+      wallColor: 0xf4f8fc,
+      accentColor: 0x1ea8c6,
+      neonColor: 0x46f7b4,
+      collider: medicalMainCol,
+    },
+    {
+      id: 'b-gym',
+      x: 117.0,
+      z: 115.0,
+      width: 10.0,
+      depth: 20.0,
+      height: 5.6,
+      baseY: SIDEWALK_HEIGHT,
+      style: 'art-deco',
+      wallColor: 0xfef0e4,
+      accentColor: 0xff5e8e,
+      neonColor: 0x2cf3ff,
+      collider: gymMainCol,
+    },
+    {
+      id: 'b-studio',
+      x: 281.0,
+      z: -405.0,
+      width: 10.0,
+      depth: 20.0,
+      height: 6.0,
+      baseY: STARLIGHT_KEY_BOUNDS.baseY,
+      style: 'neon-club',
+      wallColor: 0x1d1730,
+      accentColor: 0xff70a6,
+      neonColor: 0xffcf5c,
+      hasRoofSign: true,
+      collider: studioMainCol,
+    },
+    {
+      id: 'b-hangar',
+      x: -807.0,
+      z: -380.0,
+      width: 10.0,
+      depth: 20.0,
+      height: 6.2,
+      baseY: AIRFIELD_BOUNDS.baseY,
+      style: 'warehouse-mural',
+      wallColor: 0x2b3440,
+      accentColor: 0xffcf5c,
+      neonColor: 0xffcf5c,
+      collider: hangarMainCol,
+    },
   );
 
   colliders.push(
@@ -1376,6 +1657,30 @@ export function createCityBlueprint(): CityBlueprint {
     bayviewMainCol,
     { minX: -62.0, maxX: -48.0, minZ: -616.0, maxZ: -594.0, minY: 0, maxY: 6.8 },
     { minX: -60.0, maxX: -44.0, minZ: -594.0, maxZ: -584.0, minY: 0, maxY: 5.8 },
+    // The Emerald Royale Casino (Emerald Cay): Roulette Floor, High-Limit Salon & Cashier Cage
+    casinoMainCol,
+    { minX: 498.0, maxX: 514.0, minZ: -212.0, maxZ: -188.0, minY: EMERALD_CAY_BOUNDS.baseY, maxY: EMERALD_CAY_BOUNDS.baseY + 6.8 },
+    { minX: 496.0, maxX: 512.0, minZ: -188.0, maxZ: -178.0, minY: EMERALD_CAY_BOUNDS.baseY, maxY: EMERALD_CAY_BOUNDS.baseY + 5.8 },
+    // Sol Coast Metro Precinct (Biscayne Civic): Desk Lobby, Tactical Dispatch & Holding Cell Block
+    precinctMainCol,
+    { minX: -242.0, maxX: -228.0, minZ: -165.0, maxZ: -145.0, minY: 0, maxY: 6.4 },
+    { minX: -240.0, maxX: -224.0, minZ: -175.0, maxZ: -165.0, minY: 0, maxY: 5.4 },
+    // Biscayne Coastal Medical Center (Biscayne Civic): Emergency Reception, Trauma Wing & Pharmacy Lab
+    medicalMainCol,
+    { minX: -242.0, maxX: -228.0, minZ: -75.0, maxZ: -55.0, minY: 0, maxY: 6.2 },
+    { minX: -240.0, maxX: -224.0, minZ: -85.0, maxZ: -75.0, minY: 0, maxY: 5.4 },
+    // Sol Beach Iron & Surf Club (Ocean Drive): Surf Pro Shop, Iron Weight Room & Recovery Lounge
+    gymMainCol,
+    { minX: 98.0, maxX: 112.0, minZ: 105.0, maxZ: 125.0, minY: 0, maxY: 5.8 },
+    { minX: 100.0, maxX: 116.0, minZ: 95.0, maxZ: 105.0, minY: 0, maxY: 5.2 },
+    // Starlight Sound & Cinema Studio (Starlight Key): Screening Lobby, Mixing Studio & Theater
+    studioMainCol,
+    { minX: 286.0, maxX: 300.0, minZ: -415.0, maxZ: -395.0, minY: STARLIGHT_KEY_BOUNDS.baseY, maxY: STARLIGHT_KEY_BOUNDS.baseY + 6.2 },
+    { minX: 284.0, maxX: 298.0, minZ: -425.0, maxZ: -415.0, minY: STARLIGHT_KEY_BOUNDS.baseY, maxY: STARLIGHT_KEY_BOUNDS.baseY + 5.6 },
+    // Sol Airfield Private Hangar Lounge (Sol Coast Airfield): Aviation Lounge, Flight Ops & Hangar Bay
+    hangarMainCol,
+    { minX: -802.0, maxX: -788.0, minZ: -390.0, maxZ: -370.0, minY: AIRFIELD_BOUNDS.baseY, maxY: AIRFIELD_BOUNDS.baseY + 6.4 },
+    { minX: -804.0, maxX: -790.0, minZ: -370.0, maxZ: -360.0, minY: AIRFIELD_BOUNDS.baseY, maxY: AIRFIELD_BOUNDS.baseY + 5.4 },
   );
 
   // 3. Key Sol luxury coastal villas inside the island loop (NW slot hosts the enterable Key Sol Villa Safehouse!)
@@ -1410,9 +1715,8 @@ export function createCityBlueprint(): CityBlueprint {
     colliders.push(collider);
   }
 
-  // 3b. Starlight Key offshore luxury resort towers & coastal estates
+  // 3b. Starlight Key offshore luxury resort towers & coastal estates (NW slot hosts enterable Starlight Sound Studio!)
   const starlightBuildings = [
-    { x: 294, z: -410, w: 24, d: 20, h: 14, style: 'villa' as BuildingStyle },
     { x: 356, z: -410, w: 26, d: 22, h: 22, style: 'resort-tower' as BuildingStyle },
     { x: 294, z: -358, w: 22, d: 18, h: 11, style: 'villa' as BuildingStyle },
     { x: 358, z: -358, w: 22, d: 20, h: 13, style: 'villa' as BuildingStyle },
@@ -1439,6 +1743,70 @@ export function createCityBlueprint(): CityBlueprint {
       accentColor: 0x2cf3ff,
       neonColor: sb.style === 'resort-tower' ? 0xff70a6 : 0x3ce8f5,
       hasRoofSign: sb.style === 'resort-tower',
+      collider,
+    });
+    colliders.push(collider);
+  }
+
+  // 3b2. Emerald Cay luxury resort towers & beachfront casino villas
+  const emeraldBuildings = [
+    { x: 562, z: -225, w: 26, d: 22, h: 28, style: 'resort-tower' as BuildingStyle },
+    { x: 562, z: -174, w: 26, d: 22, h: 24, style: 'resort-tower' as BuildingStyle },
+  ];
+  for (const eb of emeraldBuildings) {
+    const collider: AABB = {
+      minX: eb.x - eb.w * 0.5,
+      maxX: eb.x + eb.w * 0.5,
+      minZ: eb.z - eb.d * 0.5,
+      maxZ: eb.z + eb.d * 0.5,
+      minY: EMERALD_CAY_BOUNDS.baseY,
+      maxY: EMERALD_CAY_BOUNDS.baseY + eb.h,
+    };
+    buildings.push({
+      id: `emerald-${buildingIdx++}`,
+      x: eb.x,
+      z: eb.z,
+      width: eb.w,
+      depth: eb.d,
+      height: eb.h,
+      baseY: EMERALD_CAY_BOUNDS.baseY,
+      style: eb.style,
+      wallColor: 0xeef8f4,
+      accentColor: 0x46f7b4,
+      neonColor: 0x46f7b4,
+      hasRoofSign: true,
+      collider,
+    });
+    colliders.push(collider);
+  }
+
+  // 3b3. Sol Coast Airfield Executive Hangars & Control Tower
+  const airfieldBuildings = [
+    { x: -910, z: -440, w: 26, d: 36, h: 12, wall: 0x364150, acc: 0xffcf5c },
+    { x: -910, z: -320, w: 26, d: 36, h: 12, wall: 0x2f3a48, acc: 0x2cf3ff },
+    { x: -808, z: -512, w: 16, d: 16, h: 24, wall: 0xdce4ee, acc: 0xff5e8e },
+  ];
+  for (const ab of airfieldBuildings) {
+    const collider: AABB = {
+      minX: ab.x - ab.w * 0.5,
+      maxX: ab.x + ab.w * 0.5,
+      minZ: ab.z - ab.d * 0.5,
+      maxZ: ab.z + ab.d * 0.5,
+      minY: AIRFIELD_BOUNDS.baseY,
+      maxY: AIRFIELD_BOUNDS.baseY + ab.h,
+    };
+    buildings.push({
+      id: `airfield-${buildingIdx++}`,
+      x: ab.x,
+      z: ab.z,
+      width: ab.w,
+      depth: ab.d,
+      height: ab.h,
+      baseY: AIRFIELD_BOUNDS.baseY,
+      style: 'warehouse-mural',
+      wallColor: ab.wall,
+      accentColor: ab.acc,
+      neonColor: ab.acc,
       collider,
     });
     colliders.push(collider);
@@ -1642,7 +2010,29 @@ export function createCityBlueprint(): CityBlueprint {
     }
   }
 
-  // 6. Streetlights along avenues & Twin Causeways (grounded dynamically on rolling hills!)
+  // Emerald Cay Island perimeter palms
+  for (let x = 466; x <= 604; x += 24) {
+    palms.push({
+      x,
+      y: EMERALD_CAY_BOUNDS.baseY,
+      z: -266,
+      height: 9.5 + rng() * 3,
+      leanX: (rng() - 0.5) * 0.1,
+      leanZ: -0.09,
+      seed: rng() * 100,
+    });
+    palms.push({
+      x,
+      y: EMERALD_CAY_BOUNDS.baseY,
+      z: -134,
+      height: 9.5 + rng() * 3,
+      leanX: (rng() - 0.5) * 0.1,
+      leanZ: 0.09,
+      seed: rng() * 100,
+    });
+  }
+
+  // 6. Streetlights along avenues & Causeways (grounded dynamically on rolling hills!)
   for (const ax of AVENUE_XS) {
     for (let z = -720; z <= 145; z += 54) {
       if (STREET_ZS.some((sz) => Math.abs(z - sz) < 14)) continue;
@@ -1788,6 +2178,32 @@ export function createCityBlueprint(): CityBlueprint {
   trafficNodes[sunsetMarinaIdx].neighbors.push(portBase + 0);
   trafficNodes[coralMarinaIdx].neighbors.push(portBase + 1);
 
+  // Connect Emerald Cay island loop (via Emerald Causeway from Key Sol east side!)
+  const emBase = trafficNodes.length;
+  const keySolEastMid = emBase + 0;
+  trafficNodes.push(
+    { id: emBase + 0, x: 338, z: -200, neighbors: [baseIdx + 2, baseIdx + 3, emBase + 1] },
+    { id: emBase + 1, x: 472, z: -200, neighbors: [keySolEastMid, emBase + 2, emBase + 5] },
+    { id: emBase + 2, x: 472, z: -256, neighbors: [emBase + 1, emBase + 3] },
+    { id: emBase + 3, x: 596, z: -256, neighbors: [emBase + 2, emBase + 4] },
+    { id: emBase + 4, x: 596, z: -144, neighbors: [emBase + 3, emBase + 5] },
+    { id: emBase + 5, x: 472, z: -144, neighbors: [emBase + 4, emBase + 1] },
+  );
+  trafficNodes[baseIdx + 2].neighbors.push(keySolEastMid);
+  trafficNodes[baseIdx + 3].neighbors.push(keySolEastMid);
+
+  // Connect Sol Coast Airfield Executive Runway loop off Palmetto Expwy
+  const airBase = trafficNodes.length;
+  const palmettoIdx = AVENUE_XS.indexOf(-740);
+  const airNorthLink = gridNodeId(palmettoIdx, STREET_ZS.indexOf(-470));
+  const airSouthLink = gridNodeId(palmettoIdx, STREET_ZS.indexOf(-290));
+  trafficNodes.push(
+    { id: airBase + 0, x: -860, z: -470, neighbors: [airNorthLink, airBase + 1] },
+    { id: airBase + 1, x: -860, z: -290, neighbors: [airSouthLink, airBase + 0] },
+  );
+  trafficNodes[airNorthLink].neighbors.push(airBase + 0);
+  trafficNodes[airSouthLink].neighbors.push(airBase + 1);
+
   // 10. Deterministic Street, Park, Beach, Pier & Storefront Props + Tight 2D OBB Colliders!
   //     Every physical outdoor object shares ONE single source of truth for visuals & modern OBB collision!
   const propRng = createRng(773305);
@@ -1846,7 +2262,7 @@ export function createCityBlueprint(): CityBlueprint {
   const marqueeSpecs: OutdoorMarqueeSpec[] = [
     { title: 'HOTEL SOLAIRE', sub: 'OCEAN DRIVE · ART DECO', bg: '#1e102b', fg: '#ff6ca8', acc: '#2cf3ff', x: 127, z: -36 },
     { title: 'THE FLAMINGO', sub: 'ROOFTOP LOUNGE & BAR', bg: '#161b30', fg: '#ffd166', acc: '#ff4d8d', x: 125, z: 25 },
-    { title: 'PALM ROYALE', sub: 'SOUTH BEACH SUITES', bg: '#0e242c', fg: '#46f7b4', acc: '#ffcf5c', x: 125, z: 112 },
+    { title: 'PALM ROYALE', sub: 'SOUTH BEACH SUITES', bg: '#0e242c', fg: '#46f7b4', acc: '#ffcf5c', x: 125, z: 94 },
     { title: 'CLUB NEON', sub: 'OPEN LATE · LIVE SYNTH', bg: '#180c2e', fg: '#2cf3ff', acc: '#ff2e93', x: -5, z: -65 },
     { title: 'VELVET PALMS', sub: 'MIDTOWN NIGHTCLUB', bg: '#220f24', fg: '#ff70a6', acc: '#ffe066', x: -5, z: 25 },
     { title: 'MARINA CLUB', sub: 'YACHT CHARTERS & GRILL', bg: '#0c2032', fg: '#72efdd', acc: '#ffb703', x: 12, z: 145 },
@@ -1986,6 +2402,24 @@ export function createCityBlueprint(): CityBlueprint {
     // Bayview Sky Lounge & Boutique (wallX: -38.0, centerZ: -605.0, facing +X)
     { cx: -36.4, cz: -608.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
     { cx: -36.4, cz: -601.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    // The Emerald Royale Casino (wallX: 486.0, centerZ: -200.0, facing -X)
+    { cx: 484.4, cz: -203.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    { cx: 484.4, cz: -196.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    // Sol Coast Metro Precinct (wallX: -218.0, centerZ: -155.0, facing +X)
+    { cx: -216.4, cz: -158.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    { cx: -216.4, cz: -151.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    // Biscayne Coastal Medical Center (wallX: -218.0, centerZ: -65.0, facing +X)
+    { cx: -216.4, cz: -68.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    { cx: -216.4, cz: -61.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    // Sol Beach Iron & Surf Club (wallX: 122.0, centerZ: 115.0, facing +X)
+    { cx: 123.6, cz: 111.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    { cx: 123.6, cz: 118.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    // Starlight Sound & Cinema Studio (wallX: 276.0, centerZ: -405.0, facing -X)
+    { cx: 274.4, cz: -408.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    { cx: 274.4, cz: -401.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    // Sol Airfield Private Hangar Lounge (wallX: -812.0, centerZ: -380.0, facing -X)
+    { cx: -813.6, cz: -383.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    { cx: -813.6, cz: -376.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
   ];
   propObbs.push(...storefrontPropObbs);
 

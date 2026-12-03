@@ -214,7 +214,7 @@ describe('Mission System & World Persistence', () => {
   });
 
   it('completes multi-stage indoor/outdoor Heist missions with Heat triggers and zero-heat escape gates', () => {
-    expect(MISSIONS.length).toBeGreaterThanOrEqual(17);
+    expect(MISSIONS.length).toBeGreaterThanOrEqual(23);
     const mgr = new MissionManager();
     const pursuit = new PursuitManager();
     const blueprint = createCityBlueprint();
@@ -269,10 +269,10 @@ describe('Mission System & World Persistence', () => {
 
   it('tracks interactive Cash Stashes, Speed Traps, Respray Bays, and Street Stations cleanly', () => {
     const activities = new WorldActivityManager();
-    expect(CASH_STASHES.length).toBeGreaterThanOrEqual(14);
-    expect(RESPRAY_BAYS.length).toBeGreaterThanOrEqual(6);
-    expect(SPEED_TRAPS.length).toBeGreaterThanOrEqual(8);
-    expect(WORLD_STATIONS.length).toBeGreaterThanOrEqual(10);
+    expect(CASH_STASHES.length).toBeGreaterThanOrEqual(22);
+    expect(RESPRAY_BAYS.length).toBeGreaterThanOrEqual(8);
+    expect(SPEED_TRAPS.length).toBeGreaterThanOrEqual(12);
+    expect(WORLD_STATIONS.length).toBeGreaterThanOrEqual(14);
 
     // Collect first Cash Stash on proximity
     const firstStash = CASH_STASHES[0];

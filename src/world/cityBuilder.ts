@@ -2,8 +2,11 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CarModelKind, InteriorPropKind, InteriorTextureMap, LoadedGameAssets } from './assets';
 import {
+  AIRFIELD_BOUNDS,
   BOARDWALK_HEIGHT,
   CAUSEWAY,
+  EMERALD_CAUSEWAY,
+  EMERALD_CAY_BOUNDS,
   ISLAND_LINK_BRIDGE,
   KEY_SOL_BOUNDS,
   MAINLAND_BOUNDS,
@@ -969,7 +972,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     uFogColor: { value: new THREE.Color(0xd78f8c) },
     uNightFactor: { value: 0.15 },
   };
-  const oceanGeo = new THREE.PlaneGeometry(5800, 5800, 72, 72);
+  const oceanGeo = new THREE.PlaneGeometry(6600, 6600, 72, 72);
   oceanGeo.rotateX(-Math.PI * 0.5);
   const oceanMat = new THREE.ShaderMaterial({
     vertexShader: OCEAN_VERTEX_SHADER,
@@ -978,7 +981,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     transparent: true,
   });
   const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
-  oceanMesh.position.set(-120, -0.55, -220);
+  oceanMesh.position.set(-140, -0.55, -220);
   root.add(oceanMesh);
 
   // 2. Expanded Rolling Mainland Peninsula Terrain (11x11 coastal metropolis — 944m x 963m!)
@@ -1287,6 +1290,63 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     root.add(crane);
   }
 
+  // 5d. Emerald Cay Offshore Luxury Casino Island + Tapered Sandy Beach!
+  const emW = EMERALD_CAY_BOUNDS.maxX - EMERALD_CAY_BOUNDS.minX;
+  const emD = EMERALD_CAY_BOUNDS.maxZ - EMERALD_CAY_BOUNDS.minZ;
+  const emCX = (EMERALD_CAY_BOUNDS.minX + EMERALD_CAY_BOUNDS.maxX) * 0.5;
+  const emCZ = (EMERALD_CAY_BOUNDS.minZ + EMERALD_CAY_BOUNDS.maxZ) * 0.5;
+  const emMesh = new THREE.Mesh(new THREE.BoxGeometry(emW, 2.4, emD), keySolMat);
+  emMesh.position.set(emCX, EMERALD_CAY_BOUNDS.baseY - 1.22, emCZ);
+  emMesh.receiveShadow = true;
+  root.add(emMesh);
+
+  const emSandGeo = new THREE.PlaneGeometry(emW + 28, emD + 28, 22, 22);
+  emSandGeo.rotateX(-Math.PI * 0.5);
+  const emPos = emSandGeo.attributes.position;
+  for (let i = 0; i < emPos.count; i++) {
+    const lx = Math.abs(emPos.getX(i));
+    const lz = Math.abs(emPos.getZ(i));
+    const dxOut = Math.max(0, lx - emW * 0.5);
+    const dzOut = Math.max(0, lz - emD * 0.5);
+    const edgeDist = Math.hypot(dxOut, dzOut);
+    emPos.setY(i, EMERALD_CAY_BOUNDS.baseY - 0.06 - Math.min(1.85, edgeDist * 0.14));
+  }
+  emSandGeo.computeVertexNormals();
+  const emSand = new THREE.Mesh(emSandGeo, keySandMat);
+  emSand.position.set(emCX, 0, emCZ);
+  emSand.receiveShadow = true;
+  root.add(emSand);
+
+  // 5e. Sol Coast Airfield Executive Tarmac, Runway Lights & Painted Threshold Stripes!
+  const afW = AIRFIELD_BOUNDS.maxX - AIRFIELD_BOUNDS.minX;
+  const afD = AIRFIELD_BOUNDS.maxZ - AIRFIELD_BOUNDS.minZ;
+  const afCX = (AIRFIELD_BOUNDS.minX + AIRFIELD_BOUNDS.maxX) * 0.5;
+  const afCZ = (AIRFIELD_BOUNDS.minZ + AIRFIELD_BOUNDS.maxZ) * 0.5;
+  const afDeck = new THREE.Mesh(
+    new THREE.BoxGeometry(afW + 4, 2.2, afD),
+    new THREE.MeshStandardMaterial({ color: 0x3b424d, roughness: 0.88 }),
+  );
+  afDeck.position.set(afCX + 2, AIRFIELD_BOUNDS.baseY - 1.1, afCZ);
+  afDeck.receiveShadow = true;
+  root.add(afDeck);
+
+  // Illuminated cyan/amber runway edge lights lining the 320m runway at x = -860
+  const rwLightMat = new THREE.MeshStandardMaterial({
+    color: 0x46f7b4,
+    emissive: 0x46f7b4,
+    emissiveIntensity: 2.0,
+  });
+  neonMaterials.push(rwLightMat);
+  const rwLightGeos: THREE.BufferGeometry[] = [];
+  for (let rz = -525; rz <= -215; rz += 22) {
+    for (const sx of [-12.2, 12.2]) {
+      const g = new THREE.CylinderGeometry(0.18, 0.24, 0.42, 8);
+      g.translate(-860 + sx, AIRFIELD_BOUNDS.baseY + 0.22, rz);
+      rwLightGeos.push(g);
+    }
+  }
+  addMergedGroup(root, rwLightGeos, rwLightMat);
+
   // 6. PBR Normal- & Roughness-Mapped Asphalt Road Network (all 22 segments merged into 1 single draw call & 1 shared material!)
   const roadMat = new THREE.MeshStandardMaterial({
     map: asphaltPbr.map,
@@ -1323,13 +1383,13 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     polygonOffsetUnits: -2,
   });
 
-  // Helper to drape any road ribbon or lane stripe geometry smoothly onto terrain / islands / port!
+  // Helper to drape any road ribbon or lane stripe geometry smoothly onto terrain / islands / port / airfield!
   const drapeRibbonOnTerrain = (
     geo: THREE.PlaneGeometry,
     cx: number,
     cz: number,
     yOffset: number,
-    surfaceKind: 'mainland' | 'keysol' | 'starlight' | 'port',
+    surfaceKind: 'mainland' | 'keysol' | 'starlight' | 'emerald' | 'port' | 'airfield',
   ) => {
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
@@ -1340,13 +1400,21 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           ? KEY_SOL_BOUNDS.baseY
           : surfaceKind === 'starlight'
             ? STARLIGHT_KEY_BOUNDS.baseY
-            : surfaceKind === 'port'
-              ? wz > PORT_SOL_BOUNDS.minZ + 6
-                ? PORT_SOL_BOUNDS.baseY
-                : wz < PORT_SOL_BOUNDS.minZ - 2
-                  ? getTerrainHeight(wx, wz)
-                  : ((wz - (PORT_SOL_BOUNDS.minZ - 2)) / 8) * PORT_SOL_BOUNDS.baseY
-              : getTerrainHeight(wx, wz);
+            : surfaceKind === 'emerald'
+              ? EMERALD_CAY_BOUNDS.baseY
+              : surfaceKind === 'airfield'
+                ? wx < AIRFIELD_BOUNDS.maxX - 6
+                  ? AIRFIELD_BOUNDS.baseY
+                  : wx > AIRFIELD_BOUNDS.maxX + 2
+                    ? getTerrainHeight(wx, wz)
+                    : ((AIRFIELD_BOUNDS.maxX + 2 - wx) / 8) * AIRFIELD_BOUNDS.baseY
+                : surfaceKind === 'port'
+                  ? wz > PORT_SOL_BOUNDS.minZ + 6
+                    ? PORT_SOL_BOUNDS.baseY
+                    : wz < PORT_SOL_BOUNDS.minZ - 2
+                      ? getTerrainHeight(wx, wz)
+                      : ((wz - (PORT_SOL_BOUNDS.minZ - 2)) / 8) * PORT_SOL_BOUNDS.baseY
+                  : getTerrainHeight(wx, wz);
       pos.setY(i, gy + yOffset);
     }
     geo.computeVertexNormals();
@@ -1363,15 +1431,19 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     const len = Math.hypot(dx, dz);
     const xm = (road.x1 + road.x2) * 0.5;
     const zm = (road.z1 + road.z2) * 0.5;
-    const surfaceKind: 'mainland' | 'keysol' | 'starlight' | 'port' =
-      xm > 230
-        ? zm < -300
-          ? 'starlight'
-          : 'keysol'
-        : Math.max(road.z1, road.z2) > 190
-          ? 'port'
-          : 'mainland';
-    const isFlatIsland = surfaceKind === 'keysol' || surfaceKind === 'starlight';
+    const surfaceKind: 'mainland' | 'keysol' | 'starlight' | 'emerald' | 'port' | 'airfield' =
+      xm > 440
+        ? 'emerald'
+        : xm > 230
+          ? zm < -300
+            ? 'starlight'
+            : 'keysol'
+          : Math.min(road.x1, road.x2) < -775
+            ? 'airfield'
+            : Math.max(road.z1, road.z2) > 190
+              ? 'port'
+              : 'mainland';
+    const isFlatIsland = surfaceKind === 'keysol' || surfaceKind === 'starlight' || surfaceKind === 'emerald';
     const rep = Math.max(1, len / 18);
 
     const isHoriz = Math.abs(dx) > Math.abs(dz);
@@ -1479,6 +1551,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   // 7. Key Sol Causeway Arch Bridge
   root.add(buildArchedCauseway(asphaltPbr, neonMaterials, CAUSEWAY, 0x3ef2ff));
   root.add(buildArchedCauseway(asphaltPbr, neonMaterials, NORTH_CAUSEWAY, 0xffcf5c));
+  root.add(buildArchedCauseway(asphaltPbr, neonMaterials, EMERALD_CAUSEWAY, 0x46f7b4));
   root.add(buildIslandLinkBridge(asphaltPbr, neonMaterials));
 
   // 8. South Pier (smooth ramp rising from boardwalk deck + elevated timber deck + pilings + lighthouse)
@@ -1794,6 +1867,12 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     'b-arcade',
     'b-safehouse',
     'b-bayview',
+    'b-casino',
+    'b-precinct',
+    'b-medical',
+    'b-gym',
+    'b-studio',
+    'b-hangar',
   ]);
   const showcaseBuildingsRoot = new THREE.Group();
   root.add(showcaseBuildingsRoot);

@@ -2,7 +2,10 @@ import type { PlayerState } from '../entities/player';
 import type { TrafficCarState } from '../entities/traffic';
 import type { VehicleState } from '../entities/vehicle';
 import {
+  AIRFIELD_BOUNDS,
   CAUSEWAY,
+  EMERALD_CAUSEWAY,
+  EMERALD_CAY_BOUNDS,
   ISLAND_LINK_BRIDGE,
   KEY_SOL_BOUNDS,
   MAINLAND_BOUNDS,
@@ -22,11 +25,11 @@ import { MISSIONS, type MissionManager } from '../systems/missions';
 import type { PursuitCruiser } from '../systems/pursuit';
 import { CASH_STASHES, RESPRAY_BAYS } from '../systems/worldActivities';
 
-const WORLD_MIN_X = -820;
-const WORLD_MAX_X = 460;
+const WORLD_MIN_X = -980;
+const WORLD_MAX_X = 650;
 const WORLD_MIN_Z = -800;
 const WORLD_MAX_Z = 340;
-const CACHE_SCALE = 0.5; // pixels per meter on pre-rendered static map
+const CACHE_SCALE = 0.45; // pixels per meter on pre-rendered static map
 
 export class MinimapRenderer {
   private readonly ctx: CanvasRenderingContext2D;
@@ -71,6 +74,15 @@ export class MinimapRenderer {
       (PORT_SOL_BOUNDS.maxZ - PORT_SOL_BOUNDS.minZ) * CACHE_SCALE,
     );
 
+    // Sol Coast Airfield Executive Tarmac
+    ctx.fillStyle = '#2c3340';
+    ctx.fillRect(
+      px(AIRFIELD_BOUNDS.minX),
+      pz(AIRFIELD_BOUNDS.minZ),
+      (AIRFIELD_BOUNDS.maxX - AIRFIELD_BOUNDS.minX) * CACHE_SCALE,
+      (AIRFIELD_BOUNDS.maxZ - AIRFIELD_BOUNDS.minZ) * CACHE_SCALE,
+    );
+
     ctx.fillStyle = '#a98e62';
     ctx.fillRect(px(165), pz(-184), 46 * CACHE_SCALE, 376 * CACHE_SCALE);
 
@@ -87,6 +99,13 @@ export class MinimapRenderer {
       pz(STARLIGHT_KEY_BOUNDS.minZ),
       (STARLIGHT_KEY_BOUNDS.maxX - STARLIGHT_KEY_BOUNDS.minX) * CACHE_SCALE,
       (STARLIGHT_KEY_BOUNDS.maxZ - STARLIGHT_KEY_BOUNDS.minZ) * CACHE_SCALE,
+    );
+    // Emerald Cay Casino Resort Island
+    ctx.fillRect(
+      px(EMERALD_CAY_BOUNDS.minX),
+      pz(EMERALD_CAY_BOUNDS.minZ),
+      (EMERALD_CAY_BOUNDS.maxX - EMERALD_CAY_BOUNDS.minX) * CACHE_SCALE,
+      (EMERALD_CAY_BOUNDS.maxZ - EMERALD_CAY_BOUNDS.minZ) * CACHE_SCALE,
     );
 
     // Palm Plaza, Coral Park, Grove Botanical Park, Bayview Observatory Park green squares
@@ -135,6 +154,12 @@ export class MinimapRenderer {
     ctx.beginPath();
     ctx.moveTo(px(ISLAND_LINK_BRIDGE.centerX), pz(ISLAND_LINK_BRIDGE.startZ));
     ctx.lineTo(px(ISLAND_LINK_BRIDGE.centerX), pz(ISLAND_LINK_BRIDGE.endZ));
+    ctx.stroke();
+
+    ctx.strokeStyle = '#46f7b4';
+    ctx.beginPath();
+    ctx.moveTo(px(EMERALD_CAUSEWAY.startX), pz(EMERALD_CAUSEWAY.centerZ));
+    ctx.lineTo(px(EMERALD_CAUSEWAY.endX), pz(EMERALD_CAUSEWAY.centerZ));
     ctx.stroke();
 
     ctx.fillStyle = 'rgba(130, 155, 195, 0.36)';

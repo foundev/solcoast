@@ -385,6 +385,26 @@ export const STROLL_ROUTES: { x: number; z: number }[][] = [
     { x: 270, z: -448 },
     { x: 382, z: -448 },
   ],
+  // 49. Emerald Cay — Casino Boulevard West
+  [
+    { x: 466, z: -248 },
+    { x: 466, z: -152 },
+  ],
+  // 50. Emerald Cay — East Resort Promenade
+  [
+    { x: 604, z: -248 },
+    { x: 604, z: -152 },
+  ],
+  // 51. Emerald Cay — North Lagoon Walk
+  [
+    { x: 480, z: -264 },
+    { x: 588, z: -264 },
+  ],
+  // 52. Sol Coast Airfield — East Hangar Apron Walk
+  [
+    { x: -822, z: -455 },
+    { x: -822, z: -305 },
+  ],
 ];
 
 const BASE_AVATAR_COUNT = 6;

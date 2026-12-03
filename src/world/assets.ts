@@ -95,7 +95,19 @@ export type InteriorPropKind =
   | 'record_turntable_rack'
   | 'diner_booth'
   | 'stunt_ramp_steel'
-  | 'cash_stash_briefcase';
+  | 'cash_stash_briefcase'
+  | 'casino_roulette_table'
+  | 'casino_slot_machine'
+  | 'gym_weight_bench'
+  | 'gym_treadmill'
+  | 'hospital_exam_bed'
+  | 'medical_monitor_cart'
+  | 'police_dispatch_desk'
+  | 'holding_cell_bars'
+  | 'cinema_projector_rig'
+  | 'recording_mixing_desk'
+  | 'surfboard_rack'
+  | 'helicopter_pad_beacon';
 
 export type NpcUniformKind = 'concierge' | 'bellhop' | 'maid' | 'bartender' | 'waiter' | 'security';
 
@@ -182,6 +194,18 @@ export const INTERIOR_PROP_KINDS: InteriorPropKind[] = [
   'diner_booth',
   'stunt_ramp_steel',
   'cash_stash_briefcase',
+  'casino_roulette_table',
+  'casino_slot_machine',
+  'gym_weight_bench',
+  'gym_treadmill',
+  'hospital_exam_bed',
+  'medical_monitor_cart',
+  'police_dispatch_desk',
+  'holding_cell_bars',
+  'cinema_projector_rig',
+  'recording_mixing_desk',
+  'surfboard_rack',
+  'helicopter_pad_beacon',
 ];
 
 export interface LoadedPbrTextures {

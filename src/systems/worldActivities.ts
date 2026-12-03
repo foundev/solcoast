@@ -61,6 +61,14 @@ export const CASH_STASHES: CashStashSpec[] = [
   { id: 'stash-marina-dock', label: 'Marina Cove Slip Drop', district: 'marina-cove', x: -75, z: 232, rewardCash: 950 },
   { id: 'stash-wynwood-alley', label: 'Wynwood Mural Cache', district: 'wynwood-arts', x: -245, z: -335, rewardCash: 1000 },
   { id: 'stash-north-highlands', label: 'North Bay Bluff Case', district: 'north-highlands', x: 146, z: -470, rewardCash: 1150 },
+  { id: 'stash-emerald-casino', label: 'Emerald Cay High-Roller Case', district: 'emerald-cay', x: 534, z: -200, rewardCash: 1600 },
+  { id: 'stash-emerald-east', label: 'Emerald Cay Lagoon Drop', district: 'emerald-cay', x: 604, z: -152, rewardCash: 1400 },
+  { id: 'stash-airfield-north', label: 'Airfield Runway North Stash', district: 'sol-airfield', x: -860, z: -522, rewardCash: 1500 },
+  { id: 'stash-airfield-hangar', label: 'Airfield Hangar Apron Case', district: 'sol-airfield', x: -885, z: -380, rewardCash: 1350 },
+  { id: 'stash-precinct-plaza', label: 'Civic Plaza Evidence Case', district: 'midtown-medical', x: -255, z: -155, rewardCash: 1100 },
+  { id: 'stash-starlight-studio', label: 'Starlight Studio Backlot Drop', district: 'starlight-key', x: 325, z: -420, rewardCash: 1300 },
+  { id: 'stash-ocean-gym', label: 'South Beach Boardwalk Stash', district: 'ocean-drive', x: 158, z: 115, rewardCash: 950 },
+  { id: 'stash-palmetto-north', label: 'Palmetto North Overlook Case', district: 'everglade-edge', x: -720, z: -610, rewardCash: 1200 },
 ];
 
 export const RESPRAY_BAYS: ResprayBaySpec[] = [
@@ -70,6 +78,8 @@ export const RESPRAY_BAYS: ResprayBaySpec[] = [
   { id: 'bay-north-beach', name: 'North Beach Paint & Tune', district: 'north-beach', x: 70, z: -290, cost: 100 },
   { id: 'bay-key-sol', name: 'Key Sol Island Valet Bay', district: 'key-sol', x: 262, z: -176, cost: 100 },
   { id: 'bay-bayview', name: 'Bayview Ridge Service Bay', district: 'bayview-heights', x: -20, z: -650, cost: 100 },
+  { id: 'bay-emerald-cay', name: 'Emerald Cay Casino Valet Bay', district: 'emerald-cay', x: 472, z: -165, cost: 100 },
+  { id: 'bay-airfield-hangar', name: 'Sol Airfield Hangar Respray', district: 'sol-airfield', x: -828, z: -290, cost: 100 },
 ];
 
 export const SPEED_TRAPS: SpeedTrapSpec[] = [
@@ -81,6 +91,10 @@ export const SPEED_TRAPS: SpeedTrapSpec[] = [
   { id: 'trap-marina', name: 'Marina Blvd Waterfront', district: 'marina-cove', x: -110, z: 160, targetMph: 100, rewardCash: 800 },
   { id: 'trap-sunset-ridge', name: 'Sunset Ridge Descent', district: 'sunset-hills', x: -560, z: -330, targetMph: 110, rewardCash: 900 },
   { id: 'trap-starlight', name: 'Starlight Key Straight', district: 'starlight-key', x: 390, z: -384, targetMph: 95, rewardCash: 850 },
+  { id: 'trap-airfield-runway', name: 'Airfield Executive Runway', district: 'sol-airfield', x: -860, z: -410, targetMph: 135, rewardCash: 1400 },
+  { id: 'trap-emerald-causeway', name: 'Emerald Causeway Bridge', district: 'emerald-cay', x: 403, z: -200, targetMph: 115, rewardCash: 1100 },
+  { id: 'trap-emerald-loop', name: 'Emerald Cay Casino Straight', district: 'emerald-cay', x: 596, z: -175, targetMph: 95, rewardCash: 950 },
+  { id: 'trap-civic-avenue', name: 'Wynwood Civic Sprint', district: 'midtown-medical', x: -200, z: -155, targetMph: 100, rewardCash: 850 },
 ];
 
 export const WORLD_STATIONS: WorldStationSpec[] = [
@@ -176,6 +190,44 @@ export const WORLD_STATIONS: WorldStationSpec[] = [
     z: 164,
     cost: 50,
     ferryDest: { x: -15, z: 218, yaw: 0, destName: 'Marina Cove' },
+  },
+  {
+    id: 'atm-emerald-cay',
+    kind: 'atm',
+    label: 'Emerald Royale High-Roller ATM',
+    prompt: 'Use Emerald Royale ATM — Collect Resort Dividend (+$400)',
+    x: 478,
+    z: -185,
+    cost: 0,
+  },
+  {
+    id: 'ferry-emerald-cay',
+    kind: 'ferry',
+    label: 'Emerald Cay Yacht Slip',
+    prompt: 'Charter Speedboat to Sol Airfield ($50)',
+    x: 462,
+    z: -136,
+    cost: 50,
+    ferryDest: { x: -822, z: -380, yaw: -Math.PI * 0.5, destName: 'Sol Coast Airfield' },
+  },
+  {
+    id: 'ferry-airfield',
+    kind: 'ferry',
+    label: 'Sol Airfield Executive Hopper',
+    prompt: 'Board Coastal Charter Flight to Emerald Cay ($50)',
+    x: -822,
+    z: -415,
+    cost: 50,
+    ferryDest: { x: 478, z: -215, yaw: Math.PI * 0.5, destName: 'Emerald Cay' },
+  },
+  {
+    id: 'kiosk-surf-beach',
+    kind: 'kiosk',
+    label: 'Sol Beach Surf & Tonic Shack',
+    prompt: 'Grab Coastal Energy Tonic ($15 · 20s Sprint Boost)',
+    x: 162,
+    z: 115,
+    cost: 15,
   },
 ];
 

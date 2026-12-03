@@ -107,7 +107,11 @@ export class HudController {
     this.btnAudio.textContent = `Audio: ${enabled ? 'ON' : 'OFF'}`;
   }
 
-  public setPauseMenu(open: boolean, missions: MissionManager): void {
+  public setPauseMenu(
+    open: boolean,
+    missions: MissionManager,
+    onSelectMission?: (missionId: string) => void,
+  ): void {
     this.pauseOverlay.classList.toggle('hidden', !open);
     if (open) {
       this.pauseMissionList.replaceChildren();
@@ -120,6 +124,11 @@ export class HudController {
 
         const row = document.createElement('div');
         row.className = `pause-mission-item ${done ? 'done' : ''}`;
+        if (onSelectMission) {
+          row.style.cursor = 'pointer';
+          row.title = 'Click to set GPS waypoint to this mission';
+          row.addEventListener('click', () => onSelectMission(m.id));
+        }
 
         const infoWrap = document.createElement('div');
         const nameEl = document.createElement('div');

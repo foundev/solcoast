@@ -103,10 +103,10 @@ async function bootstrap(): Promise<void> {
   const hudEl = document.getElementById('hud');
 
   const tips = [
-    'Tip: Explore 10 enterable multi-room buildings across 18 districts — from Biscayne Reserve Bank to Sol Coast Customs.',
+    'Tip: Explore 16 enterable multi-room buildings across 21 districts — including The Emerald Royale Casino, Metro Precinct & Sol Airfield.',
+    'Tip: Spin the Roulette wheel inside The Emerald Royale Casino on Emerald Cay or race 150+ MPH down Sol Coast Airfield’s runway.',
+    'Tip: Open [Esc] Menu and click any of the 23 missions to instantly lock your GPS onto its start beacon.',
     'Tip: Pull into any orange Respray Bay in a car and press [E] to swap paint and clear City Heat.',
-    'Tip: Hunt down 14 spinning Cash Stashes, 8 Stunt Jump Ramps, and 8 Speed Traps across Sol Coast and Starlight Key.',
-    'Tip: Take on multi-stage Heist, Smuggler & Pursuit missions by approaching cyan beacons and pressing [E].',
   ];
   if (loadingTip) {
     loadingTip.textContent = tips[Math.floor(Math.random() * tips.length)];
@@ -236,11 +236,11 @@ async function bootstrap(): Promise<void> {
 
   const playerMesh = createPlayerMesh(scene);
 
-  // Ambient AI traffic cars (96 across 7 real 3D models with invisible horizon streaming),
-  // 192 varied locals & joggers across 48 citywide stroll corridors, & 13 coastal boats/ships
-  const trafficCars = createTrafficCars(blueprint.trafficNodes, 96);
+  // Ambient AI traffic cars (112 across 7 real 3D models with invisible horizon streaming),
+  // 216 varied locals & joggers across 52 citywide stroll corridors, & 13 coastal boats/ships
+  const trafficCars = createTrafficCars(blueprint.trafficNodes, 112);
   const trafficMeshes = createTrafficMeshes(trafficCars, scene);
-  const pedestrians = createPedestrians(192);
+  const pedestrians = createPedestrians(216);
   const pedestrianMeshes = createPedestrianMeshes(pedestrians, scene);
   const coastalBoats = createCoastalBoatFleet();
   const boatMeshes = createCoastalBoatMeshes(coastalBoats, scene, () => cityHandles.hideFallbackYachts());
@@ -421,7 +421,11 @@ async function bootstrap(): Promise<void> {
   const setPaused = (next: boolean) => {
     paused = next;
     pausedRenderedOnce = false;
-    hud.setPauseMenu(paused, missions);
+    hud.setPauseMenu(paused, missions, (missionId) => {
+      missions.trackedMissionId = missionId;
+      setPaused(false);
+      hud.showToast('GPS locked onto selected mission beacon!', 'info');
+    });
     input.clearAll();
     if (paused) {
       input.releasePointerLock();
@@ -654,6 +658,12 @@ async function bootstrap(): Promise<void> {
           }
         } else if (nearbyNpc.id === 'solaire-clerk' && ownedKeycards.size > 0) {
           promptText = 'Express Check-Out with Claire (Return Room Keycards)';
+        } else if (nearbyNpc.id === 'casino-camila') {
+          promptText = 'Play Emerald Royale Roulette with Camila — Spin Wheel ($100 Wager)';
+        } else if (nearbyNpc.id === 'gym-darius') {
+          promptText = 'Train with Coach Darius ($20 · 40s Sprint Turbo Boost)';
+        } else if (nearbyNpc.id === 'med-drlin') {
+          promptText = 'Coastal Wellness Boost with Dr. Lin ($35 · 30s Sprint Boost)';
         } else {
           promptText = nearbyNpc.actionCost
             ? `Talk / Order from ${nearbyNpc.name} (${nearbyNpc.role}) — $${nearbyNpc.actionCost}`
@@ -783,6 +793,49 @@ async function bootstrap(): Promise<void> {
               hud.showToast(nearbyNpc.lines[count % nearbyNpc.lines.length], 'info');
             }
             persistNow(true);
+          } else if (nearbyNpc.id === 'casino-camila') {
+            if (cash < 100) {
+              sound.playChime('fail');
+              hud.showToast('Camila: "Minimum Emerald Royale table wager is $100!"', 'warn');
+            } else {
+              cash -= 100;
+              const roll = Math.random();
+              if (roll < 0.14) {
+                cash += 500;
+                sound.playChime('complete');
+                hud.showToast('EMERALD ZERO JACKPOT! Camila slid $500 across the felt! (+$400 net)', 'success');
+              } else if (roll < 0.52) {
+                cash += 220;
+                sound.playChime('checkpoint');
+                hud.showToast('Roulette Winner! Ball landed on your color — Camila paid $220! (+$120 net)', 'success');
+              } else {
+                sound.playChime('fail');
+                hud.showToast('No luck on that spin (-$100). Camila: "Try your luck again anytime!"', 'info');
+              }
+              persistNow(false);
+            }
+          } else if (nearbyNpc.id === 'gym-darius') {
+            if (cash >= 20) {
+              cash -= 20;
+              sprintBoostTimer = Math.max(sprintBoostTimer, 40);
+              sound.playChime('complete');
+              hud.showToast('Coach Darius: "Solid set! 40-second Coastal Sprint Turbo active (-$20)!"', 'success');
+              persistNow(false);
+            } else {
+              sound.playChime('fail');
+              hud.showToast('Coach Darius: "Day pass is $20 — come back when you are loaded!"', 'warn');
+            }
+          } else if (nearbyNpc.id === 'med-drlin') {
+            if (cash >= 35) {
+              cash -= 35;
+              sprintBoostTimer = Math.max(sprintBoostTimer, 30);
+              sound.playChime('complete');
+              hud.showToast('Dr. Lin: "Electrolyte wellness boost complete — 30s Sprint Boost active (-$35)!"', 'success');
+              persistNow(false);
+            } else {
+              sound.playChime('fail');
+              hud.showToast('Dr. Lin: "Coastal wellness treatment is $35."', 'warn');
+            }
           } else if (nearbyNpc.id === 'customs-rico') {
             if (cash >= 100) {
               cash -= 100;

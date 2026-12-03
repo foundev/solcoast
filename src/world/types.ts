@@ -18,7 +18,10 @@ export type DistrictId =
   | 'starlight-key'
   | 'port-sol'
   | 'everglade-edge'
-  | 'bayview-heights';
+  | 'bayview-heights'
+  | 'emerald-cay'
+  | 'sol-airfield'
+  | 'midtown-medical';
 
 export interface DistrictInfo {
   id: DistrictId;
