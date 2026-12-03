@@ -75,6 +75,7 @@ import {
   serializeWorldState,
 } from './systems/persistence';
 import {
+  HOSPITAL_RELEASE,
   METRO_PRECINCT_RELEASE,
   PursuitManager,
   createPursuitRenderer,
@@ -107,7 +108,6 @@ import {
 } from './world/cityData';
 import {
   FLOOR_STRIDE_Y,
-  INTERIORS,
   INTERIOR_ORIGIN_Y,
   createInteriorSystem,
   findNearbyBuildingEntrance,
@@ -462,25 +462,6 @@ async function bootstrap(): Promise<void> {
   const propRegistry = createDestructibleProps(blueprint);
   let activeTargetInfo: CombatTargetInfo | null = null;
 
-  const getNearestSafeRespawnSpot = (refX: number, refZ: number): { x: number; z: number; yaw: number } => {
-    let bestX = DEFAULT_VEHICLES[0].spawnX - 4;
-    let bestZ = DEFAULT_VEHICLES[0].spawnZ;
-    let bestYaw = 0;
-    let bestDistSq = Infinity;
-    for (const ent of INTERIORS) {
-      const dx = ent.entranceX - refX;
-      const dz = ent.entranceZ - refZ;
-      const dSq = dx * dx + dz * dz;
-      if (dSq < bestDistSq) {
-        bestDistSq = dSq;
-        bestX = ent.entranceX;
-        bestZ = ent.entranceZ;
-        bestYaw = ent.outdoorExitYaw;
-      }
-    }
-    return { x: bestX, z: bestZ, yaw: bestYaw };
-  };
-
   const handleCombatEvents = (events: CombatEvent[], indoorDef: InteriorDef | null): void => {
     const floor = indoorDef ? getFloorFromPlayerY(player.y, indoorDef) : 0;
     for (const ev of events) {
@@ -601,12 +582,21 @@ async function bootstrap(): Promise<void> {
             ev.hitMaterial === 'block' ? 0.08 : clamp(ev.intensity * 0.28, 0.1, 0.34),
           );
           break;
-        case 'player-ko':
+        case 'player-ko': {
           sound.playPunchHit('flesh', true);
           cameraCtrl.addImpactShake(0.45);
           missions.cancelMission();
-          hud.showToast('Knocked out! Hang tight...', 'warn');
+          const hadHeat = pursuit.heatLevel > 0;
+          pursuit.onPlayerDowned();
+          sound.updatePoliceSiren(false, elapsed, 0, 0, 0);
+          hud.showToast(
+            hadHeat
+              ? 'Knocked out! EMS en route to Biscayne Medical — police pursuit called off.'
+              : 'Knocked out! EMS en route to Biscayne Medical...',
+            'warn',
+          );
           break;
+        }
       }
     }
   };
@@ -1661,7 +1651,6 @@ async function bootstrap(): Promise<void> {
 
     // ─── INDOOR BUILDING INTERIOR LOOP ───────────────────────────────────────────
     if (activeInterior) {
-      const def = activeInterior;
       if (player.koTimer > 0) {
         const prevKo = player.koTimer;
         player.koTimer = Math.max(0, player.koTimer - dt);
@@ -1669,23 +1658,26 @@ async function bootstrap(): Promise<void> {
           const fee = cash >= 100 ? 100 : cash;
           cash -= fee;
           missions.cancelMission();
+          pursuit.onHospitalRelease(HOSPITAL_RELEASE.x, HOSPITAL_RELEASE.z);
+          sound.updatePoliceSiren(false, elapsed, 0, 0, 0);
           activeInterior = null;
           openDoorIds.clear();
           interiorSystem.setActiveInterior(null);
           cityHandles.setActiveInteriorBuilding(null);
           setOutdoorVisible(true);
           sky.setInteriorMode(false);
-          respawnKnockedOutPlayer(player, def.entranceX, def.entranceZ, def.outdoorExitYaw);
-          cameraCtrl.yaw = def.outdoorExitYaw;
+          respawnKnockedOutPlayer(player, HOSPITAL_RELEASE.x, HOSPITAL_RELEASE.z, HOSPITAL_RELEASE.yaw);
+          cameraCtrl.yaw = HOSPITAL_RELEASE.yaw;
           cameraCtrl.snap();
           camera.far = DRAW_DISTANCE_PROFILES[graphicsSettings.drawDistance].cameraFar;
           camera.updateProjectionMatrix();
           sound.playChime('checkpoint');
+          hud.showDistrictBanner('BISCAYNE COASTAL MEDICAL CENTER');
           hud.showToast(
             fee > 0
-              ? `Treated at Sol Coast Urgent Care (-$${fee})`
-              : 'Recovered outside at Sol Coast Urgent Care',
-            'warn',
+              ? `Discharged from Biscayne Coastal Medical (-$${fee}) — Wanted Level cleared!`
+              : 'Discharged from Biscayne Coastal Medical — Wanted Level cleared!',
+            'info',
           );
           persistNow(false);
         }
@@ -1988,7 +1980,24 @@ async function bootstrap(): Promise<void> {
           heatLevel: pursuit.heatLevel,
         });
         handleMissionEvent(indoorAutoEv, activeInterior.entranceX, activeInterior.entranceZ);
-        pursuit.update(dt, activeInterior.entranceX, activeInterior.entranceZ, blueprint.trafficNodes, blueprint.colliders, true);
+        const indoorPursuitEv = pursuit.update(
+          dt,
+          activeInterior.entranceX,
+          activeInterior.entranceZ,
+          blueprint.trafficNodes,
+          blueprint.colliders,
+          true,
+          { playerDowned: player.koTimer > 0 || player.hp <= 0 },
+        );
+        if (indoorPursuitEv) {
+          if (indoorPursuitEv.type === 'evaded' && indoorPursuitEv.message) {
+            sound.playChime('complete');
+            hud.showToast(indoorPursuitEv.message, 'success');
+          } else if (indoorPursuitEv.type === 'lost-sight' && indoorPursuitEv.message) {
+            sound.playChime('checkpoint');
+            hud.showToast(indoorPursuitEv.message, 'info');
+          }
+        }
         pursuitRenderer.sync(pursuit, elapsed, dt);
         sound.updatePoliceSiren(false, elapsed, 0, 0, pursuit.heatLevel);
         crashEffects.update(dt);
@@ -2087,6 +2096,12 @@ async function bootstrap(): Promise<void> {
           missions,
           promptText,
           heatLevel: pursuit.heatLevel,
+          wantedCharge: pursuit.lastChargeLabel,
+          wantedPhase: pursuit.phase,
+          wantedEvading: pursuit.isEvading,
+          wantedEvadePct: pursuit.getEvadeProgressNormalized(),
+          wantedIndoorStakedOut: pursuit.indoorStakedOut,
+          arrestProgress: 0,
           collectedStashCount: worldActivities.collectedStashes.size,
           activeInteriorId: activeInterior.id,
           fps: currentFps,
@@ -2129,16 +2144,18 @@ async function bootstrap(): Promise<void> {
         const fee = cash >= 100 ? 100 : cash;
         cash -= fee;
         missions.cancelMission();
-        const spot = getNearestSafeRespawnSpot(player.x, player.z);
-        respawnKnockedOutPlayer(player, spot.x, spot.z, spot.yaw);
-        cameraCtrl.yaw = spot.yaw;
+        pursuit.onHospitalRelease(HOSPITAL_RELEASE.x, HOSPITAL_RELEASE.z);
+        sound.updatePoliceSiren(false, elapsed, 0, 0, 0);
+        respawnKnockedOutPlayer(player, HOSPITAL_RELEASE.x, HOSPITAL_RELEASE.z, HOSPITAL_RELEASE.yaw);
+        cameraCtrl.yaw = HOSPITAL_RELEASE.yaw;
         cameraCtrl.snap();
         sound.playChime('checkpoint');
+        hud.showDistrictBanner('BISCAYNE COASTAL MEDICAL CENTER');
         hud.showToast(
           fee > 0
-            ? `Recovered at Sol Coast Urgent Care (-$${fee})`
-            : 'Recovered at Sol Coast Urgent Care',
-          'warn',
+            ? `Discharged from Biscayne Coastal Medical (-$${fee}) — Wanted Level cleared!`
+            : 'Discharged from Biscayne Coastal Medical — Wanted Level cleared!',
+          'info',
         );
         persistNow(false);
       }
@@ -2280,10 +2297,19 @@ async function bootstrap(): Promise<void> {
         hud.showToast(ev.message, ev.rewardCash || ev.costCash ? 'success' : 'info');
         persistNow(false);
       } else if (nearbyEntrance && interiorTransitionCooldown <= 0) {
-        // Stepping inside Key Sol Villa Safehouse automatically lays low and clears City Heat!
+        // Stepping inside Key Sol Villa Safehouse or Biscayne Coastal Medical drops active City Heat!
         if (nearbyEntrance.id === 'keysol-safehouse' && pursuit.heatLevel > 0) {
           pursuit.clearHeat();
           hud.showToast('Laid low inside Key Sol Villa Safehouse — City Heat cleared!', 'success');
+        } else if (nearbyEntrance.id === 'biscayne-med' && pursuit.heatLevel > 0) {
+          pursuit.onHospitalRelease(nearbyEntrance.entranceX, nearbyEntrance.entranceZ);
+          hud.showToast('Entered Biscayne Coastal Medical — Police pursuit called off!', 'success');
+        } else if (pursuit.heatLevel > 0) {
+          if (pursuit.phase === 'searching') {
+            hud.showToast('Slipped indoors unseen — staying hidden while police search!', 'info');
+          } else {
+            hud.showToast('SCPD saw you enter — stay hidden inside until they lose the trail!', 'warn');
+          }
         }
         // Step inside the building interior (keep the live outdoor 3D world visible outside the windows!)
         interiorTransitionCooldown = 0.4;
@@ -2863,6 +2889,9 @@ async function bootstrap(): Promise<void> {
         playerSpeedMps: activeVehicle ? Math.abs(activeVehicle.speed) : player.speed,
         inVehicle: activeVehicle !== null,
         playerSpeedMph: speedMph,
+        playerDowned: player.koTimer > 0 || player.hp <= 0,
+        playerVx: activeVehicle ? activeVehicle.vx : player.vx,
+        playerVz: activeVehicle ? activeVehicle.vz : player.vz,
       },
     );
     if (pursuitEvent) {
@@ -2913,6 +2942,12 @@ async function bootstrap(): Promise<void> {
       } else if ((pursuitEvent.type === 'evaded' || pursuitEvent.type === 'heat-dropped') && pursuitEvent.message) {
         sound.playChime('complete');
         hud.showToast(pursuitEvent.message, 'success');
+      } else if (pursuitEvent.type === 'lost-sight' && pursuitEvent.message) {
+        sound.playChime('checkpoint');
+        hud.showToast(pursuitEvent.message, 'info');
+      } else if (pursuitEvent.type === 'spotted' && pursuitEvent.message) {
+        sound.playPoliceDispatch();
+        hud.showToast(pursuitEvent.message, 'warn');
       } else if (pursuitEvent.type === 'contact' && pursuitEvent.message) {
         sound.playImpact('car', 0.65);
         cameraCtrl.addImpactShake(0.24);
@@ -2970,7 +3005,8 @@ async function bootstrap(): Promise<void> {
     if (pursuit.heatLevel > 0 && pursuit.nearestChasingCruiser) {
       const nc = pursuit.nearestChasingCruiser;
       const sirenSp = computeSpatialPanGain(player.x, player.z, cameraCtrl.yaw, nc.x, nc.z, 135);
-      sound.updatePoliceSiren(true, elapsed, sirenSp.gain, sirenSp.pan, pursuit.heatLevel);
+      const searchAtten = pursuit.phase === 'searching' ? 0.55 : 1.0;
+      sound.updatePoliceSiren(true, elapsed, sirenSp.gain * searchAtten, sirenSp.pan, pursuit.heatLevel);
     } else {
       sound.updatePoliceSiren(false, elapsed, 0, 0, 0);
     }
@@ -3069,8 +3105,10 @@ async function bootstrap(): Promise<void> {
       promptText,
       heatLevel: pursuit.heatLevel,
       wantedCharge: pursuit.lastChargeLabel,
+      wantedPhase: pursuit.phase,
       wantedEvading: pursuit.isEvading,
       wantedEvadePct: pursuit.getEvadeProgressNormalized(),
+      wantedIndoorStakedOut: pursuit.indoorStakedOut,
       arrestProgress: pursuit.arrestProgress,
       collectedStashCount: worldActivities.collectedStashes.size,
       activeInteriorId: null,
@@ -3098,6 +3136,13 @@ async function bootstrap(): Promise<void> {
       pursuit.patrolCruisers,
       pursuit.officers,
       activeTrafficCount,
+      {
+        heatLevel: pursuit.heatLevel,
+        phase: pursuit.phase,
+        hasLastKnown: pursuit.hasLastKnown,
+        lastKnownX: pursuit.lastKnownX,
+        lastKnownZ: pursuit.lastKnownZ,
+      },
     );
 
     const speedNorm = activeVehicle

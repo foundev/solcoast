@@ -1846,6 +1846,14 @@ kbd {
   animation: heatPulse 0.65s ease-in-out infinite alternate;
 }
 
+.wanted-panel.evading {
+  border-top-color: rgba(44, 243, 255, 0.42);
+}
+
+.wanted-panel.evading .wanted-kicker {
+  color: var(--cyan);
+}
+
 .wanted-panel.evading .wanted-stars {
   color: var(--cyan);
   text-shadow: 0 0 10px rgba(44, 243, 255, 0.7);

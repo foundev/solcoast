@@ -23,7 +23,7 @@ import {
 import type { CityBlueprint } from '../world/types';
 import type { MinimapMode } from '../systems/graphicsSettings';
 import { MISSIONS, type MissionManager } from '../systems/missions';
-import type { PoliceOfficer, PursuitCruiser } from '../systems/pursuit';
+import type { PoliceOfficer, PursuitCruiser, PursuitPhase } from '../systems/pursuit';
 import { CASH_STASHES, RESPRAY_BAYS } from '../systems/worldActivities';
 
 const WORLD_MIN_X = -980;
@@ -196,6 +196,13 @@ export class MinimapRenderer {
     patrolCruisers?: readonly PursuitCruiser[],
     policeOfficers?: readonly PoliceOfficer[],
     activeTrafficCount?: number,
+    pursuitMeta?: {
+      heatLevel: number;
+      phase: PursuitPhase;
+      hasLastKnown: boolean;
+      lastKnownX: number;
+      lastKnownZ: number;
+    },
   ): void {
     if (this.mode === 'off') return;
     // Throttle 2D minimap redraws (live = every 2nd frame ~30Hz, throttled = every 5th frame ~12Hz)
@@ -445,12 +452,76 @@ export class MinimapRenderer {
       ctx.fill();
     }
 
-    // Ambient Beat Patrol Cruisers (cool police-blue pips on radar!)
+    const wantedActive = (pursuitMeta?.heatLevel ?? 0) > 0;
+    const isSearching = pursuitMeta?.phase === 'searching';
+    const flash = Math.floor(performance.now() / 150) % 2 === 0;
+
+    // Helper to draw a directional police vision cone on the radar
+    const drawVisionCone = (
+      mx: number,
+      my: number,
+      yaw: number,
+      rangeMeters: number,
+      halfAngle: number,
+      spotted: boolean,
+    ) => {
+      const rPx = Math.min(rangeMeters * scale, half * 0.92);
+      const centerAng = yaw - Math.PI * 0.5;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(mx, my);
+      ctx.arc(mx, my, rPx, centerAng - halfAngle, centerAng + halfAngle);
+      ctx.closePath();
+      ctx.fillStyle = spotted
+        ? flash
+          ? 'rgba(255, 42, 85, 0.24)'
+          : 'rgba(44, 243, 255, 0.22)'
+        : isSearching
+          ? 'rgba(255, 200, 72, 0.16)'
+          : 'rgba(64, 186, 255, 0.15)';
+      ctx.fill();
+      ctx.strokeStyle = spotted
+        ? 'rgba(255, 72, 108, 0.55)'
+        : isSearching
+          ? 'rgba(255, 204, 82, 0.42)'
+          : 'rgba(82, 199, 255, 0.34)';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    // Last Known Position (LKP) search perimeter marker when police lose visual!
+    if (wantedActive && isSearching && pursuitMeta?.hasLastKnown) {
+      const lp = toMap(pursuitMeta.lastKnownX, pursuitMeta.lastKnownZ);
+      const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.006);
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 207, 92, ${0.32 + pulse * 0.28})`;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.arc(lp.mx, lp.my, 18 + pulse * 4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = '#ffcf5c';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(lp.mx - 4, lp.my);
+      ctx.lineTo(lp.mx + 4, lp.my);
+      ctx.moveTo(lp.mx, lp.my - 4);
+      ctx.lineTo(lp.mx, lp.my + 4);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Ambient Beat Patrol Cruisers (cool police-blue pips + vision cone when Wanted!)
     if (patrolCruisers) {
-      ctx.fillStyle = '#38b6ff';
       for (const pc of patrolCruisers) {
         if (!pc.active) continue;
         const cp = toMap(pc.x, pc.z);
+        if (wantedActive) {
+          drawVisionCone(cp.mx, cp.my, pc.yaw, pc.visionRange, pc.visionHalfAngle, pc.hasVisual);
+        }
+        ctx.fillStyle = pc.hasVisual ? (flash ? '#ff2a55' : '#2cf3ff') : '#38b6ff';
         ctx.fillRect(cp.mx - 3, cp.my - 3, 6, 6);
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 0.8;
@@ -458,12 +529,15 @@ export class MinimapRenderer {
       }
     }
 
-    // Uniformed Sol Coast Police Officers on Foot (white-rimmed blue dots)
+    // Uniformed Sol Coast Police Officers on Foot (white-rimmed blue dots + vision cone when Wanted!)
     if (policeOfficers) {
       for (const off of policeOfficers) {
         if (!off.active || off.downedTimer > 0) continue;
         const op = toMap(off.x, off.z);
-        ctx.fillStyle = '#52c7ff';
+        if (wantedActive) {
+          drawVisionCone(op.mx, op.my, off.yaw, off.visionRange, off.visionHalfAngle, off.hasVisual);
+        }
+        ctx.fillStyle = off.hasVisual ? (flash ? '#ff2a55' : '#2cf3ff') : '#52c7ff';
         ctx.beginPath();
         ctx.arc(op.mx, op.my, 3.0, 0, Math.PI * 2);
         ctx.fill();
@@ -473,18 +547,30 @@ export class MinimapRenderer {
       }
     }
 
-    // Active Patrol Pursuit Cruisers (flashing crimson / cyan dots + sight ring!)
+    // Active Patrol Pursuit Cruisers (directional vision cones + flashing crimson / cyan dots!)
     if (pursuitCruisers) {
-      const flash = Math.floor(performance.now() / 150) % 2 === 0;
       for (const c of pursuitCruisers) {
         if (!c.active) continue;
         const cp = toMap(c.x, c.z);
-        ctx.strokeStyle = flash ? 'rgba(255, 42, 85, 0.35)' : 'rgba(44, 243, 255, 0.35)';
+        if (wantedActive) {
+          drawVisionCone(cp.mx, cp.my, c.yaw, c.visionRange, c.visionHalfAngle, c.hasVisual);
+        }
+        ctx.strokeStyle = isSearching
+          ? 'rgba(255, 207, 92, 0.45)'
+          : flash
+            ? 'rgba(255, 42, 85, 0.4)'
+            : 'rgba(44, 243, 255, 0.4)';
         ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.arc(cp.mx, cp.my, 8.5, 0, Math.PI * 2);
+        ctx.arc(cp.mx, cp.my, 7.2, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.fillStyle = flash ? '#ff2a55' : '#2cf3ff';
+        ctx.fillStyle = isSearching
+          ? flash
+            ? '#ffcf5c'
+            : '#2cf3ff'
+          : flash
+            ? '#ff2a55'
+            : '#2cf3ff';
         ctx.beginPath();
         ctx.arc(cp.mx, cp.my, 4.2, 0, Math.PI * 2);
         ctx.fill();

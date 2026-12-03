@@ -1,0 +1,223 @@
+import { describe, expect, it } from 'vitest';
+import type { AABB } from '../src/core/math';
+import {
+  HOSPITAL_RELEASE,
+  PursuitManager,
+  hasLineOfSight,
+} from '../src/systems/pursuit';
+import { createCityBlueprint } from '../src/world/cityData';
+
+describe('Sol Coast Metro Police — Realistic LOS, Escape & Hospital Clearance', () => {
+  it('occludes police vision cleanly behind tall buildings while keeping open roads clear', () => {
+    const wall: AABB = {
+      minX: -5,
+      maxX: 5,
+      minZ: -5,
+      maxZ: 5,
+      minY: 0,
+      maxY: 12,
+    };
+    const lowCurb: AABB = {
+      minX: -5,
+      maxX: 5,
+      minZ: -5,
+      maxZ: 5,
+      minY: 0,
+      maxY: 0.5,
+    };
+
+    expect(hasLineOfSight(-20, 0, 20, 0, [wall])).toBe(false);
+    expect(hasLineOfSight(-20, 12, 20, 12, [wall])).toBe(true);
+    expect(hasLineOfSight(-20, 0, 20, 0, [lowCurb])).toBe(true);
+  });
+
+  it('transitions from CHASE to SEARCHING when line of sight is broken and clears all stars without psychic tracking', () => {
+    const bp = createCityBlueprint();
+    const pursuit = new PursuitManager();
+
+    // Commit a 3-star crime at (140, 20)
+    pursuit.reportOffense('assault-officer', bp.trafficNodes, 140, 20);
+    expect(pursuit.heatLevel).toBe(3);
+    expect(pursuit.phase).toBe('chase');
+
+    // Player flees far away behind city blocks to (-480, 180) out of sight of all units
+    const hideX = -480;
+    const hideZ = 180;
+    let sawLostSight = false;
+    let sawEvaded = false;
+
+    for (let i = 0; i < 600; i++) {
+      const ev = pursuit.update(
+        0.1,
+        hideX,
+        hideZ,
+        bp.trafficNodes,
+        bp.colliders,
+        false,
+        { inVehicle: false, playerSpeedMps: 0, playerSpeedMph: 0 },
+      );
+      if (ev?.type === 'lost-sight') {
+        sawLostSight = true;
+        // LKP must stay at crime scene (140, 20), NOT teleport to the hidden player (-480, 180)!
+        expect(Math.hypot(pursuit.lastKnownX - 140, pursuit.lastKnownZ - 20)).toBeLessThan(25);
+      }
+      if (pursuit.phase === 'searching') {
+        // Cruisers must NEVER teleport onto the hidden player while searching!
+        for (const c of pursuit.cruisers) {
+          if (!c.active) continue;
+          const dHidden = Math.hypot(c.x - hideX, c.z - hideZ);
+          expect(dHidden).toBeGreaterThan(150);
+        }
+      }
+      if (ev?.type === 'evaded') {
+        sawEvaded = true;
+        break;
+      }
+    }
+
+    expect(sawLostSight).toBe(true);
+    expect(sawEvaded).toBe(true);
+    expect(pursuit.heatLevel).toBe(0);
+    expect(pursuit.phase).toBe('clear');
+    expect(pursuit.cruisers.every((c) => !c.active)).toBe(true);
+  });
+
+  it('re-acquires visual when player steps directly into a searching cruiser vision cone', () => {
+    const pursuit = new PursuitManager();
+    pursuit.setHeat(1, [], 0, 0);
+
+    // Put cruiser 0 at (0, 0) facing North (-Z, yaw=0), and let chase decay to SEARCHING while player hides far south
+    const c = pursuit.cruisers[0];
+    c.x = 0;
+    c.z = 0;
+    c.yaw = 0;
+    pursuit.cruisers[1].active = false;
+
+    for (let i = 0; i < 40; i++) {
+      pursuit.update(0.1, 0, 200, [], [], false, { inVehicle: false, playerSpeedMps: 0 });
+    }
+    expect(pursuit.phase).toBe('searching');
+
+    // Now place player directly 20m in front of cruiser 0's forward vision cone with zero obstructions!
+    const fx = Math.sin(c.yaw);
+    const fz = -Math.cos(c.yaw);
+    const px = c.x + fx * 20;
+    const pz = c.z + fz * 20;
+
+    const ev = pursuit.update(0.1, px, pz, [], [], false, { inVehicle: true, playerSpeedMps: 10 });
+    expect(ev?.type).toBe('spotted');
+    expect(pursuit.phase).toBe('chase');
+    expect(pursuit.lastKnownX).toBeCloseTo(px, 1);
+    expect(pursuit.lastKnownZ).toBeCloseTo(pz, 1);
+  });
+
+  it('prevents arrest through solid building walls', () => {
+    const wall: AABB = {
+      minX: -1,
+      maxX: 1,
+      minZ: -50,
+      maxZ: 50,
+      minY: 0,
+      maxY: 12,
+    };
+    const pursuit = new PursuitManager();
+    pursuit.setHeat(2, [], 0, 0);
+
+    // Officer right on the other side of a solid wall (distance 2.4m, completely blocked by wall)
+    const off = pursuit.officers[0];
+    off.x = -1.2;
+    off.z = 0;
+    off.yaw = Math.PI * 0.5;
+    // Deactivate cruisers and move other officers away so only the wall-blocked officer is near
+    for (const c of pursuit.cruisers) c.active = false;
+    for (let i = 1; i < pursuit.officers.length; i++) {
+      pursuit.officers[i].x = 500;
+      pursuit.officers[i].z = 500;
+    }
+
+    for (let i = 0; i < 20; i++) {
+      pursuit.update(0.1, 1.2, 0, [], [wall], false, { inVehicle: false, playerSpeedMps: 0 });
+    }
+    expect(pursuit.isBeingArrested).toBe(false);
+    expect(pursuit.arrestProgress).toBe(0);
+  });
+
+  it('immediately drops police pursuit on player death/knockout and clears heat cleanly on hospital discharge', () => {
+    const bp = createCityBlueprint();
+    const pursuit = new PursuitManager();
+
+    // Escalate to 4 stars and build arrest progress
+    pursuit.setHeat(4, bp.trafficNodes, 100, 100);
+    pursuit.arrestProgress = 0.85;
+    expect(pursuit.heatLevel).toBe(4);
+    expect(pursuit.cruisers.filter((c) => c.active).length).toBe(7);
+
+    // Player gets knocked out (playerDowned: true) -> police immediately stand down!
+    const ev = pursuit.update(
+      0.05,
+      100,
+      100,
+      bp.trafficNodes,
+      bp.colliders,
+      false,
+      { inVehicle: false, playerSpeedMps: 0, playerDowned: true },
+    );
+    expect(ev).toBeNull();
+    expect(pursuit.heatLevel).toBe(0);
+    expect(pursuit.phase).toBe('clear');
+    expect(pursuit.arrestProgress).toBe(0);
+    expect(pursuit.isBeingArrested).toBe(false);
+    expect(pursuit.cruisers.every((c) => !c.active)).toBe(true);
+
+    // Park an ambient cruiser directly on top of the hospital doors, then discharge player from Biscayne Medical
+    pursuit.patrolCruisers[0].x = HOSPITAL_RELEASE.x;
+    pursuit.patrolCruisers[0].z = HOSPITAL_RELEASE.z;
+    pursuit.onHospitalRelease(HOSPITAL_RELEASE.x, HOSPITAL_RELEASE.z);
+
+    expect(pursuit.heatLevel).toBe(0);
+    expect(
+      Math.hypot(
+        pursuit.patrolCruisers[0].x - HOSPITAL_RELEASE.x,
+        pursuit.patrolCruisers[0].z - HOSPITAL_RELEASE.z,
+      ),
+    ).toBeGreaterThan(20);
+
+    // Post-hospital grace period suppresses immediate passive traffic citations
+    expect(pursuit.reportOffense('excessive-speeding', bp.trafficNodes, HOSPITAL_RELEASE.x, HOSPITAL_RELEASE.z)).toBeNull();
+    expect(pursuit.heatLevel).toBe(0);
+  });
+
+  it('allows laying low indoors to clear heat both when entering unseen and after a short stakeout', () => {
+    const bp = createCityBlueprint();
+    const pursuit = new PursuitManager();
+
+    // Case A: Saw player enter building -> short stakeout -> transitions to searching -> clears heat!
+    pursuit.setHeat(1, bp.trafficNodes, 120, -40);
+    pursuit.update(0.1, 120, -40, bp.trafficNodes, bp.colliders, true);
+    expect(pursuit.indoorStakedOut).toBe(true);
+
+    let evadedIndoors = false;
+    for (let i = 0; i < 300; i++) {
+      const ev = pursuit.update(0.1, 120, -40, bp.trafficNodes, bp.colliders, true);
+      if (ev?.type === 'evaded') {
+        evadedIndoors = true;
+        break;
+      }
+    }
+    expect(evadedIndoors).toBe(true);
+    expect(pursuit.heatLevel).toBe(0);
+    expect(pursuit.indoorStakedOut).toBe(false);
+  });
+
+  it('keeps cruiser top speeds realistically capped so player vehicles can genuinely outrun pursuit', () => {
+    const pursuit = new PursuitManager();
+    pursuit.setHeat(1, [], 0, 0);
+    const star1Max = Math.max(...pursuit.cruisers.filter((c) => c.active).map((c) => c.maxSpeed));
+    expect(star1Max).toBeLessThanOrEqual(38);
+
+    pursuit.setHeat(5, [], 0, 0);
+    const star5Max = Math.max(...pursuit.cruisers.filter((c) => c.active).map((c) => c.maxSpeed));
+    // Even 5-star interceptors stay well below sports/supercar top speeds (61–78 m/s)
+    expect(star5Max).toBeLessThanOrEqual(54);
+  });
+});

@@ -5,6 +5,7 @@ import {
   forwardFromYaw,
   lerpAngle,
   resolveCircleAABB,
+  wrapAngle,
   yawFromDir,
   type AABB,
 } from '../core/math';
@@ -16,6 +17,7 @@ import { createContactShadowTexture } from '../world/textures';
 import type { TrafficNode } from '../world/types';
 
 export type WantedLevel = 0 | 1 | 2 | 3 | 4 | 5;
+export type PursuitPhase = 'clear' | 'chase' | 'searching';
 
 export type LawOffenseKind =
   | 'car-theft'
@@ -51,6 +53,20 @@ export interface PursuitCruiser {
   stuckTimer: number;
   patrolWpIndex: number;
   officerDeployed: boolean;
+  /** Whether THIS unit currently has line-of-sight visual lock on the player */
+  hasVisual: boolean;
+  /** Vision cone reach in meters */
+  visionRange: number;
+  /** Half-angle of forward vision cone in radians */
+  visionHalfAngle: number;
+  /** Active road-graph navigation waypoint node IDs */
+  routeNodeIds: number[];
+  repathTimer: number;
+  reverseTimer: number;
+  reverseSteerDir: number;
+  searchTargetX: number;
+  searchTargetZ: number;
+  searchHoldTimer: number;
 }
 
 export interface PoliceOfficer {
@@ -74,16 +90,31 @@ export interface PoliceOfficer {
   pendingHitReact: boolean;
   hitCount: number;
   avatarVariant: number;
+  hasVisual: boolean;
+  visionRange: number;
+  visionHalfAngle: number;
+  searchScanYaw: number;
+  searchScanTimer: number;
 }
 
 export interface PursuitUpdateOptions {
   playerSpeedMps?: number;
   inVehicle?: boolean;
   playerSpeedMph?: number;
+  playerDowned?: boolean;
+  playerVx?: number;
+  playerVz?: number;
 }
 
 export interface PursuitUpdateEvent {
-  type: 'heat-dropped' | 'evaded' | 'contact' | 'busted' | 'speeding-spotted';
+  type:
+    | 'heat-dropped'
+    | 'evaded'
+    | 'contact'
+    | 'busted'
+    | 'speeding-spotted'
+    | 'lost-sight'
+    | 'spotted';
   heatLevel: number;
   message?: string;
   fineCash?: number;
@@ -106,9 +137,30 @@ export const METRO_PRECINCT_RELEASE = {
   yaw: Math.PI * 0.5,
 };
 
+/** Biscayne Coastal Medical Center front entrance (main Sol Coast hospital). */
+export const HOSPITAL_RELEASE = {
+  x: -215.5,
+  z: -65.0,
+  yaw: Math.PI * 0.5,
+};
+
 const MAX_PURSUIT_CRUISERS = 8;
-const EVADE_SECONDS = 16;
 const ARREST_SECONDS = 2.6;
+const VISUAL_MEMORY_SEC = 2.2;
+const DISPATCH_INITIAL_LOCK_SEC = 2.8;
+const RESPOT_FAR_DELAY_SEC = 0.35;
+const INDOOR_STAKED_OUT_SEC = 8.0;
+const POST_RELEASE_GRACE_SEC = 5.0;
+
+/** Total time spent out of sight in SEARCHING phase to clear the entire Wanted Level. */
+const EVADE_SECONDS_BY_STAR: Record<WantedLevel, number> = {
+  0: 0,
+  1: 11,
+  2: 16,
+  3: 22,
+  4: 28,
+  5: 34,
+};
 
 const FINE_BY_STAR: Record<WantedLevel, number> = {
   0: 0,
@@ -117,6 +169,15 @@ const FINE_BY_STAR: Record<WantedLevel, number> = {
   3: 1200,
   4: 2000,
   5: 3000,
+};
+
+const CRUISER_MAX_SPEED_BY_STAR: Record<WantedLevel, { suv: number; gt: number }> = {
+  0: { suv: 32, gt: 36 },
+  1: { suv: 33, gt: 37 },
+  2: { suv: 37, gt: 41 },
+  3: { suv: 41, gt: 45 },
+  4: { suv: 44, gt: 49 },
+  5: { suv: 47, gt: 53 },
 };
 
 const OFFENSE_CONFIG: Record<
@@ -238,8 +299,242 @@ const BEAT_OFFICER_POSTS: { x: number; z: number; endX: number; endZ: number }[]
   { x: 486.0, z: -188.0, endX: 486.0, endZ: -212.0 },
 ];
 
+// ─── 2D SEGMENT-VS-BUILDING LINE-OF-SIGHT & ROAD-GRAPH PATHFINDING ────────────
+
+function segmentIntersectsAABB2D(
+  ax: number,
+  az: number,
+  dx: number,
+  dz: number,
+  box: AABB,
+): boolean {
+  let tMin = 0.02;
+  let tMax = 0.98;
+
+  if (Math.abs(dx) < 1e-6) {
+    if (ax < box.minX || ax > box.maxX) return false;
+  } else {
+    const inv = 1 / dx;
+    let t1 = (box.minX - ax) * inv;
+    let t2 = (box.maxX - ax) * inv;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return false;
+  }
+
+  if (Math.abs(dz) < 1e-6) {
+    if (az < box.minZ || az > box.maxZ) return false;
+  } else {
+    const inv = 1 / dz;
+    let t1 = (box.minZ - az) * inv;
+    let t2 = (box.maxZ - az) * inv;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return false;
+  }
+
+  return tMax >= tMin;
+}
+
+/**
+ * Exact 2D raycast against tall building/wall AABBs (`height >= 2.0m`).
+ * Returns `true` when there is an unobstructed line-of-sight between `(ax, az)` and `(bx, bz)`.
+ */
+export function hasLineOfSight(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  colliders: readonly AABB[],
+): boolean {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const distSq = dx * dx + dz * dz;
+  if (distSq < 0.04) return true;
+
+  const midX = (ax + bx) * 0.5;
+  const midZ = (az + bz) * 0.5;
+  const radius = Math.max(Math.abs(dx), Math.abs(dz)) * 0.5 + 1.5;
+
+  let blocked = false;
+  forEachNearbyAABB(colliders, midX, midZ, radius, (box) => {
+    if (blocked) return;
+    if (box.maxY - box.minY < 2.0) return;
+    if (segmentIntersectsAABB2D(ax, az, dx, dz, box)) {
+      blocked = true;
+    }
+  });
+  return !blocked;
+}
+
+function canUnitSeeTarget(
+  ux: number,
+  uz: number,
+  uyaw: number,
+  baseRange: number,
+  halfAngle: number,
+  peripheralRange: number,
+  tx: number,
+  tz: number,
+  colliders: readonly AABB[],
+  targetInVehicle: boolean,
+  targetSpeedMps: number,
+): boolean {
+  // On-foot suspects moving quietly behind cover have a smaller detection footprint than a speeding car.
+  const stealthMult = targetInVehicle ? 1.0 : targetSpeedMps < 3.5 ? 0.72 : 0.86;
+  const effectiveRange = baseRange * stealthMult;
+  const effectivePeripheral = peripheralRange * stealthMult;
+
+  const dx = tx - ux;
+  const dz = tz - uz;
+  const dSq = dx * dx + dz * dz;
+  if (dSq > effectiveRange * effectiveRange) return false;
+
+  const d = Math.sqrt(dSq);
+  if (d > effectivePeripheral) {
+    const angleToTarget = yawFromDir(dx, dz);
+    if (Math.abs(wrapAngle(angleToTarget - uyaw)) > halfAngle) {
+      return false;
+    }
+  }
+
+  return hasLineOfSight(ux, uz, tx, tz, colliders);
+}
+
+interface RoadGraphIndex {
+  byId: Map<number, TrafficNode>;
+  nodes: readonly TrafficNode[];
+}
+
+const roadGraphCache = new WeakMap<readonly TrafficNode[], RoadGraphIndex>();
+
+function getRoadGraphIndex(nodes: readonly TrafficNode[]): RoadGraphIndex {
+  let cached = roadGraphCache.get(nodes);
+  if (!cached || cached.nodes.length !== nodes.length) {
+    const byId = new Map<number, TrafficNode>();
+    for (let i = 0; i < nodes.length; i++) {
+      byId.set(nodes[i].id, nodes[i]);
+    }
+    cached = { byId, nodes };
+    roadGraphCache.set(nodes, cached);
+  }
+  return cached;
+}
+
+function findNearestRoadNode(nodes: readonly TrafficNode[], x: number, z: number): TrafficNode | null {
+  let best: TrafficNode | null = null;
+  let bestDSq = Infinity;
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    const dx = n.x - x;
+    const dz = n.z - z;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < bestDSq) {
+      bestDSq = dSq;
+      best = n;
+    }
+  }
+  return best;
+}
+
+/** Fast bounded BFS shortest road path on the city's TrafficNode graph. */
+function computeRoadPath(
+  nodes: readonly TrafficNode[],
+  fromX: number,
+  fromZ: number,
+  toX: number,
+  toZ: number,
+): number[] {
+  if (nodes.length === 0) return [];
+  const start = findNearestRoadNode(nodes, fromX, fromZ);
+  const goal = findNearestRoadNode(nodes, toX, toZ);
+  if (!start || !goal) return [];
+  if (start.id === goal.id) return [goal.id];
+
+  const { byId } = getRoadGraphIndex(nodes);
+  const parent = new Map<number, number>();
+  const queue: number[] = [start.id];
+  parent.set(start.id, -1);
+
+  let found = false;
+  let closestId = start.id;
+  let closestGoalDSq = (start.x - goal.x) ** 2 + (start.z - goal.z) ** 2;
+  let head = 0;
+
+  while (head < queue.length && head < 160) {
+    const curId = queue[head++];
+    if (curId === goal.id) {
+      found = true;
+      break;
+    }
+    const cur = byId.get(curId);
+    if (!cur) continue;
+    for (let i = 0; i < cur.neighbors.length; i++) {
+      const nbId = cur.neighbors[i];
+      if (parent.has(nbId)) continue;
+      const nb = byId.get(nbId);
+      if (!nb) continue;
+      parent.set(nbId, curId);
+      const dSq = (nb.x - goal.x) ** 2 + (nb.z - goal.z) ** 2;
+      if (dSq < closestGoalDSq) {
+        closestGoalDSq = dSq;
+        closestId = nbId;
+      }
+      queue.push(nbId);
+    }
+  }
+
+  const endId = found ? goal.id : closestId;
+  const rev: number[] = [];
+  let walk = endId;
+  while (walk !== -1 && rev.length < 18) {
+    rev.push(walk);
+    walk = parent.get(walk) ?? -1;
+  }
+  rev.reverse();
+  // Drop start node if we're already right on top of it and there's a next hop
+  if (rev.length > 1 && distXZ(fromX, fromZ, start.x, start.z) < 12) {
+    rev.shift();
+  }
+  return rev;
+}
+
+/** 3-whisker local building avoidance steering adjustment so units curve smoothly around corners. */
+function computeAvoidanceYaw(
+  x: number,
+  z: number,
+  desiredYaw: number,
+  probeDist: number,
+  colliders: readonly AABB[],
+): number {
+  const fwd = forwardFromYaw(desiredYaw);
+  const centerClear = hasLineOfSight(x, z, x + fwd.x * probeDist, z + fwd.z * probeDist, colliders);
+  if (centerClear) return desiredYaw;
+
+  const offsets = [0.48, -0.48, 0.92, -0.92, 1.35, -1.35];
+  for (let i = 0; i < offsets.length; i++) {
+    const testYaw = wrapAngle(desiredYaw + offsets[i]);
+    const tf = forwardFromYaw(testYaw);
+    if (hasLineOfSight(x, z, x + tf.x * probeDist, z + tf.z * probeDist, colliders)) {
+      return testYaw;
+    }
+  }
+  return desiredYaw;
+}
+
 export class PursuitManager {
   public heatLevel: WantedLevel = 0;
+  public phase: PursuitPhase = 'clear';
   public evadeProgressSec = 0;
   /** 0..1 live arrest progress when pinned by nearby police officers/cruisers */
   public arrestProgress = 0;
@@ -249,6 +544,16 @@ export class PursuitManager {
   public nearestChasingCruiser: { x: number; z: number; dist: number } | null = null;
   public rapSheet: string[] = [];
   public lastChargeLabel: string | null = null;
+
+  /** Last Known Position (LKP) where police last visually spotted the player */
+  public lastKnownX = 0;
+  public lastKnownZ = 0;
+  public lastKnownVx = 0;
+  public lastKnownVz = 0;
+  public hasLastKnown = false;
+
+  /** True when police actually saw the player enter an indoor building and are staking out the entrance */
+  public indoorStakedOut = false;
 
   /** Active pursuit interceptor pool (level 1->2, 2->4, 3->6, 4->7, 5->8) */
   public readonly cruisers: PursuitCruiser[] = [];
@@ -262,6 +567,11 @@ export class PursuitManager {
   private civilianCollisionsCount = 0;
   private civilianCollisionDecay = 0;
   private resistedArrestThisChase = false;
+  private visualMemorySec = 0;
+  private respotAccumSec = 0;
+  private indoorStakeoutTimer = 0;
+  private wasInInterior = false;
+  private postReleaseGraceSec = 0;
 
   constructor() {
     for (let i = 0; i < MAX_PURSUIT_CRUISERS; i++) {
@@ -277,10 +587,20 @@ export class PursuitManager {
         vz: 0,
         yaw: 0,
         speed: 0,
-        maxSpeed: i % 2 === 0 ? 44 : 52,
+        maxSpeed: i % 2 === 0 ? 33 : 37,
         stuckTimer: 0,
         patrolWpIndex: 0,
         officerDeployed: false,
+        hasVisual: false,
+        visionRange: 84,
+        visionHalfAngle: 1.08,
+        routeNodeIds: [],
+        repathTimer: 0,
+        reverseTimer: 0,
+        reverseSteerDir: 1,
+        searchTargetX: 0,
+        searchTargetZ: 0,
+        searchHoldTimer: 0,
       });
     }
 
@@ -299,10 +619,20 @@ export class PursuitManager {
         vz: 0,
         yaw: yawFromDir(next.x - start.x, next.z - start.z),
         speed: 12,
-        maxSpeed: 42,
+        maxSpeed: 36,
         stuckTimer: 0,
         patrolWpIndex: 1,
         officerDeployed: false,
+        hasVisual: false,
+        visionRange: 76,
+        visionHalfAngle: 1.05,
+        routeNodeIds: [],
+        repathTimer: 0,
+        reverseTimer: 0,
+        reverseSteerDir: 1,
+        searchTargetX: start.x,
+        searchTargetZ: start.z,
+        searchHoldTimer: 0,
       });
     }
 
@@ -330,6 +660,11 @@ export class PursuitManager {
         pendingHitReact: false,
         hitCount: 0,
         avatarVariant: i,
+        hasVisual: false,
+        visionRange: 46,
+        visionHalfAngle: 1.04,
+        searchScanYaw: 0,
+        searchScanTimer: 0,
       });
     }
     for (let i = 0; i < 4; i++) {
@@ -354,12 +689,23 @@ export class PursuitManager {
         pendingHitReact: false,
         hitCount: 0,
         avatarVariant: i + 10,
+        hasVisual: false,
+        visionRange: 48,
+        visionHalfAngle: 1.06,
+        searchScanYaw: 0,
+        searchScanTimer: 0,
       });
     }
   }
 
+  public getEvadeDurationSec(): number {
+    return EVADE_SECONDS_BY_STAR[this.heatLevel];
+  }
+
   public getEvadeProgressNormalized(): number {
-    return clamp(this.evadeProgressSec / EVADE_SECONDS, 0, 1);
+    const dur = this.getEvadeDurationSec();
+    if (dur <= 0) return 0;
+    return clamp(this.evadeProgressSec / dur, 0, 1);
   }
 
   public getFineForCurrentLevel(): number {
@@ -376,15 +722,23 @@ export class PursuitManager {
     this.heatLevel = clamped;
     this.evadeProgressSec = 0;
     this.isEvading = false;
+    this.respotAccumSec = 0;
 
     if (clamped === 0) {
+      this.phase = 'clear';
       this.arrestProgress = 0;
       this.isBeingArrested = false;
       this.rapSheet = [];
       this.lastChargeLabel = null;
       this.resistedArrestThisChase = false;
       this.nearestChasingCruiser = null;
+      this.nearestPoliceDist = Infinity;
+      this.hasLastKnown = false;
+      this.visualMemorySec = 0;
+      this.indoorStakeoutTimer = 0;
+      this.indoorStakedOut = false;
       for (const off of this.officers) {
+        off.hasVisual = false;
         if (off.role === 'pursuit') {
           off.active = false;
           off.speed = 0;
@@ -392,12 +746,23 @@ export class PursuitManager {
       }
       for (const pc of this.patrolCruisers) {
         pc.officerDeployed = false;
+        pc.hasVisual = false;
+        pc.routeNodeIds = [];
       }
+    } else {
+      this.phase = 'chase';
+      this.lastKnownX = playerX;
+      this.lastKnownZ = playerZ;
+      this.hasLastKnown = true;
+      this.visualMemorySec = Math.max(this.visualMemorySec, DISPATCH_INITIAL_LOCK_SEC);
+      this.indoorStakeoutTimer = 0;
+      this.indoorStakedOut = false;
     }
 
     // Level 1 -> 2, Level 2 -> 4, Level 3 -> 6, Level 4 -> 7, Level 5 -> 8
     const targetCount =
       clamped === 0 ? 0 : clamped <= 3 ? clamped * 2 : clamped === 4 ? 7 : 8;
+    const speedCaps = CRUISER_MAX_SPEED_BY_STAR[clamped];
 
     for (let i = 0; i < this.cruisers.length; i++) {
       const c = this.cruisers[i];
@@ -405,14 +770,18 @@ export class PursuitManager {
         if (!c.active) {
           this.spawnCruiser(c, nodes ?? [], playerX, playerZ, i);
         }
-        // Higher stars boost interceptor aggression & top speed
-        const starBoost = (clamped - 1) * 2.5;
-        c.maxSpeed = (c.modelKind === 'suv' ? 44 : 52) + starBoost;
+        c.maxSpeed = c.modelKind === 'suv' ? speedCaps.suv : speedCaps.gt;
       } else {
         c.active = false;
         c.speed = 0;
         c.officerDeployed = false;
+        c.hasVisual = false;
+        c.routeNodeIds = [];
       }
+    }
+
+    for (const pc of this.patrolCruisers) {
+      pc.maxSpeed = pc.modelKind === 'suv' ? speedCaps.suv : speedCaps.gt;
     }
   }
 
@@ -426,11 +795,76 @@ export class PursuitManager {
       this.setHeat(minLevel, nodes, playerX, playerZ);
     } else {
       this.evadeProgressSec = 0;
+      this.phase = 'chase';
+      this.lastKnownX = playerX;
+      this.lastKnownZ = playerZ;
+      this.hasLastKnown = true;
+      this.visualMemorySec = Math.max(this.visualMemorySec, VISUAL_MEMORY_SEC);
     }
   }
 
   public clearHeat(): void {
     this.setHeat(0);
+  }
+
+  /**
+   * Called the instant the player is knocked out / incapacitated so police stand down
+   * immediately instead of swarming or arresting an unconscious player en route to Urgent Care.
+   */
+  public onPlayerDowned(): void {
+    this.clearHeat();
+    this.civilianCollisionsCount = 0;
+    this.civilianCollisionDecay = 0;
+    this.offenseCooldowns.clear();
+  }
+
+  /**
+   * Called when the player is discharged from Biscayne Coastal Medical Center (or released from Precinct).
+   * Guarantees zero Wanted Stars, clears all active pursuit units, calms nearby beat units,
+   * and grants a brief post-release grace period.
+   */
+  public onHospitalRelease(
+    releaseX = HOSPITAL_RELEASE.x,
+    releaseZ = HOSPITAL_RELEASE.z,
+  ): void {
+    this.clearHeat();
+    this.civilianCollisionsCount = 0;
+    this.civilianCollisionDecay = 0;
+    this.offenseCooldowns.clear();
+    this.postReleaseGraceSec = POST_RELEASE_GRACE_SEC;
+
+    // Move any ambient patrol cruiser parked right on top of the hospital entrance onto its next waypoint
+    for (let i = 0; i < this.patrolCruisers.length; i++) {
+      const pc = this.patrolCruisers[i];
+      if (distXZ(pc.x, pc.z, releaseX, releaseZ) < 42) {
+        const route = AMBIENT_PATROL_ROUTES[i];
+        const nextWp = route[(pc.patrolWpIndex + 1) % route.length];
+        pc.x = nextWp.x;
+        pc.z = nextWp.z;
+        pc.y = getGroundHeight(pc.x, pc.z);
+        pc.speed = 11;
+        pc.patrolWpIndex = (pc.patrolWpIndex + 2) % route.length;
+        const afterWp = route[pc.patrolWpIndex];
+        pc.yaw = yawFromDir(afterWp.x - pc.x, afterWp.z - pc.z);
+      }
+    }
+
+    // Calm beat officers back to their posts cleanly
+    for (const off of this.officers) {
+      if (off.role === 'beat') {
+        off.speed = 0;
+        off.vx = 0;
+        off.vz = 0;
+        off.staggerTimer = 0;
+        off.downedTimer = 0;
+        off.hitCount = 0;
+        if (distXZ(off.x, off.z, releaseX, releaseZ) < 30) {
+          off.x = off.homeX;
+          off.z = off.homeZ;
+          off.y = getGroundHeight(off.x, off.z);
+        }
+      }
+    }
   }
 
   /**
@@ -443,6 +877,14 @@ export class PursuitManager {
     playerX = 0,
     playerZ = 0,
   ): OffenseReportResult | null {
+    // During post-hospital / post-release grace, suppress minor passive traffic infractions
+    if (
+      this.postReleaseGraceSec > 0 &&
+      (kind === 'excessive-speeding' || kind === 'reckless-driving')
+    ) {
+      return null;
+    }
+
     const cfg = OFFENSE_CONFIG[kind];
     const remaining = this.offenseCooldowns.get(kind) ?? 0;
     if (remaining > 0) return null;
@@ -460,6 +902,11 @@ export class PursuitManager {
     }
     this.lastChargeLabel = cfg.charge;
     this.evadeProgressSec = 0;
+    this.phase = 'chase';
+    this.lastKnownX = playerX;
+    this.lastKnownZ = playerZ;
+    this.hasLastKnown = true;
+    this.visualMemorySec = Math.max(this.visualMemorySec, DISPATCH_INITIAL_LOCK_SEC);
 
     if (nextLevel > prevLevel) {
       this.setHeat(nextLevel, nodes, playerX, playerZ);
@@ -480,7 +927,7 @@ export class PursuitManager {
     playerX = 0,
     playerZ = 0,
   ): OffenseReportResult | null {
-    if (impactSpeed < 10.5) return null;
+    if (impactSpeed < 10.5 || this.postReleaseGraceSec > 0) return null;
     this.civilianCollisionsCount += 1;
     this.civilianCollisionDecay = 14.0;
     if (this.civilianCollisionsCount >= 2) {
@@ -530,13 +977,14 @@ export class PursuitManager {
     const isKo = knockout || best.hitCount >= 3;
 
     if (isKo) {
-      best.downedTimer = 5.5;
+      best.downedTimer = 6.5;
       best.staggerTimer = 0;
       best.hitCount = 0;
+      best.hasVisual = false;
       best.vx = nx * 6.5;
       best.vz = nz * 6.5;
     } else {
-      best.staggerTimer = 0.6;
+      best.staggerTimer = 0.7;
       best.pendingHitReact = true;
       best.vx = nx * 3.2;
       best.vz = nz * 3.2;
@@ -584,8 +1032,8 @@ export class PursuitManager {
         if (closing > 0.5) {
           vehicle.vx += nx * closing * 0.55;
           vehicle.vz += nz * closing * 0.55;
-          vehicle.speed *= 0.78;
-          c.speed *= 0.55;
+          vehicle.speed *= 0.82;
+          c.speed *= 0.48;
           return { hit: true, impactSpeed: closing, cruiser: c };
         }
         return { hit: true, impactSpeed: 1.5, cruiser: c };
@@ -597,36 +1045,88 @@ export class PursuitManager {
   private spawnCruiser(
     c: PursuitCruiser,
     nodes: TrafficNode[],
-    playerX: number,
-    playerZ: number,
+    refX: number,
+    refZ: number,
     slotIdx: number,
   ): void {
     let best: TrafficNode | null = null;
     let bestScore = Infinity;
-    for (const n of nodes) {
-      const d = distXZ(n.x, n.z, playerX, playerZ);
-      if (d < 75 || d > 195) continue;
-      const score = Math.abs(d - (105 + slotIdx * 14));
+    const desiredDist = 110 + slotIdx * 16;
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      const d = distXZ(n.x, n.z, refX, refZ);
+      if (d < 85 || d > 215) continue;
+      // Spread spawn angles around perimeter by slotIdx so cruisers approach from different avenues
+      const ang = Math.atan2(n.z - refZ, n.x - refX);
+      const prefAng = (slotIdx / MAX_PURSUIT_CRUISERS) * Math.PI * 2;
+      const angPenalty = Math.abs(wrapAngle(ang - prefAng)) * 18;
+      const score = Math.abs(d - desiredDist) + angPenalty;
       if (score < bestScore) {
         bestScore = score;
         best = n;
       }
     }
-    const sx = best ? best.x : playerX - 95;
-    const sz = best ? best.z : playerZ - 95;
+    const sx = best ? best.x : refX - 105 - slotIdx * 10;
+    const sz = best ? best.z : refZ - 105 + slotIdx * 10;
     c.active = true;
     c.x = sx;
     c.z = sz;
     c.y = getGroundHeight(sx, sz);
-    c.yaw = yawFromDir(playerX - sx, playerZ - sz);
-    c.speed = 18;
+    c.yaw = yawFromDir(refX - sx, refZ - sz);
+    c.speed = 16;
     c.vx = Math.sin(c.yaw) * c.speed;
     c.vz = -Math.cos(c.yaw) * c.speed;
     c.stuckTimer = 0;
+    c.reverseTimer = 0;
     c.officerDeployed = false;
+    c.hasVisual = false;
+    c.routeNodeIds = [];
+    c.repathTimer = (slotIdx % 4) * 0.2;
+    c.searchTargetX = refX;
+    c.searchTargetZ = refZ;
+    c.searchHoldTimer = 0;
   }
 
-  private deployOfficerFromCruiser(c: PursuitCruiser, playerX: number, playerZ: number): void {
+  private pickSearchWaypointNearLkp(
+    c: PursuitCruiser,
+    nodes: readonly TrafficNode[],
+    slotIdx: number,
+  ): void {
+    if (nodes.length > 0) {
+      // Pick a nearby road intersection within 20..105m of Last Known Position (NEVER the player's hidden spot!)
+      const leadX = this.lastKnownX + clamp(this.lastKnownVx * 1.6, -45, 45);
+      const leadZ = this.lastKnownZ + clamp(this.lastKnownVz * 1.6, -45, 45);
+      const candidates: TrafficNode[] = [];
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        const dLkp = distXZ(n.x, n.z, leadX, leadZ);
+        if (dLkp >= 14 && dLkp <= 105) {
+          const dSelf = distXZ(n.x, n.z, c.x, c.z);
+          if (dSelf > 18) {
+            candidates.push(n);
+          }
+        }
+      }
+      if (candidates.length > 0) {
+        // Deterministic-feeling spread across slots + gentle cycling over time
+        const pick = candidates[(slotIdx * 7 + Math.floor(this.evadeProgressSec * 1.3)) % candidates.length];
+        c.searchTargetX = pick.x;
+        c.searchTargetZ = pick.z;
+        c.routeNodeIds = computeRoadPath(nodes, c.x, c.z, pick.x, pick.z);
+        c.repathTimer = 1.4;
+        return;
+      }
+    }
+
+    // Fallback when no road nodes are provided: sweep perimeter points around LKP
+    const angle = (slotIdx * 1.15 + this.evadeProgressSec * 0.25) % (Math.PI * 2);
+    const radius = 28 + (slotIdx % 3) * 20;
+    c.searchTargetX = this.lastKnownX + Math.cos(angle) * radius;
+    c.searchTargetZ = this.lastKnownZ + Math.sin(angle) * radius;
+    c.routeNodeIds = [];
+  }
+
+  private deployOfficerFromCruiser(c: PursuitCruiser, targetX: number, targetZ: number): void {
     if (c.officerDeployed) return;
     const slot = this.officers.find((o) => o.role === 'pursuit' && !o.active);
     if (!slot) return;
@@ -643,48 +1143,221 @@ export class PursuitManager {
     slot.x = ox;
     slot.z = oz;
     slot.y = getGroundHeight(ox, oz);
-    slot.yaw = yawFromDir(playerX - ox, playerZ - oz);
+    slot.yaw = yawFromDir(targetX - ox, targetZ - oz);
     slot.speed = 0;
     slot.staggerTimer = 0;
     slot.downedTimer = 0;
     slot.hitCount = 0;
     slot.pendingHitReact = false;
+    slot.hasVisual = c.hasVisual;
+  }
+
+  private driveCruiserToward(
+    c: PursuitCruiser,
+    dt: number,
+    goalX: number,
+    goalZ: number,
+    desiredBaseSpeed: number,
+    nodes: readonly TrafficNode[],
+    colliders: readonly AABB[],
+    directLosOk: boolean,
+  ): boolean {
+    // 1. Handle reverse-out recovery when bumped into a wall corner (no teleporting!)
+    if (c.reverseTimer > 0) {
+      c.reverseTimer = Math.max(0, c.reverseTimer - dt);
+      c.speed = clamp(c.speed - 24 * dt, -9.0, 0);
+      c.yaw = wrapAngle(c.yaw + c.reverseSteerDir * 1.9 * dt);
+      const fwd = forwardFromYaw(c.yaw);
+      const nx = c.x + fwd.x * c.speed * dt;
+      const nz = c.z + fwd.z * c.speed * dt;
+      if (!isDeepWater(nx, nz)) {
+        c.x = nx;
+        c.z = nz;
+      }
+      forEachNearbyAABB(colliders, c.x, c.z, 2.5, (box) => {
+        const res = resolveCircleAABB(c.x, c.z, 1.85, box);
+        if (res.hit) {
+          c.x += res.dx;
+          c.z += res.dz;
+        }
+      });
+      c.y = getGroundHeight(c.x, c.z);
+      c.vx = fwd.x * c.speed;
+      c.vz = fwd.z * c.speed;
+      return false;
+    }
+
+    // 2. Choose immediate steering waypoint: direct if close & unobstructed, else follow road-graph path
+    let steerX = goalX;
+    let steerZ = goalZ;
+    const distGoal = distXZ(c.x, c.z, goalX, goalZ);
+    const useDirect =
+      directLosOk && distGoal < 56 && hasLineOfSight(c.x, c.z, goalX, goalZ, colliders);
+
+    if (!useDirect && nodes.length > 0) {
+      c.repathTimer -= dt;
+      const { byId } = getRoadGraphIndex(nodes);
+      // Consume reached road waypoints
+      while (c.routeNodeIds.length > 0) {
+        const wp = byId.get(c.routeNodeIds[0]);
+        if (!wp || distXZ(c.x, c.z, wp.x, wp.z) < 11.5) {
+          c.routeNodeIds.shift();
+        } else {
+          break;
+        }
+      }
+      if (c.repathTimer <= 0 || c.routeNodeIds.length === 0) {
+        c.routeNodeIds = computeRoadPath(nodes, c.x, c.z, goalX, goalZ);
+        c.repathTimer = 1.0 + (c.id % 3) * 0.25;
+      }
+      if (c.routeNodeIds.length > 0) {
+        const wp = byId.get(c.routeNodeIds[0]);
+        if (wp) {
+          steerX = wp.x;
+          steerZ = wp.z;
+        }
+      }
+    }
+
+    const rawYaw = yawFromDir(steerX - c.x, steerZ - c.z);
+    const avoidedYaw = computeAvoidanceYaw(c.x, c.z, rawYaw, 13.5, colliders);
+    const yawDiff = wrapAngle(avoidedYaw - c.yaw);
+    const turnRate = distGoal < 24 ? 3.1 : 2.55;
+    c.yaw = lerpAngle(c.yaw, avoidedYaw, Math.min(1, dt * turnRate));
+
+    // Realistic cornering speed reduction so cruisers brake for sharp 90-degree intersections!
+    const cornerFactor = clamp(1.0 - Math.abs(yawDiff) * 0.5, 0.36, 1.0);
+    const desiredSpeed = desiredBaseSpeed * cornerFactor;
+    c.speed += clamp(desiredSpeed - c.speed, -24 * dt, 16.5 * dt);
+
+    const fwd = forwardFromYaw(c.yaw);
+    const nextX = c.x + fwd.x * c.speed * dt;
+    const nextZ = c.z + fwd.z * c.speed * dt;
+
+    if (!isDeepWater(nextX, nextZ)) {
+      c.x = nextX;
+      c.z = nextZ;
+    } else {
+      c.reverseTimer = 0.75;
+      c.reverseSteerDir = c.id % 2 === 0 ? 1 : -1;
+      c.speed *= 0.25;
+    }
+
+    let hitWall = false;
+    forEachNearbyAABB(colliders, c.x, c.z, 2.5, (box) => {
+      const res = resolveCircleAABB(c.x, c.z, 1.85, box);
+      if (res.hit) {
+        c.x += res.dx;
+        c.z += res.dz;
+        hitWall = true;
+      }
+    });
+
+    if (hitWall) {
+      c.speed *= 0.5;
+      c.stuckTimer += dt;
+      if (c.stuckTimer > 0.75) {
+        // Real backing-up maneuver around building corners!
+        c.reverseTimer = 0.7;
+        c.reverseSteerDir = yawDiff >= 0 ? -1 : 1;
+        c.repathTimer = 0;
+      }
+    } else {
+      c.stuckTimer = Math.max(0, c.stuckTimer - dt * 1.4);
+    }
+
+    c.y = getGroundHeight(c.x, c.z);
+    c.vx = fwd.x * c.speed;
+    c.vz = fwd.z * c.speed;
+    return hitWall;
   }
 
   private stepAmbientPatrolCruisers(
     dt: number,
     playerX: number,
     playerZ: number,
-    colliders: AABB[],
+    nodes: readonly TrafficNode[],
+    colliders: readonly AABB[],
     inInterior: boolean,
     opts?: PursuitUpdateOptions,
-  ): boolean {
+  ): { spottedSpeeder: boolean; nearestChasingDist: number; nearestChasingRef: { x: number; z: number; dist: number } | null; sawPlayer: boolean; nearestSpottingDist: number } {
     let spottedSpeeder = false;
+    let nearestChasingDist = Infinity;
+    let nearestChasingRef: { x: number; z: number; dist: number } | null = null;
+    let sawPlayer = false;
+    let nearestSpottingDist = Infinity;
+
+    const playerInVehicle = opts?.inVehicle ?? true;
+    const playerSpeedMps = opts?.playerSpeedMps ?? 0;
+    const playerDowned = Boolean(opts?.playerDowned);
 
     for (let i = 0; i < this.patrolCruisers.length; i++) {
       const c = this.patrolCruisers[i];
       const route = AMBIENT_PATROL_ROUTES[i];
       const dPlayer = distXZ(c.x, c.z, playerX, playerZ);
 
-      // If player blasts past a beat cruiser at 95+ MPH while Wanted=0, lights come on!
+      // 1. Speed radar check at 0 Stars (requires clear Line-of-Sight — never through skyscrapers!)
       if (
         !inInterior &&
+        !playerDowned &&
         this.heatLevel === 0 &&
-        opts?.inVehicle &&
-        (opts.playerSpeedMph ?? 0) >= 95 &&
-        dPlayer < 36
+        this.postReleaseGraceSec <= 0 &&
+        playerInVehicle &&
+        (opts?.playerSpeedMph ?? 0) >= 95 &&
+        dPlayer < 36 &&
+        hasLineOfSight(c.x, c.z, playerX, playerZ, colliders)
       ) {
         spottedSpeeder = true;
       }
 
-      if (this.heatLevel > 0 && !inInterior && dPlayer < 130) {
-        // Nearby ambient patrol cruiser joins the active pursuit!
-        const targetYaw = yawFromDir(playerX - c.x, playerZ - c.z);
-        c.yaw = lerpAngle(c.yaw, targetYaw, Math.min(1, dt * 2.6));
-        const desiredSpeed = dPlayer > 22 ? 36 : dPlayer > 9 ? 22 : 8;
-        c.speed += clamp(desiredSpeed - c.speed, -20 * dt, 16 * dt);
+      // 2. Vision check when Wanted > 0
+      if (this.heatLevel > 0 && !inInterior && !playerDowned) {
+        c.hasVisual = canUnitSeeTarget(
+          c.x,
+          c.z,
+          c.yaw,
+          c.visionRange,
+          c.visionHalfAngle,
+          18,
+          playerX,
+          playerZ,
+          colliders,
+          playerInVehicle,
+          playerSpeedMps,
+        );
+        if (c.hasVisual) {
+          sawPlayer = true;
+          if (dPlayer < nearestSpottingDist) nearestSpottingDist = dPlayer;
+        }
       } else {
-        // Calmly patrol city streets at realistic 28 MPH
+        c.hasVisual = false;
+      }
+
+      // 3. Movement: only join chase if in CHASE phase and within radio range, or if THIS patrol unit actually sees player!
+      const joinActiveChase =
+        this.heatLevel > 0 &&
+        !inInterior &&
+        !playerDowned &&
+        ((this.phase === 'chase' && dPlayer < 115) || c.hasVisual);
+
+      if (joinActiveChase) {
+        if (dPlayer < nearestChasingDist) {
+          nearestChasingDist = dPlayer;
+          nearestChasingRef = { x: c.x, z: c.z, dist: dPlayer };
+        }
+        const desiredSpeed = dPlayer > 22 ? Math.min(34, c.maxSpeed) : dPlayer > 9 ? 20 : 6;
+        this.driveCruiserToward(
+          c,
+          dt,
+          this.lastKnownX,
+          this.lastKnownZ,
+          desiredSpeed,
+          nodes,
+          colliders,
+          c.hasVisual,
+        );
+      } else {
+        // Calmly patrol city streets at realistic ~28 MPH (even during SEARCHING, unless player enters their sight cone!)
         const wp = route[c.patrolWpIndex % route.length];
         if (distXZ(c.x, c.z, wp.x, wp.z) < 8.5) {
           c.patrolWpIndex = (c.patrolWpIndex + 1) % route.length;
@@ -692,47 +1365,62 @@ export class PursuitManager {
         const nextWp = route[c.patrolWpIndex % route.length];
         const targetYaw = yawFromDir(nextWp.x - c.x, nextWp.z - c.z);
         c.yaw = lerpAngle(c.yaw, targetYaw, Math.min(1, dt * 3.0));
-        const desiredSpeed = dPlayer < 11 ? 0 : 12.5;
+        const desiredSpeed = dPlayer < 10 && this.heatLevel === 0 ? 0 : 12.5;
         c.speed += clamp(desiredSpeed - c.speed, -18 * dt, 10 * dt);
-      }
 
-      const fwd = forwardFromYaw(c.yaw);
-      const nextX = c.x + fwd.x * c.speed * dt;
-      const nextZ = c.z + fwd.z * c.speed * dt;
-      if (!isDeepWater(nextX, nextZ)) {
-        c.x = nextX;
-        c.z = nextZ;
-      }
-      forEachNearbyAABB(colliders, c.x, c.z, 2.4, (box) => {
-        const res = resolveCircleAABB(c.x, c.z, 1.85, box);
-        if (res.hit) {
-          c.x += res.dx;
-          c.z += res.dz;
-          c.speed *= 0.6;
+        const fwd = forwardFromYaw(c.yaw);
+        const nextX = c.x + fwd.x * c.speed * dt;
+        const nextZ = c.z + fwd.z * c.speed * dt;
+        if (!isDeepWater(nextX, nextZ)) {
+          c.x = nextX;
+          c.z = nextZ;
         }
-      });
-      c.y = getGroundHeight(c.x, c.z);
-      c.vx = fwd.x * c.speed;
-      c.vz = fwd.z * c.speed;
+        forEachNearbyAABB(colliders, c.x, c.z, 2.4, (box) => {
+          const res = resolveCircleAABB(c.x, c.z, 1.85, box);
+          if (res.hit) {
+            c.x += res.dx;
+            c.z += res.dz;
+            c.speed *= 0.6;
+          }
+        });
+        c.y = getGroundHeight(c.x, c.z);
+        c.vx = fwd.x * c.speed;
+        c.vz = fwd.z * c.speed;
+      }
     }
 
-    return spottedSpeeder;
+    return {
+      spottedSpeeder,
+      nearestChasingDist,
+      nearestChasingRef,
+      sawPlayer,
+      nearestSpottingDist,
+    };
   }
 
   private stepOfficers(
     dt: number,
     playerX: number,
     playerZ: number,
-    colliders: AABB[],
+    colliders: readonly AABB[],
     inInterior: boolean,
-  ): number {
-    let nearestStandingOfficerDist = Infinity;
+    opts?: PursuitUpdateOptions,
+  ): { nearestOfficerDist: number; nearestLosOfficerDist: number; sawPlayer: boolean; nearestSpottingDist: number } {
+    let nearestOfficerDist = Infinity;
+    let nearestLosOfficerDist = Infinity;
+    let sawPlayer = false;
+    let nearestSpottingDist = Infinity;
+
+    const playerInVehicle = opts?.inVehicle ?? true;
+    const playerSpeedMps = opts?.playerSpeedMps ?? 0;
+    const playerDowned = Boolean(opts?.playerDowned);
 
     for (const off of this.officers) {
       if (!off.active) continue;
 
       if (off.downedTimer > 0) {
         off.downedTimer = Math.max(0, off.downedTimer - dt);
+        off.hasVisual = false;
         off.speed = 0;
         off.vx *= Math.max(0, 1 - dt * 6);
         off.vz *= Math.max(0, 1 - dt * 6);
@@ -755,25 +1443,86 @@ export class PursuitManager {
 
       const dPlayer = distXZ(off.x, off.z, playerX, playerZ);
 
-      // Despawn deployed pursuit officers once far away or Wanted cleared
-      if (off.role === 'pursuit' && (this.heatLevel === 0 || dPlayer > 110)) {
+      // Despawn deployed pursuit officers once far away from LKP/player or Wanted cleared
+      if (
+        off.role === 'pursuit' &&
+        (this.heatLevel === 0 ||
+          (dPlayer > 110 && (!this.hasLastKnown || distXZ(off.x, off.z, this.lastKnownX, this.lastKnownZ) > 95)))
+      ) {
         off.active = false;
+        off.hasVisual = false;
         off.speed = 0;
         continue;
       }
 
-      let targetX: number;
-      let targetZ: number;
-      let desiredSpeed: number;
+      // Line-of-Sight vision cone check
+      if (this.heatLevel > 0 && !inInterior && !playerDowned) {
+        off.hasVisual = canUnitSeeTarget(
+          off.x,
+          off.z,
+          off.yaw,
+          off.visionRange,
+          off.visionHalfAngle,
+          11,
+          playerX,
+          playerZ,
+          colliders,
+          playerInVehicle,
+          playerSpeedMps,
+        );
+        if (off.hasVisual) {
+          sawPlayer = true;
+          if (dPlayer < nearestSpottingDist) nearestSpottingDist = dPlayer;
+          if (dPlayer < nearestLosOfficerDist) nearestLosOfficerDist = dPlayer;
+        }
+      } else {
+        off.hasVisual = false;
+      }
 
-      if (this.heatLevel > 0 && !inInterior && dPlayer < 85) {
-        // Sprint directly toward wanted suspect to make the arrest!
-        nearestStandingOfficerDist = Math.min(nearestStandingOfficerDist, dPlayer);
-        targetX = playerX;
-        targetZ = playerZ;
-        desiredSpeed = dPlayer > 2.2 ? 7.8 + this.heatLevel * 0.35 : 0;
+      let targetX = off.x;
+      let targetZ = off.z;
+      let desiredSpeed = 0;
+
+      if (this.heatLevel > 0 && !inInterior && !playerDowned) {
+        if (off.hasVisual || (this.phase === 'chase' && dPlayer < 62)) {
+          // Active foot pursuit (slower than player sprint 12.2 m/s so player CAN outrun & turn corners!)
+          nearestOfficerDist = Math.min(nearestOfficerDist, dPlayer);
+          targetX = off.hasVisual ? playerX : this.lastKnownX;
+          targetZ = off.hasVisual ? playerZ : this.lastKnownZ;
+          const dGoal = distXZ(off.x, off.z, targetX, targetZ);
+          desiredSpeed = dGoal > 2.0 ? 6.6 + this.heatLevel * 0.25 : 0;
+        } else if (
+          this.phase === 'searching' &&
+          this.hasLastKnown &&
+          distXZ(off.x, off.z, this.lastKnownX, this.lastKnownZ) < 65
+        ) {
+          // Jog to Last Known Position and scan left/right — NEVER track hidden player through walls!
+          nearestOfficerDist = Math.min(nearestOfficerDist, dPlayer);
+          const dLkp = distXZ(off.x, off.z, this.lastKnownX, this.lastKnownZ);
+          if (dLkp > 5.0) {
+            targetX = this.lastKnownX;
+            targetZ = this.lastKnownZ;
+            desiredSpeed = 4.2;
+          } else {
+            desiredSpeed = 0;
+            off.searchScanTimer += dt;
+            if (off.searchScanTimer > 1.8) {
+              off.searchScanTimer = 0;
+              off.searchScanYaw = wrapAngle(off.yaw + ((off.id % 2 === 0 ? 1 : -1) * 1.15));
+            }
+            off.yaw = lerpAngle(off.yaw, off.searchScanYaw, clamp(dt * 2.4, 0, 1));
+          }
+        } else if (off.role === 'beat') {
+          targetX = off.patrolForward ? off.patrolEndX : off.homeX;
+          targetZ = off.patrolForward ? off.patrolEndZ : off.homeZ;
+          if (distXZ(off.x, off.z, targetX, targetZ) < 1.2) {
+            off.patrolForward = !off.patrolForward;
+            targetX = off.patrolForward ? off.patrolEndX : off.homeX;
+            targetZ = off.patrolForward ? off.patrolEndZ : off.homeZ;
+          }
+          desiredSpeed = 1.65;
+        }
       } else if (off.role === 'beat') {
-        // Peaceful sidewalk beat patrol around landmark
         targetX = off.patrolForward ? off.patrolEndX : off.homeX;
         targetZ = off.patrolForward ? off.patrolEndZ : off.homeZ;
         if (distXZ(off.x, off.z, targetX, targetZ) < 1.2) {
@@ -782,17 +1531,15 @@ export class PursuitManager {
           targetZ = off.patrolForward ? off.patrolEndZ : off.homeZ;
         }
         desiredSpeed = 1.65;
-      } else {
-        desiredSpeed = 0;
-        targetX = off.x;
-        targetZ = off.z;
       }
 
       const dx = targetX - off.x;
       const dz = targetZ - off.z;
       const dGoal = Math.hypot(dx, dz);
-      if (dGoal > 0.2) {
-        off.yaw = lerpAngle(off.yaw, yawFromDir(dx, dz), clamp(dt * 8.5, 0, 1));
+      if (dGoal > 0.25 && desiredSpeed > 0) {
+        const rawYaw = yawFromDir(dx, dz);
+        const steeredYaw = computeAvoidanceYaw(off.x, off.z, rawYaw, 3.2, colliders);
+        off.yaw = lerpAngle(off.yaw, steeredYaw, clamp(dt * 8.5, 0, 1));
       }
       off.speed += clamp(desiredSpeed - off.speed, -16 * dt, 14 * dt);
 
@@ -820,7 +1567,12 @@ export class PursuitManager {
       off.y = getGroundHeight(off.x, off.z);
     }
 
-    return nearestStandingOfficerDist;
+    return {
+      nearestOfficerDist,
+      nearestLosOfficerDist,
+      sawPlayer,
+      nearestSpottingDist,
+    };
   }
 
   public update(
@@ -832,7 +1584,7 @@ export class PursuitManager {
     inInterior: boolean,
     opts?: PursuitUpdateOptions,
   ): PursuitUpdateEvent | null {
-    // Tick offense cooldowns & crash decay even at 0 stars
+    // Tick offense cooldowns, crash decay & post-release grace even at 0 stars
     for (const [k, v] of this.offenseCooldowns.entries()) {
       const next = v - dt;
       if (next <= 0) this.offenseCooldowns.delete(k);
@@ -842,19 +1594,54 @@ export class PursuitManager {
       this.civilianCollisionDecay -= dt;
       if (this.civilianCollisionDecay <= 0) this.civilianCollisionsCount = 0;
     }
+    if (this.postReleaseGraceSec > 0) {
+      this.postReleaseGraceSec = Math.max(0, this.postReleaseGraceSec - dt);
+    }
 
-    // Always step ambient patrol cruisers & beat officers so Sol Coast feels genuinely policed!
-    const spottedSpeeder = this.stepAmbientPatrolCruisers(
+    // If player is knocked out / dying, immediately clear pursuit so police don't arrest or swarm them!
+    if (opts?.playerDowned) {
+      if (this.heatLevel > 0) {
+        this.onPlayerDowned();
+      }
+      this.stepAmbientPatrolCruisers(dt, playerX, playerZ, nodes, colliders, true, opts);
+      this.stepOfficers(dt, playerX, playerZ, colliders, true, opts);
+      this.wasInInterior = inInterior;
+      return null;
+    }
+
+    // Detect stepping inside a building while wanted:
+    // - If police SAW you enter (CHASE), they hold outside the door for a short stakeout before losing trail.
+    // - If you slipped inside while SEARCHING (unseen), they have no idea you're inside and heat cools down fast!
+    if (inInterior && !this.wasInInterior && this.heatLevel > 0) {
+      if (this.phase === 'chase') {
+        this.indoorStakeoutTimer = INDOOR_STAKED_OUT_SEC;
+        this.indoorStakedOut = true;
+        this.lastKnownX = playerX;
+        this.lastKnownZ = playerZ;
+        this.hasLastKnown = true;
+      } else {
+        this.indoorStakeoutTimer = 0;
+        this.indoorStakedOut = false;
+      }
+    } else if (!inInterior && this.wasInInterior) {
+      this.indoorStakeoutTimer = 0;
+      this.indoorStakedOut = false;
+    }
+    this.wasInInterior = inInterior;
+
+    // Step ambient patrol cruisers & beat/deployed officers
+    const ambientRes = this.stepAmbientPatrolCruisers(
       dt,
       playerX,
       playerZ,
+      nodes,
       colliders,
       inInterior,
       opts,
     );
-    const nearestOfficerDist = this.stepOfficers(dt, playerX, playerZ, colliders, inInterior);
+    const officerRes = this.stepOfficers(dt, playerX, playerZ, colliders, inInterior, opts);
 
-    if (spottedSpeeder && this.heatLevel === 0) {
+    if (ambientRes.spottedSpeeder && this.heatLevel === 0) {
       const rep = this.reportOffense('excessive-speeding', nodes, playerX, playerZ);
       if (rep) {
         return {
@@ -866,6 +1653,7 @@ export class PursuitManager {
     }
 
     if (this.heatLevel === 0) {
+      this.phase = 'clear';
       this.nearestPoliceDist = Infinity;
       this.nearestChasingCruiser = null;
       this.isBeingArrested = false;
@@ -878,113 +1666,281 @@ export class PursuitManager {
       this.contactCooldown = Math.max(0, this.contactCooldown - dt);
     }
 
-    let nearestCruiserDist = Infinity;
-    let nearestCruiserRef: { x: number; z: number; dist: number } | null = null;
+    let nearestCruiserDist = ambientRes.nearestChasingDist;
+    let nearestLosCruiserDist = Infinity;
+    let nearestCruiserRef = ambientRes.nearestChasingRef;
+    let anyUnitSeesPlayer = ambientRes.sawPlayer || officerRes.sawPlayer;
+    let nearestSpottingDist = Math.min(
+      ambientRes.nearestSpottingDist,
+      officerRes.nearestSpottingDist,
+    );
     let contactEvent = false;
 
     const playerSpeedMps = opts?.playerSpeedMps ?? 0;
     const inVehicle = opts?.inVehicle ?? true;
+    const playerVx = opts?.playerVx ?? 0;
+    const playerVz = opts?.playerVz ?? 0;
 
+    // ─── STEP ACTIVE PURSUIT CRUISERS (LOS + ROAD PATHING + SEARCH SWEEPS) ────
     for (let i = 0; i < this.cruisers.length; i++) {
       const c = this.cruisers[i];
       if (!c.active) continue;
 
-      const dist = distXZ(c.x, c.z, playerX, playerZ);
-      if (dist > 260) {
-        this.spawnCruiser(c, nodes, playerX, playerZ, i);
+      const distToPlayer = distXZ(c.x, c.z, playerX, playerZ);
+
+      // 1. Real Line-of-Sight vision cone test!
+      if (!inInterior) {
+        c.hasVisual = canUnitSeeTarget(
+          c.x,
+          c.z,
+          c.yaw,
+          c.visionRange,
+          c.visionHalfAngle,
+          19,
+          playerX,
+          playerZ,
+          colliders,
+          inVehicle,
+          playerSpeedMps,
+        );
+        if (c.hasVisual) {
+          anyUnitSeesPlayer = true;
+          if (distToPlayer < nearestSpottingDist) nearestSpottingDist = distToPlayer;
+          if (distToPlayer < nearestLosCruiserDist) nearestLosCruiserDist = distToPlayer;
+        }
+      } else {
+        c.hasVisual = false;
+      }
+
+      if (distToPlayer < nearestCruiserDist) {
+        nearestCruiserDist = distToPlayer;
+        nearestCruiserRef = { x: c.x, z: c.z, dist: distToPlayer };
+      }
+
+      // 2. Reposition far-behind units ONLY during active CHASE (radio ahead for backup!),
+      //    NEVER teleport onto a hiding player during SEARCHING!
+      if (this.phase === 'chase' && !inInterior && distToPlayer > 280) {
+        this.spawnCruiser(c, nodes, this.lastKnownX, this.lastKnownZ, i);
+        continue;
+      }
+      if (this.phase === 'searching' && this.hasLastKnown) {
+        const distToLkp = distXZ(c.x, c.z, this.lastKnownX, this.lastKnownZ);
+        if (distToLkp > 260) {
+          this.spawnCruiser(c, nodes, this.lastKnownX, this.lastKnownZ, i);
+          continue;
+        }
+      }
+
+      // 3. Determine navigation target based on PursuitPhase (NO PSYCHIC WALL-HACKS!)
+      let navX: number;
+      let navZ: number;
+      let desiredBaseSpeed: number;
+      let directLosOk = false;
+
+      if (inInterior) {
+        if (this.indoorStakeoutTimer > 0) {
+          // Police saw you enter — pull up near the entrance and hold perimeter
+          navX = this.lastKnownX;
+          navZ = this.lastKnownZ;
+          const dEnt = distXZ(c.x, c.z, navX, navZ);
+          desiredBaseSpeed = dEnt > 18 ? c.maxSpeed * 0.62 : 0;
+        } else {
+          // Police don't know you're inside — patrol around LKP!
+          if (distXZ(c.x, c.z, c.searchTargetX, c.searchTargetZ) < 14 || c.searchHoldTimer <= 0) {
+            this.pickSearchWaypointNearLkp(c, nodes, i);
+            c.searchHoldTimer = 6.0;
+          }
+          c.searchHoldTimer -= dt;
+          navX = c.searchTargetX;
+          navZ = c.searchTargetZ;
+          desiredBaseSpeed = 16.5;
+        }
+      } else if (this.phase === 'chase' || c.hasVisual) {
+        // Active visual chase: intercept toward live LKP (with modest velocity lead if cruiser sees player)
+        const leadSec = c.hasVisual && inVehicle && distToPlayer > 18 && distToPlayer < 75 ? 0.55 : 0;
+        navX = (c.hasVisual ? playerX : this.lastKnownX) + playerVx * leadSec;
+        navZ = (c.hasVisual ? playerZ : this.lastKnownZ) + playerVz * leadSec;
+        directLosOk = c.hasVisual;
+
+        const stopForFootArrest =
+          c.hasVisual && (!inVehicle || playerSpeedMps < 2.6) && distToPlayer < 13.5;
+        if (stopForFootArrest && distToPlayer < 16) {
+          this.deployOfficerFromCruiser(c, playerX, playerZ);
+        }
+
+        desiredBaseSpeed =
+          stopForFootArrest && distToPlayer < 8.5
+            ? 0
+            : distToPlayer > 48
+              ? c.maxSpeed
+              : distToPlayer > 16
+                ? c.maxSpeed * 0.84
+                : c.maxSpeed * 0.56;
+      } else {
+        // SEARCHING phase: patrol intersections around Last Known Position (NEVER player's true spot!)
+        c.searchHoldTimer -= dt;
+        const dSearch = distXZ(c.x, c.z, c.searchTargetX, c.searchTargetZ);
+        if (dSearch < 14 || c.searchHoldTimer <= 0) {
+          this.pickSearchWaypointNearLkp(c, nodes, i);
+          c.searchHoldTimer = 5.5 + (i % 3) * 1.5;
+        }
+        navX = c.searchTargetX;
+        navZ = c.searchTargetZ;
+        desiredBaseSpeed = 17.5 + this.heatLevel * 0.9;
+      }
+
+      const hitWall = this.driveCruiserToward(
+        c,
+        dt,
+        navX,
+        navZ,
+        desiredBaseSpeed,
+        nodes,
+        colliders,
+        directLosOk,
+      );
+
+      // Only fallback-reposition if truly wedged for > 5s (and NEVER onto a hidden player!)
+      if (hitWall && c.stuckTimer > 5.0) {
+        const refX = this.phase === 'chase' ? this.lastKnownX : this.lastKnownX;
+        const refZ = this.phase === 'chase' ? this.lastKnownZ : this.lastKnownZ;
+        this.spawnCruiser(c, nodes, refX, refZ, i);
         continue;
       }
 
-      if (dist < nearestCruiserDist) {
-        nearestCruiserDist = dist;
-        nearestCruiserRef = { x: c.x, z: c.z, dist };
-      }
-
-      // Steer smoothly toward intercept point near player
-      const targetYaw = yawFromDir(playerX - c.x, playerZ - c.z);
-      const turnRate = dist < 24 ? 3.2 : 2.3;
-      c.yaw = lerpAngle(c.yaw, targetYaw, Math.min(1, dt * turnRate));
-
-      // When suspect is on foot or stopped nearby, brake cleanly & deploy a foot officer!
-      const stopForFootArrest = !inInterior && (!inVehicle || playerSpeedMps < 3.0) && dist < 13.5;
-      if (stopForFootArrest && dist < 17) {
-        this.deployOfficerFromCruiser(c, playerX, playerZ);
-      }
-
-      const desiredSpeed =
-        inInterior || (stopForFootArrest && dist < 8.5)
-          ? 0
-          : dist > 45
-            ? c.maxSpeed
-            : dist > 14
-              ? c.maxSpeed * 0.8
-              : c.maxSpeed * 0.55;
-      c.speed += clamp(desiredSpeed - c.speed, -24 * dt, 18 * dt);
-
-      const fwd = forwardFromYaw(c.yaw);
-      const nextX = c.x + fwd.x * c.speed * dt;
-      const nextZ = c.z + fwd.z * c.speed * dt;
-
-      if (!isDeepWater(nextX, nextZ)) {
-        c.x = nextX;
-        c.z = nextZ;
-      } else {
-        c.yaw += Math.PI * 0.5;
-        c.speed *= 0.4;
-      }
-
-      let hitWall = false;
-      forEachNearbyAABB(colliders, c.x, c.z, 2.5, (box) => {
-        const res = resolveCircleAABB(c.x, c.z, 1.9, box);
-        if (res.hit) {
-          c.x += res.dx;
-          c.z += res.dz;
-          hitWall = true;
-        }
-      });
-
-      if (hitWall) {
-        c.speed *= 0.55;
-        c.stuckTimer += dt;
-        if (c.stuckTimer > 2.2) {
-          this.spawnCruiser(c, nodes, playerX, playerZ, i);
-        }
-      } else {
-        c.stuckTimer = Math.max(0, c.stuckTimer - dt);
-      }
-
-      c.y = getGroundHeight(c.x, c.z);
-      c.vx = fwd.x * c.speed;
-      c.vz = fwd.z * c.speed;
-
-      if (!inInterior && dist < 4.3 && this.contactCooldown <= 0) {
-        this.contactCooldown = 3.0;
+      if (!inInterior && c.hasVisual && distToPlayer < 4.3 && this.contactCooldown <= 0) {
+        this.contactCooldown = 3.2;
         contactEvent = true;
       }
     }
 
-    // Include nearby ambient cruisers that joined the chase
-    for (const pc of this.patrolCruisers) {
-      const d = distXZ(pc.x, pc.z, playerX, playerZ);
-      if (d < 130 && d < nearestCruiserDist) {
-        nearestCruiserDist = d;
-        nearestCruiserRef = { x: pc.x, z: pc.z, dist: d };
+    // Soft cruiser-to-cruiser separation so police cars don't stack into one overlapping blob
+    for (let i = 0; i < this.cruisers.length; i++) {
+      const a = this.cruisers[i];
+      if (!a.active) continue;
+      for (let j = i + 1; j < this.cruisers.length; j++) {
+        const b = this.cruisers[j];
+        if (!b.active) continue;
+        const dx = a.x - b.x;
+        const dz = a.z - b.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < 3.6 * 3.6 && dSq > 1e-4) {
+          const d = Math.sqrt(dSq);
+          const push = (3.6 - d) * 0.5;
+          const nx = dx / d;
+          const nz = dz / d;
+          a.x += nx * push;
+          a.z += nz * push;
+          b.x -= nx * push;
+          b.z -= nz * push;
+        }
       }
     }
 
-    this.nearestPoliceDist = Math.min(nearestCruiserDist, nearestOfficerDist);
+    this.nearestPoliceDist = Math.min(nearestCruiserDist, officerRes.nearestOfficerDist);
     this.nearestChasingCruiser = nearestCruiserRef;
 
-    // ─── ARREST ("DETAINED") LOGIC ────────────────────────────────────────────
+    // ─── PURSUIT PHASE STATE MACHINE (CHASE <-> SEARCHING) ────────────────────
+    let phaseEvent: PursuitUpdateEvent | null = null;
+
+    if (inInterior) {
+      if (this.indoorStakeoutTimer > 0) {
+        this.indoorStakeoutTimer = Math.max(0, this.indoorStakeoutTimer - dt);
+        this.indoorStakedOut = this.indoorStakeoutTimer > 0;
+        this.phase = this.indoorStakedOut ? 'chase' : 'searching';
+        if (!this.indoorStakedOut) {
+          // Stakeout expired -> cruisers pull back to search around the block!
+          for (let i = 0; i < this.cruisers.length; i++) {
+            if (this.cruisers[i].active) {
+              this.pickSearchWaypointNearLkp(this.cruisers[i], nodes, i);
+            }
+          }
+          phaseEvent = {
+            type: 'lost-sight',
+            heatLevel: this.heatLevel,
+            message: 'SCPD lost your trail outside — laying low indoors!',
+          };
+        }
+      } else {
+        this.indoorStakedOut = false;
+        this.phase = 'searching';
+      }
+    } else if (anyUnitSeesPlayer) {
+      // Visual contact!
+      const instantRespot = this.phase === 'chase' || nearestSpottingDist <= 38;
+      if (instantRespot) {
+        const wasSearching = this.phase === 'searching';
+        this.phase = 'chase';
+        this.visualMemorySec = VISUAL_MEMORY_SEC;
+        this.respotAccumSec = 0;
+        this.lastKnownX = playerX;
+        this.lastKnownZ = playerZ;
+        this.lastKnownVx = playerVx;
+        this.lastKnownVz = playerVz;
+        this.hasLastKnown = true;
+        this.evadeProgressSec = Math.max(0, this.evadeProgressSec - dt * 2.5);
+        if (wasSearching) {
+          this.evadeProgressSec = 0;
+          phaseEvent = {
+            type: 'spotted',
+            heatLevel: this.heatLevel,
+            message: 'SCPD re-acquired visual! Break line of sight!',
+          };
+        }
+      } else {
+        // Far cone edge (> 38m): require brief 0.35s confirmation so grazing a cone edge feels fair
+        this.respotAccumSec += dt;
+        if (this.respotAccumSec >= RESPOT_FAR_DELAY_SEC) {
+          this.phase = 'chase';
+          this.visualMemorySec = VISUAL_MEMORY_SEC;
+          this.respotAccumSec = 0;
+          this.lastKnownX = playerX;
+          this.lastKnownZ = playerZ;
+          this.lastKnownVx = playerVx;
+          this.lastKnownVz = playerVz;
+          this.hasLastKnown = true;
+          this.evadeProgressSec = 0;
+          phaseEvent = {
+            type: 'spotted',
+            heatLevel: this.heatLevel,
+            message: 'SCPD spotted you! Duck behind cover or outrun them!',
+          };
+        }
+      }
+    } else {
+      // No unit currently has Line-of-Sight!
+      this.respotAccumSec = Math.max(0, this.respotAccumSec - dt * 2);
+      if (this.phase === 'chase') {
+        this.visualMemorySec = Math.max(0, this.visualMemorySec - dt);
+        if (this.visualMemorySec <= 0) {
+          this.phase = 'searching';
+          // Initialize search sweep waypoints around Last Known Position
+          for (let i = 0; i < this.cruisers.length; i++) {
+            if (this.cruisers[i].active) {
+              this.pickSearchWaypointNearLkp(this.cruisers[i], nodes, i);
+              this.cruisers[i].searchHoldTimer = 4.5 + (i % 3) * 1.5;
+            }
+          }
+          phaseEvent = {
+            type: 'lost-sight',
+            heatLevel: this.heatLevel,
+            message: 'Line of sight broken! Stay out of police sight cones to escape!',
+          };
+        }
+      }
+    }
+
+    // ─── ARREST ("DETAINED") LOGIC (REQUIRES DIRECT LINE-OF-SIGHT!) ────────────
     const pinnedOnFoot =
       !inInterior &&
       !inVehicle &&
-      (nearestOfficerDist < 3.4 || (nearestCruiserDist < 4.8 && playerSpeedMps < 2.2));
+      (officerRes.nearestLosOfficerDist < 3.4 ||
+        (nearestLosCruiserDist < 4.6 && playerSpeedMps < 2.2));
     const pinnedInCar =
       !inInterior &&
       inVehicle &&
-      playerSpeedMps < 2.8 &&
-      (nearestCruiserDist < 7.4 || nearestOfficerDist < 4.2);
+      playerSpeedMps < 2.4 &&
+      (nearestLosCruiserDist < 7.0 || officerRes.nearestLosOfficerDist < 4.0);
 
     this.isBeingArrested = Boolean(opts && (pinnedOnFoot || pinnedInCar));
 
@@ -995,6 +1951,7 @@ export class PursuitManager {
         const charges =
           this.rapSheet.length > 0 ? [...this.rapSheet] : ['Evading Sol Coast Metro Police'];
         this.clearHeat();
+        this.postReleaseGraceSec = POST_RELEASE_GRACE_SEC;
         return {
           type: 'busted',
           heatLevel: 0,
@@ -1012,39 +1969,44 @@ export class PursuitManager {
         this.resistedArrestThisChase = true;
         this.reportOffense('resisting-arrest', nodes, playerX, playerZ);
       }
-      this.arrestProgress = Math.max(0, this.arrestProgress - dt * 0.75);
+      this.arrestProgress = Math.max(0, this.arrestProgress - dt * 1.1);
     }
 
-    // ─── EVASION COOLDOWN (break line-of-sight > 95m from all units) ──────────
-    this.isEvading = this.nearestPoliceDist > 95 && !inInterior;
+    // ─── EVASION COOLDOWN (SURVIVE SEARCH PHASE UNSEEN -> FULL ESCAPE!) ───────
+    this.isEvading = this.phase === 'searching';
     if (this.isEvading) {
-      this.evadeProgressSec += dt;
-      if (this.evadeProgressSec >= EVADE_SECONDS) {
-        this.evadeProgressSec = 0;
-        const nextLevel = (this.heatLevel - 1) as WantedLevel;
-        this.setHeat(nextLevel, nodes, playerX, playerZ);
-        if (nextLevel === 0) {
-          return {
-            type: 'evaded',
-            heatLevel: 0,
-            message: 'PURSUIT EVADED! Sol Coast Metro Police called off the search.',
-          };
-        }
+      let rate = 1.0;
+      if (inInterior && !this.indoorStakedOut) {
+        rate = 1.5; // Hidden indoors unseen
+      } else if (this.nearestPoliceDist > 120) {
+        rate = 1.35; // Cleanly outran the entire perimeter
+      } else if (!inVehicle && playerSpeedMps < 1.5) {
+        rate = 1.15; // Lying low quietly out of sight
+      }
+
+      this.evadeProgressSec += dt * rate;
+      const evadeDuration = this.getEvadeDurationSec();
+      if (this.evadeProgressSec >= evadeDuration) {
+        this.clearHeat();
         return {
-          type: 'heat-dropped',
-          heatLevel: nextLevel,
-          message: `Patrol losing visual — Wanted Level dropped to ${'★'.repeat(nextLevel)}!`,
+          type: 'evaded',
+          heatLevel: 0,
+          message: 'ESCAPED! Sol Coast Metro Police called off the search.',
         };
       }
-    } else if (!inInterior) {
-      this.evadeProgressSec = Math.max(0, this.evadeProgressSec - dt * 0.6);
+    } else if (this.phase === 'chase') {
+      this.evadeProgressSec = Math.max(0, this.evadeProgressSec - dt * 1.5);
+    }
+
+    if (phaseEvent) {
+      return phaseEvent;
     }
 
     if (contactEvent) {
       return {
         type: 'contact',
         heatLevel: this.heatLevel,
-        message: 'SCPD Interceptor closing in! Outrun them or pull into a Respray Bay!',
+        message: 'SCPD Interceptor closing in! Break line of sight or hit a Respray Bay!',
       };
     }
 
@@ -1261,9 +2223,11 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
     },
 
     sync(manager, elapsed, dt = 1 / 60) {
-      const flash = Math.sin(elapsed * 18) > 0;
+      const flashFast = Math.sin(elapsed * 18) > 0;
+      const flashSearch = Math.sin(elapsed * 8) > 0;
+      const isSearching = manager.phase === 'searching';
 
-      // 1. Active Pursuit Interceptor Cruisers (always strobing red/blue!)
+      // 1. Active Pursuit Interceptor Cruisers (fast strobe in CHASE, slower sweep flash in SEARCHING)
       for (let i = 0; i < pursuitHandles.length; i++) {
         const c = manager.cruisers[i];
         const h = pursuitHandles[i];
@@ -1271,12 +2235,16 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
         if (!c.active) continue;
         h.group.position.set(c.x, c.y, c.z);
         h.group.rotation.y = -c.yaw;
-        (h.redLamp.material as THREE.MeshBasicMaterial).color.setHex(flash ? 0xff1e44 : 0x3b0b16);
-        (h.blueLamp.material as THREE.MeshBasicMaterial).color.setHex(flash ? 0x0b2a42 : 0x1ee0ff);
+        const flash = isSearching ? flashSearch : flashFast;
+        (h.redLamp.material as THREE.MeshBasicMaterial).color.setHex(
+          flash ? (isSearching ? 0xffaa2b : 0xff1e44) : 0x3b0b16,
+        );
+        (h.blueLamp.material as THREE.MeshBasicMaterial).color.setHex(
+          flash ? 0x0b2a42 : 0x1ee0ff,
+        );
       }
 
-      // 2. Ambient Beat Patrol Cruisers (lights calm while cruising, strobe red/blue during active Wanted!)
-      const sirensHot = manager.heatLevel > 0;
+      // 2. Ambient Beat Patrol Cruisers (strobe only during active chase or visual lock!)
       for (let i = 0; i < patrolHandles.length; i++) {
         const c = manager.patrolCruisers[i];
         const h = patrolHandles[i];
@@ -1284,9 +2252,9 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
         if (!c.active) continue;
         h.group.position.set(c.x, c.y, c.z);
         h.group.rotation.y = -c.yaw;
-        if (sirensHot) {
-          (h.redLamp.material as THREE.MeshBasicMaterial).color.setHex(flash ? 0xff1e44 : 0x3b0b16);
-          (h.blueLamp.material as THREE.MeshBasicMaterial).color.setHex(flash ? 0x0b2a42 : 0x1ee0ff);
+        if (manager.heatLevel > 0 && (manager.phase === 'chase' || c.hasVisual)) {
+          (h.redLamp.material as THREE.MeshBasicMaterial).color.setHex(flashFast ? 0xff1e44 : 0x3b0b16);
+          (h.blueLamp.material as THREE.MeshBasicMaterial).color.setHex(flashFast ? 0x0b2a42 : 0x1ee0ff);
         } else {
           (h.redLamp.material as THREE.MeshBasicMaterial).color.setHex(0x4c1120);
           (h.blueLamp.material as THREE.MeshBasicMaterial).color.setHex(0x164a66);
@@ -1324,7 +2292,7 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
             true,
             elapsed + i,
             off.downedTimer > 0,
-            { combatStance: manager.heatLevel > 0 && off.speed < 0.5 },
+            { combatStance: manager.heatLevel > 0 && off.hasVisual && off.speed < 0.5 },
           );
         }
       }

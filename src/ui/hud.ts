@@ -39,9 +39,11 @@ export class HudController {
   private readonly hpValueEl = document.getElementById('hp-value')!;
   private readonly progressEl = document.getElementById('hud-progress')!;
   private readonly wantedPanel = document.getElementById('wanted-panel');
+  private readonly wantedKickerEl = document.getElementById('wanted-kicker');
   private readonly wantedStarsEl = document.getElementById('wanted-stars');
   private readonly wantedChargeEl = document.getElementById('wanted-charge');
   private readonly wantedEvadeWrap = document.getElementById('wanted-evade-wrap');
+  private readonly wantedEvadeLabelEl = document.getElementById('wanted-evade-label');
   private readonly wantedEvadeFill = document.getElementById('wanted-evade-fill');
   private readonly arrestWarningEl = document.getElementById('arrest-warning');
   private readonly arrestBarFill = document.getElementById('arrest-bar-fill');
@@ -478,8 +480,10 @@ export class HudController {
     promptText: string | null;
     heatLevel?: number;
     wantedCharge?: string | null;
+    wantedPhase?: 'clear' | 'chase' | 'searching';
     wantedEvading?: boolean;
     wantedEvadePct?: number;
+    wantedIndoorStakedOut?: boolean;
     arrestProgress?: number;
     collectedStashCount?: number;
     activeInteriorId?: InteriorId | null;
@@ -505,8 +509,10 @@ export class HudController {
       promptText,
       heatLevel = 0,
       wantedCharge = null,
+      wantedPhase = 'clear',
       wantedEvading = false,
       wantedEvadePct = 0,
+      wantedIndoorStakedOut = false,
       arrestProgress = 0,
       collectedStashCount = 0,
       activeInteriorId = null,
@@ -545,19 +551,44 @@ export class HudController {
       this.setHidden(this.wantedPanel, heatLevel <= 0);
       if (heatLevel > 0) {
         const clampedStars = Math.min(5, Math.max(1, heatLevel));
+        const isSearching = wantedEvading || wantedPhase === 'searching';
         this.setText(
           this.wantedStarsEl,
           `${'★'.repeat(clampedStars)}${'☆'.repeat(5 - clampedStars)}`,
         );
-        this.wantedPanel.classList.toggle('evading', wantedEvading);
-        this.setText(
-          this.wantedChargeEl,
-          wantedCharge ? wantedCharge.toUpperCase() : 'SOL COAST METRO PURSUIT',
-        );
+        this.wantedPanel.classList.toggle('evading', isSearching);
+        if (this.wantedKickerEl) {
+          this.setText(
+            this.wantedKickerEl,
+            isSearching
+              ? activeInteriorId
+                ? 'LAYING LOW INDOORS'
+                : 'SCPD SEARCHING'
+              : wantedIndoorStakedOut
+                ? 'SCPD OUTSIDE DOOR'
+                : 'SCPD PURSUIT',
+          );
+        }
+        const chargeText = wantedCharge ? wantedCharge.toUpperCase() : 'SOL COAST METRO PURSUIT';
+        const hintText = isSearching
+          ? activeInteriorId
+            ? 'STAY HIDDEN INSIDE'
+            : 'STAY OUT OF SIGHT CONES'
+          : wantedIndoorStakedOut
+            ? 'WAIT OR BOLT OUT'
+            : 'BREAK LINE OF SIGHT';
+        this.setText(this.wantedChargeEl, `${chargeText} · ${hintText}`);
         if (this.wantedEvadeWrap && this.wantedEvadeFill) {
-          this.setHidden(this.wantedEvadeWrap, !wantedEvading);
-          if (wantedEvading) {
-            this.wantedEvadeFill.style.width = `${Math.round(wantedEvadePct * 100)}%`;
+          this.setHidden(this.wantedEvadeWrap, !isSearching);
+          if (isSearching) {
+            const pct = Math.round(wantedEvadePct * 100);
+            if (this.wantedEvadeLabelEl) {
+              this.setText(
+                this.wantedEvadeLabelEl,
+                activeInteriorId ? `COOLDOWN INDOORS · ${pct}%` : `LOSING POLICE · ${pct}%`,
+              );
+            }
+            this.wantedEvadeFill.style.width = `${pct}%`;
           }
         }
       }
