@@ -1,5 +1,6 @@
 import type { EngineSoundProfile } from '../entities/vehicle';
 import { clamp, rightFromYaw } from './math';
+import { AVAILABLE_NPC_VOICE_STEMS } from './voiceManifest';
 
 export interface EngineSynthVoicing {
   harmonics: number[];
@@ -285,6 +286,7 @@ export type PoliceVoiceKey =
   | 'officer_stop';
 
 const POLICE_AUDIO_BASE = '/assets/audio/police/';
+const NPC_VOICE_BASE = '/assets/audio/voices/';
 
 export class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -347,6 +349,14 @@ export class SoundEngine {
   private policeAudioPending = new Map<string, Promise<AudioBuffer | null>>();
   private activeVoiceSource: AudioBufferSourceNode | null = null;
   private lastVoiceStartMs = 0;
+
+  // Cached decoded neural-TTS NPC dialogue & mission voice-over buffers (lazy on-demand)
+  private npcVoiceCache = new Map<string, AudioBuffer>();
+  private npcVoicePending = new Map<string, Promise<AudioBuffer | null>>();
+  private activeNpcVoiceSource: AudioBufferSourceNode | null = null;
+  private activeNpcVoiceOnEnd: (() => void) | null = null;
+  private npcVoiceRequestSeq = 0;
+  public npcVoicesEnabled = true;
 
   private lastImpactTime = 0;
   private lastPlayerStepTime = 0;
@@ -727,8 +737,108 @@ export class SoundEngine {
     this.enabled = !this.enabled;
     if (!this.enabled) {
       this.silenceContinuous();
+      this.stopNpcVoice();
     }
     return this.enabled;
+  }
+
+  public toggleNpcVoices(): boolean {
+    this.npcVoicesEnabled = !this.npcVoicesEnabled;
+    if (!this.npcVoicesEnabled) {
+      this.stopNpcVoice();
+    }
+    return this.npcVoicesEnabled;
+  }
+
+  public hasNpcVoice(stem: string): boolean {
+    return AVAILABLE_NPC_VOICE_STEMS.has(stem);
+  }
+
+  public stopNpcVoice(): void {
+    this.npcVoiceRequestSeq += 1;
+    if (this.activeNpcVoiceSource) {
+      const src = this.activeNpcVoiceSource;
+      this.activeNpcVoiceSource = null;
+      src.onended = null;
+      try {
+        src.stop();
+      } catch {
+        // already stopped
+      }
+    }
+    const cb = this.activeNpcVoiceOnEnd;
+    this.activeNpcVoiceOnEnd = null;
+    cb?.();
+  }
+
+  private loadNpcVoiceBuffer(stem: string): Promise<AudioBuffer | null> {
+    if (!this.ctx || typeof fetch === 'undefined' || !AVAILABLE_NPC_VOICE_STEMS.has(stem)) {
+      return Promise.resolve(null);
+    }
+    const cached = this.npcVoiceCache.get(stem);
+    if (cached) return Promise.resolve(cached);
+    const pending = this.npcVoicePending.get(stem);
+    if (pending) return pending;
+
+    const ctx = this.ctx;
+    const req = fetch(`${NPC_VOICE_BASE}${stem}.mp3`)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .then((buf) => (buf ? ctx.decodeAudioData(buf) : null))
+      .then((decoded) => {
+        if (decoded) {
+          this.npcVoiceCache.set(stem, decoded);
+        }
+        this.npcVoicePending.delete(stem);
+        return decoded;
+      })
+      .catch(() => {
+        this.npcVoicePending.delete(stem);
+        return null;
+      });
+    this.npcVoicePending.set(stem, req);
+    return req;
+  }
+
+  /** Plays a character-cast neural-TTS NPC dialogue or mission voice-over MP3 lazily on demand. */
+  public playNpcVoice(
+    stem: string,
+    opts?: { volume?: number; onStart?: () => void; onEnd?: () => void },
+  ): boolean {
+    if (!this.ctx || !this.enabled || !this.npcVoicesEnabled || !AVAILABLE_NPC_VOICE_STEMS.has(stem)) {
+      return false;
+    }
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+    this.stopNpcVoice();
+    const seq = ++this.npcVoiceRequestSeq;
+    const ctx = this.ctx;
+    const volume = opts?.volume ?? 0.72;
+
+    void this.loadNpcVoiceBuffer(stem).then((buf) => {
+      if (!buf || !this.enabled || !this.npcVoicesEnabled || this.ctx !== ctx || seq !== this.npcVoiceRequestSeq) {
+        return;
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const g = ctx.createGain();
+      g.gain.value = volume;
+      src.connect(g);
+      g.connect(ctx.destination);
+      this.activeNpcVoiceSource = src;
+      this.activeNpcVoiceOnEnd = opts?.onEnd ?? null;
+      src.onended = () => {
+        if (this.activeNpcVoiceSource === src) {
+          this.activeNpcVoiceSource = null;
+          const cb = this.activeNpcVoiceOnEnd;
+          this.activeNpcVoiceOnEnd = null;
+          cb?.();
+        }
+      };
+      opts?.onStart?.();
+      src.start();
+    });
+    return true;
   }
 
   public silenceContinuous(): void {

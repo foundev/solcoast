@@ -69,6 +69,7 @@ export const CASH_STASHES: CashStashSpec[] = [
   { id: 'stash-starlight-studio', label: 'Starlight Studio Backlot Drop', district: 'starlight-key', x: 325, z: -420, rewardCash: 1300 },
   { id: 'stash-ocean-gym', label: 'South Beach Boardwalk Stash', district: 'ocean-drive', x: 158, z: 115, rewardCash: 950 },
   { id: 'stash-palmetto-north', label: 'Palmetto North Overlook Case', district: 'everglade-edge', x: -720, z: -610, rewardCash: 1200 },
+  { id: 'stash-pelican-reef', label: 'Pelican Reef Lighthouse Cache', district: 'pelican-cay', x: 534, z: -380, rewardCash: 1650 },
 ];
 
 export const RESPRAY_BAYS: ResprayBaySpec[] = [
@@ -79,6 +80,7 @@ export const RESPRAY_BAYS: ResprayBaySpec[] = [
   { id: 'bay-key-sol', name: 'Key Sol Island Valet Bay', district: 'key-sol', x: 262, z: -176, cost: 100 },
   { id: 'bay-bayview', name: 'Bayview Ridge Service Bay', district: 'bayview-heights', x: -20, z: -650, cost: 100 },
   { id: 'bay-emerald-cay', name: 'Emerald Cay Casino Valet Bay', district: 'emerald-cay', x: 472, z: -165, cost: 100 },
+  { id: 'bay-pelican-reef', name: 'Pelican Reef Boathouse Spray', district: 'pelican-cay', x: 472, z: -348, cost: 100 },
   { id: 'bay-airfield-hangar', name: 'Sol Airfield Hangar Respray', district: 'sol-airfield', x: -828, z: -290, cost: 100 },
 ];
 
@@ -94,6 +96,7 @@ export const SPEED_TRAPS: SpeedTrapSpec[] = [
   { id: 'trap-airfield-runway', name: 'Airfield Executive Runway', district: 'sol-airfield', x: -860, z: -410, targetMph: 135, rewardCash: 1400 },
   { id: 'trap-emerald-causeway', name: 'Emerald Causeway Bridge', district: 'emerald-cay', x: 403, z: -200, targetMph: 115, rewardCash: 1100 },
   { id: 'trap-emerald-loop', name: 'Emerald Cay Casino Straight', district: 'emerald-cay', x: 596, z: -175, targetMph: 95, rewardCash: 950 },
+  { id: 'trap-pelican-causeway', name: 'Pelican Reef Bridge', district: 'pelican-cay', x: 432, z: -380, targetMph: 115, rewardCash: 1150 },
   { id: 'trap-civic-avenue', name: 'Wynwood Civic Sprint', district: 'midtown-medical', x: -200, z: -155, targetMph: 100, rewardCash: 850 },
 ];
 

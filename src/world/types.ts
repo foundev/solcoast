@@ -20,6 +20,7 @@ export type DistrictId =
   | 'everglade-edge'
   | 'bayview-heights'
   | 'emerald-cay'
+  | 'pelican-cay'
   | 'sol-airfield'
   | 'midtown-medical';
 

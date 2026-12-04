@@ -10,7 +10,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "setup-tools": "bash scripts/setup-tools.sh"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

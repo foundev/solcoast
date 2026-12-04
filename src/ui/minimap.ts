@@ -10,6 +10,9 @@ import {
   KEY_SOL_BOUNDS,
   MAINLAND_BOUNDS,
   NORTH_CAUSEWAY,
+  PELICAN_CAUSEWAY,
+  PELICAN_CAY_BOUNDS,
+  PELICAN_EMERALD_BRIDGE,
   PORT_SOL_BOUNDS,
   SOUTH_PIER,
   STARLIGHT_KEY_BOUNDS,
@@ -118,6 +121,13 @@ export class MinimapRenderer {
       (EMERALD_CAY_BOUNDS.maxX - EMERALD_CAY_BOUNDS.minX) * CACHE_SCALE,
       (EMERALD_CAY_BOUNDS.maxZ - EMERALD_CAY_BOUNDS.minZ) * CACHE_SCALE,
     );
+    // Pelican Reef Lighthouse Island
+    ctx.fillRect(
+      px(PELICAN_CAY_BOUNDS.minX),
+      pz(PELICAN_CAY_BOUNDS.minZ),
+      (PELICAN_CAY_BOUNDS.maxX - PELICAN_CAY_BOUNDS.minX) * CACHE_SCALE,
+      (PELICAN_CAY_BOUNDS.maxZ - PELICAN_CAY_BOUNDS.minZ) * CACHE_SCALE,
+    );
 
     // Palm Plaza, Coral Park, Grove Botanical Park, Bayview Observatory Park green squares
     ctx.fillStyle = '#235e45';
@@ -171,6 +181,18 @@ export class MinimapRenderer {
     ctx.beginPath();
     ctx.moveTo(px(EMERALD_CAUSEWAY.startX), pz(EMERALD_CAUSEWAY.centerZ));
     ctx.lineTo(px(EMERALD_CAUSEWAY.endX), pz(EMERALD_CAUSEWAY.centerZ));
+    ctx.stroke();
+
+    ctx.strokeStyle = '#ff9f43';
+    ctx.beginPath();
+    ctx.moveTo(px(PELICAN_CAUSEWAY.startX), pz(PELICAN_CAUSEWAY.centerZ));
+    ctx.lineTo(px(PELICAN_CAUSEWAY.endX), pz(PELICAN_CAUSEWAY.centerZ));
+    ctx.stroke();
+
+    ctx.strokeStyle = '#ffcf5c';
+    ctx.beginPath();
+    ctx.moveTo(px(PELICAN_EMERALD_BRIDGE.centerX), pz(PELICAN_EMERALD_BRIDGE.startZ));
+    ctx.lineTo(px(PELICAN_EMERALD_BRIDGE.centerX), pz(PELICAN_EMERALD_BRIDGE.endZ));
     ctx.stroke();
 
     ctx.fillStyle = 'rgba(130, 155, 195, 0.36)';

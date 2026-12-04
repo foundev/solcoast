@@ -19,6 +19,9 @@ import {
   KEY_SOL_BOUNDS,
   MAINLAND_BOUNDS,
   NORTH_CAUSEWAY,
+  PELICAN_CAUSEWAY,
+  PELICAN_CAY_BOUNDS,
+  PELICAN_EMERALD_BRIDGE,
   PORT_SOL_BOUNDS,
   SEAWALL_HEIGHT,
   SIDEWALK_HEIGHT,
@@ -438,13 +441,15 @@ function buildArchedCauseway(
 function buildIslandLinkBridge(
   asphaltPbr: ReturnType<typeof createAsphaltPbrSet>,
   neonMaterials: THREE.MeshStandardMaterial[],
+  bridgeSpec: { centerX: number; startZ: number; endZ: number; halfWidth: number } = ISLAND_LINK_BRIDGE,
+  neonHex = 0xff6da3,
 ): THREE.Group {
   const group = new THREE.Group();
   const segments = 18;
-  const startZ = ISLAND_LINK_BRIDGE.startZ;
-  const endZ = ISLAND_LINK_BRIDGE.endZ;
+  const startZ = bridgeSpec.startZ;
+  const endZ = bridgeSpec.endZ;
   const segLen = (endZ - startZ) / segments;
-  const cx = ISLAND_LINK_BRIDGE.centerX;
+  const cx = bridgeSpec.centerX;
 
   const deckMat = new THREE.MeshStandardMaterial({
     map: asphaltPbr.map,
@@ -453,8 +458,8 @@ function buildIslandLinkBridge(
   });
   const concreteMat = new THREE.MeshStandardMaterial({ color: 0xe6eaf2, roughness: 0.62 });
   const neonRailMat = new THREE.MeshStandardMaterial({
-    color: 0xff6da3,
-    emissive: 0xff6da3,
+    color: neonHex,
+    emissive: neonHex,
     emissiveIntensity: 1.4,
     roughness: 0.25,
   });
@@ -474,7 +479,7 @@ function buildIslandLinkBridge(
     const slope = Math.atan2(y1 - y0, segLen);
     const hyp = Math.hypot(segLen, y1 - y0) + 0.16;
 
-    const slabGeo = new THREE.BoxGeometry(ISLAND_LINK_BRIDGE.halfWidth * 2, 0.55, hyp);
+    const slabGeo = new THREE.BoxGeometry(bridgeSpec.halfWidth * 2, 0.55, hyp);
     slabGeo.rotateX(-slope);
     slabGeo.translate(cx, ym - 0.28, zm);
     slabGeos.push(slabGeo);
@@ -482,12 +487,12 @@ function buildIslandLinkBridge(
     for (const side of [-1, 1]) {
       const railGeo = new THREE.BoxGeometry(0.5, 0.8, hyp);
       railGeo.rotateX(-slope);
-      railGeo.translate(cx + side * (ISLAND_LINK_BRIDGE.halfWidth - 0.3), ym + 0.34, zm);
+      railGeo.translate(cx + side * (bridgeSpec.halfWidth - 0.3), ym + 0.34, zm);
       concreteGeos.push(railGeo);
 
       const trimGeo = new THREE.BoxGeometry(0.14, 0.12, hyp);
       trimGeo.rotateX(-slope);
-      trimGeo.translate(cx + side * (ISLAND_LINK_BRIDGE.halfWidth - 0.3), ym + 0.78, zm);
+      trimGeo.translate(cx + side * (bridgeSpec.halfWidth - 0.3), ym + 0.78, zm);
       neonGeos.push(trimGeo);
     }
 
@@ -1777,6 +1782,33 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   emSand.receiveShadow = true;
   root.add(emSand);
 
+  // 5d2. Pelican Reef Lighthouse Cay Offshore Island + Tapered Sandy Beach!
+  const pelW = PELICAN_CAY_BOUNDS.maxX - PELICAN_CAY_BOUNDS.minX;
+  const pelD = PELICAN_CAY_BOUNDS.maxZ - PELICAN_CAY_BOUNDS.minZ;
+  const pelCX = (PELICAN_CAY_BOUNDS.minX + PELICAN_CAY_BOUNDS.maxX) * 0.5;
+  const pelCZ = (PELICAN_CAY_BOUNDS.minZ + PELICAN_CAY_BOUNDS.maxZ) * 0.5;
+  const pelMesh = new THREE.Mesh(new THREE.BoxGeometry(pelW, 2.4, pelD), keySolMat);
+  pelMesh.position.set(pelCX, PELICAN_CAY_BOUNDS.baseY - 1.22, pelCZ);
+  pelMesh.receiveShadow = true;
+  root.add(pelMesh);
+
+  const pelSandGeo = new THREE.PlaneGeometry(pelW + 28, pelD + 28, 22, 22);
+  pelSandGeo.rotateX(-Math.PI * 0.5);
+  const pelPos = pelSandGeo.attributes.position;
+  for (let i = 0; i < pelPos.count; i++) {
+    const lx = Math.abs(pelPos.getX(i));
+    const lz = Math.abs(pelPos.getZ(i));
+    const dxOut = Math.max(0, lx - pelW * 0.5);
+    const dzOut = Math.max(0, lz - pelD * 0.5);
+    const edgeDist = Math.hypot(dxOut, dzOut);
+    pelPos.setY(i, PELICAN_CAY_BOUNDS.baseY - 0.06 - Math.min(1.85, edgeDist * 0.14));
+  }
+  pelSandGeo.computeVertexNormals();
+  const pelSand = new THREE.Mesh(pelSandGeo, keySandMat);
+  pelSand.position.set(pelCX, 0, pelCZ);
+  pelSand.receiveShadow = true;
+  root.add(pelSand);
+
   // 5e. Sol Coast Airfield Executive Tarmac, Runway Lights & Painted Threshold Stripes!
   const afW = AIRFIELD_BOUNDS.maxX - AIRFIELD_BOUNDS.minX;
   const afD = AIRFIELD_BOUNDS.maxZ - AIRFIELD_BOUNDS.minZ;
@@ -1849,7 +1881,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     cx: number,
     cz: number,
     yOffset: number,
-    surfaceKind: 'mainland' | 'keysol' | 'starlight' | 'emerald' | 'port' | 'airfield',
+    surfaceKind: 'mainland' | 'keysol' | 'starlight' | 'emerald' | 'pelican' | 'port' | 'airfield',
   ) => {
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
@@ -1862,19 +1894,21 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
             ? STARLIGHT_KEY_BOUNDS.baseY
             : surfaceKind === 'emerald'
               ? EMERALD_CAY_BOUNDS.baseY
-              : surfaceKind === 'airfield'
-                ? wx < AIRFIELD_BOUNDS.maxX - 6
-                  ? AIRFIELD_BOUNDS.baseY
-                  : wx > AIRFIELD_BOUNDS.maxX + 2
-                    ? getTerrainHeight(wx, wz)
-                    : ((AIRFIELD_BOUNDS.maxX + 2 - wx) / 8) * AIRFIELD_BOUNDS.baseY
-                : surfaceKind === 'port'
-                  ? wz > PORT_SOL_BOUNDS.minZ + 6
-                    ? PORT_SOL_BOUNDS.baseY
-                    : wz < PORT_SOL_BOUNDS.minZ - 2
+              : surfaceKind === 'pelican'
+                ? PELICAN_CAY_BOUNDS.baseY
+                : surfaceKind === 'airfield'
+                  ? wx < AIRFIELD_BOUNDS.maxX - 6
+                    ? AIRFIELD_BOUNDS.baseY
+                    : wx > AIRFIELD_BOUNDS.maxX + 2
                       ? getTerrainHeight(wx, wz)
-                      : ((wz - (PORT_SOL_BOUNDS.minZ - 2)) / 8) * PORT_SOL_BOUNDS.baseY
-                  : getTerrainHeight(wx, wz);
+                      : ((AIRFIELD_BOUNDS.maxX + 2 - wx) / 8) * AIRFIELD_BOUNDS.baseY
+                  : surfaceKind === 'port'
+                    ? wz > PORT_SOL_BOUNDS.minZ + 6
+                      ? PORT_SOL_BOUNDS.baseY
+                      : wz < PORT_SOL_BOUNDS.minZ - 2
+                        ? getTerrainHeight(wx, wz)
+                        : ((wz - (PORT_SOL_BOUNDS.minZ - 2)) / 8) * PORT_SOL_BOUNDS.baseY
+                    : getTerrainHeight(wx, wz);
       pos.setY(i, gy + yOffset);
     }
     geo.computeVertexNormals();
@@ -1891,9 +1925,11 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     const len = Math.hypot(dx, dz);
     const xm = (road.x1 + road.x2) * 0.5;
     const zm = (road.z1 + road.z2) * 0.5;
-    const surfaceKind: 'mainland' | 'keysol' | 'starlight' | 'emerald' | 'port' | 'airfield' =
+    const surfaceKind: 'mainland' | 'keysol' | 'starlight' | 'emerald' | 'pelican' | 'port' | 'airfield' =
       xm > 440
-        ? 'emerald'
+        ? zm < -300
+          ? 'pelican'
+          : 'emerald'
         : xm > 230
           ? zm < -300
             ? 'starlight'
@@ -1903,7 +1939,11 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
             : Math.max(road.z1, road.z2) > 190
               ? 'port'
               : 'mainland';
-    const isFlatIsland = surfaceKind === 'keysol' || surfaceKind === 'starlight' || surfaceKind === 'emerald';
+    const isFlatIsland =
+      surfaceKind === 'keysol' ||
+      surfaceKind === 'starlight' ||
+      surfaceKind === 'emerald' ||
+      surfaceKind === 'pelican';
     const rep = Math.max(1, len / 18);
 
     const isHoriz = Math.abs(dx) > Math.abs(dz);
@@ -2015,11 +2055,13 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   barInst.instanceMatrix.needsUpdate = true;
   root.add(barInst);
 
-  // 7. Key Sol Causeway Arch Bridge
+  // 7. Key Sol, North Bay, Emerald & Pelican Reef Causeway Arch Bridges
   root.add(buildArchedCauseway(asphaltPbr, neonMaterials, CAUSEWAY, 0x3ef2ff));
   root.add(buildArchedCauseway(asphaltPbr, neonMaterials, NORTH_CAUSEWAY, 0xffcf5c));
   root.add(buildArchedCauseway(asphaltPbr, neonMaterials, EMERALD_CAUSEWAY, 0x46f7b4));
+  root.add(buildArchedCauseway(asphaltPbr, neonMaterials, PELICAN_CAUSEWAY, 0xff9f43));
   root.add(buildIslandLinkBridge(asphaltPbr, neonMaterials));
+  root.add(buildIslandLinkBridge(asphaltPbr, neonMaterials, PELICAN_EMERALD_BRIDGE, 0xffcf5c));
 
   // 8. South Pier (smooth ramp rising from boardwalk deck + elevated timber deck + pilings + lighthouse)
   const pilingMat = new THREE.MeshStandardMaterial({ color: 0x523c28, roughness: 0.94 });

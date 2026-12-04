@@ -999,6 +999,18 @@ async function bootstrap(): Promise<void> {
     const isDone = missions.completedIds.has(mission.id);
     const status = isActiveThis ? 'active' : isDone ? 'replayable' : 'available';
 
+    let lastVoiceStem = `${g.npcId}_greet`;
+    let keepVoiceOnClose = false;
+    const speakStem = (stem: string) => {
+      if (!sound.hasNpcVoice(stem)) return;
+      lastVoiceStem = stem;
+      npcDialogue.setHasVoice(true);
+      sound.playNpcVoice(stem, {
+        onStart: () => npcDialogue.setSpeaking(true),
+        onEnd: () => npcDialogue.setSpeaking(false),
+      });
+    };
+
     const options: DialogueOption[] = [];
     if (isActiveThis) {
       options.push({
@@ -1021,9 +1033,11 @@ async function bootstrap(): Promise<void> {
         tone: 'quest',
         onSelect: () => {
           const started = missions.startMission(mission.id);
+          keepVoiceOnClose = Boolean(started);
           npcDialogue.close();
           if (started) {
             sound.playChime('complete');
+            sound.playNpcVoice(`${g.npcId}_accept`);
             hud.showToast(`${g.name}: "${g.acceptLine}"`, 'success');
           }
         },
@@ -1047,6 +1061,7 @@ async function bootstrap(): Promise<void> {
       onSelect: () => {
         sound.playChime('checkpoint');
         npcDialogue.setSpeech(g.intelResponse);
+        speakStem(`${g.npcId}_intel`);
       },
     });
 
@@ -1071,9 +1086,25 @@ async function bootstrap(): Promise<void> {
           currentStepIndex: isActiveThis ? missions.active!.stepIndex : undefined,
         },
         options,
+        voiceControls: {
+          hasVoice: sound.hasNpcVoice(lastVoiceStem),
+          voiceEnabled: sound.npcVoicesEnabled,
+          onReplay: () => speakStem(lastVoiceStem),
+          onToggleVoice: () => {
+            const on = sound.toggleNpcVoices();
+            if (on) speakStem(lastVoiceStem);
+            return on;
+          },
+        },
       },
-      () => input.clearAll(),
+      () => {
+        if (!keepVoiceOnClose) {
+          sound.stopNpcVoice();
+        }
+        input.clearAll();
+      },
     );
+    speakStem(lastVoiceStem);
   };
 
   const openIndoorNpcDialogue = (
@@ -1095,6 +1126,18 @@ async function bootstrap(): Promise<void> {
 
     const count = npcTalkCounts.get(npc.id) ?? 0;
     npcTalkCounts.set(npc.id, count + 1);
+
+    let lastVoiceStem = offeredMission ? `${offeredMission.giver.npcId}_greet` : `${npc.id}_greet`;
+    let keepVoiceOnClose = false;
+    const speakStem = (stem: string) => {
+      if (!sound.hasNpcVoice(stem)) return;
+      lastVoiceStem = stem;
+      npcDialogue.setHasVoice(true);
+      sound.playNpcVoice(stem, {
+        onStart: () => npcDialogue.setSpeaking(true),
+        onEnd: () => npcDialogue.setSpeaking(false),
+      });
+    };
 
     const accentColor = offeredMission?.giver.accentColor ?? (isTurnInTarget ? '#ffcf5c' : '#2cf3ff');
     const speechText = isTurnInTarget
@@ -1151,9 +1194,11 @@ async function bootstrap(): Promise<void> {
               const started = missions.startMission(offeredMission.id, {
                 acceptedFromNpcId: npc.id,
               });
+              keepVoiceOnClose = Boolean(started);
               npcDialogue.close();
               if (started) {
                 sound.playChime('complete');
+                sound.playNpcVoice(`${offeredMission.giver.npcId}_accept`);
                 hud.showToast(`${offeredMission.giver.name}: "${offeredMission.giver.acceptLine}"`, 'success');
               }
             },
@@ -1174,10 +1219,12 @@ async function bootstrap(): Promise<void> {
             if (pursuit.heatLevel > 0) {
               pursuit.clearHeat();
               sound.playChime('complete');
+              speakStem('venue_safehouse_save');
               npcDialogue.setSpeech(`You are off the grid now — City Heat cleared, full rest${healNote}, and progress saved.`);
               hud.showToast(`Laid low at Key Sol Villa — Heat cleared${healNote}!`, 'success');
             } else {
               sound.playChime('checkpoint');
+              speakStem('venue_safehouse_save');
               npcDialogue.setSpeech(`Everything is rested and secured on the villa ops table${healNote}.`);
               if (healed > 0) hud.showToast(`Rested at Key Sol Villa${healNote}`, 'success');
             }
@@ -1200,6 +1247,7 @@ async function bootstrap(): Promise<void> {
               if (roll < 0.14) {
                 cash += 500;
                 sound.playChime('complete');
+                speakStem('venue_casino_jackpot');
                 npcDialogue.setSpeech('EMERALD ZERO JACKPOT! I just slid $500 across the felt! (+$400 net)');
                 hud.showToast('EMERALD ZERO JACKPOT! +$500!', 'success');
               } else if (roll < 0.52) {
@@ -1226,6 +1274,7 @@ async function bootstrap(): Promise<void> {
               cash -= 20;
               sprintBoostTimer = Math.max(sprintBoostTimer, 40);
               sound.playChime('complete');
+              speakStem('venue_gym_boost');
               npcDialogue.setSpeech('Solid set! 40-second Coastal Sprint Turbo is active — go crush the boardwalk!');
               hud.showToast('40s Coastal Sprint Turbo active (-$20)!', 'success');
               persistNow(false);
@@ -1247,6 +1296,7 @@ async function bootstrap(): Promise<void> {
               const healed = healHealth(player, 45);
               sprintBoostTimer = Math.max(sprintBoostTimer, 30);
               sound.playChime('complete');
+              speakStem('venue_medical_heal');
               const healNote = healed > 0 ? ` (+${Math.round(healed)} HP)` : '';
               npcDialogue.setSpeech(`Electrolyte wellness boost complete${healNote} — 30-second Sprint Boost active!`);
               hud.showToast(`30s Electrolyte Boost${healNote} (-$35)!`, 'success');
@@ -1269,6 +1319,7 @@ async function bootstrap(): Promise<void> {
               cash -= fine;
               pursuit.clearHeat();
               sound.playChime('complete');
+              speakStem('venue_bail_cleared');
               npcDialogue.setSpeech('Bail posted and warrant cleared. Keep it clean on the streets.');
               hud.showToast(`Posted $${fine.toLocaleString()} bail at Metro Precinct — Wanted Level cleared!`, 'success');
               persistNow(false);
@@ -1289,6 +1340,7 @@ async function bootstrap(): Promise<void> {
               cash -= 100;
               pursuit.clearHeat();
               sound.playChime('paint');
+              speakStem('venue_customs_wipe');
               npcDialogue.setSpeech('Profile wiped clean and ECU tuned! Pull into the orange bay outside anytime for fresh paint.');
               hud.showToast('Rico cleared City Heat (-$100)!', 'success');
               persistNow(false);
@@ -1310,6 +1362,8 @@ async function bootstrap(): Promise<void> {
                 cash -= 150;
                 ownedKeycards.add('hotel-suite-201');
                 sound.playChime('paint');
+                keepVoiceOnClose = true;
+                sound.playNpcVoice('venue_hotel_checkin');
                 hud.showToast('Suite 201 Keycard issued (-$150)!', 'success');
                 persistNow(false);
                 npcDialogue.close();
@@ -1388,6 +1442,7 @@ async function bootstrap(): Promise<void> {
           onSelect: () => {
             sound.playChime('checkpoint');
             npcDialogue.setSpeech(offeredMission.giver.intelResponse);
+            speakStem(`${offeredMission.giver.npcId}_intel`);
           },
         });
       } else if (npc.lines.length > 1) {
@@ -1442,9 +1497,27 @@ async function bootstrap(): Promise<void> {
         speechText,
         questCard,
         options: buildOptions(),
+        voiceControls: {
+          hasVoice: sound.hasNpcVoice(lastVoiceStem),
+          voiceEnabled: sound.npcVoicesEnabled,
+          onReplay: () => speakStem(lastVoiceStem),
+          onToggleVoice: () => {
+            const on = sound.toggleNpcVoices();
+            if (on) speakStem(lastVoiceStem);
+            return on;
+          },
+        },
       },
-      () => input.clearAll(),
+      () => {
+        if (!keepVoiceOnClose) {
+          sound.stopNpcVoice();
+        }
+        input.clearAll();
+      },
     );
+    if (!isTurnInTarget) {
+      speakStem(lastVoiceStem);
+    }
   };
 
   let lastTime = performance.now();
@@ -1654,6 +1727,7 @@ async function bootstrap(): Promise<void> {
       if (missionEvent.type === 'complete') {
         cash += missionEvent.rewardCash ?? 0;
         sound.playChime('complete');
+        sound.playNpcVoice(missions.completedIds.size % 2 === 0 ? 'mission_complete_2' : 'mission_complete_1');
         hud.showToast(missionEvent.message, 'success');
         persistNow(true);
       } else if (missionEvent.type === 'step') {
@@ -1661,6 +1735,7 @@ async function bootstrap(): Promise<void> {
         hud.showToast(missionEvent.message, 'info');
       } else if (missionEvent.type === 'fail') {
         sound.playChime('fail');
+        sound.playNpcVoice('mission_failed');
         hud.showToast(missionEvent.message, 'warn');
       }
     };

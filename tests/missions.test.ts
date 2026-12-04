@@ -1,4 +1,8 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { AVAILABLE_NPC_VOICE_STEMS, NPC_VOICE_CAST } from '../src/core/voiceManifest';
+import { INTERIORS } from '../src/world/interiors';
 import { createInitialPlayerState } from '../src/entities/player';
 import { DEFAULT_VEHICLES, createVehicleState } from '../src/entities/vehicle';
 import { MISSIONS, MissionManager } from '../src/systems/missions';
@@ -308,7 +312,7 @@ describe('Mission System & World Persistence', () => {
   });
 
   it('tracks RPG Mission Giver NPC quest markers (! / ? / replayable) and seamless indoor briefing acceptance', () => {
-    expect(MISSIONS.length).toBe(50);
+    expect(MISSIONS.length).toBe(66);
     const ids = new Set<string>();
     const npcIds = new Set<string>();
     const fleetIds = new Set(DEFAULT_VEHICLES.map((v) => v.id));
@@ -420,5 +424,57 @@ describe('Mission System & World Persistence', () => {
     expect(bustedEv?.charges?.length).toBeGreaterThanOrEqual(3);
     expect(pursuit.heatLevel).toBe(0);
     expect(pursuit.arrestProgress).toBe(0);
+  });
+
+  it('ships verified neural-TTS voice MP3s for all 66 mission givers and validates every indoor targetNpcId', () => {
+    const voicesDir = path.resolve(__dirname, '../public/assets/audio/voices');
+    expect(AVAILABLE_NPC_VOICE_STEMS.size).toBeGreaterThanOrEqual(208);
+
+    // Every mission giver has greet, accept, and intel MP3s registered and present on disk
+    for (const m of MISSIONS) {
+      expect(NPC_VOICE_CAST[m.giver.npcId], `missing voice cast for ${m.giver.npcId}`).toBeTruthy();
+      for (const suffix of ['greet', 'accept', 'intel']) {
+        const stem = `${m.giver.npcId}_${suffix}`;
+        expect(AVAILABLE_NPC_VOICE_STEMS.has(stem), `missing voice manifest entry ${stem}`).toBe(true);
+        const mp3Path = path.resolve(voicesDir, `${stem}.mp3`);
+        const mp3Buf = fs.readFileSync(mp3Path);
+        expect(mp3Buf.byteLength, `MP3 too small: ${stem}`).toBeGreaterThan(2000);
+      }
+
+      // Every indoor mission step with targetNpcId must reference a real NPC inside that venue
+      for (const step of m.steps) {
+        if (step.requireInteriorId && step.targetNpcId) {
+          const venue = INTERIORS.find((v) => v.id === step.requireInteriorId);
+          expect(venue, `missing venue ${step.requireInteriorId} for ${m.id}`).toBeDefined();
+          expect(
+            venue!.npcs.some((n) => n.id === step.targetNpcId),
+            `mission ${m.id} targetNpcId "${step.targetNpcId}" missing in venue ${step.requireInteriorId}`,
+          ).toBe(true);
+        }
+      }
+    }
+
+    // All 10 system/venue callouts exist on disk
+    for (const sysStem of [
+      'mission_complete_1',
+      'mission_complete_2',
+      'mission_failed',
+      'venue_casino_jackpot',
+      'venue_customs_wipe',
+      'venue_medical_heal',
+      'venue_safehouse_save',
+      'venue_hotel_checkin',
+      'venue_bail_cleared',
+      'venue_gym_boost',
+    ]) {
+      expect(AVAILABLE_NPC_VOICE_STEMS.has(sysStem)).toBe(true);
+      expect(fs.readFileSync(path.resolve(voicesDir, `${sysStem}.mp3`)).byteLength).toBeGreaterThan(2000);
+    }
+
+    // Pelican Reef 5-Star Lighthouse Blackout endgame contract verified
+    const blackout = MISSIONS.find((m) => m.id === 'pelican-beacon-blackout')!;
+    expect(blackout).toBeDefined();
+    expect(blackout.rewardCash).toBe(22000);
+    expect(blackout.steps.some((s) => s.triggerHeatLevel === 5)).toBe(true);
   });
 });

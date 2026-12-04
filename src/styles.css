@@ -1338,6 +1338,92 @@ kbd {
   color: #fff;
 }
 
+.dlg-voice-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: rgba(44, 243, 255, 0.06);
+  border: 1px solid rgba(44, 243, 255, 0.18);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
+.dlg-voice-wave {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2.5px;
+  height: 14px;
+  width: 22px;
+}
+
+.dlg-voice-wave span {
+  width: 3px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--cyan);
+  opacity: 0.45;
+  transition: height 0.14s ease, opacity 0.14s ease;
+}
+
+.dlg-voice-wave.speaking span {
+  opacity: 1;
+  animation: dlgWavePulse 0.65s ease-in-out infinite alternate;
+}
+
+.dlg-voice-wave.speaking span:nth-child(2) {
+  animation-delay: 0.14s;
+}
+
+.dlg-voice-wave.speaking span:nth-child(3) {
+  animation-delay: 0.28s;
+}
+
+.dlg-voice-wave.speaking span:nth-child(4) {
+  animation-delay: 0.42s;
+}
+
+@keyframes dlgWavePulse {
+  0% {
+    height: 4px;
+  }
+  100% {
+    height: 14px;
+  }
+}
+
+.dlg-voice-status {
+  color: rgba(226, 244, 255, 0.78);
+  font-weight: 700;
+  flex: 1;
+}
+
+.dlg-voice-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.dlg-voice-btn {
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e6f4ff;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.dlg-voice-btn:hover {
+  border-color: rgba(44, 243, 255, 0.55);
+  background: rgba(44, 243, 255, 0.15);
+  color: #fff;
+}
+
 .dlg-speech {
   padding: 13px 16px;
   border-radius: 12px;

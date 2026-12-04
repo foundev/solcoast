@@ -244,6 +244,7 @@ const DISTRICT_POLICE_PROFILES: Record<DistrictId, DistrictPoliceProfile> = {
   'midtown-medical': { tier: 'high-security', baseEtaSec: 12, label: 'Metro Precinct Sector' },
   'downtown-biscayne': { tier: 'high-security', baseEtaSec: 18, label: 'Financial District' },
   'emerald-cay': { tier: 'high-security', baseEtaSec: 20, label: 'Casino Resort Security' },
+  'pelican-cay': { tier: 'standard', baseEtaSec: 44, label: 'Reef Coast Watch' },
   'key-sol': { tier: 'high-security', baseEtaSec: 22, label: 'Private Island Patrol' },
   'bayview-heights': { tier: 'high-security', baseEtaSec: 24, label: 'Upscale Ridge Sector' },
   'sunset-hills': { tier: 'high-security', baseEtaSec: 25, label: 'Hilltop Estates Sector' },

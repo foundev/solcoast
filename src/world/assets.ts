@@ -107,7 +107,19 @@ export type InteriorPropKind =
   | 'cinema_projector_rig'
   | 'recording_mixing_desk'
   | 'surfboard_rack'
-  | 'helicopter_pad_beacon';
+  | 'helicopter_pad_beacon'
+  | 'observatory_telescope'
+  | 'watch_vault_showcase'
+  | 'cargo_container_stack'
+  | 'warehouse_forklift'
+  | 'smuggler_radio_rig'
+  | 'botanical_glass_planter'
+  | 'apothecary_bench'
+  | 'tea_ceremony_table'
+  | 'boxing_ring_octagon'
+  | 'hypercar_turntable'
+  | 'nautical_radar_station'
+  | 'lighthouse_fresnel_beacon';
 
 export type NpcUniformKind =
   | 'concierge'
@@ -248,6 +260,18 @@ export const INTERIOR_PROP_KINDS: InteriorPropKind[] = [
   'recording_mixing_desk',
   'surfboard_rack',
   'helicopter_pad_beacon',
+  'observatory_telescope',
+  'watch_vault_showcase',
+  'cargo_container_stack',
+  'warehouse_forklift',
+  'smuggler_radio_rig',
+  'botanical_glass_planter',
+  'apothecary_bench',
+  'tea_ceremony_table',
+  'boxing_ring_octagon',
+  'hypercar_turntable',
+  'nautical_radar_station',
+  'lighthouse_fresnel_beacon',
 ];
 
 export interface LoadedPbrTextures {

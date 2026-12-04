@@ -4,6 +4,7 @@ import type { NpcUniformKind } from '../world/assets';
 import { getGroundHeight } from '../world/cityData';
 import { INTERIORS, INTERIOR_ORIGIN_Y, interiorLocalToWorld, type InteriorId } from '../world/interiors';
 import { EXTRA_MISSIONS } from './missionsExtra';
+import { EXPANSION_MISSIONS } from './missionsExpansion';
 
 export type MissionCategory =
   | 'RACE'
@@ -692,7 +693,7 @@ const CORE_MISSIONS: MissionDef[] = [
         interiorX: -3.9,
         interiorZ: 3.8,
         interiorRadius: 4.8,
-        targetNpcId: 'cafe-sofia',
+        targetNpcId: 'habana-barista',
         requireInteract: true,
         interactPrompt: 'Deliver Shipping Manifest to Sofia',
         triggerHeatLevel: 0,
@@ -1418,7 +1419,7 @@ const CORE_MISSIONS: MissionDef[] = [
   },
 ];
 
-export const MISSIONS: MissionDef[] = [...CORE_MISSIONS, ...EXTRA_MISSIONS];
+export const MISSIONS: MissionDef[] = [...CORE_MISSIONS, ...EXTRA_MISSIONS, ...EXPANSION_MISSIONS];
 
 export type QuestMarkerState = 'available' | 'replayable' | 'in_progress' | 'turn_in' | 'none';
 

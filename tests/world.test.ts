@@ -25,6 +25,9 @@ import {
   ISLAND_LINK_BRIDGE,
   KEY_SOL_BOUNDS,
   NORTH_CAUSEWAY,
+  PELICAN_CAUSEWAY,
+  PELICAN_CAY_BOUNDS,
+  PELICAN_EMERALD_BRIDGE,
   PORT_SOL_BOUNDS,
   SEAWALL_HEIGHT,
   SIDEWALK_HEIGHT,
@@ -47,11 +50,11 @@ import { INTERIORS, INTERIOR_ORIGIN_Y, interiorLocalToWorld } from '../src/world
 describe('Sol Coast World Blueprint', () => {
   const blueprint = createCityBlueprint();
 
-  it('builds an expanded 11x11 coastal metropolis with 21 districts, 3 islands, airfield, Port Sol, and 142-node traffic graph', () => {
-    expect(blueprint.roads.length).toBeGreaterThanOrEqual(42);
+  it('builds an expanded 11x11 coastal metropolis with 22 districts, 4 islands, airfield, Port Sol, and 150-node traffic graph', () => {
+    expect(blueprint.roads.length).toBeGreaterThanOrEqual(48);
     expect(blueprint.buildings.length).toBeGreaterThanOrEqual(210);
     expect(blueprint.palms.length).toBeGreaterThanOrEqual(160);
-    expect(blueprint.trafficNodes.length).toBe(142); // 11x11 grid + 5 Key Sol + 6 Starlight + 2 Port + 6 Emerald + 2 Airfield
+    expect(blueprint.trafficNodes.length).toBe(150); // 11x11 grid + 5 Key Sol + 6 Starlight + 2 Port + 6 Emerald + 2 Airfield + 8 Pelican Reef
     expect(blueprint.streetSigns.length).toBe(121); // 11x11 intersection corner street-name signs!
     expect(blueprint.streetSigns.some((s) => s.avenueName === 'OCEAN DR' && s.streetName === '5TH ST')).toBe(true);
     expect(blueprint.streetSigns.some((s) => s.avenueName === 'PALMETTO EXPWY' && s.streetName === 'NORTHLINE PKWY')).toBe(true);
@@ -122,6 +125,9 @@ describe('Sol Coast World Blueprint', () => {
     expect(isDeepWater(326, -384)).toBe(false); // On Starlight Key
     expect(isDeepWater(534, -200)).toBe(false); // On Emerald Cay
     expect(isDeepWater(403, EMERALD_CAUSEWAY.centerZ)).toBe(false); // On Emerald Causeway bridge
+    expect(isDeepWater(534, -380)).toBe(false); // On Pelican Reef Lighthouse Cay
+    expect(isDeepWater(432, PELICAN_CAUSEWAY.centerZ)).toBe(false); // On Pelican Causeway bridge
+    expect(isDeepWater(PELICAN_EMERALD_BRIDGE.centerX, -292)).toBe(false); // On Pelican-Emerald Link Bridge
     expect(isDeepWater(-860, -380)).toBe(false); // On Sol Coast Airfield runway
     expect(isDeepWater(-470, 258)).toBe(false); // On Port Sol Cargo Terminal
     expect(isDeepWater(-75, 220)).toBe(false); // Marina dock
@@ -133,6 +139,9 @@ describe('Sol Coast World Blueprint', () => {
     expect(getGroundHeight(ISLAND_LINK_BRIDGE.centerX, -292)).toBeGreaterThan(3.0);
     expect(getGroundHeight(326, -384)).toBeCloseTo(STARLIGHT_KEY_BOUNDS.baseY, 3);
     expect(getGroundHeight(534, -200)).toBeCloseTo(EMERALD_CAY_BOUNDS.baseY, 3);
+    expect(getGroundHeight(534, -380)).toBeCloseTo(PELICAN_CAY_BOUNDS.baseY, 3);
+    expect(getGroundHeight(432, PELICAN_CAUSEWAY.centerZ)).toBeGreaterThan(4.0);
+    expect(getGroundHeight(PELICAN_EMERALD_BRIDGE.centerX, -292)).toBeGreaterThan(3.5);
     expect(getGroundHeight(-860, -380)).toBeCloseTo(AIRFIELD_BOUNDS.baseY, 3);
     expect(getGroundHeight(-470, 240)).toBeCloseTo(PORT_SOL_BOUNDS.baseY, 3);
 
@@ -153,6 +162,7 @@ describe('Sol Coast World Blueprint', () => {
     expect(getDistrictAt(300, -200).id).toBe('key-sol');
     expect(getDistrictAt(326, -384).id).toBe('starlight-key');
     expect(getDistrictAt(534, -200).id).toBe('emerald-cay');
+    expect(getDistrictAt(534, -380).id).toBe('pelican-cay');
     expect(getDistrictAt(-860, -380).id).toBe('sol-airfield');
     expect(getDistrictAt(-240, -155).id).toBe('midtown-medical');
     expect(getDistrictAt(-470, 258).id).toBe('port-sol');
@@ -194,8 +204,8 @@ describe('Sol Coast World Blueprint', () => {
     }
   });
 
-  it('bolts all 16 enterable storefronts flush onto real building facades with dry sidewalk access and 3+ connected rooms', () => {
-    expect(INTERIORS.length).toBeGreaterThanOrEqual(16);
+  it('bolts all 21 enterable storefronts flush onto real building facades with dry sidewalk access and 3+ connected rooms', () => {
+    expect(INTERIORS.length).toBeGreaterThanOrEqual(21);
     for (const venue of INTERIORS) {
       // Sidewalk doorway is on dry land and clear of building colliders
       expect(isDeepWater(venue.entranceX, venue.entranceZ), `${venue.id} entrance in water`).toBe(false);

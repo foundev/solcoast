@@ -110,6 +110,30 @@ export const EMERALD_CAUSEWAY = {
   peakY: 4.5,
 };
 
+export const PELICAN_CAY_BOUNDS = {
+  minX: 455,
+  maxX: 615,
+  minZ: -458,
+  maxZ: -312,
+  baseY: 0.72,
+};
+
+export const PELICAN_CAUSEWAY = {
+  startX: 404,
+  endX: 462,
+  centerZ: -380,
+  halfWidth: 9.0,
+  peakY: 4.4,
+};
+
+export const PELICAN_EMERALD_BRIDGE = {
+  centerX: 534,
+  startZ: -318,
+  endZ: -266,
+  halfWidth: 8.5,
+  peakY: 3.4,
+};
+
 export const AIRFIELD_BOUNDS = {
   minX: -940,
   maxX: -784,
@@ -290,6 +314,19 @@ export const STUNT_RAMPS: StuntRampSpec[] = [
     targetDistM: 28,
     rewardCash: 900,
   },
+  {
+    id: 'ramp-pelican-reef',
+    name: 'Pelican Reef Lighthouse Launch',
+    district: 'pelican-cay',
+    x: 596,
+    z: -395,
+    yaw: Math.PI,
+    width: 7.4,
+    length: 13.0,
+    height: 2.3,
+    targetDistM: 34,
+    rewardCash: 1200,
+  },
 ];
 
 export const ROAD_WIDTH = 16;
@@ -317,6 +354,9 @@ const TERRAIN_FLAT_PADS = [
   { minX: -284, maxX: -206, minZ: -194, maxZ: -116 }, // Sol Coast Metro Precinct
   { minX: -284, maxX: -206, minZ: -104, maxZ: -26 }, // Biscayne Coastal Medical Center
   { minX: 76, maxX: 134, minZ: 76, maxZ: 154 }, // Sol Beach Iron & Surf Club
+  { minX: -526, maxX: -480, minZ: -366, maxZ: -306 }, // Sunset Ridge Observatory
+  { minX: -436, maxX: -390, minZ: -96, maxZ: -44 }, // Grove Botanical Conservatory
+  { minX: 14, maxX: 60, minZ: -546, maxZ: -486 }, // Highlands Motorsport & Fight Club
   { minX: -734, maxX: -656, minZ: -284, maxZ: -206 }, // Everglade Stunt Plaza
   { minX: -12, maxX: 62, minZ: -12, maxZ: 62 }, // Palm Plaza Central Park
   { minX: -372, maxX: -298, minZ: -12, maxZ: 62 }, // Coral Park & Basketball Courts
@@ -568,6 +608,11 @@ export const DISTRICTS: Record<DistrictId, DistrictInfo> = {
     name: 'Emerald Cay',
     tagline: 'Offshore casino resort island, grand promenade & yacht bay',
   },
+  'pelican-cay': {
+    id: 'pelican-cay',
+    name: 'Pelican Reef',
+    tagline: 'Outer lighthouse cay, reef smuggler cove & four-island bridge',
+  },
   'sol-airfield': {
     id: 'sol-airfield',
     name: 'Sol Coast Airfield',
@@ -671,6 +716,30 @@ function getBaseGroundHeight(x: number, z: number): number {
     return baseBlend + arch;
   }
 
+  // Pelican Causeway Bridge connecting Starlight Key East to Pelican Reef
+  if (
+    x >= PELICAN_CAUSEWAY.startX &&
+    x <= PELICAN_CAUSEWAY.endX &&
+    Math.abs(z - PELICAN_CAUSEWAY.centerZ) <= PELICAN_CAUSEWAY.halfWidth
+  ) {
+    const t = (x - PELICAN_CAUSEWAY.startX) / (PELICAN_CAUSEWAY.endX - PELICAN_CAUSEWAY.startX);
+    const arch = Math.sin(t * Math.PI) * PELICAN_CAUSEWAY.peakY;
+    const baseBlend = STARLIGHT_KEY_BOUNDS.baseY * (1 - t) + PELICAN_CAY_BOUNDS.baseY * t;
+    return baseBlend + arch;
+  }
+
+  // Pelican-Emerald Bridge linking Pelican Reef South directly to Emerald Cay North
+  if (
+    z >= PELICAN_EMERALD_BRIDGE.startZ &&
+    z <= PELICAN_EMERALD_BRIDGE.endZ &&
+    Math.abs(x - PELICAN_EMERALD_BRIDGE.centerX) <= PELICAN_EMERALD_BRIDGE.halfWidth
+  ) {
+    const t = (z - PELICAN_EMERALD_BRIDGE.startZ) / (PELICAN_EMERALD_BRIDGE.endZ - PELICAN_EMERALD_BRIDGE.startZ);
+    const arch = Math.sin(t * Math.PI) * PELICAN_EMERALD_BRIDGE.peakY;
+    const baseBlend = PELICAN_CAY_BOUNDS.baseY * (1 - t) + EMERALD_CAY_BOUNDS.baseY * t;
+    return baseBlend + arch;
+  }
+
   // Key Sol luxury island
   if (
     x >= KEY_SOL_BOUNDS.minX - 4 &&
@@ -689,6 +758,16 @@ function getBaseGroundHeight(x: number, z: number): number {
     z <= EMERALD_CAY_BOUNDS.maxZ + 4
   ) {
     return EMERALD_CAY_BOUNDS.baseY;
+  }
+
+  // Pelican Reef Lighthouse Cay offshore island
+  if (
+    x >= PELICAN_CAY_BOUNDS.minX - 4 &&
+    x <= PELICAN_CAY_BOUNDS.maxX + 4 &&
+    z >= PELICAN_CAY_BOUNDS.minZ - 4 &&
+    z <= PELICAN_CAY_BOUNDS.maxZ + 4
+  ) {
+    return PELICAN_CAY_BOUNDS.baseY;
   }
 
   // Starlight Key offshore resort island
@@ -873,6 +952,24 @@ export function isDeepWater(x: number, z: number): boolean {
     return false;
   }
 
+  // On Pelican Causeway Bridge
+  if (
+    x >= PELICAN_CAUSEWAY.startX &&
+    x <= PELICAN_CAUSEWAY.endX &&
+    Math.abs(z - PELICAN_CAUSEWAY.centerZ) <= PELICAN_CAUSEWAY.halfWidth
+  ) {
+    return false;
+  }
+
+  // On Pelican-Emerald Link Bridge
+  if (
+    z >= PELICAN_EMERALD_BRIDGE.startZ &&
+    z <= PELICAN_EMERALD_BRIDGE.endZ &&
+    Math.abs(x - PELICAN_EMERALD_BRIDGE.centerX) <= PELICAN_EMERALD_BRIDGE.halfWidth
+  ) {
+    return false;
+  }
+
   // On Key Sol Island
   if (
     x >= KEY_SOL_BOUNDS.minX &&
@@ -889,6 +986,16 @@ export function isDeepWater(x: number, z: number): boolean {
     x <= EMERALD_CAY_BOUNDS.maxX &&
     z >= EMERALD_CAY_BOUNDS.minZ &&
     z <= EMERALD_CAY_BOUNDS.maxZ
+  ) {
+    return false;
+  }
+
+  // On Pelican Reef Lighthouse Island
+  if (
+    x >= PELICAN_CAY_BOUNDS.minX &&
+    x <= PELICAN_CAY_BOUNDS.maxX &&
+    z >= PELICAN_CAY_BOUNDS.minZ &&
+    z <= PELICAN_CAY_BOUNDS.maxZ
   ) {
     return false;
   }
@@ -947,6 +1054,7 @@ export function isDeepWater(x: number, z: number): boolean {
 }
 
 export function getDistrictAt(x: number, z: number): DistrictInfo {
+  if (x >= 410 && z <= -290) return DISTRICTS['pelican-cay'];
   if (x >= 410 && z >= -285 && z <= -115) return DISTRICTS['emerald-cay'];
   if (x >= 180 && z <= -300) return DISTRICTS['starlight-key'];
   if (x >= 180 && z <= -115) return DISTRICTS['key-sol'];
@@ -1015,6 +1123,13 @@ export function isOnRoad(x: number, z: number): boolean {
   if (Math.abs(x - ISLAND_LINK_BRIDGE.centerX) <= half && z >= -332 && z <= -250) return true;
   if (x >= 254 && x <= 398 && z >= -448 && z <= -320) {
     if (Math.abs(x - 262) <= half || Math.abs(x - 390) <= half) return true;
+    if (Math.abs(z - -440) <= half || Math.abs(z - -328) <= half) return true;
+  }
+  // Pelican Causeway, Pelican-Emerald Bridge & Pelican Reef Lighthouse perimeter loop
+  if (Math.abs(z - PELICAN_CAUSEWAY.centerZ) <= half && x >= 390 && x <= 480) return true;
+  if (Math.abs(x - PELICAN_EMERALD_BRIDGE.centerX) <= half && z >= -332 && z <= -250) return true;
+  if (x >= 464 && x <= 604 && z >= -448 && z <= -320) {
+    if (Math.abs(x - 472) <= half || Math.abs(x - 596) <= half) return true;
     if (Math.abs(z - -440) <= half || Math.abs(z - -328) <= half) return true;
   }
   return false;
@@ -1114,6 +1229,14 @@ export function createCityBlueprint(): CityBlueprint {
   roads.push({ x1: 262, z1: -328, x2: 390, z2: -328, width: 13 });
   roads.push({ x1: 262, z1: -440, x2: 262, z2: -328, width: 13 });
   roads.push({ x1: 390, z1: -440, x2: 390, z2: -328, width: 13 });
+
+  // Pelican Causeway bridge, Pelican-Emerald Bridge & Pelican Reef Lighthouse perimeter loop
+  roads.push({ x1: 390, z1: -380, x2: 472, z2: -380, width: ROAD_WIDTH, isBridge: true });
+  roads.push({ x1: 534, z1: -328, x2: 534, z2: -256, width: 14, isBridge: true });
+  roads.push({ x1: 472, z1: -440, x2: 596, z2: -440, width: 13 });
+  roads.push({ x1: 472, z1: -328, x2: 596, z2: -328, width: 13 });
+  roads.push({ x1: 472, z1: -440, x2: 472, z2: -328, width: 13 });
+  roads.push({ x1: 596, z1: -440, x2: 596, z2: -328, width: 13 });
 
   // 2. City block buildings (36 blocks spanning 11 distinct districts & 9 architectural styles!)
   const margin = ROAD_WIDTH * 0.5 + SIDEWALK_WIDTH + 3; // 15m from road center
@@ -1399,6 +1522,9 @@ export function createCityBlueprint(): CityBlueprint {
     { minX: -286, maxX: -204, minZ: -196, maxZ: -114 }, // Sol Coast Metro Precinct block
     { minX: -286, maxX: -204, minZ: -106, maxZ: -24 }, // Biscayne Coastal Medical Center block
     { minX: 74, maxX: 136, minZ: 74, maxZ: 156 }, // Sol Beach Iron & Surf Club block
+    { minX: -556, maxX: -474, minZ: -376, maxZ: -294 }, // Sunset Ridge Observatory block
+    { minX: -466, maxX: -384, minZ: -106, maxZ: -24 }, // Grove Botanical Conservatory block
+    { minX: -16, maxX: 66, minZ: -556, maxZ: -474 }, // Highlands Motorsport & Fight Club block
   ];
   for (let i = buildings.length - 1; i >= 0; i--) {
     const b = buildings[i];
@@ -1429,6 +1555,11 @@ export function createCityBlueprint(): CityBlueprint {
   const gymMainCol: AABB = { minX: 112.0, maxX: 122.0, minZ: 105.0, maxZ: 125.0, minY: 0, maxY: 5.8 };
   const studioMainCol: AABB = { minX: 276.0, maxX: 286.0, minZ: -415.0, maxZ: -395.0, minY: STARLIGHT_KEY_BOUNDS.baseY, maxY: STARLIGHT_KEY_BOUNDS.baseY + 6.2 };
   const hangarMainCol: AABB = { minX: -812.0, maxX: -802.0, minZ: -390.0, maxZ: -370.0, minY: AIRFIELD_BOUNDS.baseY, maxY: AIRFIELD_BOUNDS.baseY + 6.4 };
+  const portExchangeMainCol: AABB = { minX: -548.0, maxX: -538.0, minZ: 214.0, maxZ: 234.0, minY: PORT_SOL_BOUNDS.baseY, maxY: PORT_SOL_BOUNDS.baseY + 6.4 };
+  const observatoryMainCol: AABB = { minX: -496.0, maxX: -486.0, minZ: -345.0, maxZ: -325.0, minY: 0, maxY: 6.8 };
+  const conservatoryMainCol: AABB = { minX: -406.0, maxX: -396.0, minZ: -75.0, maxZ: -55.0, minY: 0, maxY: 6.2 };
+  const highlandsMainCol: AABB = { minX: 44.0, maxX: 54.0, minZ: -525.0, maxZ: -505.0, minY: 0, maxY: 6.4 };
+  const pelicanMainCol: AABB = { minX: 486.0, maxX: 498.0, minZ: -392.0, maxZ: -368.0, minY: PELICAN_CAY_BOUNDS.baseY, maxY: PELICAN_CAY_BOUNDS.baseY + 7.2 };
 
   buildings.push(
     {
@@ -1663,6 +1794,80 @@ export function createCityBlueprint(): CityBlueprint {
       neonColor: 0xffcf5c,
       collider: hangarMainCol,
     },
+    {
+      id: 'b-port-exchange',
+      x: -543.0,
+      z: 224.0,
+      width: 10.0,
+      depth: 20.0,
+      height: 6.4,
+      baseY: PORT_SOL_BOUNDS.baseY,
+      style: 'warehouse-mural',
+      wallColor: 0x243344,
+      accentColor: 0xff8a3d,
+      neonColor: 0x2cf3ff,
+      hasRoofSign: true,
+      collider: portExchangeMainCol,
+    },
+    {
+      id: 'b-sunset-observatory',
+      x: -491.0,
+      z: -335.0,
+      width: 10.0,
+      depth: 20.0,
+      height: 6.8,
+      baseY: SIDEWALK_HEIGHT,
+      style: 'art-deco',
+      wallColor: 0xf4efe6,
+      accentColor: 0xd6a54b,
+      neonColor: 0xffcf5c,
+      hasRoofSign: true,
+      collider: observatoryMainCol,
+    },
+    {
+      id: 'b-grove-conservatory',
+      x: -401.0,
+      z: -65.0,
+      width: 10.0,
+      depth: 20.0,
+      height: 6.2,
+      baseY: SIDEWALK_HEIGHT,
+      style: 'mediterranean',
+      wallColor: 0xedf6ef,
+      accentColor: 0x2ec486,
+      neonColor: 0x46f7b4,
+      collider: conservatoryMainCol,
+    },
+    {
+      id: 'b-highlands-motorsport',
+      x: 49.0,
+      z: -515.0,
+      width: 10.0,
+      depth: 20.0,
+      height: 6.4,
+      baseY: SIDEWALK_HEIGHT,
+      style: 'neon-club',
+      wallColor: 0x1a1e2e,
+      accentColor: 0xff2e93,
+      neonColor: 0x2cf3ff,
+      hasRoofSign: true,
+      collider: highlandsMainCol,
+    },
+    {
+      id: 'b-pelican-lighthouse',
+      x: 492.0,
+      z: -380.0,
+      width: 12.0,
+      depth: 24.0,
+      height: 7.2,
+      baseY: PELICAN_CAY_BOUNDS.baseY,
+      style: 'art-deco',
+      wallColor: 0xf8f3e8,
+      accentColor: 0xff8a3d,
+      neonColor: 0xffcf5c,
+      hasRoofSign: true,
+      collider: pelicanMainCol,
+    },
   );
 
   colliders.push(
@@ -1731,6 +1936,26 @@ export function createCityBlueprint(): CityBlueprint {
     hangarMainCol,
     { minX: -802.0, maxX: -788.0, minZ: -390.0, maxZ: -370.0, minY: AIRFIELD_BOUNDS.baseY, maxY: AIRFIELD_BOUNDS.baseY + 6.4 },
     { minX: -804.0, maxX: -790.0, minZ: -370.0, maxZ: -360.0, minY: AIRFIELD_BOUNDS.baseY, maxY: AIRFIELD_BOUNDS.baseY + 5.4 },
+    // Port Sol Maritime Exchange (Port Sol): Customs Desk, Contraband Container Vault & Dockside Radio Bar
+    portExchangeMainCol,
+    { minX: -538.0, maxX: -524.0, minZ: 214.0, maxZ: 234.0, minY: PORT_SOL_BOUNDS.baseY, maxY: PORT_SOL_BOUNDS.baseY + 6.4 },
+    { minX: -540.0, maxX: -526.0, minZ: 234.0, maxZ: 244.0, minY: PORT_SOL_BOUNDS.baseY, maxY: PORT_SOL_BOUNDS.baseY + 5.6 },
+    // Sunset Ridge Observatory (Sunset Hills): Telescope Dome Rotunda, Watch Vault & Horizon Espresso Terrace
+    observatoryMainCol,
+    { minX: -510.0, maxX: -496.0, minZ: -345.0, maxZ: -325.0, minY: 0, maxY: 6.8 },
+    { minX: -508.0, maxX: -494.0, minZ: -355.0, maxZ: -345.0, minY: 0, maxY: 5.8 },
+    // Grove Botanical Conservatory (Coconut Grove): Orchid Glasshouse, Apothecary Lab & Banyan Tea Salon
+    conservatoryMainCol,
+    { minX: -420.0, maxX: -406.0, minZ: -75.0, maxZ: -55.0, minY: 0, maxY: 6.2 },
+    { minX: -418.0, maxX: -404.0, minZ: -85.0, maxZ: -75.0, minY: 0, maxY: 5.4 },
+    // Highlands Motorsport & Fight Club (North Bay Highlands): Hypercar Showroom, Telemetry Bar & Neon Boxing Ring
+    highlandsMainCol,
+    { minX: 30.0, maxX: 44.0, minZ: -525.0, maxZ: -505.0, minY: 0, maxY: 6.4 },
+    { minX: 32.0, maxX: 46.0, minZ: -535.0, maxZ: -525.0, minY: 0, maxY: 5.6 },
+    // Pelican Reef Lighthouse Lounge (Pelican Reef): Lantern Gallery, Coast Watch Radar & Smuggler Boathouse
+    pelicanMainCol,
+    { minX: 498.0, maxX: 514.0, minZ: -392.0, maxZ: -368.0, minY: PELICAN_CAY_BOUNDS.baseY, maxY: PELICAN_CAY_BOUNDS.baseY + 7.2 },
+    { minX: 496.0, maxX: 512.0, minZ: -368.0, maxZ: -358.0, minY: PELICAN_CAY_BOUNDS.baseY, maxY: PELICAN_CAY_BOUNDS.baseY + 5.8 },
   );
 
   // 3. Key Sol luxury coastal villas inside the island loop (NW slot hosts the enterable Key Sol Villa Safehouse!)
@@ -1830,6 +2055,39 @@ export function createCityBlueprint(): CityBlueprint {
     colliders.push(collider);
   }
 
+  // 3b2b. Pelican Reef Lighthouse Cay coastal resort towers, headland villa & lighthouse spire
+  const pelicanBuildings = [
+    { x: 562, z: -412, w: 24, d: 20, h: 26, style: 'resort-tower' as BuildingStyle, wall: 0xf7f4ec, acc: 0xffcf5c, neon: 0xffcf5c },
+    { x: 562, z: -356, w: 22, d: 18, h: 12, style: 'villa' as BuildingStyle, wall: 0xfff5e8, acc: 0xff8a3d, neon: 0x2cf3ff },
+    { x: 528, z: -414, w: 12, d: 12, h: 24, style: 'pavilion' as BuildingStyle, wall: 0xfff8ee, acc: 0xff5e8e, neon: 0xffcf5c },
+  ];
+  for (const plb of pelicanBuildings) {
+    const collider: AABB = {
+      minX: plb.x - plb.w * 0.5,
+      maxX: plb.x + plb.w * 0.5,
+      minZ: plb.z - plb.d * 0.5,
+      maxZ: plb.z + plb.d * 0.5,
+      minY: PELICAN_CAY_BOUNDS.baseY,
+      maxY: PELICAN_CAY_BOUNDS.baseY + plb.h,
+    };
+    buildings.push({
+      id: `pelican-${buildingIdx++}`,
+      x: plb.x,
+      z: plb.z,
+      width: plb.w,
+      depth: plb.d,
+      height: plb.h,
+      baseY: PELICAN_CAY_BOUNDS.baseY,
+      style: plb.style,
+      wallColor: plb.wall,
+      accentColor: plb.acc,
+      neonColor: plb.neon,
+      hasRoofSign: plb.style === 'resort-tower',
+      collider,
+    });
+    colliders.push(collider);
+  }
+
   // 3b3. Sol Coast Airfield Executive Hangars & Control Tower
   const airfieldBuildings = [
     { x: -910, z: -440, w: 26, d: 36, h: 12, wall: 0x364150, acc: 0xffcf5c },
@@ -1864,7 +2122,7 @@ export function createCityBlueprint(): CityBlueprint {
 
   // 3c. Port Sol Industrial Harbor Cargo Warehouses & Shipping Containers
   const portBuildings = [
-    { x: -515, z: 224, w: 34, d: 22, h: 11, wall: 0x384454, acc: 0xff8a3d },
+    { x: -492, z: 224, w: 30, d: 22, h: 11, wall: 0x384454, acc: 0xff8a3d },
     { x: -425, z: 224, w: 34, d: 22, h: 11, wall: 0x2e3b4a, acc: 0x2cf3ff },
     { x: -592, z: 230, w: 18, d: 34, h: 9.5, wall: 0x453d38, acc: 0xffcf5c },
   ];
@@ -2082,6 +2340,30 @@ export function createCityBlueprint(): CityBlueprint {
     });
   }
 
+  // Pelican Reef Lighthouse Cay perimeter palms
+  for (let x = 466; x <= 604; x += 24) {
+    palms.push({
+      x,
+      y: PELICAN_CAY_BOUNDS.baseY,
+      z: -450,
+      height: 9.2 + rng() * 3.2,
+      leanX: (rng() - 0.5) * 0.12,
+      leanZ: -0.09,
+      seed: rng() * 100,
+    });
+    if (Math.abs(x - PELICAN_EMERALD_BRIDGE.centerX) > 16) {
+      palms.push({
+        x,
+        y: PELICAN_CAY_BOUNDS.baseY,
+        z: -318,
+        height: 9.2 + rng() * 3.2,
+        leanX: (rng() - 0.5) * 0.12,
+        leanZ: 0.09,
+        seed: rng() * 100,
+      });
+    }
+  }
+
   // 6. Streetlights along avenues & Causeways (grounded dynamically on rolling hills!)
   for (const ax of AVENUE_XS) {
     for (let z = -720; z <= 145; z += 54) {
@@ -2253,6 +2535,24 @@ export function createCityBlueprint(): CityBlueprint {
   );
   trafficNodes[airNorthLink].neighbors.push(airBase + 0);
   trafficNodes[airSouthLink].neighbors.push(airBase + 1);
+
+  // Connect Pelican Reef Lighthouse Cay loop (via Pelican Causeway from Starlight Key & Pelican-Emerald Bridge!)
+  const pelBase = trafficNodes.length;
+  const starlightEastMid = pelBase + 0;
+  trafficNodes.push(
+    { id: pelBase + 0, x: 390, z: -380, neighbors: [baseIdx + 7, baseIdx + 8, pelBase + 1] },
+    { id: pelBase + 1, x: 472, z: -380, neighbors: [starlightEastMid, pelBase + 2, pelBase + 5] },
+    { id: pelBase + 2, x: 472, z: -440, neighbors: [pelBase + 1, pelBase + 3] },
+    { id: pelBase + 3, x: 596, z: -440, neighbors: [pelBase + 2, pelBase + 4] },
+    { id: pelBase + 4, x: 596, z: -328, neighbors: [pelBase + 3, pelBase + 6] },
+    { id: pelBase + 5, x: 472, z: -328, neighbors: [pelBase + 1, pelBase + 6] },
+    { id: pelBase + 6, x: 534, z: -328, neighbors: [pelBase + 4, pelBase + 5, pelBase + 7] },
+    { id: pelBase + 7, x: 534, z: -256, neighbors: [emBase + 2, emBase + 3, pelBase + 6] },
+  );
+  trafficNodes[baseIdx + 7].neighbors.push(starlightEastMid);
+  trafficNodes[baseIdx + 8].neighbors.push(starlightEastMid);
+  trafficNodes[emBase + 2].neighbors.push(pelBase + 7);
+  trafficNodes[emBase + 3].neighbors.push(pelBase + 7);
 
   // 10. Deterministic Street, Park, Beach, Pier & Storefront Props + Tight 2D OBB Colliders!
   //     Every physical outdoor object shares ONE single source of truth for visuals & modern OBB collision!
@@ -2514,6 +2814,21 @@ export function createCityBlueprint(): CityBlueprint {
     // Sol Airfield Private Hangar Lounge (wallX: -812.0, centerZ: -380.0, facing -X)
     { cx: -813.6, cz: -383.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
     { cx: -813.6, cz: -376.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    // Port Sol Maritime Exchange (wallX: -548.0, centerZ: 224.0, facing -X)
+    { cx: -549.6, cz: 220.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    { cx: -549.6, cz: 227.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    // Sunset Ridge Observatory (wallX: -486.0, centerZ: -335.0, facing +X)
+    { cx: -484.4, cz: -338.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    { cx: -484.4, cz: -331.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    // Grove Botanical Conservatory (wallX: -396.0, centerZ: -65.0, facing +X)
+    { cx: -394.4, cz: -68.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    { cx: -394.4, cz: -61.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    // Highlands Motorsport & Fight Club (wallX: 54.0, centerZ: -515.0, facing +X)
+    { cx: 55.6, cz: -518.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    { cx: 55.6, cz: -511.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    // Pelican Reef Lighthouse Lounge (wallX: 486.0, centerZ: -380.0, facing -X)
+    { cx: 484.4, cz: -383.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    { cx: 484.4, cz: -376.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
   ];
   propObbs.push(...storefrontPropObbs);
 

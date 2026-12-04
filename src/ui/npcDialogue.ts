@@ -16,6 +16,13 @@ export interface DialogueQuestCard {
   currentStepIndex?: number;
 }
 
+export interface DialogueVoiceControls {
+  hasVoice: boolean;
+  voiceEnabled: boolean;
+  onReplay: () => void;
+  onToggleVoice: () => boolean;
+}
+
 export interface NpcDialoguePayload {
   npcName: string;
   npcRole: string;
@@ -24,6 +31,7 @@ export interface NpcDialoguePayload {
   speechText: string;
   questCard?: DialogueQuestCard | null;
   options: DialogueOption[];
+  voiceControls?: DialogueVoiceControls;
 }
 
 function getInitials(name: string): string {
@@ -47,8 +55,14 @@ export class NpcDialogueController {
   private readonly questCardEl = document.getElementById('dlg-quest-card')!;
   private readonly optionsEl = document.getElementById('dlg-options')!;
   private readonly closeBtn = document.getElementById('dlg-close-btn')!;
+  private readonly voiceBarEl = document.getElementById('dlg-voice-bar');
+  private readonly voiceWaveEl = document.getElementById('dlg-voice-wave');
+  private readonly voiceStatusEl = document.getElementById('dlg-voice-status');
+  private readonly voiceReplayBtn = document.getElementById('dlg-voice-replay');
+  private readonly voiceToggleBtn = document.getElementById('dlg-voice-toggle');
 
   private currentOptions: DialogueOption[] = [];
+  private currentVoiceControls: DialogueVoiceControls | null = null;
   private onCloseCallback: (() => void) | null = null;
   public isOpen = false;
 
@@ -59,6 +73,49 @@ export class NpcDialogueController {
         this.close();
       }
     });
+    this.voiceReplayBtn?.addEventListener('click', () => {
+      this.currentVoiceControls?.onReplay();
+    });
+    this.voiceToggleBtn?.addEventListener('click', () => {
+      if (!this.currentVoiceControls) return;
+      const enabled = this.currentVoiceControls.onToggleVoice();
+      this.currentVoiceControls.voiceEnabled = enabled;
+      this.syncVoiceUi(false);
+    });
+  }
+
+  public setSpeaking(speaking: boolean): void {
+    if (!this.isOpen) return;
+    this.syncVoiceUi(speaking);
+  }
+
+  public setHasVoice(hasVoice: boolean): void {
+    if (!this.currentVoiceControls) return;
+    this.currentVoiceControls.hasVoice = hasVoice;
+    this.syncVoiceUi(false);
+  }
+
+  private syncVoiceUi(speaking: boolean): void {
+    if (!this.voiceBarEl) return;
+    const vc = this.currentVoiceControls;
+    if (!vc || !vc.hasVoice) {
+      this.voiceBarEl.classList.add('hidden');
+      return;
+    }
+    this.voiceBarEl.classList.remove('hidden');
+    if (this.voiceWaveEl) {
+      this.voiceWaveEl.classList.toggle('speaking', speaking && vc.voiceEnabled);
+    }
+    if (this.voiceStatusEl) {
+      this.voiceStatusEl.textContent = !vc.voiceEnabled
+        ? 'VOICE MUTED'
+        : speaking
+          ? 'SPEAKING...'
+          : 'VOICE READY';
+    }
+    if (this.voiceToggleBtn) {
+      this.voiceToggleBtn.textContent = vc.voiceEnabled ? 'Voice: ON' : 'Voice: OFF';
+    }
   }
 
   public open(payload: NpcDialoguePayload, onClose?: () => void): void {
@@ -89,6 +146,8 @@ export class NpcDialogueController {
     if (!this.isOpen) return;
     this.isOpen = false;
     this.currentOptions = [];
+    this.currentVoiceControls = null;
+    this.voiceWaveEl?.classList.remove('speaking');
     this.overlay.classList.add('hidden');
     const cb = this.onCloseCallback;
     this.onCloseCallback = null;
@@ -96,6 +155,8 @@ export class NpcDialogueController {
   }
 
   private render(payload: NpcDialoguePayload): void {
+    this.currentVoiceControls = payload.voiceControls ? { ...payload.voiceControls } : null;
+    this.syncVoiceUi(false);
     this.portraitEl.textContent = getInitials(payload.npcName);
     this.portraitEl.style.borderColor = payload.accentColor;
     this.portraitEl.style.color = payload.accentColor;
