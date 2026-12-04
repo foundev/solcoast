@@ -47,13 +47,23 @@ for (const file of targets) {
   totalBefore += before;
 
   const doc = await io.read(abs);
-  await doc.transform(
-    dedup(),
-    flatten(),
-    join(),
-    prune(),
-    draco({ method: 'edgebreaker', encodeSpeed: 5, decodeSpeed: 5 }),
-  );
+  const isSkinned = doc.getRoot().listSkins().length > 0;
+  if (isSkinned) {
+    // Preserve bone hierarchy and skin bindings intact on rigged character GLBs
+    await doc.transform(
+      dedup(),
+      prune({ keepLeaves: true }),
+      draco({ method: 'edgebreaker', encodeSpeed: 5, decodeSpeed: 5 }),
+    );
+  } else {
+    await doc.transform(
+      dedup(),
+      flatten(),
+      join(),
+      prune(),
+      draco({ method: 'edgebreaker', encodeSpeed: 5, decodeSpeed: 5 }),
+    );
+  }
   await io.write(abs, doc);
 
   const after = fs.statSync(abs).size;

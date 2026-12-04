@@ -556,4 +556,26 @@ describe('Sol Coast World Blueprint', () => {
       }
     }
   });
+
+  it('ships a valid 67-bone rigged Draco-compressed modern protagonist GLB', () => {
+    const glbPath = path.resolve('public', 'assets', 'models', 'player_protagonist.glb');
+    const buf = fs.readFileSync(glbPath);
+    expect(buf.byteLength).toBeGreaterThan(50_000);
+    expect(buf.byteLength).toBeLessThan(900_000);
+    const decoder = new TextDecoder('ascii');
+    expect(decoder.decode(buf.subarray(0, 4))).toBe('glTF');
+    const jsonChunkLen = new DataView(buf.buffer, buf.byteOffset, buf.byteLength).getUint32(12, true);
+    const gltf = JSON.parse(decoder.decode(buf.subarray(20, 20 + jsonChunkLen))) as {
+      skins?: { joints: number[] }[];
+      nodes?: { name?: string }[];
+      extensionsUsed?: string[];
+    };
+    expect(gltf.extensionsUsed).toContain('KHR_draco_mesh_compression');
+    expect(gltf.skins?.length).toBe(1);
+    const jointNames = new Set((gltf.skins![0].joints ?? []).map((idx) => gltf.nodes?.[idx]?.name ?? ''));
+    expect(jointNames.size).toBe(67);
+    for (const bone of ['Hips', 'Spine2', 'Head', 'LeftForeArm', 'RightHand', 'LeftUpLeg', 'RightLeg']) {
+      expect(jointNames.has(bone), `protagonist skeleton missing bone "${bone}"`).toBe(true);
+    }
+  });
 });

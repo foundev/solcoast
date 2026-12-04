@@ -995,16 +995,16 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
   body.position.y = -0.92;
   tumblePivot.add(body);
 
-  const skinMat = new THREE.MeshStandardMaterial({ color: 0xdca581, roughness: 0.58 });
-  const shirtMat = new THREE.MeshStandardMaterial({ color: 0xe64878, roughness: 0.78 });
-  const jacketMat = new THREE.MeshStandardMaterial({ color: 0xf0eee8, roughness: 0.74 });
-  const lapelMat = new THREE.MeshStandardMaterial({ color: 0xe6e3dc, roughness: 0.72 });
-  const beltMat = new THREE.MeshStandardMaterial({ color: 0x2a1d17, roughness: 0.5 });
-  const buckleMat = new THREE.MeshStandardMaterial({ color: 0xd9b36c, metalness: 0.9, roughness: 0.2 });
-  const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1d2638, roughness: 0.82 });
-  const shoeMat = new THREE.MeshStandardMaterial({ color: 0xf4f7fb, roughness: 0.42 });
-  const shoeSoleMat = new THREE.MeshStandardMaterial({ color: 0x1dd8eb, roughness: 0.35 });
-  const hairMat = new THREE.MeshStandardMaterial({ color: 0x231914, roughness: 0.84 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xb97c58, roughness: 0.58 });
+  const shirtMat = new THREE.MeshStandardMaterial({ color: 0xebebea, roughness: 0.8 });
+  const jacketMat = new THREE.MeshStandardMaterial({ color: 0x1c2b3d, roughness: 0.56 });
+  const lapelMat = new THREE.MeshStandardMaterial({ color: 0x111822, roughness: 0.72 });
+  const beltMat = new THREE.MeshStandardMaterial({ color: 0x121316, roughness: 0.38 });
+  const buckleMat = new THREE.MeshStandardMaterial({ color: 0xd1d7e0, metalness: 0.92, roughness: 0.22 });
+  const pantsMat = new THREE.MeshStandardMaterial({ color: 0x21242a, roughness: 0.74 });
+  const shoeMat = new THREE.MeshStandardMaterial({ color: 0xf0f2f5, roughness: 0.34 });
+  const shoeSoleMat = new THREE.MeshStandardMaterial({ color: 0x1f94a3, roughness: 0.4 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: 0x171412, roughness: 0.68 });
   const shadesMat = new THREE.MeshPhysicalMaterial({
     color: 0x09101a,
     roughness: 0.05,

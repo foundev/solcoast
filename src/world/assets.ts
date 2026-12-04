@@ -463,88 +463,23 @@ function loadHdri(
 }
 
 /**
- * Customizes our exclusive street-tough protagonist (`avatar_5.glb`) with
- * matte-black streetwear styling, glossy wrap-around dark shades mounted to the
- * Head bone, and a gleaming gold Cuban link chain + pendant mounted to Spine2.
+ * Polishes PBR reflection response on our Blender-sculpted modern protagonist GLB
+ * (`player_protagonist.glb`: tailored midnight-navy coastal bomber, alabaster tee,
+ * curved polarized sunglasses, brushed-titanium chronograph & white/teal sneakers).
  */
-function equipProtagonistStreetGear(avatarRoot: THREE.Object3D): void {
+function polishProtagonistMaterials(avatarRoot: THREE.Object3D): void {
   avatarRoot.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
-    if (/outfit_top/i.test(obj.name) && obj.material instanceof THREE.MeshStandardMaterial) {
-      const mat = obj.material.clone();
-      mat.color.setHex(0x282b34);
-      mat.roughness = 0.85;
-      obj.material = mat;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const m of mats) {
+      if (!(m instanceof THREE.MeshStandardMaterial)) continue;
+      if (/ShadesLens|WatchDial/i.test(m.name)) {
+        m.envMapIntensity = 2.0;
+      } else if (/BrushedTitanium/i.test(m.name)) {
+        m.envMapIntensity = 1.65;
+      }
     }
   });
-
-  const goldMat = new THREE.MeshStandardMaterial({
-    color: 0xffca4b,
-    metalness: 0.96,
-    roughness: 0.16,
-  });
-  const frameMat = new THREE.MeshStandardMaterial({
-    color: 0x10131a,
-    metalness: 0.7,
-    roughness: 0.22,
-  });
-  const lensMat = new THREE.MeshPhysicalMaterial({
-    color: 0x05080f,
-    metalness: 0.35,
-    roughness: 0.04,
-    clearcoat: 1.0,
-    envMapIntensity: 2.2,
-  });
-
-  // 1. Dark street shades parented directly to the Head bone
-  const headBone = avatarRoot.getObjectByName('Head');
-  if (headBone) {
-    const shades = new THREE.Group();
-    shades.name = 'StreetShades';
-    shades.position.set(0, 0.088, 0.104);
-
-    for (const side of [-1, 1]) {
-      const lens = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.032, 0.01), lensMat);
-      lens.position.set(side * 0.034, 0, 0);
-      lens.rotation.y = side * -0.14;
-      shades.add(lens);
-
-      const rim = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.036, 0.008), frameMat);
-      rim.position.set(side * 0.034, 0, -0.002);
-      rim.rotation.y = side * -0.14;
-      shades.add(rim);
-
-      const temple = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.01, 0.115), frameMat);
-      temple.position.set(side * 0.066, 0.004, -0.054);
-      shades.add(temple);
-    }
-
-    const browBar = new THREE.Mesh(new THREE.BoxGeometry(0.126, 0.007, 0.01), goldMat);
-    browBar.position.set(0, 0.016, 0.002);
-    shades.add(browBar);
-
-    headBone.add(shades);
-  }
-
-  // 2. Heavy gleaming gold Cuban link chain + medallion parented to Spine2 bone
-  const chestBone = avatarRoot.getObjectByName('Spine2');
-  if (chestBone) {
-    const chainGroup = new THREE.Group();
-    chainGroup.name = 'GoldCubanChain';
-    chainGroup.position.set(0, 0.135, 0.048);
-    chainGroup.rotation.x = 0.72;
-
-    const chain = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.0095, 10, 28), goldMat);
-    chain.scale.set(0.95, 1.24, 1.0);
-    chainGroup.add(chain);
-
-    const pendant = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.006, 14), goldMat);
-    pendant.rotation.x = Math.PI * 0.5;
-    pendant.position.set(0, -0.112, 0.006);
-    chainGroup.add(pendant);
-
-    chestBone.add(chainGroup);
-  }
 }
 
 // Cached tinted materials for civilian crowds (turns ~500 cloned materials into ~50!)
@@ -911,7 +846,7 @@ function styleUniformedStaff(
  * Loads all artist-authored 3D GLB models:
  * - 8 distinct real 3D car models (Ferrari 458 + 7 CC0 cars: Spyder, GT, EV, SUV, Taxi, Coupe, JDM)
  * - 6 distinct real 3D boat & ship models (Speedboat, Cabin Cruiser, Sailboat, Motorboat, Water Taxi, Cruise Liner)
- * - Exclusive street-tough protagonist (`avatar_5.glb` + shades & gold Cuban chain)
+ * - Exclusive Blender-tailored modern protagonist (`player_protagonist.glb`)
  * - 6 base Ready Player Me civilian avatars generating 50+ distinct styled locals
  * - 7 studio optical mocap clips (Idle, 4 Walk variations, Run, Jump)
  * - Poly Haven Pure Sky CC0 HDRIs & photographic CC0 PBR textures
@@ -1041,7 +976,7 @@ export async function loadGameAssets(
     loadGltfSafe('/assets/models/boat_motorboat.glb', 'Launching Marina Cove boats…'),
     loadGltfSafe('/assets/models/boat_watertaxi.glb', 'Launching Marina Cove boats…'),
     loadGltfSafe('/assets/models/boat_cruiseship.glb', 'Launching coastal liner…'),
-    loadGltfSafe('/assets/models/avatar_5.glb', 'Loading citizens & hotel staff…'),
+    loadGltfSafe('/assets/models/player_protagonist.glb', 'Tailoring Sol Coast protagonist…'),
     loadGltfSafe('/assets/models/avatar_1.glb', 'Loading citizens & hotel staff…'),
     loadGltfSafe('/assets/models/avatar_2.glb', 'Loading citizens & hotel staff…'),
     loadGltfSafe('/assets/models/avatar_3.glb', 'Loading citizens & hotel staff…'),
@@ -1160,7 +1095,7 @@ export async function loadGameAssets(
       }
     });
     if (isProtagonist) {
-      equipProtagonistStreetGear(cloned);
+      polishProtagonistMaterials(cloned);
     } else if (isDedicatedStaffGltf) {
       // Dedicated Blender-tailored hotel staff GLB already has sculpted suit/uniform & sleeves!
       // Apply subtle natural hair-color & height variation so two concierges or maids aren't identical twins.
