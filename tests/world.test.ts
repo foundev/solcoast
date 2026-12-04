@@ -269,8 +269,19 @@ describe('Sol Coast World Blueprint', () => {
       expect(venue.props.length, `${venue.id} 3D props`).toBeGreaterThanOrEqual(25);
       expect(venue.npcs.length, `${venue.id} NPCs`).toBeGreaterThanOrEqual(4);
     }
-    // Modern tight OBB colliders cover every outdoor palm, lamp, bollard, hydrant, bench, planter, café, tower & lounger!
-    expect(blueprint.propObbs.length).toBeGreaterThanOrEqual(450);
+    // Modern tight OBB colliders cover every outdoor palm, lamp, bollard, hydrant, bench, planter, café, terrace, bike rack, shelter & meter!
+    expect(blueprint.propObbs.length).toBeGreaterThanOrEqual(550);
+    // Real urban streetscape coverage: dense streetlights, green bike lanes, curbside parking bays, restaurant terraces, bike racks & bus shelters!
+    expect(blueprint.streetLights.length).toBeGreaterThanOrEqual(450);
+    expect(blueprint.bikeLanes.length).toBeGreaterThanOrEqual(40);
+    expect(blueprint.parkingBays.length).toBeGreaterThanOrEqual(100);
+    expect(blueprint.parkedLotCars.length).toBeGreaterThanOrEqual(25);
+    expect(blueprint.terracePatios.length).toBeGreaterThanOrEqual(25);
+    expect(blueprint.bikeRacks.length).toBeGreaterThanOrEqual(18);
+    expect(blueprint.busShelters.length).toBeGreaterThanOrEqual(8);
+    expect(blueprint.parkingMeters.length).toBeGreaterThanOrEqual(20);
+    expect(blueprint.trashBins.length).toBeGreaterThanOrEqual(20);
+    expect(blueprint.benches.length).toBeGreaterThanOrEqual(25);
     // Spot-check that mission starts & steps remain clear of outdoor prop OBBs too
     for (const m of MISSIONS) {
       for (const obb of blueprint.propObbs) {

@@ -1,25 +1,32 @@
 import { clamp, createRng, type AABB, type OBB2D } from '../core/math';
 import type {
   BeachPropSpec,
+  BikeLaneSegmentSpec,
   BuildingSpec,
   BuildingStyle,
   CityBlueprint,
   DistrictId,
   DistrictInfo,
   OutdoorBenchSpec,
+  OutdoorBikeRackSpec,
   OutdoorBillboardSpec,
   OutdoorBollardSpec,
+  OutdoorBusShelterSpec,
   OutdoorCafeSetSpec,
   OutdoorHydrantSpec,
   OutdoorLoungerSpec,
   OutdoorMarqueeSpec,
+  OutdoorParkingMeterSpec,
   OutdoorPlanterSpec,
   OutdoorStreetSignSpec,
+  OutdoorTerracePatioSpec,
   OutdoorTrafficSignalSpec,
+  OutdoorTrashBinSpec,
   PalmSpec,
   ParkedLotCarSpec,
   RoadSegment,
   StreetLightSpec,
+  StreetParkingBaySpec,
   TrafficNode,
   YachtSpec,
 } from './types';
@@ -1190,6 +1197,13 @@ export function createCityBlueprint(): CityBlueprint {
   const streetSigns: OutdoorStreetSignSpec[] = [];
   const billboards: OutdoorBillboardSpec[] = [];
   const marquees: OutdoorMarqueeSpec[] = [];
+  const terracePatios: OutdoorTerracePatioSpec[] = [];
+  const bikeRacks: OutdoorBikeRackSpec[] = [];
+  const busShelters: OutdoorBusShelterSpec[] = [];
+  const parkingMeters: OutdoorParkingMeterSpec[] = [];
+  const trashBins: OutdoorTrashBinSpec[] = [];
+  const parkingBays: StreetParkingBaySpec[] = [];
+  const bikeLanes: BikeLaneSegmentSpec[] = [];
 
   // 1. Road network segments (expanded 11x11 coastal metropolis grid + twin causeways + Starlight Key + Port Sol!)
   for (const ax of AVENUE_XS) {
@@ -2364,39 +2378,113 @@ export function createCityBlueprint(): CityBlueprint {
     }
   }
 
-  // 6. Streetlights along avenues & Causeways (grounded dynamically on rolling hills!)
+  // 6. Dense Citywide Streetlights: BOTH sides of N-S avenues (staggered), E-W cross-streets,
+  //    all 5 coastal bridges, all 4 offshore islands, and Port Sol waterfront!
+  const lampColorForAvenue = (ax: number) =>
+    ax === 140
+      ? 0xffb3d1 // Ocean Drive warm blush-amber
+      : ax === -20
+        ? 0x6ef2ff // Neon Strip crisp cyan-white
+        : ax === 70 || ax === -110
+          ? 0xffe4ad // Coastal warm golden LED
+          : 0xffd58f; // Warm street-lamp amber
+
+  // 6a. N-S Avenues: both west curb (ax - 9.0, arm +X) and east curb (ax + 9.0, arm -X), staggered every 45m!
   for (const ax of AVENUE_XS) {
-    for (let z = -720; z <= 145; z += 54) {
-      if (STREET_ZS.some((sz) => Math.abs(z - sz) < 14)) continue;
-      const sx = ax - 10.5;
-      streetLights.push({
-        x: sx,
-        y: getGroundHeight(sx, z),
-        z,
-        yaw: Math.PI * 0.5,
-        color: ax === 140 ? 0xff9ec7 : ax === -20 ? 0x52f2ff : ax <= -290 ? 0xffd28a : 0xffdf9e,
-      });
+    const col = lampColorForAvenue(ax);
+    for (let bz = 0; bz < STREET_ZS.length - 1; bz++) {
+      const z0 = STREET_ZS[bz];
+      const z1 = STREET_ZS[bz + 1];
+      const zA = z0 + 26;
+      const zB = z0 + 64;
+      // West curb lamp (faces east +X into avenue)
+      const wx = ax - 9.0;
+      streetLights.push({ x: wx, y: getGroundHeight(wx, zA), z: zA, yaw: Math.PI * 0.5, color: col });
+      // East curb lamp (faces west -X into avenue — skip east of Ocean Drive x=140 so boardwalk stays wide)
+      if (ax < 140) {
+        const ex = ax + 9.0;
+        streetLights.push({ x: ex, y: getGroundHeight(ex, zB), z: zB, yaw: -Math.PI * 0.5, color: col });
+      } else {
+        // Ocean Drive boardwalk side: warm coastal promenade lamps along x = 149.2 facing west into Ocean Drive!
+        streetLights.push({ x: 149.2, y: getGroundHeight(149.2, zB), z: zB, yaw: -Math.PI * 0.5, color: 0xffe0a3 });
+      }
+      if (z1 - z0 >= 80 && ax >= -290 && ax <= 70) {
+        // Extra downtown/midtown lamp for bright walkable avenue pools
+        const midZ = (z0 + z1) * 0.5;
+        const sideX = bz % 2 === 0 ? ax - 9.0 : ax + 9.0;
+        const sideYaw = bz % 2 === 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+        streetLights.push({ x: sideX, y: getGroundHeight(sideX, midZ), z: midZ, yaw: sideYaw, color: col });
+      }
     }
   }
-  // Key Sol & North Bay Causeway arch lights
-  for (const cw of [CAUSEWAY, NORTH_CAUSEWAY]) {
-    for (let x = 165; x <= 235; x += 17.5) {
-      const y = getGroundHeight(x, cw.centerZ);
-      streetLights.push({
-        x,
-        y,
-        z: cw.centerZ - 8.6,
-        yaw: Math.PI,
-        color: 0x3ef2ff,
-      });
-      streetLights.push({
-        x,
-        y,
-        z: cw.centerZ + 8.6,
-        yaw: 0,
-        color: 0xff6da3,
-      });
+
+  // 6b. E-W Streets: mid-block streetlights on north & south curbs across every cross-street!
+  for (const sz of STREET_ZS) {
+    const col = sz === 160 ? 0xffe4ad : sz === -20 || sz === -290 ? 0xffdfa0 : 0xffd38a;
+    for (let bx = 0; bx < AVENUE_XS.length - 1; bx++) {
+      const x0 = AVENUE_XS[bx];
+      const x1 = AVENUE_XS[bx + 1];
+      const xMid = (x0 + x1) * 0.5;
+      // South curb lamp (faces north -Z into street) except south of Marina Blvd seawall
+      if (sz < 160) {
+        const zS = sz + 9.0;
+        streetLights.push({ x: xMid - 14, y: getGroundHeight(xMid - 14, zS), z: zS, yaw: Math.PI, color: col });
+      }
+      // North curb lamp (faces south +Z into street)
+      const zN = sz - 9.0;
+      streetLights.push({ x: xMid + 14, y: getGroundHeight(xMid + 14, zN), z: zN, yaw: 0, color: col });
     }
+  }
+
+  // 6c. All 4 East-West Causeway Arch Bridges & North-South Island Link Bridges!
+  for (const [cw, colA, colB] of [
+    [CAUSEWAY, 0x3ef2ff, 0xff6da3],
+    [NORTH_CAUSEWAY, 0xffcf5c, 0x3ef2ff],
+    [EMERALD_CAUSEWAY, 0x46f7b4, 0xffcf5c],
+    [PELICAN_CAUSEWAY, 0xff9f43, 0xffcf5c],
+  ] as const) {
+    const span = cw.endX - cw.startX;
+    const steps = Math.max(3, Math.round(span / 20));
+    for (let i = 1; i < steps; i++) {
+      const x = cw.startX + (span * i) / steps;
+      const y = getGroundHeight(x, cw.centerZ);
+      streetLights.push({ x, y, z: cw.centerZ - (cw.halfWidth - 0.6), yaw: Math.PI, color: colA });
+      streetLights.push({ x, y, z: cw.centerZ + (cw.halfWidth - 0.6), yaw: 0, color: colB });
+    }
+  }
+  for (const [br, col] of [
+    [ISLAND_LINK_BRIDGE, 0xff6da3],
+    [PELICAN_EMERALD_BRIDGE, 0xffcf5c],
+  ] as const) {
+    const span = br.endZ - br.startZ;
+    for (let i = 1; i <= 2; i++) {
+      const z = br.startZ + (span * i) / 3;
+      const y = getGroundHeight(br.centerX, z);
+      streetLights.push({ x: br.centerX - (br.halfWidth - 0.6), y, z, yaw: Math.PI * 0.5, color: col });
+      streetLights.push({ x: br.centerX + (br.halfWidth - 0.6), y, z, yaw: -Math.PI * 0.5, color: col });
+    }
+  }
+
+  // 6d. Island Perimeter Boulevards (Key Sol, Starlight Key, Emerald Cay, Pelican Reef) & Port Sol!
+  const islandLampLoops = [
+    { xMin: 262, xMax: 338, zMin: -255, zMax: -145, col: 0xffe4ad },
+    { xMin: 262, xMax: 390, zMin: -440, zMax: -328, col: 0xffe0b5 },
+    { xMin: 472, xMax: 596, zMin: -256, zMax: -144, col: 0x9ef7d4 },
+    { xMin: 472, xMax: 596, zMin: -440, zMax: -328, col: 0xffd594 },
+  ];
+  for (const lp of islandLampLoops) {
+    for (let x = lp.xMin + 24; x <= lp.xMax - 24; x += 36) {
+      streetLights.push({ x, y: getGroundHeight(x, lp.zMin - 7.4), z: lp.zMin - 7.4, yaw: 0, color: lp.col });
+      streetLights.push({ x, y: getGroundHeight(x, lp.zMax + 7.4), z: lp.zMax + 7.4, yaw: Math.PI, color: lp.col });
+    }
+    for (let z = lp.zMin + 28; z <= lp.zMax - 28; z += 40) {
+      streetLights.push({ x: lp.xMin - 7.4, y: getGroundHeight(lp.xMin - 7.4, z), z, yaw: Math.PI * 0.5, color: lp.col });
+      streetLights.push({ x: lp.xMax + 7.4, y: getGroundHeight(lp.xMax + 7.4, z), z, yaw: -Math.PI * 0.5, color: lp.col });
+    }
+  }
+  // Port Sol Waterfront Avenue Lamps
+  for (let x = -535; x <= -405; x += 32) {
+    streetLights.push({ x, y: getGroundHeight(x, 266.5), z: 266.5, yaw: Math.PI, color: 0xffca7a });
   }
 
   // 7. Beach lifeguard towers & umbrellas following the curving shoreline
@@ -2855,6 +2943,257 @@ export function createCityBlueprint(): CityBlueprint {
     propObbs.push({ cx: lx, cz: lz, halfW: 0.24, halfD: 0.24, rotY: 0 });
   }
 
+  // 10o. Real Urban Streetscape: Green Bike Lanes, Curbside Parallel Parking Bays + Drivable Street Cars,
+  //      Restaurant Dining Terraces, City Bike Racks, Metrobus Shelters, Solar Parking Meters,
+  //      Twin Trash & Recycling Bins, and Expanded Sidewalk Benches!
+  const venueClearZones: [number, number][] = [
+    [126.5, -62.0], [-4.3, -48.4], [-275.4, 8.4], [-186.1, -228.4], [-575.5, -155.0],
+    [-125.5, -65.0], [-35.5, 115.0], [-4.5, -245.0], [273.5, -222.0], [-35.5, -605.0],
+    [483.5, -200.0], [-215.5, -155.0], [-215.5, -65.0], [124.5, 115.0], [273.5, -405.0],
+    [-814.5, -380.0], [-550.5, 224.0], [-483.5, -335.0], [-393.5, -65.0], [56.5, -515.0],
+    [483.5, -380.0],
+  ];
+  const missionClearZones: [number, number][] = [
+    [154.5, 10.0], [154.5, 132.0], [-9.5, -34.0], [34.0, 24.0], [10.0, 175.0],
+    [-98.5, -98.5], [-122.0, -276.0], [-314.0, 46.0], [82.0, -278.0], [152.5, -290.0],
+    [-172.0, -678.0], [-670.0, -245.0], [154.5, -156.0], [-545.0, -485.0], [-515.0, -65.0],
+    [-364.0, 242.0], [-832.0, -222.0], [274.0, -242.0], [505.0, -158.0], [312.0, -384.0],
+    [82.0, 18.0], [-186.0, -38.0], [-274.0, 28.0], [-186.0, -268.0], [-726.0, -124.0],
+    [-146.0, -695.0], [-124.0, -546.0], [154.5, 68.0], [484.0, -426.0], [582.0, -340.0],
+  ];
+
+  const isClearForStreetFurniture = (x: number, z: number, radius: number): boolean => {
+    if (isDeepWater(x, z) || isPointOnRoad(x, z, roads, 0.35)) return false;
+    // Keep clear of all 21 enterable doorways (generous 5.2m welcome apron)
+    for (const [vx, vz] of venueClearZones) {
+      if (Math.hypot(x - vx, z - vz) < 5.2 + radius) return false;
+    }
+    // Keep clear of outdoor mission giver standing positions
+    for (const [mx, mz] of missionClearZones) {
+      if (Math.hypot(x - mx, z - mz) < 3.6 + radius) return false;
+    }
+    // Keep clear of building colliders
+    for (const box of colliders) {
+      if (
+        x >= box.minX - radius - 0.25 &&
+        x <= box.maxX + radius + 0.25 &&
+        z >= box.minZ - radius - 0.25 &&
+        z <= box.maxZ + radius + 0.25
+      ) {
+        return false;
+      }
+    }
+    // Keep clear of already placed outdoor props
+    for (const obb of propObbs) {
+      const r = Math.max(obb.halfW, obb.halfD) + radius + 0.35;
+      if (Math.abs(x - obb.cx) < r && Math.abs(z - obb.cz) < r) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  // 10o-1. Protected Green Miami Bike Lanes (1.6m wide painted curb-side lanes on key avenues & cross-streets!)
+  const bikeAvenues = [140, 70, -110]; // Ocean Drive, Collins Ave, Biscayne Ave
+  for (const ax of bikeAvenues) {
+    for (let bz = 0; bz < STREET_ZS.length - 1; bz++) {
+      const z1 = STREET_ZS[bz] + 12.5;
+      const z2 = STREET_ZS[bz + 1] - 12.5;
+      // Dedicated northbound/east-side green bike lane at ax + 6.45 (clear of traffic lanes at ±3.8m!)
+      bikeLanes.push({ x1: ax + 6.45, z1, x2: ax + 6.45, z2, width: 1.65 });
+      if (ax === 140) {
+        // Ocean Drive also has a southbound coastal bike lane on the west curb edge
+        bikeLanes.push({ x1: ax - 6.45, z1, x2: ax - 6.45, z2, width: 1.65 });
+      }
+    }
+  }
+  const bikeStreets = [160, -20, -290]; // Marina Blvd, 5th St, 24th St · Wynwood
+  for (const sz of bikeStreets) {
+    for (let bx = 3; bx < AVENUE_XS.length - 1; bx++) {
+      const x1 = AVENUE_XS[bx] + 12.5;
+      const x2 = AVENUE_XS[bx + 1] - 12.5;
+      bikeLanes.push({ x1, z1: sz - 6.45, x2, z2: sz - 6.45, width: 1.65 });
+    }
+  }
+
+  // 10o-2. Curbside Parallel Parking Bays (painted white T-marks along street edges) + Solar Parking Meters + Drivable Parked Cars!
+  const parkingAvenues = [70, -20, -110, -200, -290, -380]; // Collins, Neon, Biscayne, Wynwood, Palm Grove, Coral Way
+  const streetCarModels: ParkedLotCarSpec['modelKind'][] = ['coupe', 'ev', 'suv', 'jdm', 'gt', 'spyder'];
+  const streetCarPaints = [0xe8eef5, 0x1e293b, 0x2563eb, 0xdc2626, 0x10b981, 0xf59e0b, 0x64748b, 0x0ea5e9, 0x7c3aed, 0xf97316];
+  let curbCarSeed = 0;
+
+  for (const ax of parkingAvenues) {
+    const hasEastBikeLane = bikeAvenues.includes(ax);
+    for (let bz = 3; bz < STREET_ZS.length - 1; bz++) {
+      const z0 = STREET_ZS[bz];
+      const z1 = STREET_ZS[bz + 1];
+      if (z1 - z0 < 60) continue;
+      // Place 3 parallel parking bays per block side (6.4m long x 2.15m wide at ±6.65m — clear of AI traffic at ±3.8m!)
+      const sides: (-1 | 1)[] = hasEastBikeLane ? [-1] : [-1, 1];
+      for (const side of sides) {
+        const bayX = ax + side * 6.65;
+        const meterX = ax + side * 9.05;
+        const meterZ = z0 + 36;
+        if (isClearForStreetFurniture(meterX, meterZ, 0.45)) {
+          parkingMeters.push({
+            x: meterX,
+            y: getGroundHeight(meterX, meterZ),
+            z: meterZ,
+            yaw: side === 1 ? -Math.PI * 0.5 : Math.PI * 0.5,
+          });
+          propObbs.push({ cx: meterX, cz: meterZ, halfW: 0.24, halfD: 0.22, rotY: 0 });
+        }
+        for (let slot = 0; slot < 3; slot++) {
+          const bayZ = z0 + 26 + slot * 16;
+          if (bayZ > z1 - 22) continue;
+          parkingBays.push({ x: bayX, z: bayZ, yaw: 0, length: 6.4, width: 2.15 });
+          // Populate ~24 realistic drivable curbside parked cars in selected downtown/coastal bays!
+          curbCarSeed++;
+          if (
+            parkedLotCars.length < 31 &&
+            curbCarSeed % 5 === 1 &&
+            ax >= -290 &&
+            ax <= 70 &&
+            z0 >= -290 &&
+            z0 <= 70
+          ) {
+            const cY = getGroundHeight(bayX, bayZ) + 0.02;
+            parkedLotCars.push({
+              x: bayX,
+              y: cY,
+              z: bayZ,
+              yaw: side === 1 ? 0 : Math.PI,
+              modelKind: streetCarModels[curbCarSeed % streetCarModels.length],
+              paintHex: streetCarPaints[(curbCarSeed * 3) % streetCarPaints.length],
+            });
+          }
+        }
+      }
+    }
+  }
+  // E-W Street Parallel Parking Bays on 1st St (70), 12th St (-110), Causeway Blvd (-200)
+  for (const sz of [70, -110, -200]) {
+    for (let bx = 4; bx < AVENUE_XS.length - 1; bx++) {
+      const x0 = AVENUE_XS[bx];
+      const x1 = AVENUE_XS[bx + 1];
+      if (x1 - x0 < 60) continue;
+      const bayZ = sz + 6.65;
+      for (let slot = 0; slot < 2; slot++) {
+        const bayX = x0 + 28 + slot * 22;
+        if (bayX > x1 - 22) continue;
+        parkingBays.push({ x: bayX, z: bayZ, yaw: Math.PI * 0.5, length: 6.4, width: 2.15 });
+      }
+    }
+  }
+
+  // 10o-3. Sidewalk Restaurant Terraces (teak deck, planter rail, tables, chairs, umbrellas & warm night lanterns!)
+  //        Placed along building frontages (±13.3m from avenue center) across ALL vibrant dining districts!
+  const terraceColors = [0xff5e8e, 0x22d3ee, 0xf59e0b, 0x34d399, 0xe76f51, 0x3a86ff];
+  const diningAvenues = [140, 70, -20, -110, -200, -290, -380];
+  let terraceIdx = 0;
+  for (const ax of diningAvenues) {
+    for (let bz = 3; bz < STREET_ZS.length - 1; bz++) {
+      const z0 = STREET_ZS[bz];
+      const z1 = STREET_ZS[bz + 1];
+      const zMid = (z0 + z1) * 0.5;
+      // Skip open park blocks & stadium where no restaurant frontage sits
+      const sides: (-1 | 1)[] = ax === 140 ? [-1] : [-1, 1];
+      for (const side of sides) {
+        for (const zOff of [-14, 14]) {
+          const tx = ax + side * 13.35;
+          const tz = zMid + zOff;
+          // Keep terraces on urban/coastal walkable core (-380..140, -380..160)
+          if (tz < -370 || tz > 148) continue;
+          if (!isClearForStreetFurniture(tx, tz, 1.9)) continue;
+          // Only place every other candidate outside Ocean Drive/Neon Strip so streets have lively natural rhythm
+          terraceIdx++;
+          if (ax !== 140 && ax !== -20 && terraceIdx % 2 !== 0) continue;
+          const yaw = side === 1 ? -Math.PI * 0.5 : Math.PI * 0.5;
+          terracePatios.push({
+            x: tx,
+            y: getGroundHeight(tx, tz),
+            z: tz,
+            yaw,
+            color: terraceColors[terraceIdx % terraceColors.length],
+          });
+          // Tight OBB collider matching terrace platform (3.4m along street Z, 1.72m deep along X)
+          propObbs.push({ cx: tx, cz: tz, halfW: 0.92, halfD: 1.72, rotY: 0 });
+        }
+      }
+    }
+  }
+
+  // 10o-4. City Bike Racks with Parked Miami Cruisers (along bike lanes, parks, cafés & boardwalk!)
+  const bikeRackAvenues = [140, 70, -20, -110, -200, -290];
+  for (const ax of bikeRackAvenues) {
+    for (let bz = 4; bz < STREET_ZS.length - 1; bz++) {
+      const zMid = (STREET_ZS[bz] + STREET_ZS[bz + 1]) * 0.5;
+      const side = (ax + bz) % 2 === 0 ? -1 : 1;
+      const rx = ax === 140 ? 151.4 : ax + side * 9.65;
+      const rz = zMid + 8;
+      if (!isClearForStreetFurniture(rx, rz, 0.95)) continue;
+      const yaw = ax === 140 ? Math.PI * 0.5 : side === 1 ? Math.PI * 0.5 : -Math.PI * 0.5;
+      bikeRacks.push({ x: rx, y: getGroundHeight(rx, rz), z: rz, yaw });
+      propObbs.push({ cx: rx, cz: rz, halfW: 0.55, halfD: 1.05, rotY: 0 });
+    }
+  }
+
+  // 10o-5. Modern Glass Metrobus Stop Shelters on Major Transit Avenues (Collins, Biscayne, Wynwood, Coral Way, Marina Blvd)
+  const busStopSpots: { x: number; z: number; yaw: number }[] = [
+    { x: 70 - 9.75, z: -142, yaw: Math.PI * 0.5 },
+    { x: 70 + 9.75, z: 38, yaw: -Math.PI * 0.5 },
+    { x: 70 + 9.75, z: -322, yaw: -Math.PI * 0.5 },
+    { x: -110 - 9.75, z: -142, yaw: Math.PI * 0.5 },
+    { x: -110 + 9.75, z: 38, yaw: -Math.PI * 0.5 },
+    { x: -110 - 9.75, z: -322, yaw: Math.PI * 0.5 },
+    { x: -110 + 9.75, z: 124, yaw: -Math.PI * 0.5 },
+    { x: -20 - 9.75, z: -142, yaw: Math.PI * 0.5 },
+    { x: -20 + 9.75, z: -322, yaw: -Math.PI * 0.5 },
+    { x: -200 - 9.75, z: 38, yaw: Math.PI * 0.5 },
+    { x: -200 + 9.75, z: -322, yaw: -Math.PI * 0.5 },
+    { x: -290 - 9.75, z: -142, yaw: Math.PI * 0.5 },
+    { x: -380 + 9.75, z: -142, yaw: -Math.PI * 0.5 },
+    { x: -380 - 9.75, z: 38, yaw: Math.PI * 0.5 },
+    { x: -245, z: 160 - 9.75, yaw: 0 },
+    { x: 25, z: 160 - 9.75, yaw: 0 },
+  ];
+  for (const bs of busStopSpots) {
+    if (!isClearForStreetFurniture(bs.x, bs.z, 1.2)) continue;
+    busShelters.push({ x: bs.x, y: getGroundHeight(bs.x, bs.z), z: bs.z, yaw: bs.yaw });
+    const alongZ = Math.abs(Math.sin(bs.yaw)) > 0.5;
+    propObbs.push({
+      cx: bs.x,
+      cz: bs.z,
+      halfW: alongZ ? 0.85 : 1.75,
+      halfD: alongZ ? 1.75 : 0.85,
+      rotY: 0,
+    });
+  }
+
+  // 10o-6. Twin Coastal Trash & Recycling Bins + Extra Sidewalk Benches across busy blocks!
+  for (const ax of [140, 70, -20, -110, -200, -290, -380]) {
+    for (const sz of [-380, -290, -200, -110, -20, 70, 160]) {
+      // Corner trash & recycling duo near crosswalks
+      const tx = ax === 140 ? ax - 9.3 : ax + 9.3;
+      const tz = sz === 160 ? sz - 13.8 : sz + 13.8;
+      if (isClearForStreetFurniture(tx, tz, 0.72)) {
+        const yaw = ax === 140 ? Math.PI * 0.5 : -Math.PI * 0.5;
+        trashBins.push({ x: tx, y: getGroundHeight(tx, tz), z: tz, yaw });
+        propObbs.push({ cx: tx, cz: tz, halfW: 0.36, halfD: 0.62, rotY: 0 });
+      }
+      // Mid-block sidewalk bench along avenues
+      if (sz < 160) {
+        const bx = ax === 140 ? 151.6 : ax - 9.35;
+        const bz = sz + 45;
+        if (isClearForStreetFurniture(bx, bz, 1.15)) {
+          const byaw = ax === 140 ? -Math.PI * 0.5 : Math.PI * 0.5;
+          benches.push({ x: bx, y: getGroundHeight(bx, bz), z: bz, yaw: byaw });
+          propObbs.push({ cx: bx, cz: bz, halfW: 0.34, halfD: 1.05, rotY: 0 });
+        }
+      }
+    }
+  }
+
   return {
     avenueXs: AVENUE_XS,
     streetZs: STREET_ZS,
@@ -2878,6 +3217,13 @@ export function createCityBlueprint(): CityBlueprint {
     streetSigns,
     billboards,
     marquees,
+    terracePatios,
+    bikeRacks,
+    busShelters,
+    parkingMeters,
+    trashBins,
+    parkingBays,
+    bikeLanes,
     parkedLotCars,
     trafficNodes,
     districts: DISTRICTS,

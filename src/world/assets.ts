@@ -119,7 +119,12 @@ export type InteriorPropKind =
   | 'boxing_ring_octagon'
   | 'hypercar_turntable'
   | 'nautical_radar_station'
-  | 'lighthouse_fresnel_beacon';
+  | 'lighthouse_fresnel_beacon'
+  | 'prop_terrace_patio'
+  | 'prop_bike_rack'
+  | 'prop_bus_shelter'
+  | 'prop_parking_meter'
+  | 'prop_trash_bin';
 
 export type NpcUniformKind =
   | 'concierge'
@@ -272,6 +277,11 @@ export const INTERIOR_PROP_KINDS: InteriorPropKind[] = [
   'hypercar_turntable',
   'nautical_radar_station',
   'lighthouse_fresnel_beacon',
+  'prop_terrace_patio',
+  'prop_bike_rack',
+  'prop_bus_shelter',
+  'prop_parking_meter',
+  'prop_trash_bin',
 ];
 
 export interface LoadedPbrTextures {

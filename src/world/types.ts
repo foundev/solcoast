@@ -179,6 +179,58 @@ export interface OutdoorStreetSignSpec {
   style: 'green' | 'coastal';
 }
 
+export interface OutdoorTerracePatioSpec {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  color: number;
+}
+
+export interface OutdoorBikeRackSpec {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+export interface OutdoorBusShelterSpec {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+export interface OutdoorParkingMeterSpec {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+export interface OutdoorTrashBinSpec {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+export interface StreetParkingBaySpec {
+  x: number;
+  z: number;
+  yaw: number;
+  length: number;
+  width: number;
+}
+
+export interface BikeLaneSegmentSpec {
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  width: number;
+}
+
 export interface ParkedLotCarSpec {
   x: number;
   y: number;
@@ -219,6 +271,13 @@ export interface CityBlueprint {
   streetSigns: OutdoorStreetSignSpec[];
   billboards: OutdoorBillboardSpec[];
   marquees: OutdoorMarqueeSpec[];
+  terracePatios: OutdoorTerracePatioSpec[];
+  bikeRacks: OutdoorBikeRackSpec[];
+  busShelters: OutdoorBusShelterSpec[];
+  parkingMeters: OutdoorParkingMeterSpec[];
+  trashBins: OutdoorTrashBinSpec[];
+  parkingBays: StreetParkingBaySpec[];
+  bikeLanes: BikeLaneSegmentSpec[];
   parkedLotCars: ParkedLotCarSpec[];
   trafficNodes: TrafficNode[];
   districts: Record<DistrictId, DistrictInfo>;

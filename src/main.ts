@@ -268,15 +268,15 @@ async function bootstrap(): Promise<void> {
   const worldActivityVisuals = createWorldActivityVisuals(scene);
   const pursuitRenderer = createPursuitRenderer(scene);
 
-  // Create all drivable vehicles: 8 coastal fleet cars + 7 Club Neon VIP Parking Lot cars!
+  // Create all drivable vehicles: 8 coastal fleet cars + 7 Club Neon VIP Parking Lot cars + curbside parked street cars!
   const vipLotConfigs = blueprint.parkedLotCars.map((pc, idx) =>
     createVehicleConfigForModel(
-      `vip-lot-${idx}`,
+      idx < 7 ? `vip-lot-${idx}` : `street-parked-${idx - 7}`,
       pc.modelKind,
       pc.x,
       pc.z,
       pc.yaw,
-      `VIP ${getModelDisplayName(pc.modelKind)}`,
+      idx < 7 ? `VIP ${getModelDisplayName(pc.modelKind)}` : `Parked ${getModelDisplayName(pc.modelKind)}`,
       pc.paintHex,
     ),
   );

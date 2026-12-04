@@ -1983,6 +1983,132 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   roadMarkingsGroup.visible = false; // Shown automatically once photo asphalt replaces procedural striped map
   root.add(roadMarkingsGroup);
 
+  // 6b. Painted Green Protected Miami Bike Lanes (with crisp white border & bicycle stencil!)
+  //     and Curbside Parallel Parking Bay Lines — always visible, merged into 2 single draw calls!
+  const createBikeLaneTexture = (): THREE.CanvasTexture => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d')!;
+    // Miami coastal emerald bike-lane green paint
+    ctx.fillStyle = '#1b8a5a';
+    ctx.fillRect(0, 0, 128, 512);
+    // Crisp white inner & outer lane boundary stripes
+    ctx.fillStyle = '#eef4fb';
+    ctx.fillRect(4, 0, 10, 512);
+    ctx.fillRect(114, 0, 10, 512);
+    // Subtle road wear grain
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.06)';
+    for (let y = 0; y < 512; y += 16) {
+      ctx.fillRect(16, y, 96, 2);
+    }
+    // Painted white directional arrow
+    ctx.fillStyle = '#f4f8ff';
+    ctx.beginPath();
+    ctx.moveTo(64, 72);
+    ctx.lineTo(90, 122);
+    ctx.lineTo(74, 122);
+    ctx.lineTo(74, 178);
+    ctx.lineTo(54, 178);
+    ctx.lineTo(54, 122);
+    ctx.lineTo(38, 122);
+    ctx.closePath();
+    ctx.fill();
+    // Painted white bicycle pavement icon (two wheels + diamond frame + handlebars)
+    ctx.strokeStyle = '#f4f8ff';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.arc(64, 290, 22, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(64, 386, 22, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(64, 290);
+    ctx.lineTo(64, 386);
+    ctx.moveTo(46, 314);
+    ctx.lineTo(82, 314);
+    ctx.stroke();
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return tex;
+  };
+
+  if (blueprint.bikeLanes.length > 0) {
+    const bikeLaneTex = createBikeLaneTexture();
+    const bikeLaneMat = new THREE.MeshStandardMaterial({
+      map: bikeLaneTex,
+      roughness: 0.72,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+    const bikeLaneGeos: THREE.BufferGeometry[] = [];
+    for (const bl of blueprint.bikeLanes) {
+      const dx = bl.x2 - bl.x1;
+      const dz = bl.z2 - bl.z1;
+      const len = Math.hypot(dx, dz);
+      const xm = (bl.x1 + bl.x2) * 0.5;
+      const zm = (bl.z1 + bl.z2) * 0.5;
+      const isHoriz = Math.abs(dx) > Math.abs(dz);
+      const segs = Math.max(8, Math.round(len / 5));
+      const geo = new THREE.PlaneGeometry(bl.width, len, 1, segs);
+      scaleGeoUvs(geo, 1, Math.max(1, len / 18));
+      geo.rotateX(-Math.PI * 0.5);
+      if (isHoriz) geo.rotateY(Math.PI * 0.5);
+      drapeRibbonOnTerrain(geo, xm, zm, 0.056, 'mainland');
+      geo.translate(xm, 0, zm);
+      bikeLaneGeos.push(geo);
+    }
+    addMergedGroup(root, bikeLaneGeos, bikeLaneMat, false, true);
+  }
+
+  if (blueprint.parkingBays.length > 0) {
+    const parkingLineMat = new THREE.MeshStandardMaterial({
+      color: 0xeef3fa,
+      roughness: 0.66,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+    const parkGeos: THREE.BufferGeometry[] = [];
+    for (const bay of blueprint.parkingBays) {
+      const isHoriz = Math.abs(Math.sin(bay.yaw)) > 0.5;
+      const halfL = bay.length * 0.5;
+      const halfW = bay.width * 0.5;
+      // Outer dashed lane border line + front/rear parallel-parking T-ticks!
+      const nearestAx = blueprint.avenueXs.reduce((best, ax) =>
+        Math.abs(ax - bay.x) < Math.abs(best - bay.x) ? ax : best,
+      );
+      const innerSignX = Math.sign(nearestAx - bay.x) || 1;
+      const parts: [number, number, number, number][] = isHoriz
+        ? [
+            // Horizontal street bay (length along X, width along Z)
+            [bay.x, bay.z - halfW, bay.length, 0.14], // inner lane border
+            [bay.x - halfL, bay.z, 0.16, bay.width], // west tick
+            [bay.x + halfL, bay.z, 0.16, bay.width], // east tick
+          ]
+        : [
+            // Vertical avenue bay (length along Z, width along X)
+            [bay.x + innerSignX * halfW, bay.z, 0.14, bay.length],
+            [bay.x, bay.z - halfL, bay.width, 0.16], // north tick
+            [bay.x, bay.z + halfL, bay.width, 0.16], // south tick
+          ];
+      for (const [px, pz, pw, pd] of parts) {
+        const g = new THREE.PlaneGeometry(pw, pd, 1, 1);
+        g.rotateX(-Math.PI * 0.5);
+        drapeRibbonOnTerrain(g, px, pz, 0.058, 'mainland');
+        g.translate(px, 0, pz);
+        parkGeos.push(g);
+      }
+    }
+    addMergedGroup(root, parkGeos, parkingLineMat, false, false);
+  }
+
   // Terrain-draped 4x4 subdivided intersection pads (1 merged draw call — hugs curved hills with zero flat ledges!)
   // & slope-aligned instanced crosswalk stripes (1 draw call across all 81 intersections!)
   const stripeMat = new THREE.MeshStandardMaterial({
@@ -2657,7 +2783,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       for (const mat of windowMaterials) {
         mat.emissiveIntensity = winIntensity;
       }
-      const lampIntensity = 0.3 + nightFactor * 2.6;
+      const lampIntensity = 0.35 + nightFactor * 4.2;
       for (const mat of streetLampMaterials) {
         mat.emissiveIntensity = lampIntensity;
       }

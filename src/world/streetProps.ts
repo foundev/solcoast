@@ -846,22 +846,74 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
     loungerGroups.push(lounger);
   }
 
-  // 7. Additive Streetlamp Light Halos (batched into 1 single THREE.Points draw call instead of 350+ Sprites!)
-  const haloPositions = new Float32Array(blueprint.streetLights.length * 3);
-  const haloColors = new Float32Array(blueprint.streetLights.length * 3);
+  // 7. Additive Streetlamp Light Halos (1 THREE.Points draw call), Ground Light-Pool Decals (1 InstancedMesh!),
+  //    and a Dynamic Pool of 8 REAL Three.js PointLights tracking the 8 closest lamps to the player at night!
+  const slCount = blueprint.streetLights.length;
+  const haloPositions = new Float32Array(slCount * 3);
+  const haloColors = new Float32Array(slCount * 3);
   const haloTmpCol = new THREE.Color();
-  for (let i = 0; i < blueprint.streetLights.length; i++) {
+
+  // Precomputed world-space lamp head positions for ultra-fast nearest-8 PointLight assignment every frame
+  const lampHeads: { x: number; y: number; z: number; color: number }[] = [];
+
+  const poolGeo = new THREE.PlaneGeometry(11.5, 11.5);
+  poolGeo.rotateX(-Math.PI * 0.5);
+  const poolMat = new THREE.MeshBasicMaterial({
+    map: glowTex,
+    transparent: true,
+    opacity: 0.0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  });
+  const groundPoolsInst = new THREE.InstancedMesh(poolGeo, poolMat, Math.max(1, slCount));
+  groundPoolsInst.frustumCulled = false;
+  groundPoolsInst.visible = false;
+
+  for (let i = 0; i < slCount; i++) {
     const sl = blueprint.streetLights[i];
-    const dx = Math.sin(sl.yaw) * 1.35;
-    const dz = Math.cos(sl.yaw) * 1.35;
-    haloPositions[i * 3 + 0] = sl.x + dx;
-    haloPositions[i * 3 + 1] = sl.y + 6.5;
-    haloPositions[i * 3 + 2] = sl.z + dz;
+    const dx = Math.sin(sl.yaw) * 1.45;
+    const dz = Math.cos(sl.yaw) * 1.45;
+    const hx = sl.x + dx;
+    const hy = sl.y + 6.45;
+    const hz = sl.z + dz;
+    lampHeads.push({ x: hx, y: hy, z: hz, color: sl.color });
+
+    haloPositions[i * 3 + 0] = hx;
+    haloPositions[i * 3 + 1] = hy;
+    haloPositions[i * 3 + 2] = hz;
     haloTmpCol.setHex(sl.color);
     haloColors[i * 3 + 0] = haloTmpCol.r;
     haloColors[i * 3 + 1] = haloTmpCol.g;
     haloColors[i * 3 + 2] = haloTmpCol.b;
+
+    // Ground light pool directly on the street/sidewalk beneath each lamp head
+    const gy = getGroundHeight(hx, hz) + 0.09;
+    dummy.position.set(hx, gy, hz);
+    dummy.quaternion.copy(alignToTerrain(hx, hz, 0));
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    groundPoolsInst.setMatrixAt(i, dummy.matrix);
+    groundPoolsInst.setColorAt(i, haloTmpCol);
   }
+  groundPoolsInst.instanceMatrix.needsUpdate = true;
+  if (groundPoolsInst.instanceColor) groundPoolsInst.instanceColor.needsUpdate = true;
+  root.add(groundPoolsInst);
+
+  // Pool of 8 real dynamic PointLights that smoothly light up roads, cars, sidewalks, terraces & peds at night!
+  const STREET_POINT_LIGHT_COUNT = 8;
+  const streetPointLights: THREE.PointLight[] = [];
+  for (let i = 0; i < STREET_POINT_LIGHT_COUNT; i++) {
+    const pl = new THREE.PointLight(0xffdf9e, 0, 34, 1.55);
+    pl.visible = false;
+    root.add(pl);
+    streetPointLights.push(pl);
+  }
+  const nearestLampIdx = new Int32Array(STREET_POINT_LIGHT_COUNT);
+  const nearestLampDistSq = new Float32Array(STREET_POINT_LIGHT_COUNT);
+
   const haloGeo = new THREE.BufferGeometry();
   haloGeo.setAttribute('position', new THREE.BufferAttribute(haloPositions, 3));
   haloGeo.setAttribute('color', new THREE.BufferAttribute(haloColors, 3));
@@ -869,8 +921,8 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
     map: glowTex,
     vertexColors: true,
     transparent: true,
-    opacity: 0.35,
-    size: 5.5,
+    opacity: 0.45,
+    size: 6.2,
     sizeAttenuation: true,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
@@ -1009,6 +1061,12 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
       fallbackLoungersRoot.visible = opts.streetProps;
       bollardInst.visible = opts.streetProps;
       haloPoints.visible = opts.streetProps;
+      groundPoolsInst.visible = opts.streetProps;
+      if (!opts.streetProps) {
+        for (const pl of streetPointLights) {
+          pl.visible = false;
+        }
+      }
 
       if (!opts.fountainsAndBirds) {
         for (const gull of seagulls) {
@@ -1094,6 +1152,84 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
           culledProps.push({ obj: inst, x: sc.x, z: sc.z, maxDistSq: 145 * 145 });
         }
         disposeSubtree(fallbackCafesRoot);
+      }
+
+      // 5 New Real-City Streetscape Blender GLBs: Restaurant Terraces, Bike Racks, Bus Shelters, Parking Meters & Trash Bins!
+      const terraceSrc = propsMap.get('prop_terrace_patio');
+      if (terraceSrc && blueprint.terracePatios.length > 0) {
+        let sharedCandleMat: THREE.MeshStandardMaterial | null = null;
+        for (const tp of blueprint.terracePatios) {
+          const inst = terraceSrc.clone(true);
+          inst.position.set(tp.x, tp.y, tp.z);
+          inst.rotation.y = tp.yaw;
+          inst.traverse((obj) => {
+            if (!(obj instanceof THREE.Mesh)) return;
+            obj.castShadow = false;
+            obj.receiveShadow = true;
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            const cloned = mats.map((m) => {
+              if (!(m instanceof THREE.MeshStandardMaterial)) return m;
+              if (/TintCanopy/i.test(m.name)) {
+                return getTinted(m, tp.color);
+              }
+              if (/TerraceGlow/i.test(m.name)) {
+                if (!sharedCandleMat) {
+                  sharedCandleMat = m.clone();
+                  signMaterials.push(sharedCandleMat);
+                }
+                return sharedCandleMat;
+              }
+              return m;
+            });
+            obj.material = Array.isArray(obj.material) ? cloned : cloned[0];
+          });
+          gltfStreetPropsRoot.add(inst);
+          culledProps.push({ obj: inst, x: tp.x, z: tp.z, maxDistSq: 165 * 165 });
+        }
+      }
+
+      const shelterSrc = propsMap.get('prop_bus_shelter');
+      if (shelterSrc && blueprint.busShelters.length > 0) {
+        let sharedAdMat: THREE.MeshStandardMaterial | null = null;
+        for (const bs of blueprint.busShelters) {
+          const inst = shelterSrc.clone(true);
+          inst.position.set(bs.x, bs.y, bs.z);
+          inst.rotation.y = bs.yaw;
+          inst.traverse((obj) => {
+            if (!(obj instanceof THREE.Mesh)) return;
+            obj.castShadow = false;
+            obj.receiveShadow = true;
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            const cloned = mats.map((m) => {
+              if (m instanceof THREE.MeshStandardMaterial && /ShelterGlow/i.test(m.name)) {
+                if (!sharedAdMat) {
+                  sharedAdMat = m.clone();
+                  signMaterials.push(sharedAdMat);
+                }
+                return sharedAdMat;
+              }
+              return m;
+            });
+            obj.material = Array.isArray(obj.material) ? cloned : cloned[0];
+          });
+          gltfStreetPropsRoot.add(inst);
+          culledProps.push({ obj: inst, x: bs.x, z: bs.z, maxDistSq: 180 * 180 });
+        }
+      }
+
+      const bikeRackSrc = propsMap.get('prop_bike_rack');
+      if (bikeRackSrc && blueprint.bikeRacks.length > 0) {
+        instanceGltfProp(bikeRackSrc, blueprint.bikeRacks);
+      }
+
+      const meterSrc = propsMap.get('prop_parking_meter');
+      if (meterSrc && blueprint.parkingMeters.length > 0) {
+        instanceGltfProp(meterSrc, blueprint.parkingMeters);
+      }
+
+      const trashSrc = propsMap.get('prop_trash_bin');
+      if (trashSrc && blueprint.trashBins.length > 0) {
+        instanceGltfProp(trashSrc, blueprint.trashBins);
       }
 
       const bollardSrc = propsMap.get('prop_bollard');
@@ -1280,18 +1416,72 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
         }
       }
 
-      // Brighten neon hotel marquees, billboards & single-draw streetlamp halos dramatically at dusk/night
+      // Brighten neon hotel marquees, billboards, terrace candles, bus-shelter ads & streetlamps at dusk/night!
       if (Math.abs(nightFactor - lastSignNight) > 0.002) {
         lastSignNight = nightFactor;
-        const signGlow = 0.35 + nightFactor * 1.15;
+        const signGlow = 0.35 + nightFactor * 1.45;
         for (const sm of signMaterials) {
           sm.emissiveIntensity = signGlow;
         }
       }
-      haloPoints.visible = gfxStreetPropsEnabled && nightFactor > 0.05;
+      const lampsActive = nightFactor > 0.04;
+      haloPoints.visible = gfxStreetPropsEnabled && lampsActive;
       if (haloPoints.visible) {
-        haloPointsMat.opacity = 0.14 + nightFactor * 0.65;
-        haloPointsMat.size = 4.2 + nightFactor * 4.8;
+        haloPointsMat.opacity = 0.22 + nightFactor * 0.72;
+        haloPointsMat.size = 5.4 + nightFactor * 5.8;
+      }
+      groundPoolsInst.visible = gfxStreetPropsEnabled && lampsActive;
+      if (groundPoolsInst.visible) {
+        poolMat.opacity = nightFactor * 0.42;
+      }
+
+      // Dynamically move the 8 pooled REAL Three.js PointLights to the 8 nearest streetlamps around the player!
+      if (lampsActive && lampHeads.length > 0) {
+        const activeCount = gfxStreetPropsEnabled ? STREET_POINT_LIGHT_COUNT : 4;
+        const maxRangeSq = 120 * 120;
+        for (let k = 0; k < activeCount; k++) {
+          nearestLampIdx[k] = -1;
+          nearestLampDistSq[k] = maxRangeSq;
+        }
+        for (let i = 0; i < lampHeads.length; i++) {
+          const lh = lampHeads[i];
+          const dx = lh.x - focusX;
+          const dz = lh.z - focusZ;
+          const dSq = dx * dx + dz * dz;
+          if (dSq >= nearestLampDistSq[activeCount - 1]) continue;
+          // Insert into sorted top-K nearest array
+          let pos = activeCount - 1;
+          while (pos > 0 && dSq < nearestLampDistSq[pos - 1]) {
+            nearestLampDistSq[pos] = nearestLampDistSq[pos - 1];
+            nearestLampIdx[pos] = nearestLampIdx[pos - 1];
+            pos--;
+          }
+          nearestLampDistSq[pos] = dSq;
+          nearestLampIdx[pos] = i;
+        }
+
+        const baseIntensity = Math.pow(nightFactor, 0.85) * 38.0;
+        for (let k = 0; k < STREET_POINT_LIGHT_COUNT; k++) {
+          const pl = streetPointLights[k];
+          const idx = k < activeCount ? nearestLampIdx[k] : -1;
+          if (idx >= 0) {
+            const lh = lampHeads[idx];
+            pl.position.set(lh.x, lh.y - 0.15, lh.z);
+            pl.color.setHex(lh.color);
+            // Smooth fade-out at outer edge of 120m radius so lights never pop abruptly
+            const distFade = Math.max(0, 1 - Math.sqrt(nearestLampDistSq[k]) / 120);
+            pl.intensity = baseIntensity * Math.min(1, distFade * 2.2);
+            pl.visible = pl.intensity > 0.25;
+          } else {
+            pl.visible = false;
+            pl.intensity = 0;
+          }
+        }
+      } else {
+        for (let k = 0; k < STREET_POINT_LIGHT_COUNT; k++) {
+          streetPointLights[k].visible = false;
+          streetPointLights[k].intensity = 0;
+        }
       }
 
       // Animate nearby circling coastal seagulls (distance-culled & toggleable!)
