@@ -195,6 +195,19 @@ export function createInitialPlayerState(startingVehicle: VehicleState | null): 
   };
 }
 
+export interface SolidCruiserObstacle {
+  id: number;
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  vx: number;
+  vz: number;
+  speed: number;
+  modelKind?: 'suv' | 'ev' | 'gt';
+}
+
 const _playerTcHull: OrientedCarHull = {
   x: 0,
   z: 0,
@@ -204,6 +217,85 @@ const _playerTcHull: OrientedCarHull = {
   halfWidth: 1.06,
   halfLength: 2.28,
 };
+
+const _playerCruiserHull: OrientedCarHull = {
+  x: 0,
+  z: 0,
+  yaw: 0,
+  vx: 0,
+  vz: 0,
+  halfWidth: 1.08,
+  halfLength: 2.42,
+};
+
+function fillCruiserHull(c: SolidCruiserObstacle, out: OrientedCarHull): OrientedCarHull {
+  out.x = c.x;
+  out.z = c.z;
+  out.yaw = c.yaw;
+  out.vx = c.vx;
+  out.vz = c.vz;
+  if (c.modelKind === 'suv') {
+    out.halfWidth = 1.08;
+    out.halfLength = 2.42;
+  } else {
+    out.halfWidth = 1.02;
+    out.halfLength = 2.30;
+  }
+  return out;
+}
+
+/**
+ * Resolves solid oriented-hull collisions between the on-foot player and all active police
+ * cruisers (both pursuit units and ambient patrol cars). Called inside `stepPlayerOnFoot` AND
+ * immediately after `pursuit.update()` so moving police cruisers never overlap or ghost through
+ * a stationary or running player!
+ */
+export function resolvePlayerAgainstCruisers(
+  p: PlayerState,
+  policeCruisers: readonly SolidCruiserObstacle[],
+  colliders: AABB[],
+  propObbs: OBB2D[] = [],
+): boolean {
+  if (p.rapierControlled || policeCruisers.length === 0) return false;
+  const radius = 0.34;
+  let anyHit = false;
+  for (let pass = 0; pass < 2; pass++) {
+    let passHit = false;
+    for (let ci = 0; ci < policeCruisers.length; ci++) {
+      const c = policeCruisers[ci];
+      if (!c.active) continue;
+      const dxc = p.x - c.x;
+      const dzc = p.z - c.z;
+      if (dxc * dxc + dzc * dzc > 20) continue;
+      fillCruiserHull(c, _playerCruiserHull);
+      const hit = resolveCircleOrientedCar(p.x, p.z, radius, _playerCruiserHull);
+      if (hit.hit) {
+        anyHit = true;
+        passHit = true;
+        const impact = applyCarHitToHuman(p, _playerCruiserHull, hit, true);
+        if (impact > 2.2) {
+          c.speed *= 0.45;
+        }
+      }
+    }
+    if (!passHit) break;
+    forEachNearbyAABB(colliders, p.x, p.z, radius + 0.5, (box) => {
+      const res = resolveCircleAABB(p.x, p.z, radius, box);
+      if (res.hit) {
+        p.x += res.dx;
+        p.z += res.dz;
+      }
+    });
+    forEachNearbyOBB(propObbs, p.x, p.z, radius + 0.5, (obb) => {
+      const res = resolveCircleOBB(p.x, p.z, radius, obb);
+      if (res.hit) {
+        p.x += res.dx;
+        p.z += res.dz;
+      }
+    });
+  }
+  return anyHit;
+}
 
 export function stepPlayerOnFoot(
   p: PlayerState,
@@ -216,6 +308,7 @@ export function stepPlayerOnFoot(
   propObbs: OBB2D[] = [],
   activeTrafficCount?: number,
   activePedCount?: number,
+  policeCruisers: readonly SolidCruiserObstacle[] = [],
 ): void {
   const safeDt = clamp(dt, 0.001, 0.05);
   p.lastImpactSpeed = 0;
@@ -339,6 +432,22 @@ export function stepPlayerOnFoot(
         const impact = applyCarHitToHuman(p, _playerTcHull, hit, true);
         if (impact > 2.2) {
           tc.speed *= 0.35;
+        }
+      }
+    }
+
+    for (let ci = 0; ci < policeCruisers.length; ci++) {
+      const c = policeCruisers[ci];
+      if (!c.active) continue;
+      const dxc = p.x - c.x;
+      const dzc = p.z - c.z;
+      if (dxc * dxc + dzc * dzc > 20) continue;
+      fillCruiserHull(c, _playerCruiserHull);
+      const hit = resolveCircleOrientedCar(p.x, p.z, radius, _playerCruiserHull);
+      if (hit.hit) {
+        const impact = applyCarHitToHuman(p, _playerCruiserHull, hit, true);
+        if (impact > 2.2) {
+          c.speed *= 0.45;
         }
       }
     }

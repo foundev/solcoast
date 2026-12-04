@@ -23,6 +23,7 @@ import {
   createInitialPlayerState,
   createPlayerMesh,
   findNearestVehicle,
+  resolvePlayerAgainstCruisers,
   stepPlayerOnFoot,
   type PlayerState,
 } from './entities/player';
@@ -2113,7 +2114,7 @@ async function bootstrap(): Promise<void> {
             hud.showToast(indoorPursuitEv.message, 'info');
           }
         }
-        pursuitRenderer.sync(pursuit, elapsed, dt);
+        pursuitRenderer.sync(pursuit, elapsed, dt, skyRes.nightFactor);
         sound.updatePoliceSiren(false, elapsed, 0, 0, pursuit.heatLevel);
         sound.updateHelicopterRotor(false, 0, 0);
         crashEffects.update(dt);
@@ -2677,6 +2678,8 @@ async function bootstrap(): Promise<void> {
 
     // 3. Now step player (using up-to-date car positions so traffic can NEVER move onto/through the player!)
     const outdoorSwingEvents: CombatEvent[] = [];
+    const activePoliceCruisers = pursuit.fillActiveCruisers([]);
+
     if (activeVehicle) {
       player.x = activeVehicle.x;
       player.y = activeVehicle.y;
@@ -2701,6 +2704,7 @@ async function bootstrap(): Promise<void> {
         blueprint.propObbs,
         activeTrafficCount,
         activePedCount,
+        activePoliceCruisers,
       );
       if ((snap.punchPressed || snap.heavyAttackPressed) && player.koTimer <= 0) {
         const attacked = startPlayerAttack(
@@ -2800,6 +2804,7 @@ async function bootstrap(): Promise<void> {
           dangerPulses,
           activeCount: activePedCount,
           activeTrafficCount,
+          policeCruisers: activePoliceCruisers,
           playerTarget: {
             x: player.x,
             z: player.z,
@@ -2832,7 +2837,7 @@ async function bootstrap(): Promise<void> {
 
     // Step real Rapier3D WASM 11-limb articulated ragdolls & 3-stage physical get-ups only when needed!
     if (ragdollWorld && (ragdollWorld.hasActiveRagdolls() || (graphicsSettings.rapierRagdolls && needsRagdollWorld))) {
-      ragdollWorld.syncVehicles(vehicles, trafficCars, player.x, player.z);
+      ragdollWorld.syncVehicles(vehicles, trafficCars, player.x, player.z, activePoliceCruisers);
 
       // Spawn player Rapier3D ragdoll if knocked by oncoming traffic while on foot
       if (graphicsSettings.rapierRagdolls && player.vehicleId === null && player.pendingRagdollImpact) {
@@ -3030,6 +3035,31 @@ async function bootstrap(): Promise<void> {
         playerVz: activeVehicle ? activeVehicle.vz : player.vz,
       },
     );
+
+    // Post-pursuit solid hull pass: prevent moving police cruisers from overlapping a stationary
+    // or running player, and keep cruisers from phasing through parked fleet vehicles!
+    pursuit.fillActiveCruisers(activePoliceCruisers);
+    if (!activeVehicle) {
+      const hitCruiserPost = resolvePlayerAgainstCruisers(
+        player,
+        activePoliceCruisers,
+        blueprint.colliders,
+        blueprint.propObbs,
+      );
+      if (hitCruiserPost && player.lastImpactSpeed > 3.5) {
+        sound.playImpact('body', clamp(player.lastImpactSpeed / 12, 0.35, 1.0));
+        cameraCtrl.addImpactShake(clamp(player.lastImpactSpeed * 0.024, 0.12, 0.4));
+      }
+    } else {
+      pursuit.resolveVehicleCruiserCollision(activeVehicle, false);
+      player.x = activeVehicle.x;
+      player.z = activeVehicle.z;
+    }
+    for (let vi = 0; vi < vehicles.length; vi++) {
+      const v = vehicles[vi];
+      if (activeVehicle && v.id === activeVehicle.id) continue;
+      pursuit.resolveVehicleCruiserCollision(v, true);
+    }
     if (pursuitEvent) {
       if (pursuitEvent.type === 'busted') {
         const fine = pursuitEvent.fineCash ?? 250;
@@ -3157,7 +3187,7 @@ async function bootstrap(): Promise<void> {
     boatMeshes.update(elapsed, dt, skyRes.nightFactor, player.x, player.z);
     beaconRenderer.update(elapsed, missions, null);
     worldActivityVisuals.update(elapsed, worldActivities, player.x, player.z);
-    pursuitRenderer.sync(pursuit, elapsed, dt);
+    pursuitRenderer.sync(pursuit, elapsed, dt, skyRes.nightFactor);
     if (pursuit.heatLevel > 0 && pursuit.phase !== 'dispatched' && pursuit.nearestChasingCruiser) {
       const nc = pursuit.nearestChasingCruiser;
       const sirenSp = computeSpatialPanGain(player.x, player.z, cameraCtrl.yaw, nc.x, nc.z, 135);

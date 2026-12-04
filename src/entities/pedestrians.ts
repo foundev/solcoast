@@ -58,6 +58,17 @@ export interface PedestrianStepContext {
   dangerPulses?: readonly PedestrianDangerPulse[];
   activeCount?: number;
   activeTrafficCount?: number;
+  policeCruisers?: readonly {
+    active: boolean;
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    vx: number;
+    vz: number;
+    speed: number;
+    modelKind?: 'suv' | 'ev' | 'gt';
+  }[];
   playerTarget?: { x: number; z: number; onFoot: boolean; alive: boolean } | null;
 }
 
@@ -894,6 +905,8 @@ export function stepPedestrians(
         _pedTcHull.yaw = tc.yaw;
         _pedTcHull.vx = tc.vx;
         _pedTcHull.vz = tc.vz;
+        _pedTcHull.halfWidth = 1.04;
+        _pedTcHull.halfLength = 2.24;
         const hit = resolveCircleOrientedCar(p.x, p.z, pedRadius, _pedTcHull);
         if (hit.hit) {
           const impact = applyCarHitToHuman(p, _pedTcHull, hit, false);
@@ -902,6 +915,33 @@ export function stepPedestrians(
           }
         }
       });
+    }
+
+    // Solid oriented hull collisions against ALL active police cruisers (pursuit + ambient patrol)
+    const policeCruisers = context?.policeCruisers;
+    if (isNearFocus && policeCruisers && policeCruisers.length > 0) {
+      for (let ci = 0; ci < policeCruisers.length; ci++) {
+        const c = policeCruisers[ci];
+        if (!c.active) continue;
+        if (p.ragdollMode === 'airborne' && p.y > c.y + 2.2) continue;
+        const dxc = p.x - c.x;
+        const dzc = p.z - c.z;
+        if (dxc * dxc + dzc * dzc > 16) continue;
+        _pedTcHull.x = c.x;
+        _pedTcHull.z = c.z;
+        _pedTcHull.yaw = c.yaw;
+        _pedTcHull.vx = c.vx;
+        _pedTcHull.vz = c.vz;
+        _pedTcHull.halfWidth = c.modelKind === 'suv' ? 1.08 : 1.02;
+        _pedTcHull.halfLength = c.modelKind === 'suv' ? 2.42 : 2.30;
+        const hit = resolveCircleOrientedCar(p.x, p.z, pedRadius, _pedTcHull);
+        if (hit.hit) {
+          const impact = applyCarHitToHuman(p, _pedTcHull, hit, false);
+          if (impact > 2.2) {
+            c.speed *= 0.55;
+          }
+        }
+      }
     }
 
     if (p.knockedOut) {

@@ -3,6 +3,11 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { AABB } from '../src/core/math';
 import {
+  createInitialPlayerState,
+  resolvePlayerAgainstCruisers,
+  stepPlayerOnFoot,
+} from '../src/entities/player';
+import {
   HOSPITAL_RELEASE,
   PursuitManager,
   getDistrictPoliceProfile,
@@ -287,10 +292,77 @@ describe('Sol Coast Metro Police — Realistic LOS, Escape & Hospital Clearance'
     expect(ev?.type).toBe('helicopter-deployed');
     expect(pursuit.helicopter.rotorAngle).toBeGreaterThan(startRotor);
     expect(pursuit.helicopter.y).toBeGreaterThan(30);
+    // Realistic tightly-bounded searchlight ground cone (no oversized 34m flat blob!)
+    expect(pursuit.helicopter.spotRadius).toBeGreaterThanOrEqual(7);
+    expect(pursuit.helicopter.spotRadius).toBeLessThanOrEqual(12);
 
     // Clearing heat (escape / hospital / busted) stands Air-1 down immediately
     pursuit.clearHeat();
     expect(pursuit.helicopter.active).toBe(false);
+  });
+
+  it('blocks on-foot player cleanly outside active police cruiser hulls and pushes out moving cruisers', () => {
+    const pursuit = new PursuitManager();
+    // Place an active stationary SUV cruiser at (100, 100) facing north (yaw = 0)
+    const suv = pursuit.patrolCruisers[0];
+    suv.active = true;
+    suv.modelKind = 'suv';
+    suv.x = 100;
+    suv.y = 0;
+    suv.z = 100;
+    suv.yaw = 0;
+    suv.speed = 0;
+    suv.vx = 0;
+    suv.vz = 0;
+
+    const activeCruisers = pursuit.fillActiveCruisers([]);
+    expect(activeCruisers.length).toBeGreaterThan(0);
+
+    // Player starts 3.2m behind the cruiser and sprints straight north (forward = 1, cameraYaw = 0 -> -Z)
+    const player = createInitialPlayerState(null);
+    player.x = 100;
+    player.z = 103.2;
+    player.yaw = 0;
+    for (let i = 0; i < 45; i++) {
+      stepPlayerOnFoot(
+        player,
+        { forward: 1, right: 0, sprint: true, jump: false, cameraYaw: 0 },
+        1 / 60,
+        [],
+        [],
+        [],
+        [],
+        [],
+        0,
+        0,
+        activeCruisers,
+      );
+    }
+    // Player MUST be physically blocked outside the SUV's rear bumper (halfLength 2.42 + player radius 0.34 = 2.76m)!
+    expect(player.z).toBeGreaterThanOrEqual(suv.z + 2.68);
+
+    // Now test post-pursuit collision when a moving cruiser drives onto a stationary player
+    const cruiser2 = pursuit.cruisers[0];
+    cruiser2.active = true;
+    cruiser2.modelKind = 'ev';
+    cruiser2.x = 120;
+    cruiser2.y = 0;
+    cruiser2.z = 120;
+    cruiser2.yaw = 0;
+    cruiser2.speed = 10;
+    cruiser2.vx = 0;
+    cruiser2.vz = -10;
+    pursuit.fillActiveCruisers(activeCruisers);
+
+    const victim = createInitialPlayerState(null);
+    victim.x = 120.2;
+    victim.z = 119.5; // overlapping inside cruiser hood!
+    const pushed = resolvePlayerAgainstCruisers(victim, activeCruisers, []);
+    expect(pushed).toBe(true);
+    // Victim must be pushed cleanly outside the cruiser's oriented hull!
+    const dx = Math.abs(victim.x - cruiser2.x);
+    const dz = Math.abs(victim.z - cruiser2.z);
+    expect(dx >= 1.28 || dz >= 2.55).toBe(true);
   });
 
   it('includes all custom Blender police GLBs and neural TTS police voice/SFX MP3 assets on disk', () => {

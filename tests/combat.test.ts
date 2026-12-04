@@ -731,11 +731,14 @@ describe('Hit Points, Punching & Melee Combat System', () => {
         for (const boneName of ['Head', 'Spine2', 'Hips', 'LeftHand', 'RightHand', 'LeftFoot', 'RightFoot']) {
           const p = wp(boneName);
           expect(p.y, `pitch=${pitch.toFixed(2)} ${boneName} must stay above pavement`).toBeGreaterThanOrEqual(0.03);
-          expect(p.y, `pitch=${pitch.toFixed(2)} ${boneName} must not stick up in the air`).toBeLessThanOrEqual(0.36);
+          expect(p.y, `pitch=${pitch.toFixed(2)} ${boneName} must not stick up in the air`).toBeLessThanOrEqual(0.32);
         }
+        // Sneakers/feet must rest flush on pavement (never floating 25cm in the air!)
+        expect(wp('LeftFoot').y).toBeLessThanOrEqual(0.14);
+        expect(wp('RightFoot').y).toBeLessThanOrEqual(0.14);
       }
 
-      // 3. Vector-aimed get-up 'kneel' stage must be 100% left/right symmetric (zero mirrored Euler arm-twist bugs!)
+      // 3. Vector-aimed get-up 'kneel' & 'crouch' stages must stay symmetric & evenly grounded (zero flamingo leg!)
       tumblePivot.position.y = 0.92;
       tumblePivot.rotation.set(0, 0, 0);
       const kneel = buildGetUpStageQuats(avatar, rest.quats, 'kneel');
@@ -750,6 +753,15 @@ describe('Hit Points, Punching & Melee Combat System', () => {
       const krh = wp('RightHand');
       expect(Math.abs(klh.y - krh.y)).toBeLessThan(0.04);
       expect(Math.abs(klh.x + krh.x)).toBeLessThan(0.04);
+
+      const crouch = buildGetUpStageQuats(avatar, rest.quats, 'crouch');
+      for (const [k, q] of crouch) {
+        const b = avatar.getObjectByName(k);
+        if (b) b.quaternion.copy(q);
+      }
+      hips.position.y = rest.hipsPos.y * 0.72;
+      entityRoot.updateMatrixWorld(true);
+      expect(Math.abs(wp('LeftFoot').y - wp('RightFoot').y)).toBeLessThan(0.05);
 
       // 4. Gimbal-lock-free cone clamping bounds extreme rotations symmetrically without flipping
       const qRest = new THREE.Quaternion();

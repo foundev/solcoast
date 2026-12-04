@@ -49,6 +49,15 @@ interface GetUpSnapshot {
   restQuats: Map<string, THREE.Quaternion>;
 }
 
+interface RapierConeConstraint {
+  parent: RAPIER.RigidBody;
+  child: RAPIER.RigidBody;
+  /** Ideal relative rotation from parent body to child body in clean standing bind rest pose */
+  restRel: THREE.Quaternion;
+  maxAngle: number;
+  stiffness: number;
+}
+
 interface ActiveRagdoll {
   id: string;
   isPlayer: boolean;
@@ -65,6 +74,7 @@ interface ActiveRagdoll {
   settleTimer: number;
   limbs: LimbBinding[];
   joints: RAPIER.ImpulseJoint[];
+  coneConstraints: RapierConeConstraint[];
   groundColliderBody: RAPIER.RigidBody | null;
   getUp: GetUpSnapshot | null;
   getUpElapsed: number;
@@ -92,34 +102,26 @@ const RAGDOLL_GROUP = (0x0004 << 16) | (0x0001 | 0x0002);
 const MAX_ACTIVE_RAGDOLLS = 6;
 const FIXED_STEP = 1 / 60;
 
-// Gimbal-lock-free, 100% left/right symmetric anatomical cone limits (max angular deviation from clean bind rest pose!)
-// Prevents broken necks, hyperextended spines, and pretzel-twisted shoulders on mirrored RPM bone axes!
+// Only cap extreme >90° head/neck over-twist — torso, arms & legs stay 1:1 locked to their real
+// ground-colliding Rapier capsules (with Rapier's own revolute knee/elbow hinges!) so ZERO limbs
+// ever lift off the pavement, arch into crab-bridges, or hoist the hips into the sky!
 const BONE_CONE_LIMITS: Record<string, { maxAngle: number; muscleTone: number }> = {
-  Spine: { maxAngle: 0.56, muscleTone: 0.2 },
-  Head: { maxAngle: 0.48, muscleTone: 0.28 },
-  LeftArm: { maxAngle: 1.25, muscleTone: 0.22 },
-  RightArm: { maxAngle: 1.25, muscleTone: 0.22 },
-  LeftForeArm: { maxAngle: 1.55, muscleTone: 0.2 },
-  RightForeArm: { maxAngle: 1.55, muscleTone: 0.2 },
-  LeftUpLeg: { maxAngle: 1.15, muscleTone: 0.18 },
-  RightUpLeg: { maxAngle: 1.15, muscleTone: 0.18 },
-  LeftLeg: { maxAngle: 1.75, muscleTone: 0.16 },
-  RightLeg: { maxAngle: 1.75, muscleTone: 0.16 },
+  Head: { maxAngle: 1.05, muscleTone: 0.0 },
 };
 
-// Soft-tissue ground clearance radius per landmark bone (prevents heads, elbows, knees & feet clipping underground!)
+// Exact bone-to-skin ground contact radii (keeps body resting FLUSH on pavement with zero floating or burial!)
 const FLOOR_LANDMARKS: readonly [string, number][] = [
-  ['Hips', 0.11],
-  ['Spine2', 0.12],
-  ['Head', 0.105],
-  ['LeftForeArm', 0.06],
-  ['LeftHand', 0.05],
-  ['RightForeArm', 0.06],
-  ['RightHand', 0.05],
-  ['LeftLeg', 0.075],
-  ['LeftFoot', 0.06],
-  ['RightLeg', 0.075],
-  ['RightFoot', 0.06],
+  ['Hips', 0.085],
+  ['Spine2', 0.095],
+  ['Head', 0.085],
+  ['LeftForeArm', 0.038],
+  ['LeftHand', 0.028],
+  ['RightForeArm', 0.038],
+  ['RightHand', 0.028],
+  ['LeftLeg', 0.055],
+  ['LeftFoot', 0.045],
+  ['RightLeg', 0.055],
+  ['RightFoot', 0.045],
 ];
 
 // Reusable scratch math objects (zero per-frame GC allocations!)
@@ -134,10 +136,8 @@ const _qBody = new THREE.Quaternion();
 const _qBoneWorld = new THREE.Quaternion();
 const _qParentWorld = new THREE.Quaternion();
 const _qTmp = new THREE.Quaternion();
-const _qRel = new THREE.Quaternion();
-const _qSplit = new THREE.Quaternion();
-const _qId = new THREE.Quaternion();
-const _eul = new THREE.Euler(0, 0, 0, 'XYZ');
+const _qDes = new THREE.Quaternion();
+const _qErr = new THREE.Quaternion();
 
 /**
  * Gimbal-lock-free angular cone clamping relative to a clean bind-pose quaternion `restQ`.
@@ -319,6 +319,7 @@ export class RagdollPhysicsWorld {
     trafficCars: TrafficCarState[],
     focusX: number,
     focusZ: number,
+    policeCruisers: readonly { id: number; active: boolean; x: number; y: number; z: number; yaw: number }[] = [],
   ): void {
     const syncCar = (key: string, x: number, y: number, z: number, yaw: number) => {
       let rig = this.carRigs.get(key);
@@ -367,18 +368,28 @@ export class RagdollPhysicsWorld {
       syncCar(`v:${v.id}`, v.x, v.y, v.z, v.yaw);
     }
 
-    // Only keep kinematic colliders active for nearby AI traffic cars (within 95m)
-    const activeTrafficKeys = new Set<string>();
+    // Only keep kinematic colliders active for nearby AI traffic cars & police cruisers (within 95m)
+    const activeDynamicKeys = new Set<string>();
     for (const tc of trafficCars) {
       const dSq = (tc.x - focusX) * (tc.x - focusX) + (tc.z - focusZ) * (tc.z - focusZ);
       if (dSq <= 95 * 95) {
         const key = `t:${tc.id}`;
-        activeTrafficKeys.add(key);
+        activeDynamicKeys.add(key);
         syncCar(key, tc.x, tc.y, tc.z, tc.yaw);
       }
     }
+    for (let ci = 0; ci < policeCruisers.length; ci++) {
+      const c = policeCruisers[ci];
+      if (!c.active) continue;
+      const dSq = (c.x - focusX) * (c.x - focusX) + (c.z - focusZ) * (c.z - focusZ);
+      if (dSq <= 95 * 95) {
+        const key = `p:${ci}:${c.id}`;
+        activeDynamicKeys.add(key);
+        syncCar(key, c.x, c.y, c.z, c.yaw);
+      }
+    }
     for (const [key, rig] of this.carRigs) {
-      if (key.startsWith('t:') && !activeTrafficKeys.has(key)) {
+      if ((key.startsWith('t:') || key.startsWith('p:')) && !activeDynamicKeys.has(key)) {
         this.world.removeRigidBody(rig.body);
         this.carRigs.delete(key);
       }
@@ -541,21 +552,21 @@ export class RagdollPhysicsWorld {
       return body;
     };
 
-    // 11 articulated rigid bodies matching exact anatomical bone pivots (~76 kg total):
-    // Bind chest to Spine (pivoting at pSpine!) and head at pHead so visual mesh & physics colliders match 1:1!
-    const bHips = createLimb('Hips', hipsBone, pHips.clone().add(new THREE.Vector3(0, -0.06, 0)), pSpine, 0.13, 16, 0.7, 4.2);
-    const bChest = createLimb('Spine', spineBone, pSpine, pNeck, 0.15, 22, 0.7, 4.8);
-    const bHead = createLimb('Head', headBone, pHead, pHeadTop, 0.105, 5.5, 0.7, 5.8);
+    // 11 articulated rigid bodies matching exact anatomical bone pivots & natural limp ragdoll damping:
+    // Lower limb damping lets arms & legs fall naturally onto the pavement instead of hovering in T-pose!
+    const bHips = createLimb('Hips', hipsBone, pHips.clone().add(new THREE.Vector3(0, -0.05, 0)), pSpine, 0.10, 16, 0.55, 2.8);
+    const bChest = createLimb('Spine', spineBone, pSpine, pNeck, 0.115, 22, 0.55, 3.2);
+    const bHead = createLimb('Head', headBone, pHead, pHeadTop, 0.09, 5.5, 0.55, 3.8);
 
-    const bLArm = createLimb('LeftArm', lArm, pLArm, pLFore, 0.055, 2.8, 0.65, 5.2);
-    const bLFore = createLimb('LeftForeArm', lForeArm, pLFore, pLHand, 0.045, 2.0, 0.65, 5.6);
-    const bRArm = createLimb('RightArm', rArm, pRArm, pRFore, 0.055, 2.8, 0.65, 5.2);
-    const bRFore = createLimb('RightForeArm', rForeArm, pRFore, pRHand, 0.045, 2.0, 0.65, 5.6);
+    const bLArm = createLimb('LeftArm', lArm, pLArm, pLFore, 0.045, 2.8, 0.45, 1.8);
+    const bLFore = createLimb('LeftForeArm', lForeArm, pLFore, pLHand, 0.038, 2.0, 0.45, 2.0);
+    const bRArm = createLimb('RightArm', rArm, pRArm, pRFore, 0.045, 2.8, 0.45, 1.8);
+    const bRFore = createLimb('RightForeArm', rForeArm, pRFore, pRHand, 0.038, 2.0, 0.45, 2.0);
 
-    const bLUpLeg = createLimb('LeftUpLeg', lUpLeg, pLUpLeg, pLLeg, 0.08, 8.5, 0.68, 4.6);
-    const bLLeg = createLimb('LeftLeg', lLeg, pLLeg, pLFoot, 0.06, 4.5, 0.68, 5.0);
-    const bRUpLeg = createLimb('RightUpLeg', rUpLeg, pRUpLeg, pRLeg, 0.08, 8.5, 0.68, 4.6);
-    const bRLeg = createLimb('RightLeg', rLeg, pRLeg, pRFoot, 0.06, 4.5, 0.68, 5.0);
+    const bLUpLeg = createLimb('LeftUpLeg', lUpLeg, pLUpLeg, pLLeg, 0.068, 8.5, 0.5, 2.2);
+    const bLLeg = createLimb('LeftLeg', lLeg, pLLeg, pLFoot, 0.052, 4.5, 0.5, 2.4);
+    const bRUpLeg = createLimb('RightUpLeg', rUpLeg, pRUpLeg, pRLeg, 0.068, 8.5, 0.5, 2.2);
+    const bRLeg = createLimb('RightLeg', rLeg, pRLeg, pRFoot, 0.052, 4.5, 0.5, 2.4);
 
     // Helper: convert a world anchor point into a rigid body's exact local space
     const toLocal = (body: RAPIER.RigidBody, worldPt: THREE.Vector3) => {
@@ -574,10 +585,20 @@ export class RagdollPhysicsWorld {
     const addHinge = (
       a: RAPIER.RigidBody,
       b: RAPIER.RigidBody,
+      parentStart: THREE.Vector3,
       anchorWorld: THREE.Vector3,
+      childEnd: THREE.Vector3,
       minRad: number,
       maxRad: number,
     ) => {
+      // Shift limits by initial live-pose bend angle so mid-run/mid-kick spawns NEVER freeze bent knees/elbows!
+      const u = _vA.subVectors(anchorWorld, parentStart).normalize();
+      const v = _vB.subVectors(childEnd, anchorWorld).normalize();
+      const cross = _zDir.crossVectors(u, v);
+      const initialAngle = clamp(Math.atan2(refRight.dot(cross), clamp(u.dot(v), -1, 1)), -2.2, 2.2);
+      const lo = clamp(minRad - initialAngle, -2.6, 0.2);
+      const hi = clamp(maxRad - initialAngle, -0.2, 2.6);
+
       // Local +X of paired limb capsules is aligned with anatomical right/bend axis
       const jd = RAPIER.JointData.revolute(
         toLocal(a, anchorWorld),
@@ -585,7 +606,7 @@ export class RagdollPhysicsWorld {
         { x: 1, y: 0, z: 0 },
       );
       jd.limitsEnabled = true;
-      jd.limits = [minRad, maxRad];
+      jd.limits = lo <= hi ? [lo, hi] : [hi, lo];
       joints.push(this.world.createImpulseJoint(jd, a, b, true));
     };
 
@@ -593,23 +614,23 @@ export class RagdollPhysicsWorld {
     addSpherical(bHips, bChest, pSpine);
     addSpherical(bChest, bHead, pHead);
     addSpherical(bChest, bLArm, pLArm);
-    addHinge(bLArm, bLFore, pLFore, -0.08, 2.05);
+    addHinge(bLArm, bLFore, pLArm, pLFore, pLHand, -0.08, 2.05);
     addSpherical(bChest, bRArm, pRArm);
-    addHinge(bRArm, bRFore, pRFore, -0.08, 2.05);
+    addHinge(bRArm, bRFore, pRArm, pRFore, pRHand, -0.08, 2.05);
     addSpherical(bHips, bLUpLeg, pLUpLeg);
-    addHinge(bLUpLeg, bLLeg, pLLeg, -2.0, 0.06);
+    addHinge(bLUpLeg, bLLeg, pLUpLeg, pLLeg, pLFoot, -2.0, 0.06);
     addSpherical(bHips, bRUpLeg, pRUpLeg);
-    addHinge(bRUpLeg, bRLeg, pRLeg, -2.0, 0.06);
+    addHinge(bRUpLeg, bRLeg, pRUpLeg, pRLeg, pRFoot, -2.0, 0.06);
 
-    // Local terrain ground slab beneath this ragdoll (tracks exact sidewalk/dune/pier/causeway height!)
+    // Static terrain ground slab beneath this ragdoll (fixed body so real pavement friction stops sliding cleanly!)
     const gY = getGroundHeight(pHips.x, pHips.z);
     const groundBody = this.world.createRigidBody(
-      RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(pHips.x, gY - 0.5, pHips.z),
+      RAPIER.RigidBodyDesc.fixed().setTranslation(pHips.x, gY - 0.5, pHips.z),
     );
     this.world.createCollider(
-      RAPIER.ColliderDesc.cuboid(12, 0.5, 12)
-        .setFriction(0.9)
-        .setRestitution(0.08)
+      RAPIER.ColliderDesc.cuboid(24, 0.5, 24)
+        .setFriction(0.92)
+        .setRestitution(0.06)
         .setCollisionGroups(WORLD_GROUP),
       groundBody,
     );
@@ -647,11 +668,17 @@ export class RagdollPhysicsWorld {
 
       limb.body.setLinvel({ x: baseVx * mult, y: lift, z: baseVz * mult }, true);
       if (limb.key === 'Hips' || limb.key === 'Spine') {
+        // Impart natural tipping tumble torque along the impact direction so bodies tip cleanly
+        // flat onto the pavement instead of balancing upright on their hips!
+        const horizSpeed = Math.hypot(baseVx, baseVz);
+        const tipScale = impact.hitZone === 'bumper' ? -3.4 : 2.8;
+        const tipAxisX = horizSpeed > 0.2 ? (baseVz / horizSpeed) * tipScale : (Math.random() - 0.5) * 2.5;
+        const tipAxisZ = horizSpeed > 0.2 ? (-baseVx / horizSpeed) * tipScale : (Math.random() - 0.5) * 2.5;
         limb.body.setAngvel(
           {
-            x: (Math.random() - 0.5) * 2.0,
+            x: tipAxisX + (Math.random() - 0.5) * 0.8,
             y: spinYaw,
-            z: (Math.random() - 0.5) * 2.0,
+            z: tipAxisZ + (Math.random() - 0.5) * 0.8,
           },
           true,
         );
@@ -659,6 +686,58 @@ export class RagdollPhysicsWorld {
     }
 
     const cleanRest = getAvatarRestPose(avatarRoot);
+
+    // Build exact physics-space anatomical cone limits from the clean standing bind rest pose
+    // so Rapier itself prevents lawn-chair spine jackknifing and pretzel hip-folding while
+    // keeping every rigid body resting 100% flat on the pavement!
+    const coneConstraints: RapierConeConstraint[] = [];
+    {
+      const savedLive = new Map<THREE.Object3D, THREE.Quaternion>();
+      for (const bName of TRACKED_BONES) {
+        const b = avatarRoot.getObjectByName(bName);
+        if (b) {
+          savedLive.set(b, b.quaternion.clone());
+          const rq = cleanRest.quats.get(bName);
+          if (rq) b.quaternion.copy(rq);
+        }
+      }
+      avatarRoot.updateMatrixWorld(true);
+
+      const restBodyQuat = new Map<string, THREE.Quaternion>();
+      for (const limb of limbs) {
+        limb.bone.getWorldQuaternion(_qBoneWorld);
+        // bodyQuat_at_rest = boneWorldQuat_at_rest * limb.qOffset^-1
+        restBodyQuat.set(limb.key, _qBoneWorld.clone().multiply(limb.qOffset.clone().invert()));
+      }
+
+      const addCone = (parentKey: string, childKey: string, maxAngle: number, stiffness: number) => {
+        const pb = byKey.get(parentKey);
+        const cb = byKey.get(childKey);
+        const pq = restBodyQuat.get(parentKey);
+        const cq = restBodyQuat.get(childKey);
+        if (!pb || !cb || !pq || !cq) return;
+        coneConstraints.push({
+          parent: pb,
+          child: cb,
+          restRel: pq.clone().invert().multiply(cq),
+          maxAngle,
+          stiffness,
+        });
+      };
+
+      addCone('Hips', 'Spine', 0.42, 22);
+      addCone('Spine', 'Head', 0.55, 18);
+      addCone('Hips', 'LeftUpLeg', 0.88, 20);
+      addCone('Hips', 'RightUpLeg', 0.88, 20);
+      addCone('Spine', 'LeftArm', 1.48, 14);
+      addCone('Spine', 'RightArm', 1.48, 14);
+
+      for (const [b, q] of savedLive) {
+        b.quaternion.copy(q);
+      }
+      avatarRoot.updateMatrixWorld(true);
+    }
+
     const ragdoll: ActiveRagdoll = {
       id,
       isPlayer,
@@ -672,6 +751,7 @@ export class RagdollPhysicsWorld {
       settleTimer: 0,
       limbs,
       joints,
+      coneConstraints,
       groundColliderBody: groundBody,
       getUp: null,
       getUpElapsed: 0,
@@ -715,11 +795,16 @@ export class RagdollPhysicsWorld {
     for (const r of this.ragdolls.values()) {
       if (r.phase === 'ragdoll') {
         anyPhysicsRagdoll = true;
-        // Keep each ragdoll's local ground collider locked to exact world ground height (sidewalks, dunes, pier!)
+        // Keep fixed ground slab matched to local terrain elevation without imparting horizontal conveyor velocity!
         const hPos = r.limbs[0].body.translation();
         const gY = getGroundHeight(hPos.x, hPos.z);
         if (r.groundColliderBody) {
-          r.groundColliderBody.setNextKinematicTranslation({ x: hPos.x, y: gY - 0.5, z: hPos.z });
+          const curG = r.groundColliderBody.translation();
+          const dxG = hPos.x - curG.x;
+          const dzG = hPos.z - curG.z;
+          if (Math.abs(gY - 0.5 - curG.y) > 0.015 || dxG * dxG + dzG * dzG > 144) {
+            r.groundColliderBody.setTranslation({ x: hPos.x, y: gY - 0.5, z: hPos.z }, false);
+          }
         }
       }
     }
@@ -728,6 +813,11 @@ export class RagdollPhysicsWorld {
       this.accum += safeDt;
       let steps = 0;
       while (this.accum >= FIXED_STEP && steps < 3) {
+        for (const r of this.ragdolls.values()) {
+          if (r.phase === 'ragdoll') {
+            this.enforceRapierJointCones(r);
+          }
+        }
         this.world.step();
         this.accum -= FIXED_STEP;
         steps++;
@@ -751,7 +841,10 @@ export class RagdollPhysicsWorld {
           Math.hypot(chestVel.x, chestVel.y, chestVel.z);
 
         const groundY = getGroundHeight(r.lastHipsWorld.x, r.lastHipsWorld.z);
-        const nearGround = r.lastHipsWorld.y < groundY + 0.55;
+        const headObj = r.avatarRoot.getObjectByName('Head');
+        const headY = headObj ? headObj.getWorldPosition(_vB).y : r.lastHipsWorld.y;
+        // Require BOTH hips AND head/torso to be down near the pavement before settling (never freeze sitting upright!)
+        const nearGround = r.lastHipsWorld.y < groundY + 0.45 && headY < groundY + 0.42;
 
         if (nearGround && speed < 0.75) {
           r.settleTimer += safeDt;
@@ -791,6 +884,57 @@ export class RagdollPhysicsWorld {
   }
 
   /**
+   * Enforces anatomical spherical joint cone limits directly inside Rapier's angular velocity
+   * solver so bodies stay naturally stretched out on the pavement (never lawn-chair jackknifing
+   * or pretzel hip-folding) while preserving exact 1:1 ground contact!
+   */
+  private enforceRapierJointCones(r: ActiveRagdoll): void {
+    for (let i = 0; i < r.coneConstraints.length; i++) {
+      const c = r.coneConstraints[i];
+      const pr = c.parent.rotation();
+      const cr = c.child.rotation();
+      _qParentWorld.set(pr.x, pr.y, pr.z, pr.w);
+      _qBody.set(cr.x, cr.y, cr.z, cr.w);
+
+      // Desired child world rotation from parent's current orientation + bind-pose relative offset
+      _qDes.copy(_qParentWorld).multiply(c.restRel);
+      // World-space shortest-arc rotation from current child orientation -> desired rest orientation
+      _qErr.copy(_qDes).multiply(_qTmp.copy(_qBody).invert());
+      if (_qErr.w < 0) _qErr.set(-_qErr.x, -_qErr.y, -_qErr.z, -_qErr.w);
+
+      const angle = 2 * Math.acos(clamp(_qErr.w, -1, 1));
+      if (angle <= c.maxAngle || angle < 1e-4) continue;
+
+      const sinHalf = Math.sqrt(Math.max(1e-8, 1 - _qErr.w * _qErr.w));
+      const ax = _qErr.x / sinHalf;
+      const ay = _qErr.y / sinHalf;
+      const az = _qErr.z / sinHalf;
+
+      // Soft angular velocity correction proportional to cone excess (clamped so it never explodes!)
+      const excess = angle - c.maxAngle;
+      const corrSpeed = Math.min(excess * c.stiffness, 10.5);
+      const cav = c.child.angvel();
+      const pav = c.parent.angvel();
+      c.child.setAngvel(
+        {
+          x: cav.x + ax * corrSpeed * 0.72,
+          y: cav.y + ay * corrSpeed * 0.72,
+          z: cav.z + az * corrSpeed * 0.72,
+        },
+        true,
+      );
+      c.parent.setAngvel(
+        {
+          x: pav.x - ax * corrSpeed * 0.28,
+          y: pav.y - ay * corrSpeed * 0.28,
+          z: pav.z - az * corrSpeed * 0.28,
+        },
+        true,
+      );
+    }
+  }
+
+  /**
    * Drives the Three.js SkinnedMesh skeleton directly from Rapier's 11 rigid bodies
    * in strict parent-to-child hierarchy order with gimbal-lock-free cone clamping,
    * smooth 3-vertebra spine distribution, and real floor-plane projection!
@@ -799,7 +943,7 @@ export class RagdollPhysicsWorld {
     const hipsBinding = r.limbs[0];
     const ht = hipsBinding.body.translation();
     const gY = getGroundHeight(ht.x, ht.z);
-    const clampedY = Math.max(ht.y, gY + 0.13);
+    const clampedY = Math.max(ht.y, gY + 0.09);
     r.lastHipsWorld.set(ht.x, clampedY, ht.z);
 
     // Keep entityRoot anchored right under the ragdoll's pelvis on the ground
@@ -835,42 +979,12 @@ export class RagdollPhysicsWorld {
       const restQ = restMap?.get(limb.key);
       if (cone && restQ) {
         clampQuatConeFromRest(limb.bone.quaternion, restQ, cone.maxAngle, cone.muscleTone);
-
-        // Enforce strict anatomical backward-only knee hinge on LeftLeg / RightLeg
-        if (limb.key === 'LeftLeg' || limb.key === 'RightLeg') {
-          _qRel.copy(restQ).invert().multiply(limb.bone.quaternion);
-          _eul.setFromQuaternion(_qRel, 'XYZ');
-          _eul.x = clamp(_eul.x, -1.85, 0.04);
-          _eul.y = clamp(_eul.y, -0.14, 0.14);
-          _eul.z = clamp(_eul.z, -0.14, 0.14);
-          _qTmp.setFromEuler(_eul);
-          limb.bone.quaternion.copy(restQ).multiply(_qTmp);
-        }
-
-        // Distribute torso bend smoothly across Spine (55%), Spine1 (25%), and Spine2 (20%)!
-        if (limb.key === 'Spine' && restMap) {
-          _qRel.copy(restQ).invert().multiply(limb.bone.quaternion);
-          const s1 = r.avatarRoot.getObjectByName('Spine1');
-          const s2 = r.avatarRoot.getObjectByName('Spine2');
-          const qR1 = restMap.get('Spine1');
-          const qR2 = restMap.get('Spine2');
-          _qSplit.copy(_qId).slerp(_qRel, 0.55);
-          limb.bone.quaternion.copy(restQ).multiply(_qSplit);
-          if (s1 && qR1) {
-            _qSplit.copy(_qId).slerp(_qRel, 0.25);
-            s1.quaternion.copy(qR1).multiply(_qSplit);
-          }
-          if (s2 && qR2) {
-            _qSplit.copy(_qId).slerp(_qRel, 0.2);
-            s2.quaternion.copy(qR2).multiply(_qSplit);
-          }
-        }
       }
 
       limb.bone.updateMatrixWorld(true);
     }
 
-    // Real floor-plane projection: prevent ANY head, shoulder, elbow, hand, knee, or foot sinking below pavement!
+    // Subtle skin-thickness floor clearance (Rapier capsules already rest flush on ground, so only tiny <8cm skin offset!)
     r.entityRoot.updateMatrixWorld(true);
     let maxPenetration = 0;
     for (let i = 0; i < FLOOR_LANDMARKS.length; i++) {
@@ -882,7 +996,7 @@ export class RagdollPhysicsWorld {
       if (pen > maxPenetration) maxPenetration = pen;
     }
     if (maxPenetration > 0.002) {
-      const lift = Math.min(maxPenetration, 0.42);
+      const lift = Math.min(maxPenetration, 0.08);
       const liftedY = clampedY + lift;
       r.lastHipsWorld.y = liftedY;
       _vA.set(ht.x, liftedY, ht.z);
@@ -953,6 +1067,7 @@ export class RagdollPhysicsWorld {
     if (r.groundColliderBody) this.world.removeRigidBody(r.groundColliderBody);
     r.joints = [];
     r.limbs = [];
+    r.coneConstraints = [];
     r.groundColliderBody = null;
 
     const restQuats = this.restPoseCache.get(r.id) ?? getAvatarRestPose(r.avatarRoot).quats;
@@ -989,8 +1104,8 @@ export class RagdollPhysicsWorld {
     const u = clamp(r.getUpElapsed / r.getUpDuration, 0, 1);
     const scaleY = Math.max(0.5, r.savedAvatarScale.y);
     const standY = gu.standingHipsLocalY;
-    const kneelHipsY = standY * 0.46;
-    const crouchHipsY = standY * 0.72;
+    const kneelHipsY = standY * 0.54;
+    const crouchHipsY = standY * 0.68;
     let curY: number;
     let curX = 0;
     let curZ = 0;
@@ -1032,8 +1147,31 @@ export class RagdollPhysicsWorld {
     }
 
     r.hipsBone.position.set(curX, curY, curZ);
-    r.lastHipsWorld.set(r.entityRoot.position.x, gu.groundY + curY * scaleY, r.entityRoot.position.z);
     r.entityRoot.updateMatrixWorld(true);
+
+    // Keep knees, feet & planted hands strictly on top of the pavement at every single frame of get-up!
+    let getUpPen = 0;
+    for (const [bName, rad] of [
+      ['LeftFoot', 0.08],
+      ['RightFoot', 0.08],
+      ['LeftLeg', 0.06],
+      ['RightLeg', 0.06],
+      ['LeftHand', 0.04],
+      ['RightHand', 0.04],
+    ] as const) {
+      const b = r.avatarRoot.getObjectByName(bName);
+      if (!b) continue;
+      b.getWorldPosition(_vB);
+      const pen = gu.groundY + rad - _vB.y;
+      if (pen > getUpPen) getUpPen = pen;
+    }
+    if (getUpPen > 0.002) {
+      curY += Math.min(getUpPen, 0.32) / scaleY;
+      r.hipsBone.position.set(curX, curY, curZ);
+      r.entityRoot.updateMatrixWorld(true);
+    }
+
+    r.lastHipsWorld.set(r.entityRoot.position.x, gu.groundY + curY * scaleY, r.entityRoot.position.z);
     return u >= 1;
   }
 }

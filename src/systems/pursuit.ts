@@ -692,7 +692,7 @@ export class PursuitManager {
     spotX: 0,
     spotY: 0,
     spotZ: 0,
-    spotRadius: 16,
+    spotRadius: 10.5,
     hasVisual: false,
   };
 
@@ -1379,44 +1379,110 @@ export class PursuitManager {
   }
 
   /**
-   * Resolves solid vehicle-vs-police-cruiser collisions so player cars physically bump/PIT
-   * cruisers instead of ghosting through them! Returns impact magnitude (> 0 if hit).
+   * Collects all currently active police vehicles (pursuit units + ambient beat cruisers)
+   * into a caller-owned array without per-frame allocations.
+   */
+  public fillActiveCruisers(out: PursuitCruiser[]): PursuitCruiser[] {
+    out.length = 0;
+    for (let i = 0; i < this.cruisers.length; i++) {
+      if (this.cruisers[i].active) out.push(this.cruisers[i]);
+    }
+    for (let i = 0; i < this.patrolCruisers.length; i++) {
+      if (this.patrolCruisers[i].active) out.push(this.patrolCruisers[i]);
+    }
+    return out;
+  }
+
+  /**
+   * Resolves solid vehicle-vs-police-cruiser collisions using dual-axle oriented bounding spheres
+   * (front & rear bumper circles on both vehicles) so player & parked cars physically bump/PIT
+   * cruisers without nose clipping or side ghosting! Returns impact magnitude (> 0 if hit).
    */
   public resolveVehicleCruiserCollision(
-    vehicle: { x: number; z: number; vx: number; vz: number; speed: number },
+    vehicle: { x: number; z: number; vx: number; vz: number; speed: number; yaw?: number },
+    isParked = false,
   ): { hit: boolean; impactSpeed: number; cruiser: PursuitCruiser | null } {
-    const minDist = 3.55;
+    const axleOffV = vehicle.yaw !== undefined ? 1.25 : 0;
+    const vFwdX = vehicle.yaw !== undefined ? Math.sin(vehicle.yaw) : 0;
+    const vFwdZ = vehicle.yaw !== undefined ? -Math.cos(vehicle.yaw) : 0;
+    const rV = vehicle.yaw !== undefined ? 1.12 : 1.78;
+    const rC = 1.12;
+    const minDist = rV + rC;
+    const minDistSq = minDist * minDist;
+
+    let bestHitCruiser: PursuitCruiser | null = null;
+    let bestImpact = 0;
+
     for (const pool of [this.cruisers, this.patrolCruisers]) {
       for (const c of pool) {
         if (!c.active) continue;
-        const dx = vehicle.x - c.x;
-        const dz = vehicle.z - c.z;
-        const dSq = dx * dx + dz * dz;
-        if (dSq >= minDist * minDist || dSq < 1e-6) continue;
-        const d = Math.sqrt(dSq);
-        const nx = dx / d;
-        const nz = dz / d;
-        const overlap = minDist - d;
+        // Fast broadphase check
+        const bdx = vehicle.x - c.x;
+        const bdz = vehicle.z - c.z;
+        if (bdx * bdx + bdz * bdz > 30) continue;
 
-        vehicle.x += nx * overlap * 0.55;
-        vehicle.z += nz * overlap * 0.55;
-        c.x -= nx * overlap * 0.45;
-        c.z -= nz * overlap * 0.45;
+        const cFwdX = Math.sin(c.yaw);
+        const cFwdZ = -Math.cos(c.yaw);
+        const axleOffC = c.modelKind === 'suv' ? 1.32 : 1.24;
+
+        let maxOverlap = 0;
+        let hitNx = 0;
+        let hitNz = 0;
+
+        const vStops = axleOffV > 0 ? [-axleOffV, axleOffV] : [0];
+        for (let vi = 0; vi < vStops.length; vi++) {
+          const vxPt = vehicle.x + vFwdX * vStops[vi];
+          const vzPt = vehicle.z + vFwdZ * vStops[vi];
+          for (let ci = -1; ci <= 1; ci += 2) {
+            const cxPt = c.x + cFwdX * (ci * axleOffC);
+            const czPt = c.z + cFwdZ * (ci * axleOffC);
+            const dx = vxPt - cxPt;
+            const dz = vzPt - czPt;
+            const dSq = dx * dx + dz * dz;
+            if (dSq >= minDistSq || dSq < 1e-6) continue;
+            const d = Math.sqrt(dSq);
+            const overlap = minDist - d;
+            if (overlap > maxOverlap) {
+              maxOverlap = overlap;
+              hitNx = dx / d;
+              hitNz = dz / d;
+            }
+          }
+        }
+
+        if (maxOverlap <= 0) continue;
+
+        const vShare = isParked ? 0.15 : 0.55;
+        const cShare = 1 - vShare;
+        vehicle.x += hitNx * maxOverlap * vShare;
+        vehicle.z += hitNz * maxOverlap * vShare;
+        c.x -= hitNx * maxOverlap * cShare;
+        c.z -= hitNz * maxOverlap * cShare;
 
         const rvx = vehicle.vx - c.vx;
         const rvz = vehicle.vz - c.vz;
-        const closing = -(rvx * nx + rvz * nz);
+        const closing = -(rvx * hitNx + rvz * hitNz);
         if (closing > 0.5) {
-          vehicle.vx += nx * closing * 0.55;
-          vehicle.vz += nz * closing * 0.55;
-          vehicle.speed *= 0.82;
-          c.speed *= 0.48;
-          return { hit: true, impactSpeed: closing, cruiser: c };
+          if (!isParked) {
+            vehicle.vx += hitNx * closing * 0.55;
+            vehicle.vz += hitNz * closing * 0.55;
+            vehicle.speed *= 0.82;
+          }
+          c.speed *= 0.45;
+          if (closing > bestImpact) {
+            bestImpact = closing;
+            bestHitCruiser = c;
+          }
+        } else if (!bestHitCruiser) {
+          c.speed *= 0.72;
+          bestImpact = 1.5;
+          bestHitCruiser = c;
         }
-        return { hit: true, impactSpeed: 1.5, cruiser: c };
       }
     }
-    return { hit: false, impactSpeed: 0, cruiser: null };
+    return bestHitCruiser
+      ? { hit: true, impactSpeed: bestImpact, cruiser: bestHitCruiser }
+      : { hit: false, impactSpeed: 0, cruiser: null };
   }
 
   private spawnCruiser(
@@ -2626,7 +2692,7 @@ export interface PursuitRenderer {
   attachGltfOfficers: (
     clonePerson: (variantIndex?: number, uniform?: NpcUniformKind) => ClonedPerson | null,
   ) => void;
-  sync: (manager: PursuitManager, elapsed: number, dt?: number) => void;
+  sync: (manager: PursuitManager, elapsed: number, dt?: number, nightFactor?: number) => void;
 }
 
 /** Exact roof mount & grille coordinates measured directly from car_suv.glb, car_ev.glb, and car_gt.glb. */
@@ -2964,31 +3030,123 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
   heliBlueHalo.scale.set(2.4, 2.4, 1);
   heliBodyPivot.add(heliRedHalo, heliBlueHalo);
 
-  // Volumetric translucent searchlight beam cone (origin at helicopter nose, stretched to ground spot!)
-  const beamGeo = new THREE.CylinderGeometry(0.35, 13.5, 1.0, 20, 1, true);
-  beamGeo.translate(0, -0.5, 0);
-  const beamMat = new THREE.MeshBasicMaterial({
-    color: 0xfff6d6,
+  // Exact Nightsun SX-16 chin-pod searchlight mount anchor (matches SearchlightLens in police_helicopter.glb!)
+  const heliSearchlightOrigin = new THREE.Object3D();
+  heliSearchlightOrigin.position.set(0.75, 0.74, -2.31);
+  heliBodyPivot.add(heliSearchlightOrigin);
+
+  // Bright xenon lens core flare directly on the Nightsun pod
+  const heliLensFlareMat = new THREE.SpriteMaterial({
+    map: glowTex,
+    color: 0xeaf6ff,
     transparent: true,
-    opacity: 0.13,
-    side: THREE.DoubleSide,
+    opacity: 0.85,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
+  const heliLensFlare = new THREE.Sprite(heliLensFlareMat);
+  heliLensFlare.scale.set(2.0, 2.0, 1);
+  heliSearchlightOrigin.add(heliLensFlare);
+
+  // Real physical Three.js SpotLight casting directional xenon illumination onto streets, cars & player!
+  const heliSpotTarget = new THREE.Object3D();
+  root.add(heliSpotTarget);
+  const heliSpotLight = new THREE.SpotLight(0xeef6ff, 0, 145, 0.175, 0.52, 1.15);
+  heliSpotLight.visible = false;
+  heliSpotLight.target = heliSpotTarget;
+  root.add(heliSpotLight);
+
+  // Custom soft-edge Fresnel + axial-attenuation volumetric xenon beam shaft (ZERO hard plastic cone edges!)
+  const beamGeo = new THREE.CylinderGeometry(1.0, 1.0, 1.0, 28, 6, true);
+  beamGeo.translate(0, -0.5, 0);
+  const beamUniforms = {
+    uColor: { value: new THREE.Color(0xd9eeff) },
+    uOpacity: { value: 0.1 },
+    uTopRadius: { value: 0.16 },
+    uBottomRadius: { value: 8.5 },
+    uBeamLen: { value: 50.0 },
+    uTime: { value: 0.0 },
+  };
+  const beamMat = new THREE.ShaderMaterial({
+    uniforms: beamUniforms,
+    vertexShader: `
+      uniform float uTopRadius;
+      uniform float uBottomRadius;
+      uniform float uBeamLen;
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vPosView;
+      void main() {
+        vUv = uv;
+        float t = clamp(1.0 - uv.y, 0.0, 1.0);
+        float radius = mix(uTopRadius, uBottomRadius, t);
+        vec3 pos = vec3(position.x * radius, position.y * uBeamLen, position.z * radius);
+        float slope = (uBottomRadius - uTopRadius) / max(1.0, uBeamLen);
+        vec3 coneNormal = normalize(vec3(normal.x, slope, normal.z));
+        vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+        vPosView = mvPos.xyz;
+        vNormalView = normalize(normalMatrix * coneNormal);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      uniform float uTime;
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vPosView;
+      void main() {
+        vec3 viewDir = normalize(-vPosView);
+        float fresnel = abs(dot(normalize(vNormalView), viewDir));
+        float edgeFade = pow(smoothstep(0.06, 0.88, fresnel), 2.15);
+        // Brightest near the Nightsun lens, attenuating realistically down through coastal haze
+        float axial = pow(clamp(vUv.y, 0.0, 1.0), 0.72)
+          * smoothstep(0.0, 0.15, vUv.y)
+          * smoothstep(1.0, 0.96, vUv.y);
+        float dust = 0.91 + 0.09 * sin(vUv.y * 16.0 - uTime * 1.7 + vUv.x * 12.566);
+        float alpha = edgeFade * axial * dust * uOpacity;
+        if (alpha < 0.002) discard;
+        gl_FragColor = vec4(uColor, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
   const searchlightBeam = new THREE.Mesh(beamGeo, beamMat);
+  searchlightBeam.frustumCulled = false;
   searchlightBeam.visible = false;
   root.add(searchlightBeam);
 
-  // Glowing circular spotlight pool on the street below Air-1
-  const spotPoolGeo = new THREE.PlaneGeometry(34, 34);
+  // Realistic tightly-bounded soft-penumbra elliptical ground illumination pool (matches oblique cone projection!)
+  const spotCanvas = document.createElement('canvas');
+  spotCanvas.width = 128;
+  spotCanvas.height = 128;
+  const sCtx = spotCanvas.getContext('2d');
+  if (sCtx) {
+    const sGrad = sCtx.createRadialGradient(64, 64, 4, 64, 64, 62);
+    sGrad.addColorStop(0.0, 'rgba(244, 250, 255, 1.0)');
+    sGrad.addColorStop(0.45, 'rgba(228, 242, 255, 0.68)');
+    sGrad.addColorStop(0.76, 'rgba(204, 228, 255, 0.20)');
+    sGrad.addColorStop(1.0, 'rgba(185, 215, 255, 0.0)');
+    sCtx.fillStyle = sGrad;
+    sCtx.fillRect(0, 0, 128, 128);
+  }
+  const spotPoolTex = new THREE.CanvasTexture(spotCanvas);
+  const spotPoolGeo = new THREE.PlaneGeometry(2, 2);
   spotPoolGeo.rotateX(-Math.PI * 0.5);
   const spotPoolMat = new THREE.MeshBasicMaterial({
-    map: glowTex,
-    color: 0xfff5d4,
+    map: spotPoolTex,
+    color: 0xeef7ff,
     transparent: true,
-    opacity: 0.52,
+    opacity: 0.22,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
   const spotPoolMesh = new THREE.Mesh(spotPoolGeo, spotPoolMat);
   spotPoolMesh.visible = false;
@@ -3161,7 +3319,7 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
       });
     },
 
-    sync(manager, elapsed, dt = 1 / 60) {
+    sync(manager, elapsed, dt = 1 / 60, nightFactor = 0.35) {
       const flashFast = Math.sin(elapsed * 20) > 0;
       const flashSearch = Math.sin(elapsed * 9) > 0;
       const isSearching = manager.phase === 'searching';
@@ -3250,11 +3408,12 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
         }
       }
 
-      // 4. 5-Star SCPD Air-1 Police Helicopter (spinning main/tail rotors + volumetric searchlight!)
+      // 4. 5-Star SCPD Air-1 Police Helicopter (spinning main/tail rotors + Nightsun xenon searchlight!)
       const heli = manager.helicopter;
       heliRoot.visible = heli.active;
       searchlightBeam.visible = heli.active;
       spotPoolMesh.visible = heli.active;
+      heliSpotLight.visible = heli.active;
       if (heli.active) {
         heliRoot.position.set(heli.x, heli.y, heli.z);
         heliRoot.rotation.y = -heli.yaw;
@@ -3269,25 +3428,55 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
 
         heliStrobeRedMat.color.setHex(flashFast ? 0xff1e44 : 0x3a0a14);
         heliStrobeBlueMat.color.setHex(flashFast ? 0x0b2a42 : 0x1ee0ff);
-        heliRedHaloMat.opacity = flashFast ? 0.9 : 0.08;
-        heliBlueHaloMat.opacity = flashFast ? 0.08 : 0.9;
+        heliRedHaloMat.opacity = flashFast ? 0.82 : 0.08;
+        heliBlueHaloMat.opacity = flashFast ? 0.08 : 0.82;
 
-        // Orient volumetric searchlight beam cleanly from helicopter nose to ground spotlight pool
-        const fwd = forwardFromYaw(heli.yaw);
-        _beamFrom.set(heli.x + fwd.x * 2.1, heli.y + 0.72, heli.z + fwd.z * 2.1);
-        _beamTo.set(heli.spotX, heli.spotY + 0.12, heli.spotZ);
+        // Measure exact world position of the Nightsun searchlight pod on the banking fuselage
+        heliRoot.updateMatrixWorld(true);
+        heliSearchlightOrigin.getWorldPosition(_beamFrom);
+        _beamTo.set(heli.spotX, heli.spotY + 0.06, heli.spotZ);
         _beamDir.subVectors(_beamTo, _beamFrom);
         const beamLen = Math.max(4, _beamDir.length());
         _beamDir.divideScalar(beamLen);
         _beamQuat.setFromUnitVectors(_beamUp, _beamDir);
 
+        // Adapt searchlight beam, real SpotLight & ground ellipse realistically to day/dusk/night!
+        const nf = clamp(nightFactor, 0, 1);
+        const halfAngle = 0.165; // ~9.5 deg crisp Nightsun xenon half-angle
+        const beamEndRadius = clamp(beamLen * Math.tan(halfAngle), 3.2, 11.2);
+
+        // Real Three.js SpotLight casting directional light onto asphalt, buildings, vehicles & player
+        heliSpotLight.position.copy(_beamFrom);
+        heliSpotLight.angle = halfAngle + 0.015;
+        heliSpotLight.intensity = lerp(16, 125, nf);
+        heliSpotTarget.position.set(heli.spotX, heli.spotY, heli.spotZ);
+        heliSpotTarget.updateMatrixWorld();
+
+        // Crisp Nightsun lens flare on chin pod
+        heliLensFlareMat.opacity = lerp(0.55, 0.95, nf);
+        const flareScale = lerp(1.5, 2.5, nf);
+        heliLensFlare.scale.set(flareScale, flareScale, 1);
+
+        // Soft-edge Fresnel volumetric shaft (subtle in sunny daylight, atmospheric xenon beam at dusk/night)
         searchlightBeam.position.copy(_beamFrom);
         searchlightBeam.quaternion.copy(_beamQuat);
-        searchlightBeam.scale.set(1, beamLen, 1);
+        beamUniforms.uTopRadius.value = 0.16;
+        beamUniforms.uBottomRadius.value = beamEndRadius;
+        beamUniforms.uBeamLen.value = beamLen;
+        beamUniforms.uOpacity.value = lerp(0.025, 0.155, nf);
+        beamUniforms.uTime.value = elapsed;
 
-        spotPoolMesh.position.set(heli.spotX, heli.spotY + 0.18, heli.spotZ);
-        const poolPulse = 0.96 + 0.04 * Math.sin(elapsed * 8);
-        spotPoolMesh.scale.setScalar(poolPulse);
+        // Perspective-matched elliptical ground pool hugging terrain along the oblique beam direction
+        const sinElev = clamp((_beamFrom.y - _beamTo.y) / beamLen, 0.38, 1.0);
+        const minorR = beamEndRadius * 0.96;
+        const majorR = Math.min(minorR / sinElev, 15.0);
+        const poolPulse = 0.985 + 0.015 * Math.sin(elapsed * 7.5);
+        spotPoolMesh.position.set(heli.spotX, heli.spotY + 0.08, heli.spotZ);
+        spotPoolMesh.rotation.set(0, Math.atan2(_beamFrom.x - _beamTo.x, _beamFrom.z - _beamTo.z), 0);
+        spotPoolMesh.scale.set(minorR * poolPulse, 1, majorR * poolPulse);
+        spotPoolMat.opacity = lerp(0.055, 0.24, nf);
+      } else {
+        heliSpotLight.intensity = 0;
       }
     },
   };
