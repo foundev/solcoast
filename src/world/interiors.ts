@@ -450,6 +450,241 @@ interface WallSegment {
   isExterior: boolean;
 }
 
+export interface ExteriorClerestorySpan {
+  axis: 'x' | 'z';
+  coord: number;
+  start: number;
+  end: number;
+  outwardSign: 1 | -1;
+  floor: number;
+  room: InteriorRoomDef;
+  bottomY: number;
+  topY: number;
+}
+
+export interface ExteriorCornerColumnSpec {
+  x: number;
+  z: number;
+  qx: 1 | -1;
+  qz: 1 | -1;
+  floor: number;
+  bottomY: number;
+  topY: number;
+  room: InteriorRoomDef;
+  kind: 'convex' | 'concave' | 'diagonal';
+}
+
+interface Rect2D {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+function subtractRects2D(base: Rect2D, cutters: Rect2D[]): Rect2D[] {
+  let rects: Rect2D[] = [base];
+  for (const c of cutters) {
+    const next: Rect2D[] = [];
+    for (const r of rects) {
+      const ix0 = Math.max(r.minX, c.minX);
+      const ix1 = Math.min(r.maxX, c.maxX);
+      const iz0 = Math.max(r.minZ, c.minZ);
+      const iz1 = Math.min(r.maxZ, c.maxZ);
+      if (ix1 <= ix0 + 0.05 || iz1 <= iz0 + 0.05) {
+        next.push(r);
+        continue;
+      }
+      if (ix0 > r.minX + 0.05) next.push({ minX: r.minX, maxX: ix0, minZ: r.minZ, maxZ: r.maxZ });
+      if (ix1 < r.maxX - 0.05) next.push({ minX: ix1, maxX: r.maxX, minZ: r.minZ, maxZ: r.maxZ });
+      if (iz0 > r.minZ + 0.05) next.push({ minX: ix0, maxX: ix1, minZ: r.minZ, maxZ: iz0 });
+      if (iz1 < r.maxZ - 0.05) next.push({ minX: ix0, maxX: ix1, minZ: iz1, maxZ: r.maxZ });
+    }
+    rects = next;
+  }
+  return rects;
+}
+
+/**
+ * Computes exterior step-up clerestory wall spans wherever a taller room rises above
+ * an adjacent shorter room on the same floor, ensuring zero open ceiling-level gaps.
+ */
+export function computeExteriorClerestorySpans(
+  rooms: InteriorRoomDef[],
+  getStoryHeight: (r: InteriorRoomDef) => number = (r) => r.height,
+): ExteriorClerestorySpan[] {
+  const spans: ExteriorClerestorySpan[] = [];
+  for (const r of rooms) {
+    const rFloor = r.floor ?? 0;
+    const myH = getStoryHeight(r);
+    const sameFloorOthers = rooms.filter((o) => o !== r && (o.floor ?? 0) === rFloor);
+    const checkEdge = (
+      axis: 'x' | 'z',
+      coord: number,
+      start: number,
+      end: number,
+      outwardSign: 1 | -1,
+    ) => {
+      const touching: { min: number; max: number; height: number }[] = [];
+      for (const o of sameFloorOthers) {
+        if (axis === 'x') {
+          const touchCoord = outwardSign > 0 ? o.minX : o.maxX;
+          if (Math.abs(touchCoord - coord) < 0.08) {
+            const ovMin = Math.max(start, o.minZ);
+            const ovMax = Math.min(end, o.maxZ);
+            if (ovMax > ovMin + 0.05) touching.push({ min: ovMin, max: ovMax, height: getStoryHeight(o) });
+          }
+        } else {
+          const touchCoord = outwardSign > 0 ? o.minZ : o.maxZ;
+          if (Math.abs(touchCoord - coord) < 0.08) {
+            const ovMin = Math.max(start, o.minX);
+            const ovMax = Math.min(end, o.maxX);
+            if (ovMax > ovMin + 0.05) touching.push({ min: ovMin, max: ovMax, height: getStoryHeight(o) });
+          }
+        }
+      }
+      if (touching.length === 0) return;
+
+      const splitPts = new Set<number>([start, end]);
+      for (const sp of touching) {
+        if (sp.min > start + 0.05 && sp.min < end - 0.05) splitPts.add(sp.min);
+        if (sp.max > start + 0.05 && sp.max < end - 0.05) splitPts.add(sp.max);
+      }
+      const sortedPts = Array.from(splitPts).sort((a, b) => a - b);
+      for (let i = 0; i < sortedPts.length - 1; i++) {
+        const s0 = sortedPts[i];
+        const s1 = sortedPts[i + 1];
+        if (s1 - s0 < 0.05) continue;
+        const mid = (s0 + s1) * 0.5;
+        const hits = touching.filter((sp) => mid >= sp.min + 0.02 && mid <= sp.max - 0.02);
+        if (hits.length === 0) continue;
+        const neighborH = Math.max(...hits.map((h) => h.height));
+        if (myH > neighborH + 0.05) {
+          spans.push({
+            axis,
+            coord,
+            start: s0,
+            end: s1,
+            outwardSign,
+            floor: rFloor,
+            room: r,
+            bottomY: neighborH,
+            topY: myH,
+          });
+        }
+      }
+    };
+    checkEdge('x', r.minX, r.minZ, r.maxZ, -1);
+    checkEdge('x', r.maxX, r.minZ, r.maxZ, 1);
+    checkEdge('z', r.minZ, r.minX, r.maxX, -1);
+    checkEdge('z', r.maxZ, r.minX, r.maxX, 1);
+  }
+  return spans;
+}
+
+/**
+ * Slices every floor by distinct room heights and computes solid 3D exterior corner columns
+ * at every convex outer corner, concave inner L-corner, diagonal corner, and upper height-step corner.
+ * Columns sit strictly in outside quadrants (zero interior room intrusion) and merge vertically.
+ */
+export function computeExteriorCornerColumns(
+  rooms: InteriorRoomDef[],
+  getStoryHeight: (r: InteriorRoomDef) => number = (r) => r.height,
+): ExteriorCornerColumnSpec[] {
+  const floors = Array.from(new Set(rooms.map((r) => r.floor ?? 0))).sort((a, b) => a - b);
+  const merged = new Map<string, ExteriorCornerColumnSpec[]>();
+
+  for (const fl of floors) {
+    const fRooms = rooms.filter((r) => (r.floor ?? 0) === fl);
+    const heightLevels = Array.from(
+      new Set<number>([0, ...fRooms.map((r) => Math.round(getStoryHeight(r) * 100) / 100)]),
+    ).sort((a, b) => a - b);
+
+    for (let hi = 0; hi < heightLevels.length - 1; hi++) {
+      const h0 = heightLevels[hi];
+      const h1 = heightLevels[hi + 1];
+      if (h1 - h0 < 0.05) continue;
+      const activeRooms = fRooms.filter((r) => getStoryHeight(r) >= h1 - 0.04);
+      if (activeRooms.length === 0) continue;
+
+      const verts = new Map<string, [number, number]>();
+      for (const r of activeRooms) {
+        for (const vx of [r.minX, r.maxX]) {
+          for (const vz of [r.minZ, r.maxZ]) {
+            const key = `${Math.round(vx * 100)},${Math.round(vz * 100)}`;
+            if (!verts.has(key)) verts.set(key, [vx, vz]);
+          }
+        }
+      }
+
+      const pushCol = (
+        vx: number,
+        vz: number,
+        qx: 1 | -1,
+        qz: 1 | -1,
+        room: InteriorRoomDef,
+        kind: 'convex' | 'concave' | 'diagonal',
+      ) => {
+        const colKey = `${fl}|${Math.round(vx * 100)}|${Math.round(vz * 100)}|${qx}|${qz}`;
+        const list = merged.get(colKey);
+        if (list) {
+          const prev = list[list.length - 1];
+          if (Math.abs(prev.topY - h0) < 0.05) {
+            prev.topY = h1;
+            return;
+          }
+          list.push({ x: vx, z: vz, qx, qz, floor: fl, bottomY: h0, topY: h1, room, kind });
+        } else {
+          merged.set(colKey, [{ x: vx, z: vz, qx, qz, floor: fl, bottomY: h0, topY: h1, room, kind }]);
+        }
+      };
+
+      const quadrants: readonly [1 | -1, 1 | -1][] = [
+        [-1, -1],
+        [1, -1],
+        [-1, 1],
+        [1, 1],
+      ];
+
+      for (const [vx, vz] of verts.values()) {
+        const inside: { qx: 1 | -1; qz: 1 | -1; room: InteriorRoomDef }[] = [];
+        const outside: { qx: 1 | -1; qz: 1 | -1 }[] = [];
+        for (const [qx, qz] of quadrants) {
+          const px = vx + qx * 0.12;
+          const pz = vz + qz * 0.12;
+          const hit = activeRooms.find((r) => px > r.minX && px < r.maxX && pz > r.minZ && pz < r.maxZ);
+          if (hit) inside.push({ qx, qz, room: hit });
+          else outside.push({ qx, qz });
+        }
+
+        if (inside.length === 1) {
+          const { qx, qz, room } = inside[0];
+          pushCol(vx, vz, (-qx) as 1 | -1, (-qz) as 1 | -1, room, 'convex');
+        } else if (inside.length === 3 && outside.length === 1) {
+          const { qx, qz } = outside[0];
+          const primaryRoom = inside.reduce((best, cur) =>
+            getStoryHeight(cur.room) > getStoryHeight(best.room) ? cur : best,
+          ).room;
+          pushCol(vx, vz, qx, qz, primaryRoom, 'concave');
+        } else if (inside.length === 2 && outside.length === 2) {
+          // Only diagonal checkerboard touches form corners here; straight wall seams are already flush
+          const isDiagonal = inside[0].qx === -inside[1].qx && inside[0].qz === -inside[1].qz;
+          if (isDiagonal) {
+            const primaryRoom =
+              getStoryHeight(inside[0].room) >= getStoryHeight(inside[1].room) ? inside[0].room : inside[1].room;
+            for (const { qx, qz } of outside) {
+              pushCol(vx, vz, qx, qz, primaryRoom, 'diagonal');
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const out: ExteriorCornerColumnSpec[] = [];
+  for (const list of merged.values()) out.push(...list);
+  return out;
+}
+
 function subtractIntervals(
   start: number,
   end: number,
@@ -2527,7 +2762,7 @@ export const INTERIORS: InteriorDef[] = [
         name: 'Dual-Bay Performance Workshop',
         shortLabel: 'GARAGE BAY',
         minX: -12,
-        maxX: 12,
+        maxX: 10,
         minZ: -18,
         maxZ: 0,
         height: 5.8,
@@ -2601,7 +2836,7 @@ export const INTERIORS: InteriorDef[] = [
       { kind: 'garage_car_lift', x: 4.4, z: -9.5, rotY: 0, scale: 1.05 },
       { kind: 'garage_toolbox', x: -10.5, z: -4.2, rotY: Math.PI * 0.5, scale: 1.05 },
       { kind: 'garage_toolbox', x: -10.5, z: -12.5, rotY: Math.PI * 0.5, scale: 1.05 },
-      { kind: 'garage_toolbox', x: 10.2, z: -14.2, rotY: -Math.PI * 0.5, scale: 1.05 },
+      { kind: 'garage_toolbox', x: 9.2, z: -14.2, rotY: -Math.PI * 0.5, scale: 1.05 },
       { kind: 'garage_tire_rack', x: -4.5, z: -17.0, rotY: 0, scale: 1.1 },
       { kind: 'garage_tire_rack', x: 3.5, z: -17.0, rotY: 0, scale: 1.1 },
       { kind: 'tactical_workbench', x: -0.6, z: -16.8, rotY: 0, scale: 1.05 },
@@ -6653,6 +6888,21 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     if (def.id === 'port-hangar') {
       return { pbr: 'concrete', tint: 0x2d3542, trimHex: 0xffcf5c, plinthHex: 0x1a202a };
     }
+    if (def.id === 'port-exchange') {
+      return { pbr: 'concrete', tint: 0x2a3542, trimHex: 0x45d6c8, plinthHex: 0x17202b };
+    }
+    if (def.id === 'sunset-observatory') {
+      return { pbr: 'marble', tint: 0xeae4dc, trimHex: 0xd9a84e, plinthHex: 0x242038 };
+    }
+    if (def.id === 'grove-conservatory') {
+      return { pbr: 'plaster', tint: 0xf4efe4, trimHex: 0x2d8a68, plinthHex: 0x1c4a38 };
+    }
+    if (def.id === 'highlands-motorsport') {
+      return { pbr: 'concrete', tint: 0x1e192c, trimHex: 0xff3b78, plinthHex: 0x110e1a };
+    }
+    if (def.id === 'pelican-lighthouse') {
+      return { pbr: 'plaster', tint: 0xf7f5f0, trimHex: 0xc93b3b, plinthHex: 0x1b364d };
+    }
     if (r.id === 'darkroom') {
       return { pbr: 'concrete', tint: 0x161924, trimHex: 0x2cf3ff, plinthHex: 0x0d0f17 };
     }
@@ -6663,21 +6913,23 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
   };
 
   const extStoneMat = getStdMat(
-    def.id === 'hotel-solaire' || def.id === 'keysol-safehouse'
+    def.id === 'hotel-solaire' || def.id === 'keysol-safehouse' || def.id === 'pelican-lighthouse'
       ? 0xf4e6d8
-      : def.id === 'club-neon' || def.id === 'neon-arcade'
+      : def.id === 'club-neon' || def.id === 'neon-arcade' || def.id === 'highlands-motorsport'
         ? 0x12101e
         : def.id === 'cafe-habana'
           ? 0xc25435
-          : def.id === 'biscayne-vault'
+          : def.id === 'biscayne-vault' || def.id === 'sunset-observatory'
             ? 0xdfd8c8
-            : def.id === 'marina-charter'
+            : def.id === 'marina-charter' || def.id === 'port-exchange'
               ? 0x163854
-              : def.id === 'sol-customs'
-                ? 0x232934
-                : def.id === 'bayview-penthouse'
-                  ? 0x1f1b2c
-                  : 0x262a35,
+              : def.id === 'grove-conservatory'
+                ? 0x265442
+                : def.id === 'sol-customs'
+                  ? 0x232934
+                  : def.id === 'bayview-penthouse'
+                    ? 0x1f1b2c
+                    : 0x262a35,
     0.58,
     0.14,
   );
@@ -6730,13 +6982,47 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
       beltSlab.position.set(cx, baseY - 0.18 - slabStagger, cz);
       staticArch.add(beltSlab);
     }
-    if (rFloor >= maxVenueFloor) {
+    // Add exterior roof cap to every top-floor room, every uncovered lower-floor setback wing,
+    // AND any partially-exposed lower-floor terrace overhang (strictly excluding upper-floor footprints)!
+    const upperRooms = def.rooms.filter((upper) => (upper.floor ?? 0) === rFloor + 1);
+    const hasRoomAbove = upperRooms.some(
+      (upper) =>
+        Math.min(room.maxX, upper.maxX) > Math.max(room.minX, upper.minX) + 0.25 &&
+        Math.min(room.maxZ, upper.maxZ) > Math.max(room.minZ, upper.minZ) + 0.25,
+    );
+    if (rFloor >= maxVenueFloor || !hasRoomAbove) {
       const roofCap = new THREE.Mesh(
-        new THREE.BoxGeometry(rw + 0.62, 0.2, rd + 0.62),
+        new THREE.BoxGeometry(rw + 0.62, 0.22, rd + 0.62),
         extStoneMat,
       );
-      roofCap.position.set(cx, baseY + storyExtH + 0.12 + slabStagger, cz);
+      roofCap.position.set(cx, baseY + storyExtH + 0.11 + slabStagger, cz);
       staticArch.add(roofCap);
+    } else {
+      const exposedTerraces = subtractRects2D(
+        { minX: room.minX, maxX: room.maxX, minZ: room.minZ, maxZ: room.maxZ },
+        upperRooms.map((u) => ({ minX: u.minX, maxX: u.maxX, minZ: u.minZ, maxZ: u.maxZ })),
+      );
+      const terraceH = Math.max(0.1, Math.min(0.14, storyExtH - room.height - 0.015));
+      for (const rect of exposedTerraces) {
+        const padMinX = Math.abs(rect.minX - room.minX) < 0.05 ? 0.3 : 0;
+        const padMaxX = Math.abs(rect.maxX - room.maxX) < 0.05 ? 0.3 : 0;
+        const padMinZ = Math.abs(rect.minZ - room.minZ) < 0.05 ? 0.3 : 0;
+        const padMaxZ = Math.abs(rect.maxZ - room.maxZ) < 0.05 ? 0.3 : 0;
+        const x0 = rect.minX - padMinX;
+        const x1 = rect.maxX + padMaxX;
+        const z0 = rect.minZ - padMinZ;
+        const z1 = rect.maxZ + padMaxZ;
+        const tw = x1 - x0;
+        const td = z1 - z0;
+        if (tw < 0.15 || td < 0.15) continue;
+        const terraceCap = new THREE.Mesh(new THREE.BoxGeometry(tw, terraceH, td), extStoneMat);
+        terraceCap.position.set(
+          (x0 + x1) * 0.5,
+          baseY + storyExtH - terraceH * 0.5 - 0.005 - slabStagger,
+          (z0 + z1) * 0.5,
+        );
+        staticArch.add(terraceCap);
+      }
     }
 
     const ceil = new THREE.Mesh(
@@ -6907,14 +7193,57 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     // Exterior architectural building facade skin (at z = -0.26, facing local -Z outward to the street!)
     if (seg.isExterior) {
       const extCfg = getRoomExteriorConfig(room);
-      // Extend Z-axis exterior cladding by 0.26m ONLY at actual room outer corners (never at window/door cuts)
-      // so 90-degree exterior corners close seamlessly with ZERO slits and ZERO coplanar overlap!
-      const extStart = seg.axis === 'z' && Math.abs(seg.start - room.minX) < 0.05 ? 0.26 : 0;
-      const extEnd = seg.axis === 'z' && Math.abs(seg.end - room.maxX) < 0.05 ? 0.26 : 0;
+      const hasRoomAt = (px: number, pz: number, fl: number): boolean =>
+        def.rooms.some((o) => (o.floor ?? 0) === fl && px > o.minX && px < o.maxX && pz > o.minZ && pz < o.maxZ);
+      // Extend BOTH Z-axis and X-axis exterior cladding by 0.26m ONLY at true convex outer corners
+      // (never at window/door cuts and never through concave inner L-corners into adjacent rooms!)
+      let extStart = 0;
+      let extEnd = 0;
+      if (seg.axis === 'z') {
+        if (
+          Math.abs(seg.start - room.minX) < 0.05 &&
+          !hasRoomAt(seg.start - 0.12, seg.coord - seg.outwardSign * 0.12, seg.floor) &&
+          !hasRoomAt(seg.start - 0.12, seg.coord + seg.outwardSign * 0.12, seg.floor)
+        ) {
+          extStart = 0.26;
+        }
+        if (
+          Math.abs(seg.end - room.maxX) < 0.05 &&
+          !hasRoomAt(seg.end + 0.12, seg.coord - seg.outwardSign * 0.12, seg.floor) &&
+          !hasRoomAt(seg.end + 0.12, seg.coord + seg.outwardSign * 0.12, seg.floor)
+        ) {
+          extEnd = 0.26;
+        }
+      } else {
+        if (
+          Math.abs(seg.start - room.minZ) < 0.05 &&
+          !hasRoomAt(seg.coord - seg.outwardSign * 0.12, seg.start - 0.12, seg.floor) &&
+          !hasRoomAt(seg.coord + seg.outwardSign * 0.12, seg.start - 0.12, seg.floor)
+        ) {
+          extStart = 0.26;
+        }
+        if (
+          Math.abs(seg.end - room.maxZ) < 0.05 &&
+          !hasRoomAt(seg.coord - seg.outwardSign * 0.12, seg.end + 0.12, seg.floor) &&
+          !hasRoomAt(seg.coord + seg.outwardSign * 0.12, seg.end + 0.12, seg.floor)
+        ) {
+          extEnd = 0.26;
+        }
+      }
       const extLen = len + extStart + extEnd;
-      // Local +X runs along +worldX when outwardSign < 0 (rotY=0) and along -worldX when outwardSign > 0 (rotY=PI)
+      // Local +X runs along:
+      //   axis='z', outwardSign=-1 (rotY=0)     -> +worldX
+      //   axis='z', outwardSign=+1 (rotY=PI)    -> -worldX
+      //   axis='x', outwardSign=-1 (rotY=+PI/2) -> -worldZ
+      //   axis='x', outwardSign=+1 (rotY=-PI/2) -> +worldZ
       const extShiftX =
-        seg.axis === 'z' ? (seg.outwardSign > 0 ? (extStart - extEnd) * 0.5 : (extEnd - extStart) * 0.5) : 0;
+        seg.axis === 'z'
+          ? seg.outwardSign > 0
+            ? (extStart - extEnd) * 0.5
+            : (extEnd - extStart) * 0.5
+          : seg.outwardSign > 0
+            ? (extEnd - extStart) * 0.5
+            : (extStart - extEnd) * 0.5;
       const extZ = EXT_Z + (seg.axis === 'x' ? -0.004 : 0);
       const extMat = getPbrMat(extCfg.pbr, extCfg.tint, extCfg.tint, 0.72, 0);
       const extFace = new THREE.Mesh(
@@ -7009,6 +7338,129 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     }
 
     staticArch.add(segGroup);
+  }
+
+  // 2a. Seal EVERY exterior step-up clerestory (where a taller room rises above an adjacent shorter wing)
+  //     AND place solid 3D exterior architectural corner columns at every convex, concave, diagonal, and step vertex!
+  const clerestorySpans = computeExteriorClerestorySpans(def.rooms, getStoryExtH);
+  for (const cl of clerestorySpans) {
+    const baseY = getVisualFloorBaseY(cl.floor);
+    const len = cl.end - cl.start;
+    if (len < 0.05) continue;
+    const mid = (cl.start + cl.end) * 0.5;
+    const clH = cl.topY - cl.bottomY + 0.12;
+    const clLocalY = cl.bottomY - 0.12 + clH * 0.5;
+    const extCfg = getRoomExteriorConfig(cl.room);
+    const extMat = getPbrMat(extCfg.pbr, extCfg.tint, extCfg.tint, 0.72, 0);
+    const trimMat = getStdMat(extCfg.trimHex, 0.45, 0.25);
+
+    const hasUpperRoomAt = (px: number, pz: number): boolean =>
+      def.rooms.some(
+        (o) =>
+          (o.floor ?? 0) === cl.floor &&
+          getStoryExtH(o) >= cl.topY - 0.04 &&
+          px > o.minX &&
+          px < o.maxX &&
+          pz > o.minZ &&
+          pz < o.maxZ,
+      );
+
+    let clExtStart = 0.04;
+    let clExtEnd = 0.04;
+    if (cl.axis === 'z') {
+      if (
+        !hasUpperRoomAt(cl.start - 0.12, cl.coord - cl.outwardSign * 0.12) &&
+        !hasUpperRoomAt(cl.start - 0.12, cl.coord + cl.outwardSign * 0.12)
+      ) {
+        clExtStart = 0.26;
+      }
+      if (
+        !hasUpperRoomAt(cl.end + 0.12, cl.coord - cl.outwardSign * 0.12) &&
+        !hasUpperRoomAt(cl.end + 0.12, cl.coord + cl.outwardSign * 0.12)
+      ) {
+        clExtEnd = 0.26;
+      }
+    } else {
+      if (
+        !hasUpperRoomAt(cl.coord - cl.outwardSign * 0.12, cl.start - 0.12) &&
+        !hasUpperRoomAt(cl.coord + cl.outwardSign * 0.12, cl.start - 0.12)
+      ) {
+        clExtStart = 0.26;
+      }
+      if (
+        !hasUpperRoomAt(cl.coord - cl.outwardSign * 0.12, cl.end + 0.12) &&
+        !hasUpperRoomAt(cl.coord + cl.outwardSign * 0.12, cl.end + 0.12)
+      ) {
+        clExtEnd = 0.26;
+      }
+    }
+    const clLen = len + clExtStart + clExtEnd;
+    const clShiftX =
+      cl.axis === 'z'
+        ? cl.outwardSign > 0
+          ? (clExtStart - clExtEnd) * 0.5
+          : (clExtEnd - clExtStart) * 0.5
+        : cl.outwardSign > 0
+          ? (clExtEnd - clExtStart) * 0.5
+          : (clExtStart - clExtEnd) * 0.5;
+    const axisYStagger = cl.axis === 'x' ? 0.002 : 0;
+    const extZ = EXT_Z + (cl.axis === 'x' ? -0.004 : 0);
+
+    const clGroup = new THREE.Group();
+    if (cl.axis === 'x') {
+      clGroup.position.set(cl.coord, baseY, mid);
+      clGroup.rotation.y = cl.outwardSign > 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
+    } else {
+      clGroup.position.set(mid, baseY, cl.coord);
+      clGroup.rotation.y = cl.outwardSign > 0 ? Math.PI : 0;
+    }
+
+    // Solid 0.21m-thick exterior clerestory wall (outer face flush with extZ, inner face strictly behind interior walls & doorway headers)
+    const clWall = new THREE.Mesh(
+      scaleGeoUvs(new THREE.BoxGeometry(clLen, clH, 0.21), Math.max(1, clLen / 2.8), Math.max(0.5, clH / 2.8)),
+      extMat,
+    );
+    clWall.position.set(clShiftX, clLocalY, extZ + 0.105);
+    const clFrieze = new THREE.Mesh(new THREE.BoxGeometry(clLen, 0.22, 0.08), trimMat);
+    clFrieze.position.set(clShiftX, cl.topY - 0.14 + axisYStagger, extZ - 0.04);
+    clGroup.add(clWall, clFrieze);
+    staticArch.add(clGroup);
+  }
+
+  const cornerCols = computeExteriorCornerColumns(def.rooms, getStoryExtH);
+  for (const col of cornerCols) {
+    const baseY = getVisualFloorBaseY(col.floor);
+    const y0 = baseY + col.bottomY - (col.bottomY > 0.05 ? 0.1 : 0.06);
+    const y1 = baseY + col.topY + 0.06;
+    const colH = Math.max(0.16, y1 - y0);
+    const colW = 0.295;
+    // Strictly inside the outside quadrant [0, +colW] -> ZERO intrusion into any interior room!
+    const cx = col.x + col.qx * (colW * 0.5);
+    const cz = col.z + col.qz * (colW * 0.5);
+    const extCfg = getRoomExteriorConfig(col.room);
+    const extMat = getPbrMat(extCfg.pbr, extCfg.tint, extCfg.tint, 0.72, 0);
+    const trimMat = getStdMat(extCfg.trimHex, 0.45, 0.25);
+    const plinthMat = getStdMat(extCfg.plinthHex, 0.35, 0.45);
+
+    const post = new THREE.Mesh(
+      scaleGeoUvs(new THREE.BoxGeometry(colW, colH, colW), 0.25, Math.max(0.5, colH / 2.8)),
+      extMat,
+    );
+    post.position.set(cx, (y0 + y1) * 0.5, cz);
+    staticArch.add(post);
+
+    // Wrap top frieze & ground plinth shoe cleanly around every exterior corner column (strictly in outside quadrant [0, +0.35])
+    const trimW = 0.35;
+    const tcx = col.x + col.qx * (trimW * 0.5);
+    const tcz = col.z + col.qz * (trimW * 0.5);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(trimW, 0.23, trimW), trimMat);
+    cap.position.set(tcx, baseY + col.topY - 0.14 + 0.004, tcz);
+    staticArch.add(cap);
+    if (col.bottomY < 0.05) {
+      const shoe = new THREE.Mesh(new THREE.BoxGeometry(trimW, 0.33, trimW), plinthMat);
+      shoe.position.set(tcx, baseY + 0.18 + 0.004, tcz);
+      staticArch.add(shoe);
+    }
   }
 
   // 2b. Build real 1-to-1 cut-out Transparent Architectural Windows shared identically between inside (z=0) and outside (z=-0.26)!

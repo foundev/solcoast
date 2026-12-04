@@ -1413,6 +1413,30 @@ function buildYachtMesh(length: number, accentColor: number): THREE.Group {
   return group;
 }
 
+export const UNIFIED_VENUE_BUILDING_IDS = new Set([
+  'b-108',
+  'b-89',
+  'b-30',
+  'b-43',
+  'b-customs',
+  'b-bank',
+  'b-charter',
+  'b-arcade',
+  'b-safehouse',
+  'b-bayview',
+  'b-casino',
+  'b-precinct',
+  'b-medical',
+  'b-gym',
+  'b-studio',
+  'b-hangar',
+  'b-port-exchange',
+  'b-sunset-observatory',
+  'b-grove-conservatory',
+  'b-highlands-motorsport',
+  'b-pelican-lighthouse',
+]);
+
 export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): CitySceneHandles {
   const root = new THREE.Group();
   const neonMaterials: THREE.MeshStandardMaterial[] = [];
@@ -2483,24 +2507,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     'b-30': 'building_cafe_habana',
     'b-43': 'building_wynwood_gallery',
   };
-  const UNIFIED_VENUE_IDS = new Set([
-    'b-108',
-    'b-89',
-    'b-30',
-    'b-43',
-    'b-customs',
-    'b-bank',
-    'b-charter',
-    'b-arcade',
-    'b-safehouse',
-    'b-bayview',
-    'b-casino',
-    'b-precinct',
-    'b-medical',
-    'b-gym',
-    'b-studio',
-    'b-hangar',
-  ]);
+  const UNIFIED_VENUE_IDS = UNIFIED_VENUE_BUILDING_IDS;
   const showcaseBuildingsRoot = new THREE.Group();
   root.add(showcaseBuildingsRoot);
   let fallbackLighthouseMesh: THREE.Object3D | null = null;

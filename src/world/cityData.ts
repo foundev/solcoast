@@ -1904,7 +1904,7 @@ export function createCityBlueprint(): CityBlueprint {
     { minX: -167.6, maxX: -155.6, minZ: -238.4, maxZ: -218.4, minY: 0, maxY: 5.8 },
     // Sol Coast Customs (Everglade Edge): Showroom, Dual-Bay Workshop & Paint Office
     customsMainCol,
-    { minX: -606.0, maxX: -588.0, minZ: -167.0, maxZ: -143.0, minY: 0, maxY: 6.4 },
+    { minX: -606.0, maxX: -588.0, minZ: -165.0, maxZ: -143.0, minY: 0, maxY: 6.4 },
     { minX: -602.0, maxX: -586.0, minZ: -177.0, maxZ: -165.0, minY: 0, maxY: 5.4 },
     // Biscayne Reserve Bank (Downtown Biscayne): Teller Hall, Executive Boardroom & Steel Vault
     bankMainCol,

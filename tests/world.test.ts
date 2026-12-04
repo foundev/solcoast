@@ -45,7 +45,15 @@ import {
   isOnRoad,
   isPointOnRoad,
 } from '../src/world/cityData';
-import { INTERIORS, INTERIOR_ORIGIN_Y, interiorLocalToWorld } from '../src/world/interiors';
+import { UNIFIED_VENUE_BUILDING_IDS } from '../src/world/cityBuilder';
+import {
+  INTERIORS,
+  INTERIOR_ORIGIN_Y,
+  REAL_STORY_HEIGHT,
+  computeExteriorClerestorySpans,
+  computeExteriorCornerColumns,
+  interiorLocalToWorld,
+} from '../src/world/interiors';
 
 describe('Sol Coast World Blueprint', () => {
   const blueprint = createCityBlueprint();
@@ -451,6 +459,101 @@ describe('Sol Coast World Blueprint', () => {
       expect(minY, `${kind} hillside foundation depth <= -3.5m`).toBeLessThanOrEqual(-3.5);
       expect(maxGroundOutX, `${kind} zero floating ground protrusion X`).toBeLessThanOrEqual(0.35);
       expect(maxGroundOutZ, `${kind} zero floating ground protrusion Z`).toBeLessThanOrEqual(0.35);
+    }
+  });
+
+  it('seals all 21 unified enterable buildings with watertight corners, clerestory step walls, zero room overlaps, and unified shell masking', () => {
+    // Every unified enterable venue must hide its generic placeholder shell in cityBuilder
+    expect(UNIFIED_VENUE_BUILDING_IDS.size).toBe(INTERIORS.length);
+    for (const id of UNIFIED_VENUE_BUILDING_IDS) {
+      expect(
+        blueprint.buildings.some((b) => b.id === id),
+        `UNIFIED_VENUE_BUILDING_IDS entry "${id}" must match a real blueprint building`,
+      ).toBe(true);
+    }
+
+    for (const venue of INTERIORS) {
+      const getH = (r: (typeof venue.rooms)[number]) =>
+        venue.id === 'hotel-solaire' ? REAL_STORY_HEIGHT : r.height;
+
+      // 1. Zero same-floor room overlaps (prevents broken corners, walled-off doors & z-fighting)
+      for (let i = 0; i < venue.rooms.length; i++) {
+        for (let j = i + 1; j < venue.rooms.length; j++) {
+          const a = venue.rooms[i];
+          const b = venue.rooms[j];
+          if ((a.floor ?? 0) !== (b.floor ?? 0)) continue;
+          const ox = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
+          const oz = Math.min(a.maxZ, b.maxZ) - Math.max(a.minZ, b.minZ);
+          expect(
+            ox > 0.05 && oz > 0.05,
+            `${venue.id} rooms "${a.id}" & "${b.id}" must not overlap on floor ${a.floor ?? 0}`,
+          ).toBe(false);
+        }
+      }
+
+      // 2. Every exterior corner column sits strictly outside every active room (zero interior protrusion)
+      const cols = computeExteriorCornerColumns(venue.rooms, getH);
+      expect(cols.length, `${venue.id} exterior corner columns`).toBeGreaterThanOrEqual(4);
+      for (const col of cols) {
+        const cx = col.x + col.qx * 0.1475;
+        const cz = col.z + col.qz * 0.1475;
+        const cMinX = cx - 0.145;
+        const cMaxX = cx + 0.145;
+        const cMinZ = cz - 0.145;
+        const cMaxZ = cz + 0.145;
+        for (const r of venue.rooms) {
+          if ((r.floor ?? 0) !== col.floor) continue;
+          if (getH(r) <= col.bottomY + 0.05) continue;
+          const ox = Math.min(cMaxX, r.maxX) - Math.max(cMinX, r.minX);
+          const oz = Math.min(cMaxZ, r.maxZ) - Math.max(cMinZ, r.minZ);
+          expect(
+            ox > 0.01 && oz > 0.01,
+            `${venue.id} corner column (${col.x},${col.z}) q=(${col.qx},${col.qz}) must not intrude into "${r.id}"`,
+          ).toBe(false);
+        }
+      }
+
+      // 3. Every adjacent room height difference produces a clerestory exterior wall seal
+      const clerestories = computeExteriorClerestorySpans(venue.rooms, getH);
+      if (venue.id === 'biscayne-vault') {
+        expect(clerestories.length).toBe(2);
+        // Must also seal the upper teller-hall convex corner above boardroom at (-11, -2) y=[4.8, 5.8]
+        expect(
+          cols.some(
+            (c) =>
+              Math.abs(c.x - -11) < 0.05 &&
+              Math.abs(c.z - -2) < 0.05 &&
+              c.qx === -1 &&
+              c.qz === -1 &&
+              c.bottomY >= 4.7 &&
+              c.topY >= 5.7,
+          ),
+        ).toBe(true);
+      }
+      for (const cl of clerestories) {
+        expect(cl.topY - cl.bottomY).toBeGreaterThan(0.05);
+        expect(cl.end - cl.start).toBeGreaterThan(0.05);
+      }
+
+      // 4. Every window keeps >= 0.45m clearance from its room corners so corners are never cut open
+      for (const w of venue.windows ?? []) {
+        const wFloor = w.floor ?? 0;
+        const mid = (w.min + w.max) * 0.5;
+        const owner = venue.rooms.find(
+          (r) =>
+            (r.floor ?? 0) === wFloor &&
+            (w.axis === 'z'
+              ? (Math.abs(w.coord - r.minZ) < 0.08 || Math.abs(w.coord - r.maxZ) < 0.08) && mid >= r.minX && mid <= r.maxX
+              : (Math.abs(w.coord - r.minX) < 0.08 || Math.abs(w.coord - r.maxX) < 0.08) && mid >= r.minZ && mid <= r.maxZ),
+        );
+        expect(owner, `${venue.id} window must belong to a room wall`).toBeDefined();
+        if (owner) {
+          const rMin = w.axis === 'z' ? owner.minX : owner.minZ;
+          const rMax = w.axis === 'z' ? owner.maxX : owner.maxZ;
+          expect(w.min - rMin, `${venue.id} window start corner clearance`).toBeGreaterThanOrEqual(0.45);
+          expect(rMax - w.max, `${venue.id} window end corner clearance`).toBeGreaterThanOrEqual(0.45);
+        }
+      }
     }
   });
 });
