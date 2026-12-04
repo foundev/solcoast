@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { clamp, forwardFromYaw, rightFromYaw, wrapAngle, yawFromDir } from '../core/math';
+import { buildGetUpStageQuats, getAvatarRestPose } from '../entities/humanRig';
 import { getGroundHeight } from '../world/cityData';
 import type { CityBlueprint } from '../world/types';
 import type { TrafficCarState } from '../entities/traffic';
@@ -18,7 +19,7 @@ export interface RagdollImpactSpec {
 }
 
 export interface RagdollStatus {
-  phase: 'ragdoll' | 'getup';
+  phase: 'ragdoll' | 'downed' | 'getup';
   /** Current world position of the character's pelvis/hips */
   x: number;
   y: number;
@@ -38,6 +39,9 @@ interface LimbBinding {
 interface GetUpSnapshot {
   hipsPos: THREE.Vector3;
   boneQuats: Map<string, THREE.Quaternion>;
+  kneelQuats: Map<string, THREE.Quaternion>;
+  crouchQuats: Map<string, THREE.Quaternion>;
+  standQuats: Map<string, THREE.Quaternion>;
   targetYaw: number;
   facingDown: boolean;
   groundY: number;
@@ -48,13 +52,15 @@ interface GetUpSnapshot {
 interface ActiveRagdoll {
   id: string;
   isPlayer: boolean;
+  /** Keep lying in settled sprawled pose (e.g. while knocked out) until cleared via setStayDown() */
+  stayDown: boolean;
   /** The outer character root (`position = (x,y,z)`, `rotation.y = -yaw`) */
   entityRoot: THREE.Object3D;
   /** The Ready Player Me avatar scene root (`rotation.y = Math.PI`) */
   avatarRoot: THREE.Object3D;
   armature: THREE.Object3D;
   hipsBone: THREE.Object3D;
-  phase: 'ragdoll' | 'getup';
+  phase: 'ragdoll' | 'downed' | 'getup';
   elapsed: number;
   settleTimer: number;
   limbs: LimbBinding[];
@@ -63,7 +69,7 @@ interface ActiveRagdoll {
   getUp: GetUpSnapshot | null;
   getUpElapsed: number;
   getUpDuration: number;
-  /** Saved original local transforms of hips & intermediate bones so we restore cleanly */
+  /** Saved clean standing bind-pose Hips local position */
   savedHipsLocalPos: THREE.Vector3;
   savedAvatarScale: THREE.Vector3;
   lastHipsWorld: THREE.Vector3;
@@ -86,26 +92,39 @@ const RAGDOLL_GROUP = (0x0004 << 16) | (0x0001 | 0x0002);
 const MAX_ACTIVE_RAGDOLLS = 6;
 const FIXED_STEP = 1 / 60;
 
-// Strict living-human anatomical joint limits (radians relative to character's rest pose)
-// Prevents broken necks, inverted elbows/knees, hyperextended spines & rubber-spaghetti limbs!
-const ANATOMICAL_LIMITS: Record<
-  string,
-  { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number; muscleTone: number }
-> = {
-  Spine2: { minX: -0.28, maxX: 0.56, minY: -0.38, maxY: 0.38, minZ: -0.32, maxZ: 0.32, muscleTone: 0.22 },
-  Head: { minX: -0.44, maxX: 0.48, minY: -0.52, maxY: 0.52, minZ: -0.34, maxZ: 0.34, muscleTone: 0.28 },
-  LeftArm: { minX: -0.82, maxX: 0.95, minY: -0.78, maxY: 0.78, minZ: -0.85, maxZ: 0.85, muscleTone: 0.24 },
-  LeftForeArm: { minX: -0.15, maxX: 1.35, minY: -0.38, maxY: 0.38, minZ: -0.32, maxZ: 0.82, muscleTone: 0.22 },
-  RightArm: { minX: -0.82, maxX: 0.95, minY: -0.78, maxY: 0.78, minZ: -0.85, maxZ: 0.85, muscleTone: 0.24 },
-  RightForeArm: { minX: -0.15, maxX: 1.35, minY: -0.38, maxY: 0.38, minZ: -0.82, maxZ: 0.32, muscleTone: 0.22 },
-  LeftUpLeg: { minX: -0.42, maxX: 1.28, minY: -0.36, maxY: 0.36, minZ: -0.38, maxZ: 0.42, muscleTone: 0.20 },
-  LeftLeg: { minX: -1.68, maxX: 0.05, minY: -0.16, maxY: 0.16, minZ: -0.16, maxZ: 0.16, muscleTone: 0.18 },
-  RightUpLeg: { minX: -0.42, maxX: 1.28, minY: -0.36, maxY: 0.36, minZ: -0.42, maxZ: 0.38, muscleTone: 0.20 },
-  RightLeg: { minX: -1.68, maxX: 0.05, minY: -0.16, maxY: 0.16, minZ: -0.16, maxZ: 0.16, muscleTone: 0.18 },
+// Gimbal-lock-free, 100% left/right symmetric anatomical cone limits (max angular deviation from clean bind rest pose!)
+// Prevents broken necks, hyperextended spines, and pretzel-twisted shoulders on mirrored RPM bone axes!
+const BONE_CONE_LIMITS: Record<string, { maxAngle: number; muscleTone: number }> = {
+  Spine: { maxAngle: 0.56, muscleTone: 0.2 },
+  Head: { maxAngle: 0.48, muscleTone: 0.28 },
+  LeftArm: { maxAngle: 1.25, muscleTone: 0.22 },
+  RightArm: { maxAngle: 1.25, muscleTone: 0.22 },
+  LeftForeArm: { maxAngle: 1.55, muscleTone: 0.2 },
+  RightForeArm: { maxAngle: 1.55, muscleTone: 0.2 },
+  LeftUpLeg: { maxAngle: 1.15, muscleTone: 0.18 },
+  RightUpLeg: { maxAngle: 1.15, muscleTone: 0.18 },
+  LeftLeg: { maxAngle: 1.75, muscleTone: 0.16 },
+  RightLeg: { maxAngle: 1.75, muscleTone: 0.16 },
 };
+
+// Soft-tissue ground clearance radius per landmark bone (prevents heads, elbows, knees & feet clipping underground!)
+const FLOOR_LANDMARKS: readonly [string, number][] = [
+  ['Hips', 0.11],
+  ['Spine2', 0.12],
+  ['Head', 0.105],
+  ['LeftForeArm', 0.06],
+  ['LeftHand', 0.05],
+  ['RightForeArm', 0.06],
+  ['RightHand', 0.05],
+  ['LeftLeg', 0.075],
+  ['LeftFoot', 0.06],
+  ['RightLeg', 0.075],
+  ['RightFoot', 0.06],
+];
 
 // Reusable scratch math objects (zero per-frame GC allocations!)
 const _vA = new THREE.Vector3();
+const _vB = new THREE.Vector3();
 const _mid = new THREE.Vector3();
 const _yDir = new THREE.Vector3();
 const _xDir = new THREE.Vector3();
@@ -116,7 +135,36 @@ const _qBoneWorld = new THREE.Quaternion();
 const _qParentWorld = new THREE.Quaternion();
 const _qTmp = new THREE.Quaternion();
 const _qRel = new THREE.Quaternion();
+const _qSplit = new THREE.Quaternion();
+const _qId = new THREE.Quaternion();
 const _eul = new THREE.Euler(0, 0, 0, 'XYZ');
+
+/**
+ * Gimbal-lock-free angular cone clamping relative to a clean bind-pose quaternion `restQ`.
+ * 100% axis-order independent and symmetric across mirrored Left/Right Ready Player Me bones!
+ */
+export function clampQuatConeFromRest(
+  liveQ: THREE.Quaternion,
+  restQ: THREE.Quaternion,
+  maxAngleRad: number,
+  muscleTone = 0,
+): void {
+  // Shortest-arc angle between restQ and liveQ
+  let dot = restQ.dot(liveQ);
+  if (dot < 0) {
+    liveQ.set(-liveQ.x, -liveQ.y, -liveQ.z, -liveQ.w);
+    dot = -dot;
+  }
+  const angle = 2 * Math.acos(clamp(dot, -1, 1));
+  if (angle > maxAngleRad && angle > 1e-4) {
+    const keepFrac = maxAngleRad / angle;
+    _qTmp.copy(restQ).slerp(liveQ, keepFrac);
+    liveQ.copy(_qTmp);
+  }
+  if (muscleTone > 0) {
+    liveQ.slerp(restQ, muscleTone);
+  }
+}
 
 const TRACKED_BONES = [
   'Hips',
@@ -214,16 +262,28 @@ export class RagdollPhysicsWorld {
   }
 
   /**
-   * Captures a clean standing rest pose for an avatar root (called once per character before any ragdoll).
+   * Registers the clean untouched bind/rest pose captured on avatar creation (NEVER a live mid-stride pose!).
    */
   public registerAvatarRestPose(id: string, avatarRoot: THREE.Object3D): void {
     if (this.restPoseCache.has(id)) return;
+    const rest = getAvatarRestPose(avatarRoot);
     const map = new Map<string, THREE.Quaternion>();
     for (const name of TRACKED_BONES) {
-      const b = avatarRoot.getObjectByName(name);
-      if (b) map.set(name, b.quaternion.clone());
+      const q = rest.quats.get(name);
+      if (q) {
+        map.set(name, q.clone());
+      } else {
+        const b = avatarRoot.getObjectByName(name);
+        if (b) map.set(name, b.quaternion.clone());
+      }
     }
     this.restPoseCache.set(id, map);
+  }
+
+  public setStayDown(id: string, stayDown: boolean): void {
+    const r = this.ragdolls.get(id);
+    if (!r) return;
+    r.stayDown = stayDown;
   }
 
   public isActive(id: string): boolean {
@@ -335,10 +395,12 @@ export class RagdollPhysicsWorld {
     avatarRoot: THREE.Object3D,
     impact: RagdollImpactSpec,
     isPlayer = false,
+    stayDown = false,
   ): boolean {
     if (this.ragdolls.has(id)) {
       // Already ragdolling — add a secondary kick impulse if hit again while downed!
       const existing = this.ragdolls.get(id)!;
+      existing.stayDown = existing.stayDown || stayDown;
       if (existing.phase === 'ragdoll') {
         for (const limb of existing.limbs) {
           limb.body.setLinvel(
@@ -479,20 +541,21 @@ export class RagdollPhysicsWorld {
       return body;
     };
 
-    // 11 articulated rigid bodies matching human mass distribution (~76 kg total) with living-muscle angular damping
-    const bHips = createLimb('Hips', hipsBone, pHips.clone().add(new THREE.Vector3(0, -0.06, 0)), pSpine, 0.13, 16, 0.65, 3.8);
-    const bChest = createLimb('Spine2', spine2Bone, pSpine, pNeck, 0.15, 22, 0.65, 4.4);
-    const bHead = createLimb('Head', headBone, pHead, pHeadTop, 0.105, 5.5, 0.65, 5.2);
+    // 11 articulated rigid bodies matching exact anatomical bone pivots (~76 kg total):
+    // Bind chest to Spine (pivoting at pSpine!) and head at pHead so visual mesh & physics colliders match 1:1!
+    const bHips = createLimb('Hips', hipsBone, pHips.clone().add(new THREE.Vector3(0, -0.06, 0)), pSpine, 0.13, 16, 0.7, 4.2);
+    const bChest = createLimb('Spine', spineBone, pSpine, pNeck, 0.15, 22, 0.7, 4.8);
+    const bHead = createLimb('Head', headBone, pHead, pHeadTop, 0.105, 5.5, 0.7, 5.8);
 
-    const bLArm = createLimb('LeftArm', lArm, pLArm, pLFore, 0.055, 2.8, 0.6, 5.0);
-    const bLFore = createLimb('LeftForeArm', lForeArm, pLFore, pLHand, 0.045, 2.0, 0.6, 5.4);
-    const bRArm = createLimb('RightArm', rArm, pRArm, pRFore, 0.055, 2.8, 0.6, 5.0);
-    const bRFore = createLimb('RightForeArm', rForeArm, pRFore, pRHand, 0.045, 2.0, 0.6, 5.4);
+    const bLArm = createLimb('LeftArm', lArm, pLArm, pLFore, 0.055, 2.8, 0.65, 5.2);
+    const bLFore = createLimb('LeftForeArm', lForeArm, pLFore, pLHand, 0.045, 2.0, 0.65, 5.6);
+    const bRArm = createLimb('RightArm', rArm, pRArm, pRFore, 0.055, 2.8, 0.65, 5.2);
+    const bRFore = createLimb('RightForeArm', rForeArm, pRFore, pRHand, 0.045, 2.0, 0.65, 5.6);
 
-    const bLUpLeg = createLimb('LeftUpLeg', lUpLeg, pLUpLeg, pLLeg, 0.08, 8.5, 0.65, 4.4);
-    const bLLeg = createLimb('LeftLeg', lLeg, pLLeg, pLFoot, 0.06, 4.5, 0.65, 4.8);
-    const bRUpLeg = createLimb('RightUpLeg', rUpLeg, pRUpLeg, pRLeg, 0.08, 8.5, 0.65, 4.4);
-    const bRLeg = createLimb('RightLeg', rLeg, pRLeg, pRFoot, 0.06, 4.5, 0.65, 4.8);
+    const bLUpLeg = createLimb('LeftUpLeg', lUpLeg, pLUpLeg, pLLeg, 0.08, 8.5, 0.68, 4.6);
+    const bLLeg = createLimb('LeftLeg', lLeg, pLLeg, pLFoot, 0.06, 4.5, 0.68, 5.0);
+    const bRUpLeg = createLimb('RightUpLeg', rUpLeg, pRUpLeg, pRLeg, 0.08, 8.5, 0.68, 4.6);
+    const bRLeg = createLimb('RightLeg', rLeg, pRLeg, pRFoot, 0.06, 4.5, 0.68, 5.0);
 
     // Helper: convert a world anchor point into a rigid body's exact local space
     const toLocal = (body: RAPIER.RigidBody, worldPt: THREE.Vector3) => {
@@ -515,7 +578,7 @@ export class RagdollPhysicsWorld {
       minRad: number,
       maxRad: number,
     ) => {
-      // Local +X of both thigh & shin capsules is aligned with character's anatomical right axis!
+      // Local +X of paired limb capsules is aligned with anatomical right/bend axis
       const jd = RAPIER.JointData.revolute(
         toLocal(a, anchorWorld),
         toLocal(b, anchorWorld),
@@ -526,17 +589,17 @@ export class RagdollPhysicsWorld {
       joints.push(this.world.createImpulseJoint(jd, a, b, true));
     };
 
-    // Connect all 10 anatomical joints!
+    // Connect all 10 anatomical joints (knees bend backward only; elbows bend forward only!)
     addSpherical(bHips, bChest, pSpine);
-    addSpherical(bChest, bHead, pNeck);
+    addSpherical(bChest, bHead, pHead);
     addSpherical(bChest, bLArm, pLArm);
-    addSpherical(bLArm, bLFore, pLFore);
+    addHinge(bLArm, bLFore, pLFore, -0.08, 2.05);
     addSpherical(bChest, bRArm, pRArm);
-    addSpherical(bRArm, bRFore, pRFore);
+    addHinge(bRArm, bRFore, pRFore, -0.08, 2.05);
     addSpherical(bHips, bLUpLeg, pLUpLeg);
-    addHinge(bLUpLeg, bLLeg, pLLeg, -2.1, 0.08); // Knees bend naturally backward only!
+    addHinge(bLUpLeg, bLLeg, pLLeg, -2.0, 0.06);
     addSpherical(bHips, bRUpLeg, pRUpLeg);
-    addHinge(bRUpLeg, bRLeg, pRLeg, -2.1, 0.08);
+    addHinge(bRUpLeg, bRLeg, pRLeg, -2.0, 0.06);
 
     // Local terrain ground slab beneath this ragdoll (tracks exact sidewalk/dune/pier/causeway height!)
     const gY = getGroundHeight(pHips.x, pHips.z);
@@ -552,11 +615,10 @@ export class RagdollPhysicsWorld {
     );
 
     // Impart anatomically realistic impact velocity distribution!
-    // Bumper hit sweeps thighs/hips harder & earlier so the upper torso naturally whips & rolls onto the car hood!
     const baseVx = clamp(impact.vx, -28, 28);
     const baseVy = clamp(impact.vy, 0.8, 8.2);
     const baseVz = clamp(impact.vz, -28, 28);
-    const spinYaw = clamp(impact.sideOffset * 5.2, -6.5, 6.5);
+    const spinYaw = clamp(impact.sideOffset * 4.5, -5.5, 5.5);
 
     for (const limb of limbs) {
       let mult = 1.0;
@@ -568,8 +630,7 @@ export class RagdollPhysicsWorld {
         } else if (limb.key === 'Hips') {
           mult = 1.05;
           lift = baseVy * 1.05;
-        } else if (limb.key === 'Spine2' || limb.key === 'Head') {
-          // Upper body lags slightly behind swept legs -> natural fold onto hood & whip!
+        } else if (limb.key === 'Spine' || limb.key === 'Head') {
           mult = 0.72;
           lift = baseVy * 0.65;
         } else {
@@ -577,8 +638,7 @@ export class RagdollPhysicsWorld {
           lift = baseVy * 0.9;
         }
       } else {
-        // Sprint shoulder-tackle hits chest/hips directly
-        if (limb.key === 'Spine2' || limb.key === 'Hips') {
+        if (limb.key === 'Spine' || limb.key === 'Hips') {
           mult = 1.1;
         } else if (limb.key === 'LeftLeg' || limb.key === 'RightLeg') {
           mult = 0.55;
@@ -586,21 +646,23 @@ export class RagdollPhysicsWorld {
       }
 
       limb.body.setLinvel({ x: baseVx * mult, y: lift, z: baseVz * mult }, true);
-      if (limb.key === 'Hips' || limb.key === 'Spine2') {
+      if (limb.key === 'Hips' || limb.key === 'Spine') {
         limb.body.setAngvel(
           {
-            x: (Math.random() - 0.5) * 2.5,
+            x: (Math.random() - 0.5) * 2.0,
             y: spinYaw,
-            z: (Math.random() - 0.5) * 2.5,
+            z: (Math.random() - 0.5) * 2.0,
           },
           true,
         );
       }
     }
 
+    const cleanRest = getAvatarRestPose(avatarRoot);
     const ragdoll: ActiveRagdoll = {
       id,
       isPlayer,
+      stayDown,
       entityRoot,
       avatarRoot,
       armature: hipsBone.parent,
@@ -614,7 +676,7 @@ export class RagdollPhysicsWorld {
       getUp: null,
       getUpElapsed: 0,
       getUpDuration: isPlayer ? 1.25 : 1.55,
-      savedHipsLocalPos: hipsBone.position.clone(),
+      savedHipsLocalPos: cleanRest.hipsPos.clone(),
       savedAvatarScale: avatarRoot.scale.clone(),
       lastHipsWorld: pHips.clone(),
       restingYaw: -entityRoot.rotation.y,
@@ -697,10 +759,22 @@ export class RagdollPhysicsWorld {
           r.settleTimer = Math.max(0, r.settleTimer - safeDt * 0.5);
         }
 
-        const settleNeeded = r.isPlayer ? 0.55 : 1.05;
-        const maxRagdollTime = r.isPlayer ? 2.6 : 4.2;
+        const settleNeeded = r.isPlayer ? 0.55 : 0.95;
+        const maxRagdollTime = r.isPlayer ? 2.6 : 4.0;
         if (r.settleTimer >= settleNeeded || r.elapsed >= maxRagdollTime) {
-          this.transitionToPhysicalGetUp(r);
+          this.captureSettledPoseAndFreePhysics(r);
+          if (r.stayDown) {
+            r.phase = 'downed';
+          } else {
+            r.phase = 'getup';
+            r.getUpElapsed = 0;
+          }
+        }
+      } else if (r.phase === 'downed') {
+        // Hold exact settled sprawled ragdoll pose on the pavement (0 Rapier CPU cost!) until stayDown clears
+        if (!r.stayDown) {
+          r.phase = 'getup';
+          r.getUpElapsed = 0;
         }
       } else if (r.phase === 'getup') {
         r.getUpElapsed += safeDt;
@@ -718,14 +792,14 @@ export class RagdollPhysicsWorld {
 
   /**
    * Drives the Three.js SkinnedMesh skeleton directly from Rapier's 11 rigid bodies
-   * in strict parent-to-child hierarchy order so every limb bends & sprawls authentically!
+   * in strict parent-to-child hierarchy order with gimbal-lock-free cone clamping,
+   * smooth 3-vertebra spine distribution, and real floor-plane projection!
    */
   private syncRagdollBonesToSkeleton(r: ActiveRagdoll): void {
     const hipsBinding = r.limbs[0];
     const ht = hipsBinding.body.translation();
     const gY = getGroundHeight(ht.x, ht.z);
-    // Clamp lowest pelvis slightly above terrain so clothing never dips below pavement
-    const clampedY = Math.max(ht.y, gY + 0.12);
+    const clampedY = Math.max(ht.y, gY + 0.13);
     r.lastHipsWorld.set(ht.x, clampedY, ht.z);
 
     // Keep entityRoot anchored right under the ragdoll's pelvis on the ground
@@ -737,52 +811,92 @@ export class RagdollPhysicsWorld {
     r.armature.worldToLocal(_vA);
     r.hipsBone.position.copy(_vA);
 
-    // Reset intermediate spine/clavicle/neck bones to rest pose so Rapier's chest/arm/head bodies drive cleanly
+    // Reset intermediate clavicle/neck/spine bones to clean bind rest pose before driving parent->child
     const restMap = this.restPoseCache.get(r.id);
     if (restMap) {
-      for (const inter of ['Spine', 'Spine1', 'Neck', 'LeftShoulder', 'RightShoulder']) {
+      for (const inter of ['Spine1', 'Spine2', 'Neck', 'LeftShoulder', 'RightShoulder', 'LeftFoot', 'RightFoot']) {
         const b = r.avatarRoot.getObjectByName(inter);
         const q = restMap.get(inter);
         if (b && q) b.quaternion.copy(q);
       }
     }
 
-    // Apply Rapier body world rotations in strict parent->child order WITH anatomical limits & active muscle tone!
-    // This keeps realistic body cohesion so necks, spines, elbows, and knees NEVER look broken!
+    // Apply Rapier body world rotations in strict parent->child order with gimbal-lock-free cone limits!
     for (const limb of r.limbs) {
       const rot = limb.body.rotation();
       _qBody.set(rot.x, rot.y, rot.z, rot.w);
-      if (limb.bone.parent) {
-        limb.bone.parent.updateMatrixWorld(true);
-        limb.bone.parent.getWorldQuaternion(_qParentWorld);
-        limb.bone.quaternion.copy(_qParentWorld).invert().multiply(_qBody).multiply(limb.qOffset);
+      if (!limb.bone.parent) continue;
 
-        const limits = ANATOMICAL_LIMITS[limb.key];
-        const restQ = restMap?.get(limb.key);
-        if (limits && restQ) {
-          // Measure local rotation relative to anatomical rest pose and strictly clamp to living-human range!
+      limb.bone.parent.updateMatrixWorld(true);
+      limb.bone.parent.getWorldQuaternion(_qParentWorld);
+      limb.bone.quaternion.copy(_qParentWorld).invert().multiply(_qBody).multiply(limb.qOffset);
+
+      const cone = BONE_CONE_LIMITS[limb.key];
+      const restQ = restMap?.get(limb.key);
+      if (cone && restQ) {
+        clampQuatConeFromRest(limb.bone.quaternion, restQ, cone.maxAngle, cone.muscleTone);
+
+        // Enforce strict anatomical backward-only knee hinge on LeftLeg / RightLeg
+        if (limb.key === 'LeftLeg' || limb.key === 'RightLeg') {
           _qRel.copy(restQ).invert().multiply(limb.bone.quaternion);
           _eul.setFromQuaternion(_qRel, 'XYZ');
-          _eul.x = clamp(_eul.x, limits.minX, limits.maxX);
-          _eul.y = clamp(_eul.y, limits.minY, limits.maxY);
-          _eul.z = clamp(_eul.z, limits.minZ, limits.maxZ);
+          _eul.x = clamp(_eul.x, -1.85, 0.04);
+          _eul.y = clamp(_eul.y, -0.14, 0.14);
+          _eul.z = clamp(_eul.z, -0.14, 0.14);
           _qTmp.setFromEuler(_eul);
           limb.bone.quaternion.copy(restQ).multiply(_qTmp);
-          // Subtle living-muscle tone pulls extreme limb sprawl gently toward natural defensive posture
-          limb.bone.quaternion.slerp(restQ, limits.muscleTone);
         }
 
-        limb.bone.updateMatrixWorld(false);
+        // Distribute torso bend smoothly across Spine (55%), Spine1 (25%), and Spine2 (20%)!
+        if (limb.key === 'Spine' && restMap) {
+          _qRel.copy(restQ).invert().multiply(limb.bone.quaternion);
+          const s1 = r.avatarRoot.getObjectByName('Spine1');
+          const s2 = r.avatarRoot.getObjectByName('Spine2');
+          const qR1 = restMap.get('Spine1');
+          const qR2 = restMap.get('Spine2');
+          _qSplit.copy(_qId).slerp(_qRel, 0.55);
+          limb.bone.quaternion.copy(restQ).multiply(_qSplit);
+          if (s1 && qR1) {
+            _qSplit.copy(_qId).slerp(_qRel, 0.25);
+            s1.quaternion.copy(qR1).multiply(_qSplit);
+          }
+          if (s2 && qR2) {
+            _qSplit.copy(_qId).slerp(_qRel, 0.2);
+            s2.quaternion.copy(qR2).multiply(_qSplit);
+          }
+        }
       }
+
+      limb.bone.updateMatrixWorld(true);
+    }
+
+    // Real floor-plane projection: prevent ANY head, shoulder, elbow, hand, knee, or foot sinking below pavement!
+    r.entityRoot.updateMatrixWorld(true);
+    let maxPenetration = 0;
+    for (let i = 0; i < FLOOR_LANDMARKS.length; i++) {
+      const [bName, radius] = FLOOR_LANDMARKS[i];
+      const b = r.avatarRoot.getObjectByName(bName);
+      if (!b) continue;
+      b.getWorldPosition(_vB);
+      const pen = gY + radius - _vB.y;
+      if (pen > maxPenetration) maxPenetration = pen;
+    }
+    if (maxPenetration > 0.002) {
+      const lift = Math.min(maxPenetration, 0.42);
+      const liftedY = clampedY + lift;
+      r.lastHipsWorld.y = liftedY;
+      _vA.set(ht.x, liftedY, ht.z);
+      r.armature.worldToLocal(_vA);
+      r.hipsBone.position.copy(_vA);
+      r.entityRoot.updateMatrixWorld(true);
     }
   }
 
   /**
-   * Snapshots the exact sprawled ragdoll bone pose, detects prone vs supine orientation,
-   * tears down the Rapier rigid bodies, and begins the 3-stage physical get-up sequence!
+   * Snapshots the exact settled sprawled ragdoll pose, builds clean vector-aimed 3-stage
+   * get-up targets, and frees Rapier rigid bodies cleanly (0 CPU cost while staying downed!).
    */
-  private transitionToPhysicalGetUp(r: ActiveRagdoll): void {
-    // Determine facing direction on the ground from Hips -> Head vector
+  private captureSettledPoseAndFreePhysics(r: ActiveRagdoll): void {
     const headBone = r.avatarRoot.getObjectByName('Head');
     const spine2Bone = r.avatarRoot.getObjectByName('Spine2');
     const pHips = r.hipsBone.getWorldPosition(new THREE.Vector3());
@@ -841,24 +955,31 @@ export class RagdollPhysicsWorld {
     r.limbs = [];
     r.groundColliderBody = null;
 
-    const restQuats = this.restPoseCache.get(r.id) ?? new Map<string, THREE.Quaternion>();
+    const restQuats = this.restPoseCache.get(r.id) ?? getAvatarRestPose(r.avatarRoot).quats;
+    // Precompute clean vector-aimed 100% left/right symmetric get-up stage poses (zero broken Euler arm angles!)
+    const kneelQuats = buildGetUpStageQuats(r.avatarRoot, restQuats, 'kneel');
+    const crouchQuats = buildGetUpStageQuats(r.avatarRoot, restQuats, 'crouch');
+    const standQuats = buildGetUpStageQuats(r.avatarRoot, restQuats, 'stand');
+
     r.getUp = {
       hipsPos: hipsLocal.clone(),
       boneQuats: snapQuats,
+      kneelQuats,
+      crouchQuats,
+      standQuats,
       targetYaw,
       facingDown,
       groundY,
       standingHipsLocalY: r.savedHipsLocalPos.y,
       restQuats,
     };
-    r.phase = 'getup';
-    r.getUpElapsed = 0;
   }
 
   /**
-   * Evaluates a 3-stage anatomically articulated physical get-up:
-   *   Stage 1 (0.00 -> 0.36): Push onto hands & knees from exact sprawled pose (hips 0.18m -> 0.42m)
-   *   Stage 2 (0.36 -> 0.72): Plant lead foot & push up into deep one-knee crouch (hips 0.42m -> 0.68m)
+   * Evaluates a 3-stage anatomically articulated physical get-up using precomputed symmetric
+   * vector-aimed stage poses:
+   *   Stage 1 (0.00 -> 0.36): Push onto hands & knees from exact sprawled pose
+   *   Stage 2 (0.36 -> 0.72): Plant lead foot & push up into athletic one-knee crouch
    *   Stage 3 (0.72 -> 1.00): Straighten legs & spine smoothly into standing upright posture!
    */
   private updatePhysicalGetUp(r: ActiveRagdoll): boolean {
@@ -868,121 +989,11 @@ export class RagdollPhysicsWorld {
     const u = clamp(r.getUpElapsed / r.getUpDuration, 0, 1);
     const scaleY = Math.max(0.5, r.savedAvatarScale.y);
     const standY = gu.standingHipsLocalY;
-
-    // Build target keyframe offset euler rotations (added onto restQuats in RPM's verified local axes!)
-    // Verified RPM axes:
-    //   Hips / Spine: +X tilts forward (prone), -X tilts back
-    //   LeftUpLeg / RightUpLeg: +X swings thigh forward (hip flexion)
-    //   LeftLeg / RightLeg: -X bends knee backward (heel toward butt)
-    const getPoseAtStage = (stage: 'kneel' | 'crouch' | 'stand', boneName: string, out: THREE.Quaternion) => {
-      const base = gu.restQuats.get(boneName);
-      if (base) out.copy(base);
-      else out.identity();
-
-      if (stage === 'stand') return;
-
-      if (stage === 'kneel') {
-        // Stage 1: Hands-and-knees push-up posture!
-        switch (boneName) {
-          case 'Hips':
-            _eul.set(1.18, 0, 0);
-            break;
-          case 'Spine':
-            _eul.set(-0.22, 0, 0);
-            break;
-          case 'Spine2':
-            _eul.set(-0.28, 0, 0);
-            break;
-          case 'Head':
-            _eul.set(-0.55, 0, 0);
-            break;
-          case 'LeftUpLeg':
-            _eul.set(1.22, 0, 0.08);
-            break;
-          case 'LeftLeg':
-            _eul.set(-1.95, 0, 0);
-            break;
-          case 'RightUpLeg':
-            _eul.set(1.15, 0, -0.08);
-            break;
-          case 'RightLeg':
-            _eul.set(-1.85, 0, 0);
-            break;
-          case 'LeftArm':
-            _eul.set(0.35, 0, -0.75);
-            break;
-          case 'LeftForeArm':
-            _eul.set(0.25, 0, 0.35);
-            break;
-          case 'RightArm':
-            _eul.set(0.35, 0, 0.75);
-            break;
-          case 'RightForeArm':
-            _eul.set(0.25, 0, -0.35);
-            break;
-          default:
-            return;
-        }
-        _qTmp.setFromEuler(_eul);
-        out.multiply(_qTmp);
-        return;
-      }
-
-      if (stage === 'crouch') {
-        // Stage 2: One-knee / low athletic lunge push-up off front knee!
-        switch (boneName) {
-          case 'Hips':
-            _eul.set(0.48, 0.08, 0);
-            break;
-          case 'Spine':
-            _eul.set(0.18, 0, 0);
-            break;
-          case 'Spine2':
-            _eul.set(0.12, 0, 0);
-            break;
-          case 'Head':
-            _eul.set(-0.42, 0, 0);
-            break;
-          case 'LeftUpLeg':
-            _eul.set(1.28, 0, 0.06);
-            break;
-          case 'LeftLeg':
-            _eul.set(-1.32, 0, 0);
-            break;
-          case 'RightUpLeg':
-            _eul.set(0.45, 0, -0.06);
-            break;
-          case 'RightLeg':
-            _eul.set(-1.25, 0, 0);
-            break;
-          case 'LeftArm':
-            _eul.set(0.25, 0, -0.42);
-            break;
-          case 'LeftForeArm':
-            _eul.set(0.15, 0, 0.45);
-            break;
-          case 'RightArm':
-            _eul.set(0.2, 0, 0.45);
-            break;
-          case 'RightForeArm':
-            _eul.set(0.15, 0, -0.38);
-            break;
-          default:
-            return;
-        }
-        _qTmp.setFromEuler(_eul);
-        out.multiply(_qTmp);
-      }
-    };
-
     const kneelHipsY = standY * 0.46;
     const crouchHipsY = standY * 0.72;
     let curY: number;
     let curX = 0;
     let curZ = 0;
-
-    const qFrom = new THREE.Quaternion();
-    const qTo = new THREE.Quaternion();
 
     if (u < 0.36) {
       const t = smoothstep01(u / 0.36);
@@ -993,8 +1004,8 @@ export class RagdollPhysicsWorld {
         const b = r.avatarRoot.getObjectByName(name);
         if (!b) continue;
         const startQ = gu.boneQuats.get(name) ?? b.quaternion;
-        getPoseAtStage('kneel', name, qTo);
-        b.quaternion.copy(startQ).slerp(qTo, t);
+        const targetQ = gu.kneelQuats.get(name) ?? startQ;
+        b.quaternion.copy(startQ).slerp(targetQ, t);
       }
     } else if (u < 0.72) {
       const t = smoothstep01((u - 0.36) / 0.36);
@@ -1003,9 +1014,9 @@ export class RagdollPhysicsWorld {
       for (const name of TRACKED_BONES) {
         const b = r.avatarRoot.getObjectByName(name);
         if (!b) continue;
-        getPoseAtStage('kneel', name, qFrom);
-        getPoseAtStage('crouch', name, qTo);
-        b.quaternion.copy(qFrom).slerp(qTo, t);
+        const fromQ = gu.kneelQuats.get(name) ?? b.quaternion;
+        const toQ = gu.crouchQuats.get(name) ?? fromQ;
+        b.quaternion.copy(fromQ).slerp(toQ, t);
       }
     } else {
       const t = smoothstep01((u - 0.72) / 0.28);
@@ -1014,9 +1025,9 @@ export class RagdollPhysicsWorld {
       for (const name of TRACKED_BONES) {
         const b = r.avatarRoot.getObjectByName(name);
         if (!b) continue;
-        getPoseAtStage('crouch', name, qFrom);
-        getPoseAtStage('stand', name, qTo);
-        b.quaternion.copy(qFrom).slerp(qTo, t);
+        const fromQ = gu.crouchQuats.get(name) ?? b.quaternion;
+        const toQ = gu.standQuats.get(name) ?? fromQ;
+        b.quaternion.copy(fromQ).slerp(toQ, t);
       }
     }
 

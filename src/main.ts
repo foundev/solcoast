@@ -2844,7 +2844,16 @@ async function bootstrap(): Promise<void> {
           playerMesh.root.position.set(player.x, player.y, player.z);
           playerMesh.root.rotation.set(0, -player.yaw, 0);
           playerMesh.root.updateMatrixWorld(true);
-          if (ragdollWorld.spawnRagdoll('player', playerMesh.root, pAvatar, pImpact, true)) {
+          if (
+            ragdollWorld.spawnRagdoll(
+              'player',
+              playerMesh.root,
+              pAvatar,
+              pImpact,
+              true,
+              player.koTimer > 0 || player.hp <= 0,
+            )
+          ) {
             player.rapierControlled = true;
             player.fallPitch = 0;
             player.fallRoll = 0;
@@ -2855,6 +2864,9 @@ async function bootstrap(): Promise<void> {
       if (graphicsSettings.rapierRagdolls) {
         pedestrianMeshes.spawnPendingRagdolls(pedestrians, ragdollWorld, player.x, player.z);
       }
+      if (player.rapierControlled) {
+        ragdollWorld.setStayDown('player', player.koTimer > 0 || player.hp <= 0);
+      }
       ragdollWorld.step(dt);
 
       if (player.rapierControlled) {
@@ -2864,7 +2876,8 @@ async function bootstrap(): Promise<void> {
           player.y = pStatus.y;
           player.z = pStatus.z;
           player.yaw = pStatus.yaw;
-          player.ragdollMode = pStatus.phase === 'ragdoll' ? 'airborne' : 'recovering';
+          player.ragdollMode =
+            pStatus.phase === 'ragdoll' ? 'airborne' : pStatus.phase === 'downed' ? 'downed' : 'recovering';
           player.grounded = pStatus.phase !== 'ragdoll';
         } else {
           player.rapierControlled = false;

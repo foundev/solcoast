@@ -12,7 +12,7 @@ import {
 } from '../core/math';
 import { computeTumblePivotY } from '../core/physics';
 import { forEachNearbyAABB } from '../core/spatialGrid';
-import { createHumanRigController, type HumanRigController } from '../entities/humanRig';
+import { applyGroundedPose, createHumanRigController, type HumanRigController } from '../entities/humanRig';
 import type {
   ClonedPerson,
   NpcUniformKind,
@@ -3031,6 +3031,7 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
     return {
       group: g,
       tumblePivot,
+      avatarRoot: null as THREE.Object3D | null,
       rig: null as HumanRigController | null,
     };
   });
@@ -3153,6 +3154,7 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
         }
 
         h.tumblePivot.add(cloned.scene);
+        h.avatarRoot = cloned.scene;
         const rig = createHumanRigController(cloned.scene, cloned.animations, cloned.preferredWalkClip);
         rig.update(0.016, 0, false, true, i * 0.6);
         h.rig = rig;
@@ -3242,6 +3244,9 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
             downed,
             { combatStance: manager.heatLevel > 0 && off.hasVisual && off.actualSpeed < 0.25 },
           );
+          if (h.avatarRoot && (downed || Math.abs(off.fallPitch) > 0.12)) {
+            applyGroundedPose(h.avatarRoot, off.fallPitch, 0, mode, i + 7);
+          }
         }
       }
 

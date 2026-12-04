@@ -34,6 +34,7 @@ import {
   AVATAR_POSE_BONES,
   aimBoneInAvatarSpace,
   applyCombatPoseOverlay,
+  applyGroundedPose,
   createHumanRigController,
   getAvatarBoneCache,
   type CombatActionKind,
@@ -1342,9 +1343,10 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
     tumblePivot.rotation.set(s.fallPitch, 0, s.fallRoll);
 
     const ragdollFrozen = s.ragdollMode === 'airborne' || s.ragdollMode === 'downed' || s.koTimer > 0 || s.hp <= 0;
+    const visualPitch = s.koTimer > 0 || s.hp <= 0 ? -Math.PI * 0.48 : s.fallPitch;
     if (s.koTimer > 0 || s.hp <= 0) {
-      tumblePivot.position.y = computeTumblePivotY(-Math.PI * 0.48, 0, 'downed');
-      tumblePivot.rotation.set(-Math.PI * 0.48, 0, 0);
+      tumblePivot.position.y = computeTumblePivotY(visualPitch, 0, 'downed');
+      tumblePivot.rotation.set(visualPitch, 0, 0);
     }
     if (humanRig) {
       if (s.pendingCombatAnim) {
@@ -1355,15 +1357,25 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
         combatStance: s.combatStanceTimer > 0 || s.attackTimer > 0,
         blocking: s.blocking,
       });
-      const mode = humanRig.getActiveMode();
-      const skeletalCombatActive =
-        mode === 'punchLeft' ||
-        mode === 'punchRight' ||
-        mode === 'kick' ||
-        mode === 'block' ||
-        mode === 'hitReact';
-      if (gltfAvatarRoot && !ragdollFrozen && s.ragdollMode === 'normal' && !skeletalCombatActive) {
-        applyCombatPoseOverlay(gltfAvatarRoot, s);
+      if (gltfAvatarRoot && (ragdollFrozen || s.ragdollMode === 'recovering')) {
+        applyGroundedPose(
+          gltfAvatarRoot,
+          visualPitch,
+          s.fallRoll,
+          s.koTimer > 0 || s.hp <= 0 ? 'downed' : s.ragdollMode,
+          1,
+        );
+      } else {
+        const mode = humanRig.getActiveMode();
+        const skeletalCombatActive =
+          mode === 'punchLeft' ||
+          mode === 'punchRight' ||
+          mode === 'kick' ||
+          mode === 'block' ||
+          mode === 'hitReact';
+        if (gltfAvatarRoot && !ragdollFrozen && s.ragdollMode === 'normal' && !skeletalCombatActive) {
+          applyCombatPoseOverlay(gltfAvatarRoot, s);
+        }
       }
       return;
     }

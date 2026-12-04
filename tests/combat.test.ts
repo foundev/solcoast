@@ -13,9 +13,17 @@ import {
   healHealth,
 } from '../src/core/health';
 import { InputManager } from '../src/core/input';
+import { computeTumblePivotY } from '../src/core/physics';
 import { resolveCircleOBB } from '../src/core/math';
 import { createCoastalBoatFleet, stepBoats } from '../src/entities/boats';
-import { applyCombatPoseOverlay } from '../src/entities/humanRig';
+import {
+  applyCombatPoseOverlay,
+  applyGroundedPose,
+  buildGetUpStageQuats,
+  captureAvatarRestPose,
+  createHumanRigController,
+} from '../src/entities/humanRig';
+import { clampQuatConeFromRest } from '../src/systems/ragdollWorld';
 import { createPedestrians, stepPedestrians } from '../src/entities/pedestrians';
 import { createInitialPlayerState } from '../src/entities/player';
 import { createTrafficCars, relocateTrafficCarAway } from '../src/entities/traffic';
@@ -695,6 +703,60 @@ describe('Hit Points, Punching & Melee Combat System', () => {
       expect(guardRHand.z).toBeLessThan(restRHand.z - 0.12);
       expect(guardLHand.y).toBeGreaterThan(restLHand.y + 0.25);
       expect(guardRHand.y).toBeGreaterThan(restRHand.y + 0.25);
+
+      // Grounded / Downed / Get-Up checks on the same real Ready Player Me avatar rig:
+      // 1. ragdollFrozen must NEVER trigger mid-air Jump animation
+      const dummyIdle = new THREE.AnimationClip('Idle', 1.0, []);
+      const dummyJump = new THREE.AnimationClip('Jump', 1.0, []);
+      const rig = createHumanRigController(avatar, [dummyIdle, dummyJump]);
+      rig.update(0.016, 0, false, true, 0, true);
+      expect(rig.getActiveMode()).not.toBe('jump');
+
+      // 2. Grounded prone & supine poses keep all limbs resting flush on top of pavement (zero underground burial or sky limbs)
+      resetRest();
+      parent.remove(avatar);
+      const entityRoot = new THREE.Group();
+      const tumblePivot = new THREE.Group();
+      tumblePivot.position.y = 0.92;
+      entityRoot.add(tumblePivot);
+      avatar.position.y = -0.92;
+      tumblePivot.add(avatar);
+      const rest = captureAvatarRestPose(avatar);
+
+      for (const pitch of [-Math.PI * 0.5, Math.PI * 0.5]) {
+        tumblePivot.position.y = computeTumblePivotY(pitch, 0, 'downed');
+        tumblePivot.rotation.set(pitch, 0, 0);
+        applyGroundedPose(avatar, pitch, 0, 'downed', 3);
+        entityRoot.updateMatrixWorld(true);
+        for (const boneName of ['Head', 'Spine2', 'Hips', 'LeftHand', 'RightHand', 'LeftFoot', 'RightFoot']) {
+          const p = wp(boneName);
+          expect(p.y, `pitch=${pitch.toFixed(2)} ${boneName} must stay above pavement`).toBeGreaterThanOrEqual(0.03);
+          expect(p.y, `pitch=${pitch.toFixed(2)} ${boneName} must not stick up in the air`).toBeLessThanOrEqual(0.36);
+        }
+      }
+
+      // 3. Vector-aimed get-up 'kneel' stage must be 100% left/right symmetric (zero mirrored Euler arm-twist bugs!)
+      tumblePivot.position.y = 0.92;
+      tumblePivot.rotation.set(0, 0, 0);
+      const kneel = buildGetUpStageQuats(avatar, rest.quats, 'kneel');
+      for (const [k, q] of kneel) {
+        const b = avatar.getObjectByName(k);
+        if (b) b.quaternion.copy(q);
+      }
+      const hips = avatar.getObjectByName('Hips')!;
+      hips.position.y = rest.hipsPos.y * 0.46;
+      entityRoot.updateMatrixWorld(true);
+      const klh = wp('LeftHand');
+      const krh = wp('RightHand');
+      expect(Math.abs(klh.y - krh.y)).toBeLessThan(0.04);
+      expect(Math.abs(klh.x + krh.x)).toBeLessThan(0.04);
+
+      // 4. Gimbal-lock-free cone clamping bounds extreme rotations symmetrically without flipping
+      const qRest = new THREE.Quaternion();
+      const qExtreme = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0.3, -0.5).normalize(), 2.8);
+      clampQuatConeFromRest(qExtreme, qRest, 0.55, 0);
+      const clampedAngle = 2 * Math.acos(Math.min(1, Math.abs(qRest.dot(qExtreme))));
+      expect(clampedAngle).toBeLessThanOrEqual(0.56);
     } finally {
       (globalThis as unknown as { self?: unknown }).self = prevSelf;
       (globalThis as unknown as { createImageBitmap?: unknown }).createImageBitmap = prevCreateBitmap;

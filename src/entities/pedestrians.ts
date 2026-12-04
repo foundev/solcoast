@@ -35,6 +35,7 @@ import type { TrafficSignalController } from '../world/trafficSignals';
 import type { RagdollPhysicsWorld } from '../systems/ragdollWorld';
 import {
   applyCombatPoseOverlay,
+  applyGroundedPose,
   createHumanRigController,
   type HumanRigController,
 } from './humanRig';
@@ -1476,7 +1477,7 @@ export function createPedestrianMeshes(peds: PedestrianState[], scene: THREE.Sce
         inst.tumblePivot.rotation.set(0, 0, 0);
         inst.root.updateMatrixWorld(true);
 
-        const spawned = ragdollWorld.spawnRagdoll(`ped:${p.id}`, inst.root, inst.avatarRoot, impact, false);
+        const spawned = ragdollWorld.spawnRagdoll(`ped:${p.id}`, inst.root, inst.avatarRoot, impact, false, p.knockedOut);
         if (spawned) {
           p.rapierControlled = true;
           p.fallPitch = 0;
@@ -1503,15 +1504,17 @@ export function createPedestrianMeshes(peds: PedestrianState[], scene: THREE.Sce
         const inst = instances[i];
         if (!inst.rig) continue;
 
-        // Sync active Rapier3D ragdoll / 3-stage physical get-up back into PedestrianState
+        // Sync active Rapier3D ragdoll / knocked-out sprawl / 3-stage physical get-up back into PedestrianState
         if (p.rapierControlled && ragdollWorld) {
+          ragdollWorld.setStayDown(`ped:${p.id}`, p.knockedOut);
           const status = ragdollWorld.getStatus(`ped:${p.id}`);
           if (status) {
             p.x = status.x;
             p.y = status.y;
             p.z = status.z;
             p.yaw = status.yaw;
-            p.ragdollMode = status.phase === 'ragdoll' ? 'airborne' : 'recovering';
+            p.ragdollMode =
+              status.phase === 'ragdoll' ? 'airborne' : status.phase === 'downed' ? 'downed' : 'recovering';
             inst.root.visible = true;
             inst.tumblePivot.position.y = 0.92;
             inst.tumblePivot.rotation.set(0, 0, 0);
@@ -1557,7 +1560,9 @@ export function createPedestrianMeshes(peds: PedestrianState[], scene: THREE.Sce
               ? 0.1
               : 1.0;
         inst.rig.update(rigDt, animSpeed, isJogging, p.ragdollMode !== 'airborne', elapsedAccum + i, ragdollFrozen);
-        if (
+        if (inst.avatarRoot && (ragdollFrozen || p.ragdollMode === 'recovering')) {
+          applyGroundedPose(inst.avatarRoot, p.fallPitch, p.fallRoll, p.ragdollMode, p.id);
+        } else if (
           inst.avatarRoot &&
           !ragdollFrozen &&
           p.ragdollMode === 'normal' &&

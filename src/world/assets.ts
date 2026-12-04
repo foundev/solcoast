@@ -3,6 +3,7 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { captureAvatarRestPose } from '../entities/humanRig';
 
 export type CarModelKind = 'ferrari' | 'spyder' | 'gt' | 'ev' | 'suv' | 'taxi' | 'coupe' | 'jdm';
 export type BoatModelKind =
@@ -1084,6 +1085,8 @@ export async function loadGameAssets(
   ): ClonedPerson => {
     const cloned = SkeletonUtils.clone(gltf.scene);
     cloned.rotation.y = Math.PI; // Native +Z -> -Z forward
+    // Capture clean untouched bind/rest pose ONCE before any AnimationMixer runs!
+    captureAvatarRestPose(cloned);
     cloned.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
         if (/teeth/i.test(obj.name)) {

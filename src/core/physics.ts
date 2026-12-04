@@ -754,6 +754,6 @@ export function computeTumblePivotY(fallPitch: number, fallRoll: number, ragdoll
     // Keep pelvis elevated slightly while spinning midair so head/legs don't clip floor before impact
     return 0.92 - flatAmount * 0.36;
   }
-  // Lying flat on ground: lower center-of-mass smoothly to body thickness (~0.19m)
-  return 0.92 - flatAmount * 0.73;
+  // Lying flat on ground: lower center-of-mass smoothly to natural body thickness (~0.15m)
+  return 0.92 - flatAmount * 0.77;
 }

@@ -231,11 +231,15 @@ export function createHumanRigController(
         }
       }
 
+      if (ragdollFrozen) {
+        // Never play mid-air Jump animation while lying on the ground!
+        // Grounded/downed poses are driven cleanly by applyGroundedPose or Rapier3D ragdoll.
+        return;
+      }
+
       if (oneShotMode === null) {
         let desired: HumanLocomotionMode;
-        if (ragdollFrozen && jumpAction) {
-          desired = 'jump';
-        } else if (!grounded && jumpAction) {
+        if (!grounded && jumpAction) {
           desired = 'jump';
         } else if (combatOpts?.blocking && blockAction) {
           desired = 'block';
@@ -261,10 +265,7 @@ export function createHumanRigController(
         }
       }
 
-      if (ragdollFrozen && jumpAction) {
-        // Hold limbs slightly splayed while tumbled/downed instead of walking horizontally on the pavement!
-        jumpAction.timeScale = 0.12;
-      } else if (walkAction && activeMode === 'walk') {
+      if (walkAction && activeMode === 'walk') {
         walkAction.timeScale = clamp(speed / 2.9, 0.72, 1.55);
       } else if (runAction && activeMode === 'run') {
         runAction.timeScale = clamp(speed / 7.4, 0.85, 1.45);
@@ -399,6 +400,262 @@ export function aimBoneInAvatarSpace(
     bone.quaternion.copy(_origBoneQ);
   }
   bone.updateMatrixWorld(true);
+}
+
+export interface AvatarRestPose {
+  quats: Map<string, THREE.Quaternion>;
+  hipsPos: THREE.Vector3;
+}
+
+/**
+ * Captures the untouched glTF bind/rest pose ONCE on avatar clone BEFORE any AnimationMixer runs,
+ * so ragdoll limits, grounded poses, and get-up recovery never corrupt against a mid-stride frame!
+ */
+export function captureAvatarRestPose(avatarRoot: THREE.Object3D): AvatarRestPose {
+  const existing = avatarRoot.userData?.restPose as AvatarRestPose | undefined;
+  if (existing) return existing;
+  const quats = new Map<string, THREE.Quaternion>();
+  for (const name of AVATAR_POSE_BONES) {
+    const bone = avatarRoot.getObjectByName(name);
+    if (bone) quats.set(name, bone.quaternion.clone());
+  }
+  const hips = avatarRoot.getObjectByName('Hips');
+  const hipsPos = hips ? hips.position.clone() : new THREE.Vector3(0, 1.02, 0);
+  const rest: AvatarRestPose = { quats, hipsPos };
+  avatarRoot.userData.restPose = rest;
+  return rest;
+}
+
+export function getAvatarRestPose(avatarRoot: THREE.Object3D): AvatarRestPose {
+  return (avatarRoot.userData?.restPose as AvatarRestPose | undefined) ?? captureAvatarRestPose(avatarRoot);
+}
+
+const _groundRefQ = new THREE.Quaternion();
+const _groundDir = new THREE.Vector3();
+const _groundEul = new THREE.Euler(0, 0, 0, 'XYZ');
+const _groundQ = new THREE.Quaternion();
+const _getUpRefQ = new THREE.Quaternion();
+const _getUpDir = new THREE.Vector3();
+const _getUpEul = new THREE.Euler(0, 0, 0, 'XYZ');
+const _getUpQ = new THREE.Quaternion();
+
+/**
+ * Poses a downed / knocked-out / airborne character naturally from their clean bind rest pose
+ * using vector-aimed limbs (never stiff tipped-over standing mannequins or mid-air jump poses!).
+ * Respects prone (`fallPitch < 0`, chest toward ground) vs supine (`fallPitch >= 0`, back on ground).
+ */
+export function applyGroundedPose(
+  avatarRoot: THREE.Object3D,
+  fallPitch: number,
+  fallRoll: number,
+  mode: 'airborne' | 'downed' | 'recovering' | 'stumble' | 'normal',
+  seed = 0,
+): void {
+  const flatAmount = clamp(
+    Math.max(Math.abs(Math.sin(fallPitch)), Math.abs(Math.sin(fallRoll))),
+    0,
+    1,
+  );
+  const weight =
+    mode === 'downed'
+      ? Math.max(0.85, smoothstep01(flatAmount))
+      : mode === 'airborne'
+        ? Math.max(0.55, smoothstep01(flatAmount))
+        : smoothstep01((flatAmount - 0.12) / 0.72);
+  if (weight <= 0.01) return;
+
+  const rest = getAvatarRestPose(avatarRoot);
+  const bones = getAvatarBoneCache(avatarRoot);
+
+  // Reset from clean bind rest pose before aiming limbs so prior walk/jump frames never twist joints
+  for (let i = 0; i < bones.all.length; i++) {
+    const entry = bones.all[i];
+    const rq = rest.quats.get(entry.name);
+    if (rq) entry.bone.quaternion.slerp(rq, weight);
+  }
+  if (bones.hips) {
+    bones.hips.position.lerp(rest.hipsPos, weight);
+  }
+
+  const prone = fallPitch < 0;
+  const sideSign = Math.sin(seed * 3.7 + 0.5) >= 0 ? 1 : -1;
+
+  // Natural head turn so cheek rests toward pavement in prone or rests gently to side in supine
+  if (bones.head) {
+    _groundEul.set(prone ? -0.18 : 0.14, sideSign * (prone ? 0.68 : 0.42), sideSign * 0.12);
+    _groundQ.setFromEuler(_groundEul);
+    const rq = rest.quats.get('Head');
+    if (rq) _groundQ.premultiply(rq);
+    bones.head.quaternion.slerp(_groundQ, weight);
+  }
+
+  avatarRoot.updateWorldMatrix(true, true);
+  const refObj = avatarRoot.parent ?? avatarRoot;
+  refObj.getWorldQuaternion(_groundRefQ);
+
+  const { lUpLeg, lLeg, lFoot, rUpLeg, rLeg, rFoot, lArm, lFore, lHand, rArm, rFore, rHand } = bones;
+
+  if (prone) {
+    // Lying FACE DOWN (ground is toward -Z in tumblePivot space):
+    // Arms splayed comfortably beside shoulders/ribs flat with pavement (-Z slight, never sticking up +Z!)
+    if (lArm && lFore && lHand) {
+      aimBoneInAvatarSpace(_groundRefQ, lArm, lFore, _groundDir.set(-0.74, -0.62, -0.24), weight);
+      aimBoneInAvatarSpace(_groundRefQ, lFore, lHand, _groundDir.set(-0.42, 0.35 * sideSign - 0.45, -0.22), weight);
+    }
+    if (rArm && rFore && rHand) {
+      aimBoneInAvatarSpace(_groundRefQ, rArm, rFore, _groundDir.set(0.68, -0.70, -0.20), weight);
+      aimBoneInAvatarSpace(_groundRefQ, rFore, rHand, _groundDir.set(0.36, -0.82, -0.22), weight);
+    }
+    // Legs naturally slightly splayed, one knee gently relaxed
+    if (lUpLeg && lLeg && lFoot) {
+      aimBoneInAvatarSpace(_groundRefQ, lUpLeg, lLeg, _groundDir.set(-0.14, -0.98, -0.05), weight);
+      aimBoneInAvatarSpace(_groundRefQ, lLeg, lFoot, _groundDir.set(-0.10, -0.97, 0.18), weight);
+    }
+    if (rUpLeg && rLeg && rFoot) {
+      aimBoneInAvatarSpace(_groundRefQ, rUpLeg, rLeg, _groundDir.set(0.20, -0.97, -0.06), weight);
+      aimBoneInAvatarSpace(_groundRefQ, rLeg, rFoot, _groundDir.set(0.14, -0.94, 0.30), weight);
+    }
+  } else {
+    // Lying FACE UP / SUPINE (ground is toward +Z in tumblePivot space):
+    // Arms fall naturally outward onto pavement (+Z slight), elbows softly bent above ground
+    if (lArm && lFore && lHand) {
+      aimBoneInAvatarSpace(_groundRefQ, lArm, lFore, _groundDir.set(-0.62, -0.77, 0.10), weight);
+      aimBoneInAvatarSpace(_groundRefQ, lFore, lHand, _groundDir.set(-0.38, -0.92, 0.04), weight);
+    }
+    if (rArm && rFore && rHand) {
+      aimBoneInAvatarSpace(_groundRefQ, rArm, rFore, _groundDir.set(0.72, -0.68, 0.09), weight);
+      aimBoneInAvatarSpace(_groundRefQ, rFore, rHand, _groundDir.set(0.42, -0.90, 0.02), weight);
+    }
+    // Legs relaxed & naturally splayed, one knee slightly bent so feet rest on asphalt
+    if (lUpLeg && lLeg && lFoot) {
+      aimBoneInAvatarSpace(_groundRefQ, lUpLeg, lLeg, _groundDir.set(-0.15, -0.98, -0.06), weight);
+      aimBoneInAvatarSpace(_groundRefQ, lLeg, lFoot, _groundDir.set(-0.18, -0.97, 0.14), weight);
+    }
+    if (rUpLeg && rLeg && rFoot) {
+      aimBoneInAvatarSpace(_groundRefQ, rUpLeg, rLeg, _groundDir.set(0.22, -0.92, -0.32), weight);
+      aimBoneInAvatarSpace(_groundRefQ, rLeg, rFoot, _groundDir.set(0.18, -0.96, 0.22), weight);
+    }
+  }
+}
+
+/**
+ * Computes anatomically accurate, 100% left/right symmetric bone rotations for the 3-stage
+ * physical get-up ('kneel' -> 'crouch' -> 'stand') using vector-aiming in character space
+ * (eliminating mirrored Euler arm-twist bugs on Ready Player Me rigs!).
+ */
+export function buildGetUpStageQuats(
+  avatarRoot: THREE.Object3D,
+  restQuats: Map<string, THREE.Quaternion>,
+  stage: 'kneel' | 'crouch' | 'stand',
+): Map<string, THREE.Quaternion> {
+  const out = new Map<string, THREE.Quaternion>();
+  const bones = getAvatarBoneCache(avatarRoot);
+
+  // Temporarily save live bone rotations so building target stage poses never disturbs current frame
+  const saved = new Map<THREE.Object3D, THREE.Quaternion>();
+  for (const entry of bones.all) {
+    saved.set(entry.bone, entry.bone.quaternion.clone());
+    const rq = restQuats.get(entry.name);
+    if (rq) entry.bone.quaternion.copy(rq);
+  }
+
+  if (stage !== 'stand') {
+    const { hips, spine2, head, lUpLeg, lLeg, lFoot, rUpLeg, rLeg, rFoot, lArm, lFore, lHand, rArm, rFore, rHand } =
+      bones;
+    const spine = avatarRoot.getObjectByName('Spine');
+
+    if (stage === 'kneel') {
+      // Stage 1: Hands-and-knees push-up posture (symmetric arms bracing down toward ground!)
+      if (hips) {
+        _getUpEul.set(1.05, 0, 0);
+        _getUpQ.setFromEuler(_getUpEul);
+        hips.quaternion.multiply(_getUpQ);
+      }
+      if (spine) {
+        _getUpEul.set(-0.18, 0, 0);
+        _getUpQ.setFromEuler(_getUpEul);
+        spine.quaternion.multiply(_getUpQ);
+      }
+      if (spine2) {
+        _getUpEul.set(-0.22, 0, 0);
+        _getUpQ.setFromEuler(_getUpEul);
+        spine2.quaternion.multiply(_getUpQ);
+      }
+      if (head) {
+        _getUpEul.set(-0.48, 0, 0);
+        _getUpQ.setFromEuler(_getUpEul);
+        head.quaternion.multiply(_getUpQ);
+      }
+      avatarRoot.updateWorldMatrix(true, true);
+      const refObj = avatarRoot.parent ?? avatarRoot;
+      refObj.getWorldQuaternion(_getUpRefQ);
+
+      // Knees bent underneath hips, hands planted straight down toward pavement (-Y, slight -Z forward)
+      if (lUpLeg && lLeg && lFoot) {
+        aimBoneInAvatarSpace(_getUpRefQ, lUpLeg, lLeg, _getUpDir.set(-0.14, -0.82, -0.55));
+        aimBoneInAvatarSpace(_getUpRefQ, lLeg, lFoot, _getUpDir.set(-0.10, -0.18, 0.98));
+      }
+      if (rUpLeg && rLeg && rFoot) {
+        aimBoneInAvatarSpace(_getUpRefQ, rUpLeg, rLeg, _getUpDir.set(0.14, -0.82, -0.55));
+        aimBoneInAvatarSpace(_getUpRefQ, rLeg, rFoot, _getUpDir.set(0.10, -0.18, 0.98));
+      }
+      if (lArm && lFore && lHand) {
+        aimBoneInAvatarSpace(_getUpRefQ, lArm, lFore, _getUpDir.set(-0.20, -0.94, -0.26));
+        aimBoneInAvatarSpace(_getUpRefQ, lFore, lHand, _getUpDir.set(-0.10, -0.98, -0.16));
+      }
+      if (rArm && rFore && rHand) {
+        aimBoneInAvatarSpace(_getUpRefQ, rArm, rFore, _getUpDir.set(0.20, -0.94, -0.26));
+        aimBoneInAvatarSpace(_getUpRefQ, rFore, rHand, _getUpDir.set(0.10, -0.98, -0.16));
+      }
+    } else if (stage === 'crouch') {
+      // Stage 2: Athletic one-knee lunge push-up (left foot planted forward, right knee trailing, torso rising!)
+      if (hips) {
+        _getUpEul.set(0.42, 0.06, 0);
+        _getUpQ.setFromEuler(_getUpEul);
+        hips.quaternion.multiply(_getUpQ);
+      }
+      if (spine) {
+        _getUpEul.set(0.14, 0, 0);
+        _getUpQ.setFromEuler(_getUpEul);
+        spine.quaternion.multiply(_getUpQ);
+      }
+      if (head) {
+        _getUpEul.set(-0.36, 0, 0);
+        _getUpQ.setFromEuler(_getUpEul);
+        head.quaternion.multiply(_getUpQ);
+      }
+      avatarRoot.updateWorldMatrix(true, true);
+      const refObj = avatarRoot.parent ?? avatarRoot;
+      refObj.getWorldQuaternion(_getUpRefQ);
+
+      if (lUpLeg && lLeg && lFoot) {
+        aimBoneInAvatarSpace(_getUpRefQ, lUpLeg, lLeg, _getUpDir.set(-0.12, -0.32, -0.94));
+        aimBoneInAvatarSpace(_getUpRefQ, lLeg, lFoot, _getUpDir.set(-0.08, -0.98, 0.14));
+      }
+      if (rUpLeg && rLeg && rFoot) {
+        aimBoneInAvatarSpace(_getUpRefQ, rUpLeg, rLeg, _getUpDir.set(0.14, -0.88, -0.44));
+        aimBoneInAvatarSpace(_getUpRefQ, rLeg, rFoot, _getUpDir.set(0.10, -0.78, 0.62));
+      }
+      if (lArm && lFore && lHand) {
+        aimBoneInAvatarSpace(_getUpRefQ, lArm, lFore, _getUpDir.set(-0.22, -0.82, -0.52));
+        aimBoneInAvatarSpace(_getUpRefQ, lFore, lHand, _getUpDir.set(-0.04, -0.90, -0.42));
+      }
+      if (rArm && rFore && rHand) {
+        aimBoneInAvatarSpace(_getUpRefQ, rArm, rFore, _getUpDir.set(0.28, -0.84, -0.45));
+        aimBoneInAvatarSpace(_getUpRefQ, rFore, rHand, _getUpDir.set(0.16, -0.92, -0.34));
+      }
+    }
+  }
+
+  for (const entry of bones.all) {
+    out.set(entry.name, entry.bone.quaternion.clone());
+  }
+  // Restore live bone rotations untouched
+  for (const [bone, q] of saved) {
+    bone.quaternion.copy(q);
+  }
+  avatarRoot.updateWorldMatrix(true, true);
+  return out;
 }
 
 export interface HumanCombatPoseState {
