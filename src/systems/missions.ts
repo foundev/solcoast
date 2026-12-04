@@ -1763,7 +1763,7 @@ export function createMissionBeacons(scene: THREE.Scene): MissionBeaconRenderer 
     const gemMat = new THREE.MeshStandardMaterial({
       color: colorHex,
       emissive: colorHex,
-      emissiveIntensity: 2.2,
+      emissiveIntensity: 1.15,
       roughness: 0.2,
     });
     const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.95, 0), gemMat);

@@ -122,7 +122,7 @@ import {
   type InteriorNpcDef,
 } from './world/interiors';
 import { SkySystem, TIME_PRESETS, formatTimeLabel } from './world/sky';
-import { createCinematicGradePass } from './world/postfx';
+import { BLOOM_CONFIG, computeBloomStrength, computeExposure, createCinematicGradePass } from './world/postfx';
 import { buildStreetProps } from './world/streetProps';
 import { buildLaneGraph } from './world/laneGraph';
 import { buildSidewalkGraph } from './world/sidewalkGraph';
@@ -191,7 +191,7 @@ async function bootstrap(): Promise<void> {
   renderer.shadowMap.type =
     graphicsSettings.shadows === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.94;
+  renderer.toneMappingExposure = computeExposure(0);
 
   const initialDrawProf = DRAW_DISTANCE_PROFILES[graphicsSettings.drawDistance];
   const scene = new THREE.Scene();
@@ -202,11 +202,16 @@ async function bootstrap(): Promise<void> {
     initialDrawProf.cameraFar,
   );
 
-  // Lazily-allocated Post-Processing Pipeline (RenderPass -> UnrealBloom -> OutputPass -> Filmic Color Grade).
+  // Lazily-allocated Post-Processing Pipeline (RenderPass -> Crisp HDR Bloom -> OutputPass -> Photographic Grade).
   // When Post-FX is 'off', skips allocating the offscreen HalfFloat MSAA FBO entirely (saves ~40-80MB VRAM + bandwidth on tablets!).
   let composer: EffectComposer | null = null;
   let bloomPass: UnrealBloomPass | null = null;
   let cinematicPass: ReturnType<typeof createCinematicGradePass> | null = null;
+  const syncCinematicTexelSize = (w: number, h: number) => {
+    if (cinematicPass?.uniforms.uTexelSize) {
+      cinematicPass.uniforms.uTexelSize.value.set(1 / Math.max(1, w * effectivePixelRatio), 1 / Math.max(1, h * effectivePixelRatio));
+    }
+  };
   const ensureComposer = () => {
     if (composer) return;
     const fboSamples = activeWebGLAntialias ? (hwProfile.isMobileOrTablet ? 2 : 4) : 0;
@@ -220,22 +225,24 @@ async function bootstrap(): Promise<void> {
     composer.addPass(new RenderPass(scene, camera));
     bloomPass = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.14,
-      0.38,
-      0.96,
+      BLOOM_CONFIG.dayStrength,
+      BLOOM_CONFIG.radius,
+      BLOOM_CONFIG.threshold,
     );
     composer.addPass(bloomPass);
     composer.addPass(new OutputPass());
     cinematicPass = createCinematicGradePass();
+    syncCinematicTexelSize(window.innerWidth, window.innerHeight);
     composer.addPass(cinematicPass);
   };
   if (graphicsSettings.postProcessing !== 'off') {
     ensureComposer();
   }
 
-  let lastNightFactor = 0.15;
+  let lastNightFactor = 0.0;
   const renderFrame = (nightFactor: number, speedNorm = 0) => {
     lastNightFactor = nightFactor;
+    renderer.toneMappingExposure = computeExposure(nightFactor);
     if (graphicsSettings.postProcessing === 'off') {
       renderer.render(scene, camera);
       return;
@@ -245,7 +252,7 @@ async function bootstrap(): Promise<void> {
     if (bloomPass) {
       bloomPass.enabled = useBloom;
       if (useBloom) {
-        bloomPass.strength = 0.12 + nightFactor * 0.24;
+        bloomPass.strength = computeBloomStrength(nightFactor);
       }
     }
     if (cinematicPass) {
@@ -677,6 +684,7 @@ async function bootstrap(): Promise<void> {
     if (composer) {
       composer.setPixelRatio(effectivePixelRatio);
       composer.setSize(window.innerWidth, window.innerHeight);
+      syncCinematicTexelSize(window.innerWidth, window.innerHeight);
     }
 
     camera.far = drawProf.cameraFar;
@@ -942,6 +950,7 @@ async function bootstrap(): Promise<void> {
     if (composer) {
       composer.setPixelRatio(effectivePixelRatio);
       composer.setSize(w, h);
+      syncCinematicTexelSize(w, h);
     }
     if (paused) pausedRenderedOnce = false;
   });

@@ -13,6 +13,8 @@ import {
 } from '../src/systems/graphicsSettings';
 import type { StorageLike } from '../src/systems/persistence';
 import { createCityBlueprint } from '../src/world/cityData';
+import { BLOOM_CONFIG, computeBloomStrength, computeExposure } from '../src/world/postfx';
+import { TIME_PRESETS } from '../src/world/sky';
 
 function createMemoryStorage(): StorageLike {
   const map = new Map<string, string>();
@@ -160,5 +162,21 @@ describe('Graphics Settings & Hardware Auto-Detection', () => {
     // findNearestTrafficCar ignores cars beyond activeCount
     const nearInactive = findNearestTrafficCar(cars[15].x, cars[15].z, cars, 5.0, 5);
     expect(nearInactive?.car.id).not.toBe(cars[15].id);
+  });
+
+  it('maintains crisp low-bloom HDR thresholds, natural daylight exposure, and a bright daytime default preset', () => {
+    // High bloom threshold + tight radius + subtle strength prevent fuzzy bloom veils
+    expect(BLOOM_CONFIG.threshold).toBeGreaterThanOrEqual(1.25);
+    expect(BLOOM_CONFIG.radius).toBeLessThanOrEqual(0.25);
+    expect(computeBloomStrength(0)).toBeLessThanOrEqual(0.05);
+    expect(computeBloomStrength(1)).toBeLessThanOrEqual(0.12);
+
+    // Balanced daylight/night exposure avoids dark noir crush
+    expect(computeExposure(0)).toBeGreaterThanOrEqual(1.08);
+    expect(computeExposure(1)).toBeGreaterThanOrEqual(1.0);
+
+    // Default start time is bright Miami afternoon (not dark dusk)
+    expect(TIME_PRESETS[0].hour).toBeGreaterThanOrEqual(12);
+    expect(TIME_PRESETS[0].hour).toBeLessThanOrEqual(16);
   });
 });

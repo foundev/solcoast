@@ -856,7 +856,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
   // Precomputed world-space lamp head positions for ultra-fast nearest-8 PointLight assignment every frame
   const lampHeads: { x: number; y: number; z: number; color: number }[] = [];
 
-  const poolGeo = new THREE.PlaneGeometry(11.5, 11.5);
+  const poolGeo = new THREE.PlaneGeometry(7.2, 7.2);
   poolGeo.rotateX(-Math.PI * 0.5);
   const poolMat = new THREE.MeshBasicMaterial({
     map: glowTex,
@@ -872,6 +872,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
   groundPoolsInst.frustumCulled = false;
   groundPoolsInst.visible = false;
 
+  const naturalWarmWhite = new THREE.Color(0xfff1d8);
   for (let i = 0; i < slCount; i++) {
     const sl = blueprint.streetLights[i];
     const dx = Math.sin(sl.yaw) * 1.45;
@@ -884,12 +885,13 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
     haloPositions[i * 3 + 0] = hx;
     haloPositions[i * 3 + 1] = hy;
     haloPositions[i * 3 + 2] = hz;
-    haloTmpCol.setHex(sl.color);
+    // Blend fixture tint toward natural warm-white LED/sodium so street lighting looks grounded, not cartoon neon
+    haloTmpCol.setHex(sl.color).lerp(naturalWarmWhite, 0.45);
     haloColors[i * 3 + 0] = haloTmpCol.r;
     haloColors[i * 3 + 1] = haloTmpCol.g;
     haloColors[i * 3 + 2] = haloTmpCol.b;
 
-    // Ground light pool directly on the street/sidewalk beneath each lamp head
+    // Subtle ground spill pool directly on the street/sidewalk beneath each lamp head
     const gy = getGroundHeight(hx, hz) + 0.09;
     dummy.position.set(hx, gy, hz);
     dummy.quaternion.copy(alignToTerrain(hx, hz, 0));
@@ -902,11 +904,11 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
   if (groundPoolsInst.instanceColor) groundPoolsInst.instanceColor.needsUpdate = true;
   root.add(groundPoolsInst);
 
-  // Pool of 8 real dynamic PointLights that smoothly light up roads, cars, sidewalks, terraces & peds at night!
+  // Pool of 8 real dynamic PointLights that naturally light up roads, cars, sidewalks, terraces & peds at dusk/night
   const STREET_POINT_LIGHT_COUNT = 8;
   const streetPointLights: THREE.PointLight[] = [];
   for (let i = 0; i < STREET_POINT_LIGHT_COUNT; i++) {
-    const pl = new THREE.PointLight(0xffdf9e, 0, 34, 1.55);
+    const pl = new THREE.PointLight(0xfff0d4, 0, 22, 1.85);
     pl.visible = false;
     root.add(pl);
     streetPointLights.push(pl);
@@ -921,8 +923,8 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
     map: glowTex,
     vertexColors: true,
     transparent: true,
-    opacity: 0.45,
-    size: 6.2,
+    opacity: 0.0,
+    size: 2.2,
     sizeAttenuation: true,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
@@ -1403,7 +1405,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
         }
 
         // Live 4-phase traffic signal cycle synchronized with TrafficSignalController (N-S vs E-W + All-Red!)
-        const boost = 1.4 + nightFactor * 1.6;
+        const boost = 0.95 + nightFactor * 0.75;
         for (const sig of signals) {
           if (!sig.group.visible) continue;
           const phase = evaluateSignalPhase(elapsed, sig.phaseOffset);
@@ -1416,29 +1418,30 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
         }
       }
 
-      // Brighten neon hotel marquees, billboards, terrace candles, bus-shelter ads & streetlamps at dusk/night!
+      // Gently illuminate signage & streetlamps once dusk arrives (never blasting fake glare during sunny daytime!)
       if (Math.abs(nightFactor - lastSignNight) > 0.002) {
         lastSignNight = nightFactor;
-        const signGlow = 0.35 + nightFactor * 1.45;
+        const signGlow = 0.15 + nightFactor * 0.72;
         for (const sm of signMaterials) {
           sm.emissiveIntensity = signGlow;
         }
       }
-      const lampsActive = nightFactor > 0.04;
+      const lampFade = Math.max(0, Math.min(1, (nightFactor - 0.28) / 0.45));
+      const lampsActive = lampFade > 0.01;
       haloPoints.visible = gfxStreetPropsEnabled && lampsActive;
       if (haloPoints.visible) {
-        haloPointsMat.opacity = 0.22 + nightFactor * 0.72;
-        haloPointsMat.size = 5.4 + nightFactor * 5.8;
+        haloPointsMat.opacity = lampFade * 0.28;
+        haloPointsMat.size = 1.4 + lampFade * 1.2;
       }
       groundPoolsInst.visible = gfxStreetPropsEnabled && lampsActive;
       if (groundPoolsInst.visible) {
-        poolMat.opacity = nightFactor * 0.42;
+        poolMat.opacity = lampFade * 0.14;
       }
 
       // Dynamically move the 8 pooled REAL Three.js PointLights to the 8 nearest streetlamps around the player!
       if (lampsActive && lampHeads.length > 0) {
         const activeCount = gfxStreetPropsEnabled ? STREET_POINT_LIGHT_COUNT : 4;
-        const maxRangeSq = 120 * 120;
+        const maxRangeSq = 100 * 100;
         for (let k = 0; k < activeCount; k++) {
           nearestLampIdx[k] = -1;
           nearestLampDistSq[k] = maxRangeSq;
@@ -1460,18 +1463,18 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
           nearestLampIdx[pos] = i;
         }
 
-        const baseIntensity = Math.pow(nightFactor, 0.85) * 38.0;
+        const baseIntensity = lampFade * 11.5;
         for (let k = 0; k < STREET_POINT_LIGHT_COUNT; k++) {
           const pl = streetPointLights[k];
           const idx = k < activeCount ? nearestLampIdx[k] : -1;
           if (idx >= 0) {
             const lh = lampHeads[idx];
-            pl.position.set(lh.x, lh.y - 0.15, lh.z);
-            pl.color.setHex(lh.color);
-            // Smooth fade-out at outer edge of 120m radius so lights never pop abruptly
-            const distFade = Math.max(0, 1 - Math.sqrt(nearestLampDistSq[k]) / 120);
+            pl.position.set(lh.x, lh.y - 0.35, lh.z);
+            pl.color.setHex(lh.color).lerp(naturalWarmWhite, 0.45);
+            // Smooth fade-out at outer edge of 100m radius so lights never pop abruptly
+            const distFade = Math.max(0, 1 - Math.sqrt(nearestLampDistSq[k]) / 100);
             pl.intensity = baseIntensity * Math.min(1, distFade * 2.2);
-            pl.visible = pl.intensity > 0.25;
+            pl.visible = pl.intensity > 0.15;
           } else {
             pl.visible = false;
             pl.intensity = 0;

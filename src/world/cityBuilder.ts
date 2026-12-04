@@ -2782,15 +2782,16 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
 
     if (Math.abs(nightFactor - lastNightApplied) > 0.002) {
       lastNightApplied = nightFactor;
-      const neonIntensity = 0.28 + Math.pow(nightFactor, 1.15) * 2.15;
+      const lampFade = Math.max(0, Math.min(1, (nightFactor - 0.28) / 0.45));
+      const neonIntensity = 0.14 + Math.pow(nightFactor, 1.2) * 1.15;
       for (const mat of neonMaterials) {
         mat.emissiveIntensity = neonIntensity;
       }
-      const winIntensity = 0.02 + Math.pow(nightFactor, 1.35) * 1.35;
+      const winIntensity = 0.01 + Math.pow(nightFactor, 1.4) * 0.82;
       for (const mat of windowMaterials) {
         mat.emissiveIntensity = winIntensity;
       }
-      const lampIntensity = 0.35 + nightFactor * 4.2;
+      const lampIntensity = 0.08 + lampFade * 1.45;
       for (const mat of streetLampMaterials) {
         mat.emissiveIntensity = lampIntensity;
       }

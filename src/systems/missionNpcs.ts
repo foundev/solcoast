@@ -129,7 +129,7 @@ function applyMarkerState(marker: THREE.Group, state: QuestMarkerState, elapsed:
       : state === 'replayable'
         ? 0x46f7b4
         : 0xa8b8d4;
-  const emissiveIntensity = state === 'turn_in' ? 2.6 : state === 'available' ? 2.1 : 1.3;
+  const emissiveIntensity = state === 'turn_in' ? 1.35 : state === 'available' ? 1.15 : 0.85;
 
   const activeGroup = isQuestion ? quest : excl;
   for (const child of activeGroup.children) {

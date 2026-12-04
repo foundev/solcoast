@@ -1321,10 +1321,11 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
     g.add(rBlink);
     rightBlinkers.push(rBlink);
 
-    // Subtle additive headlight glare halo at night (single shared SpriteMaterial across all traffic cars)
+    // Subtle optical headlight glint at dusk/night only (single shared SpriteMaterial across all traffic cars)
     const hGlow = new THREE.Sprite(sharedHeadGlowMat);
     hGlow.position.set(0, isSuv ? 0.68 : 0.56, -2.35);
-    hGlow.scale.set(2.0, 0.9, 1);
+    hGlow.scale.set(0.85, 0.42, 1);
+    hGlow.visible = false;
     g.add(hGlow);
     headGlowSprites.push(hGlow);
 
@@ -1421,11 +1422,12 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
       focusZ?: number,
       elapsed = 0,
     ) {
+      const trafficDusk = Math.max(0, Math.min(1, (nightFactor - 0.28) / 0.45));
       if (Math.abs(nightFactor - lastNight) > 0.004) {
         lastNight = nightFactor;
-        headMat.emissiveIntensity = 0.6 + nightFactor * 2.5;
-        tailMat.emissiveIntensity = 0.7 + nightFactor * 2.1;
-        sharedHeadGlowMat.opacity = 0.08 + nightFactor * 0.45;
+        headMat.emissiveIntensity = 0.25 + trafficDusk * 1.15;
+        tailMat.emissiveIntensity = 0.28 + trafficDusk * 0.95;
+        sharedHeadGlowMat.opacity = trafficDusk * 0.2;
       }
       const blinkClock = Math.floor(elapsed * 2.6);
       const renderSq = gfxRenderDist * gfxRenderDist;
@@ -1451,7 +1453,7 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
           }
         }
 
-        headGlowSprites[i].visible = !c.wrecked;
+        headGlowSprites[i].visible = !c.wrecked && trafficDusk > 0.05;
         brakeLamps[i].visible = !c.wrecked && c.braking;
         const blinkOn = !c.wrecked && ((blinkClock + c.id) & 1) === 0;
         leftBlinkers[i].visible = c.turnSignal === -1 && blinkOn;

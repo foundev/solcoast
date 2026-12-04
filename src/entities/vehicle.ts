@@ -889,7 +889,7 @@ export interface ActiveHeadlightRig {
 
 /** Single shared SpotLight rig attached dynamically to whichever car the player is driving (1 SpotLight total!) */
 export function createActiveHeadlightRig(scene: THREE.Scene): ActiveHeadlightRig {
-  const spot = new THREE.SpotLight(0xe8f9ff, 0, 62, Math.PI * 0.26, 0.52, 1.2);
+  const spot = new THREE.SpotLight(0xfff7e8, 0, 56, Math.PI * 0.25, 0.58, 1.45);
   spot.visible = false;
   const target = new THREE.Object3D();
   spot.target = target;
@@ -900,7 +900,8 @@ export function createActiveHeadlightRig(scene: THREE.Scene): ActiveHeadlightRig
     spot,
     target,
     sync(activeVehicle, nightFactor) {
-      if (!activeVehicle || !activeVehicle.headlightsOn || nightFactor <= 0.08) {
+      const beamFade = Math.max(0, Math.min(1, (nightFactor - 0.28) / 0.45));
+      if (!activeVehicle || !activeVehicle.headlightsOn || beamFade <= 0.01) {
         spot.intensity = 0;
         spot.visible = false;
         return;
@@ -913,12 +914,12 @@ export function createActiveHeadlightRig(scene: THREE.Scene): ActiveHeadlightRig
         activeVehicle.z + fwd.z * 2.35,
       );
       target.position.set(
-        activeVehicle.x + fwd.x * 28,
+        activeVehicle.x + fwd.x * 26,
         activeVehicle.y + 0.08,
-        activeVehicle.z + fwd.z * 28,
+        activeVehicle.z + fwd.z * 26,
       );
       target.updateMatrixWorld();
-      spot.intensity = 28 * nightFactor;
+      spot.intensity = 14 * beamFade;
     },
   };
 }
@@ -1211,15 +1212,15 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
 
     const glowMat = new THREE.SpriteMaterial({
       map: sharedGlowTex,
-      color: 0xd9f7ff,
+      color: 0xfff8ea,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.0,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const sp = new THREE.Sprite(glowMat);
     sp.position.set(side * 0.62, 0.58, -2.42);
-    sp.scale.set(1.1, 0.75, 1);
+    sp.scale.set(0.52, 0.36, 1);
     bodyGroup.add(sp);
     headGlowSprites.push(sp);
   }
@@ -1238,13 +1239,13 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
       map: sharedGlowTex,
       color: 0xff2244,
       transparent: true,
-      opacity: 0.35,
+      opacity: 0.0,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const sp = new THREE.Sprite(tGlowMat);
     sp.position.set(side, 0.74, 2.42);
-    sp.scale.set(1.0, 0.65, 1);
+    sp.scale.set(0.48, 0.32, 1);
     bodyGroup.add(sp);
     tailGlowSprites.push(sp);
   }
@@ -1467,12 +1468,13 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
       w.rotation.x = gltfWheelBaseRotX - s.wheelSpin;
     }
 
-    headlightMaterial.emissiveIntensity = !s.wrecked && s.headlightsOn ? 1.5 + nightFactor * 2.6 : 0.12;
+    const duskFade = Math.max(0, Math.min(1, (nightFactor - 0.28) / 0.45));
+    headlightMaterial.emissiveIntensity = !s.wrecked && s.headlightsOn ? 0.55 + duskFade * 1.25 : 0.08;
     brakeLightMaterial.emissiveIntensity = s.wrecked
-      ? 0.08
+      ? 0.06
       : s.braking
-        ? 4.4
-        : 0.95 + nightFactor * 1.15;
+        ? 1.85
+        : 0.35 + duskFade * 0.75;
 
     if (s.wrecked !== wreckedVisualApplied) {
       wreckedVisualApplied = s.wrecked;
@@ -1498,14 +1500,14 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
     }
 
     for (const sp of headGlowSprites) {
-      sp.visible = !s.wrecked && s.headlightsOn;
-      sp.material.opacity = 0.22 + nightFactor * 0.62;
+      sp.visible = !s.wrecked && s.headlightsOn && duskFade > 0.05;
+      sp.material.opacity = duskFade * 0.26;
     }
     for (const sp of tailGlowSprites) {
-      sp.visible = !s.wrecked;
-      sp.material.opacity = s.braking ? 0.78 : 0.16 + nightFactor * 0.44;
-      const sc = s.braking ? 1.45 : 0.95;
-      sp.scale.set(sc, sc * 0.65, 1);
+      sp.visible = !s.wrecked && (s.braking || duskFade > 0.05);
+      sp.material.opacity = s.braking ? 0.32 : duskFade * 0.18;
+      const sc = s.braking ? 0.64 : 0.48;
+      sp.scale.set(sc, sc * 0.66, 1);
     }
 
     // Engine damage / wreck hood smoke

@@ -9,10 +9,10 @@ export interface TimePreset {
 }
 
 export const TIME_PRESETS: TimePreset[] = [
-  { hour: 17.5, label: 'GOLDEN HOUR' },
-  { hour: 21.5, label: 'NEON NIGHT' },
-  { hour: 6.4, label: 'MIAMI DAWN' },
-  { hour: 13.0, label: 'SUNNY MIDDAY' },
+  { hour: 14.5, label: 'SUNNY AFTERNOON' },
+  { hour: 17.6, label: 'GOLDEN HOUR' },
+  { hour: 21.5, label: 'CLEAR NIGHT' },
+  { hour: 6.8, label: 'MIAMI DAWN' },
 ];
 
 export interface SkyUpdateResult {
@@ -135,18 +135,19 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
   }
 `;
 
-const DAY_ZENITH = new THREE.Color(0x1b6ed6);
-const DAY_HORIZON = new THREE.Color(0x9de6ff);
-const SUNSET_ZENITH = new THREE.Color(0x232d6b);
-const SUNSET_HORIZON = new THREE.Color(0xfc7d7b);
-const NIGHT_ZENITH = new THREE.Color(0x050816);
-const NIGHT_HORIZON = new THREE.Color(0x151833);
-const DAY_SUN = new THREE.Color(0xfff5e2);
-const SUNSET_SUN = new THREE.Color(0xff9a52);
-const MOON_SUN = new THREE.Color(0x88b0ff);
-const NIGHT_GROUND = new THREE.Color(0x070a14);
-const DAY_HEMI_SKY_TINT = new THREE.Color(0x88b4dc);
-const NIGHT_HEMI_GROUND = new THREE.Color(0x0a0d18);
+const DAY_ZENITH = new THREE.Color(0x1f7be0);
+const DAY_HORIZON = new THREE.Color(0xaee9ff);
+const SUNSET_ZENITH = new THREE.Color(0x2c4b8f);
+const SUNSET_HORIZON = new THREE.Color(0xff9c7c);
+const NIGHT_ZENITH = new THREE.Color(0x0c142c);
+const NIGHT_HORIZON = new THREE.Color(0x212d4e);
+const DAY_SUN = new THREE.Color(0xfff8ec);
+const SUNSET_SUN = new THREE.Color(0xffaa62);
+const MOON_SUN = new THREE.Color(0x9ec0f5);
+const NIGHT_GROUND = new THREE.Color(0x141a2b);
+const DAY_HEMI_SKY_TINT = new THREE.Color(0xa8d4f8);
+const DAY_HEMI_GROUND = new THREE.Color(0x888176);
+const NIGHT_HEMI_GROUND = new THREE.Color(0x283042);
 const INTERIOR_BG = new THREE.Color(0x090c14);
 const SHADOW_TEXEL_SIZE = (78 * 2) / 2048;
 
@@ -195,13 +196,13 @@ export class SkySystem {
   ) {
     this.renderer = renderer;
     this.uniforms = {
-      uZenithColor: { value: new THREE.Color(0x284d8f) },
-      uHorizonColor: { value: new THREE.Color(0xff8e7a) },
-      uGroundColor: { value: new THREE.Color(0x162438) },
-      uSunDir: { value: new THREE.Vector3(0.7, 0.25, -0.5).normalize() },
-      uSunColor: { value: new THREE.Color(0xffbd75) },
-      uNightFactor: { value: 0.15 },
-      uSunsetFactor: { value: 0.7 },
+      uZenithColor: { value: DAY_ZENITH.clone() },
+      uHorizonColor: { value: DAY_HORIZON.clone() },
+      uGroundColor: { value: new THREE.Color(0x3a4a5e) },
+      uSunDir: { value: new THREE.Vector3(-0.55, 0.78, -0.35).normalize() },
+      uSunColor: { value: DAY_SUN.clone() },
+      uNightFactor: { value: 0.0 },
+      uSunsetFactor: { value: 0.0 },
       uTime: { value: 0 },
     };
 
@@ -233,18 +234,18 @@ export class SkySystem {
     scene.add(this.sunLight);
     scene.add(this.sunLight.target);
 
-    this.hemiLight = new THREE.HemisphereLight(0x88b4dc, 0x262830, 0.42);
+    this.hemiLight = new THREE.HemisphereLight(0xa8d4f8, 0x888176, 0.95);
     scene.add(this.hemiLight);
 
-    this.fog = new THREE.FogExp2(0xd78f8c, 0.00125);
+    this.fog = new THREE.FogExp2(0x9eddf8, 0.00028);
     scene.fog = this.fog;
 
     this.updateResult = {
       sunDirection: this.tmpSunDir,
       sunColor: this.tmpSunColor,
       fogColor: this.fog.color,
-      nightFactor: 0.15,
-      timeLabel: '17:30 GOLDEN HOUR',
+      nightFactor: 0.0,
+      timeLabel: '14:30 SUNNY',
     };
   }
 
@@ -366,8 +367,8 @@ export class SkySystem {
         this.skyMesh.visible = false;
       }
       const envScale = this.reflectionsQuality === 'full' ? 1.0 : this.reflectionsQuality === 'standard' ? 0.88 : 0.0;
-      this.scene.environmentIntensity = lerp(0.68, 0.30, nightFactor) * envScale;
-      this.scene.backgroundIntensity = lerp(0.90, 0.42, nightFactor);
+      this.scene.environmentIntensity = lerp(0.92, 0.46, nightFactor) * envScale;
+      this.scene.backgroundIntensity = lerp(1.04, 0.58, nightFactor);
     } else {
       this.skyMesh.visible = !this.interiorMode;
       if (this.reflectionsQuality === 'off') {
@@ -380,7 +381,7 @@ export class SkySystem {
           const nextRT = this.pmrem!.fromScene(this.envScene!, 0.035);
           this.scene.environment = nextRT.texture;
           const envScale = this.reflectionsQuality === 'full' ? 1.0 : 0.88;
-          this.scene.environmentIntensity = lerp(0.68, 0.30, nightFactor) * envScale;
+          this.scene.environmentIntensity = lerp(0.92, 0.46, nightFactor) * envScale;
           this.envRenderTarget?.dispose();
           this.envRenderTarget = nextRT;
         }
@@ -404,17 +405,17 @@ export class SkySystem {
       this.sunLight.target.updateMatrixWorld();
     }
     this.sunLight.color.copy(this.tmpSunColor);
-    // High-contrast crisp sunlight vs cool ambient shadow depth; gently boost fill when IBL is disabled
-    const noIblBoost = this.reflectionsQuality === 'off' ? 1.18 : 1.0;
-    this.sunLight.intensity = (lerp(2.95, 0.42, nightFactor) - sunsetBand * 0.12) * noIblBoost;
+    // Natural bright Miami sunlight with airy coastal bounce fill (no pitch-black noir shadows!)
+    const noIblBoost = this.reflectionsQuality === 'off' ? 1.15 : 1.0;
+    this.sunLight.intensity = (lerp(2.75, 0.62, nightFactor) - sunsetBand * 0.1) * noIblBoost;
 
-    this.hemiLight.color.copy(this.tmpHorizon).lerp(DAY_HEMI_SKY_TINT, 0.35);
-    this.hemiLight.groundColor.setHex(0x282930).lerp(NIGHT_HEMI_GROUND, nightFactor);
-    this.hemiLight.intensity = lerp(0.36, 0.22, nightFactor) * (this.reflectionsQuality === 'off' ? 1.75 : 1.0);
+    this.hemiLight.color.copy(this.tmpHorizon).lerp(DAY_HEMI_SKY_TINT, 0.45);
+    this.hemiLight.groundColor.copy(DAY_HEMI_GROUND).lerp(NIGHT_HEMI_GROUND, nightFactor);
+    this.hemiLight.intensity = lerp(0.95, 0.42, nightFactor) * (this.reflectionsQuality === 'off' ? 1.45 : 1.0);
 
-    this.fog.color.copy(this.tmpHorizon).lerp(this.tmpZenith, 0.32);
-    // Subtle realistic coastal atmospheric perspective, scaled slightly for shorter draw distances
-    this.fog.density = (lerp(0.00046, 0.00072, nightFactor) + sunsetBand * 0.00008) * this.fogScale;
+    this.fog.color.copy(this.tmpHorizon).lerp(this.tmpZenith, 0.25);
+    // Crisp clear coastal atmosphere with light distant aerial perspective (never hazy or fuzzy!)
+    this.fog.density = (lerp(0.00028, 0.00044, nightFactor) + sunsetBand * 0.00004) * this.fogScale;
 
     this.updateResult.nightFactor = nightFactor;
     this.updateResult.timeLabel = formatTimeLabel(h);
@@ -429,8 +430,8 @@ export function formatTimeLabel(hours: number): string {
   const clock = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
   let period = 'SUNNY';
   if (hNorm >= 5.5 && hNorm < 8) period = 'DAWN';
-  else if (hNorm >= 8 && hNorm < 16) period = 'MIDDAY';
-  else if (hNorm >= 16 && hNorm < 19.3) period = 'GOLDEN HOUR';
-  else period = 'NEON NIGHT';
+  else if (hNorm >= 8 && hNorm < 16.2) period = 'SUNNY';
+  else if (hNorm >= 16.2 && hNorm < 19.3) period = 'GOLDEN HOUR';
+  else period = 'CLEAR NIGHT';
   return `${clock} ${period}`;
 }
