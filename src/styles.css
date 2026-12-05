@@ -14,13 +14,19 @@
   margin: 0;
   padding: 0;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 html,
 body {
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
   background: #0d1020;
   color: var(--text);
   font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
@@ -30,6 +36,8 @@ body {
   display: block;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
+  touch-action: none;
   cursor: crosshair;
 }
 
@@ -2100,4 +2108,811 @@ kbd {
   width: 100%;
   padding: 12px 18px;
   font-size: 14px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   IPHONE & IPAD MULTI-TOUCH CONTROLS (KEYBOARDLESS PLAY + SAFE-AREA SUPPORT)
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.pause-card,
+.dlg-card,
+.journal-card,
+.journal-list,
+.journal-detail,
+.pause-mission-list {
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+.touch-controls {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 16;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+/* Top compact utility bar: Journal, GPS, Cam, Time, Lights/Paint, Cancel Mission */
+.tc-utility-bar {
+  position: absolute;
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  pointer-events: auto;
+  z-index: 18;
+}
+
+.tc-pill {
+  appearance: none;
+  -webkit-appearance: none;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(11, 15, 28, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #edf2ff;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34);
+  cursor: pointer;
+  touch-action: none;
+  transition: transform 0.08s ease, background 0.1s ease, border-color 0.1s ease;
+}
+
+.tc-pill.pressed,
+.tc-pill:active {
+  transform: scale(0.93);
+  background: rgba(44, 243, 255, 0.28);
+  border-color: var(--cyan);
+  color: #ffffff;
+}
+
+.tc-pill-danger {
+  border-color: rgba(255, 94, 142, 0.55);
+  color: #ff9cb8;
+}
+
+.tc-pill-danger.pressed,
+.tc-pill-danger:active {
+  background: rgba(255, 64, 108, 0.38);
+  border-color: var(--coral);
+  color: #ffffff;
+}
+
+/* Bottom-Left Control Zone: On-Foot Analog Stick & Driving Slide-Steering Pad */
+.tc-left-zone {
+  position: absolute;
+  left: calc(20px + env(safe-area-inset-left, 0px));
+  bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-end;
+}
+
+.tc-stick-base {
+  position: relative;
+  width: 138px;
+  height: 138px;
+  border-radius: 50%;
+  background: radial-gradient(circle at center, rgba(16, 22, 40, 0.58) 0%, rgba(10, 14, 26, 0.76) 100%);
+  border: 2px solid rgba(255, 255, 255, 0.24);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), inset 0 0 18px rgba(44, 243, 255, 0.08);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  touch-action: none;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.tc-stick-base.active {
+  border-color: rgba(44, 243, 255, 0.65);
+}
+
+.tc-stick-base.sprinting {
+  border-color: var(--gold);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45), 0 0 22px rgba(255, 207, 92, 0.42);
+}
+
+.tc-stick-ring {
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  border: 1px dashed rgba(255, 255, 255, 0.18);
+  pointer-events: none;
+}
+
+.tc-stick-knob {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.92), rgba(168, 214, 240, 0.78));
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48);
+  pointer-events: none;
+}
+
+.tc-stick-base.sprinting .tc-stick-knob {
+  background: radial-gradient(circle at 35% 30%, #fff6d2, #ffcf5c);
+  border-color: #fff3c4;
+}
+
+.tc-sprint-badge {
+  position: absolute;
+  top: -22px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 207, 92, 0.92);
+  color: #161104;
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  pointer-events: none;
+}
+
+.tc-stick-base.sprinting .tc-sprint-badge {
+  opacity: 1;
+}
+
+/* Driving Wide Dual-Zone Slide-Capable Steering Pad */
+.tc-steer-pad {
+  position: relative;
+  width: 196px;
+  height: 86px;
+  border-radius: 22px;
+  background: rgba(11, 15, 28, 0.74);
+  border: 2px solid rgba(255, 255, 255, 0.24);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.44);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 22px;
+  touch-action: none;
+}
+
+.tc-steer-pad.active {
+  border-color: rgba(44, 243, 255, 0.65);
+}
+
+.tc-steer-arrow {
+  font-size: 26px;
+  font-weight: 900;
+  color: rgba(235, 242, 255, 0.62);
+  pointer-events: none;
+  transition: color 0.08s ease, transform 0.08s ease;
+}
+
+.tc-steer-pad.steer-left .tc-steer-left,
+.tc-steer-pad.steer-right .tc-steer-right {
+  color: var(--cyan);
+  transform: scale(1.16);
+}
+
+.tc-steer-center {
+  position: absolute;
+  left: 50%;
+  top: 16px;
+  bottom: 16px;
+  width: 2px;
+  transform: translateX(-50%);
+  background: rgba(255, 255, 255, 0.16);
+  pointer-events: none;
+}
+
+.tc-steer-thumb {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 40px;
+  height: 54px;
+  border-radius: 14px;
+  transform: translate(-50%, -50%);
+  background: rgba(255, 255, 255, 0.20);
+  border: 1.5px solid rgba(255, 255, 255, 0.52);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+.tc-steer-pad.active .tc-steer-thumb {
+  background: rgba(44, 243, 255, 0.36);
+  border-color: var(--cyan);
+}
+
+/* Bottom-Right Control Zone: Context Interact, Elevator Floors, Combat/Jump & Driving Pedals */
+.tc-right-zone {
+  position: absolute;
+  right: calc(20px + env(safe-area-inset-right, 0px));
+  bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+.tc-context-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.tc-elevator-bar {
+  display: flex;
+  gap: 6px;
+}
+
+.tc-floor-btn {
+  min-width: 44px;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: rgba(12, 16, 30, 0.84);
+  border: 1.5px solid rgba(255, 207, 92, 0.55);
+  color: var(--gold);
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  touch-action: none;
+  cursor: pointer;
+}
+
+.tc-floor-btn.current {
+  background: rgba(44, 243, 255, 0.25);
+  border-color: var(--cyan);
+  color: #ffffff;
+}
+
+.tc-floor-btn.locked {
+  border-color: rgba(255, 94, 142, 0.45);
+  color: #ff9cb8;
+}
+
+.tc-context-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(255, 207, 92, 0.94), rgba(255, 162, 74, 0.94));
+  border: 2px solid rgba(255, 248, 224, 0.85);
+  color: #161104;
+  box-shadow: 0 8px 24px rgba(255, 180, 64, 0.42);
+  touch-action: none;
+  cursor: pointer;
+  transition: transform 0.08s ease;
+}
+
+.tc-context-btn.pressed,
+.tc-context-btn:active {
+  transform: scale(0.94);
+}
+
+.tc-context-title {
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+}
+
+.tc-context-sub {
+  font-size: 11px;
+  font-weight: 700;
+  opacity: 0.86;
+  max-width: 155px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* On-Foot Combat & Jump Arc */
+.tc-foot-cluster {
+  display: grid;
+  grid-template-columns: repeat(2, 68px);
+  grid-template-rows: repeat(2, 68px);
+  gap: 10px;
+  align-items: center;
+  justify-items: center;
+}
+
+.tc-btn {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: rgba(12, 16, 30, 0.74);
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  color: #f4f7ff;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.07em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.42);
+  touch-action: none;
+  cursor: pointer;
+  transition: transform 0.07s ease, background 0.09s ease, border-color 0.09s ease;
+}
+
+.tc-btn.pressed,
+.tc-btn:active {
+  transform: scale(0.91);
+}
+
+.tc-btn-punch {
+  width: 72px;
+  height: 72px;
+  background: rgba(255, 94, 142, 0.30);
+  border-color: rgba(255, 118, 158, 0.82);
+  color: #fff2f6;
+}
+
+.tc-btn-punch.pressed {
+  background: rgba(255, 94, 142, 0.65);
+}
+
+.tc-btn-heavy {
+  background: rgba(255, 162, 64, 0.24);
+  border-color: rgba(255, 188, 92, 0.72);
+  color: #fff4df;
+}
+
+.tc-btn-heavy.pressed {
+  background: rgba(255, 162, 64, 0.60);
+}
+
+.tc-btn-block {
+  background: rgba(44, 243, 255, 0.18);
+  border-color: rgba(44, 243, 255, 0.62);
+  color: #dffcff;
+}
+
+.tc-btn-block.pressed {
+  background: rgba(44, 243, 255, 0.52);
+}
+
+.tc-btn-jump {
+  background: rgba(70, 247, 180, 0.18);
+  border-color: rgba(70, 247, 180, 0.62);
+  color: #e2fff4;
+}
+
+.tc-btn-jump.pressed {
+  background: rgba(70, 247, 180, 0.52);
+}
+
+/* Driving Pedal Cluster */
+.tc-drive-cluster {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.tc-drive-top-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tc-btn-horn,
+.tc-btn-drift,
+.tc-btn-exit {
+  width: 56px;
+  height: 56px;
+  font-size: 10.5px;
+}
+
+.tc-btn-drift {
+  background: rgba(255, 207, 92, 0.24);
+  border-color: rgba(255, 207, 92, 0.78);
+  color: #fff6d6;
+}
+
+.tc-btn-drift.pressed {
+  background: rgba(255, 207, 92, 0.62);
+  color: #161104;
+}
+
+.tc-btn-exit {
+  background: rgba(44, 243, 255, 0.20);
+  border-color: rgba(44, 243, 255, 0.68);
+}
+
+.tc-btn-exit.pressed {
+  background: rgba(44, 243, 255, 0.55);
+}
+
+.tc-pedal-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.tc-pedal {
+  width: 78px;
+  height: 98px;
+  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.44);
+  touch-action: none;
+  cursor: pointer;
+  transition: transform 0.07s ease, background 0.09s ease;
+}
+
+.tc-pedal.pressed,
+.tc-pedal:active {
+  transform: scale(0.93);
+}
+
+.tc-pedal-label {
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+}
+
+.tc-pedal-sub {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  opacity: 0.78;
+}
+
+.tc-pedal-gas {
+  background: rgba(46, 204, 138, 0.28);
+  border-color: rgba(70, 247, 180, 0.80);
+  color: #e4fff3;
+}
+
+.tc-pedal-gas.pressed {
+  background: rgba(46, 204, 138, 0.68);
+}
+
+.tc-pedal-brake {
+  height: 82px;
+  background: rgba(242, 76, 114, 0.28);
+  border-color: rgba(255, 112, 144, 0.80);
+  color: #ffe8ee;
+}
+
+.tc-pedal-brake.pressed {
+  background: rgba(242, 76, 114, 0.68);
+}
+
+/* ─── HUD Choreography When Touch Controls Are Active ─── */
+body.touch-ui-active .controls-strip,
+body.touch-ui-active .interact-prompt {
+  display: none !important;
+}
+
+/* Tuck compact speedometer / on-foot status neatly under the top-right minimap so it NEVER covers pedals or combat buttons */
+body.touch-ui-active #speedo-panel,
+body.touch-ui-active #onfoot-panel {
+  bottom: auto;
+  top: calc(180px + env(safe-area-inset-top, 0px));
+  right: calc(12px + env(safe-area-inset-right, 0px));
+  min-width: 150px;
+  padding: 8px 11px;
+}
+
+body.touch-ui-active #speedo-panel .speed-value {
+  font-size: 24px;
+}
+
+body.touch-ui-active #speedo-panel .vehicle-meta {
+  display: none;
+}
+
+body.touch-ui-active .top-left {
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  left: calc(12px + env(safe-area-inset-left, 0px));
+}
+
+body.touch-ui-active .top-right {
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  right: calc(12px + env(safe-area-inset-right, 0px));
+}
+
+body.touch-ui-active .top-center {
+  top: calc(56px + env(safe-area-inset-top, 0px));
+}
+
+body.touch-ui-active #minimap-panel {
+  padding: 6px;
+}
+
+body.touch-ui-active #minimap-canvas {
+  width: 146px;
+  height: 146px;
+}
+
+body.touch-ui-active .minimap-legend {
+  display: none;
+}
+
+/* ─── iPhone Portrait & Compact Phone Viewports ─── */
+@media (max-width: 640px) {
+  body.touch-ui-active .top-left {
+    min-width: 0;
+    max-width: 60vw;
+    padding: 7px 9px;
+  }
+
+  body.touch-ui-active .brand-row {
+    gap: 5px;
+    margin-bottom: 3px;
+  }
+
+  body.touch-ui-active .brand-title {
+    font-size: 9.5px;
+    letter-spacing: 0.1em;
+    white-space: nowrap;
+  }
+
+  body.touch-ui-active .pill-time {
+    font-size: 9px;
+    padding: 2px 6px;
+    white-space: nowrap;
+  }
+
+  body.touch-ui-active .hud-menu-btn {
+    padding: 3px 7px;
+    font-size: 10px;
+    white-space: nowrap;
+  }
+
+  body.touch-ui-active .district-name {
+    font-size: 14px;
+    margin-bottom: 3px;
+  }
+
+  body.touch-ui-active .progress-sub,
+  body.touch-ui-active .rank-badge,
+  body.touch-ui-active .perf-sub {
+    display: none;
+  }
+
+  body.touch-ui-active #minimap-canvas {
+    width: 108px;
+    height: 108px;
+  }
+
+  body.touch-ui-active #speedo-panel {
+    top: calc(134px + env(safe-area-inset-top, 0px));
+    min-width: 118px;
+    padding: 6px 9px;
+  }
+
+  body.touch-ui-active #onfoot-panel {
+    display: none !important;
+  }
+
+  body.touch-ui-active .tc-utility-bar {
+    top: calc(118px + env(safe-area-inset-top, 0px));
+    left: calc(12px + env(safe-area-inset-left, 0px));
+    transform: none;
+    max-width: 58vw;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 5px;
+  }
+
+  body.touch-ui-active .tc-pill {
+    min-height: 32px;
+    padding: 4px 9px;
+    font-size: 10px;
+  }
+
+  body.touch-ui-active .tc-stick-base {
+    width: 116px;
+    height: 116px;
+  }
+
+  body.touch-ui-active .tc-stick-knob {
+    width: 48px;
+    height: 48px;
+  }
+
+  body.touch-ui-active .tc-steer-pad {
+    width: 158px;
+    height: 76px;
+    padding: 0 16px;
+  }
+
+  body.touch-ui-active .tc-foot-cluster {
+    grid-template-columns: repeat(2, 58px);
+    grid-template-rows: repeat(2, 58px);
+    gap: 8px;
+  }
+
+  body.touch-ui-active .tc-btn {
+    width: 56px;
+    height: 56px;
+    font-size: 10px;
+  }
+
+  body.touch-ui-active .tc-btn-punch {
+    width: 62px;
+    height: 62px;
+  }
+
+  body.touch-ui-active .tc-pedal {
+    width: 68px;
+    height: 86px;
+  }
+
+  body.touch-ui-active .tc-pedal-brake {
+    height: 72px;
+  }
+
+  body.touch-ui-active .top-center {
+    top: calc(204px + env(safe-area-inset-top, 0px));
+    min-width: 0;
+    max-width: 90vw;
+    padding: 8px 10px;
+  }
+
+  .pause-card,
+  .dlg-card,
+  .journal-card {
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 20px);
+    overflow-y: auto;
+  }
+}
+
+/* ─── iPhone Landscape Viewports (short vertical height) ─── */
+@media (max-height: 480px) {
+  body.touch-ui-active .top-left {
+    min-width: 0;
+    max-width: 248px;
+    padding: 6px 9px;
+  }
+
+  body.touch-ui-active .brand-row {
+    gap: 5px;
+    margin-bottom: 2px;
+  }
+
+  body.touch-ui-active .brand-title {
+    font-size: 9.5px;
+    letter-spacing: 0.1em;
+    white-space: nowrap;
+  }
+
+  body.touch-ui-active .pill-time {
+    font-size: 9px;
+    padding: 2px 6px;
+    white-space: nowrap;
+  }
+
+  body.touch-ui-active .hud-menu-btn {
+    padding: 2px 7px;
+    font-size: 9.5px;
+    white-space: nowrap;
+  }
+
+  body.touch-ui-active .district-name {
+    font-size: 13.5px;
+    margin-bottom: 2px;
+  }
+
+  body.touch-ui-active .progress-sub,
+  body.touch-ui-active .rank-badge,
+  body.touch-ui-active .perf-sub {
+    display: none;
+  }
+
+  body.touch-ui-active .tc-utility-bar {
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    left: calc(272px + env(safe-area-inset-left, 0px));
+    transform: none;
+    max-width: calc(100vw - 410px);
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 4px;
+  }
+
+  body.touch-ui-active .tc-pill {
+    min-height: 30px;
+    padding: 4px 8px;
+    font-size: 9.5px;
+  }
+
+  body.touch-ui-active #minimap-canvas {
+    width: 96px;
+    height: 96px;
+  }
+
+  body.touch-ui-active #speedo-panel,
+  body.touch-ui-active #onfoot-panel {
+    top: calc(122px + env(safe-area-inset-top, 0px));
+    min-width: 112px;
+    padding: 5px 8px;
+  }
+
+  body.touch-ui-active #speedo-panel .speed-value {
+    font-size: 20px;
+  }
+
+  body.touch-ui-active .tc-left-zone {
+    left: calc(16px + env(safe-area-inset-left, 0px));
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+
+  body.touch-ui-active .tc-right-zone {
+    right: calc(16px + env(safe-area-inset-right, 0px));
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+
+  body.touch-ui-active .tc-stick-base {
+    width: 114px;
+    height: 114px;
+  }
+
+  body.touch-ui-active .tc-steer-pad {
+    width: 164px;
+    height: 74px;
+  }
+
+  body.touch-ui-active .tc-foot-cluster {
+    grid-template-columns: repeat(2, 56px);
+    grid-template-rows: repeat(2, 56px);
+    gap: 7px;
+  }
+
+  body.touch-ui-active .tc-btn {
+    width: 54px;
+    height: 54px;
+    font-size: 10px;
+  }
+
+  body.touch-ui-active .tc-btn-punch {
+    width: 60px;
+    height: 60px;
+  }
+
+  body.touch-ui-active .tc-pedal {
+    width: 70px;
+    height: 82px;
+  }
+
+  body.touch-ui-active .tc-pedal-brake {
+    height: 68px;
+  }
+
+  body.touch-ui-active .tc-btn-horn,
+  body.touch-ui-active .tc-btn-drift,
+  body.touch-ui-active .tc-btn-exit {
+    width: 48px;
+    height: 48px;
+    font-size: 9.5px;
+  }
 }

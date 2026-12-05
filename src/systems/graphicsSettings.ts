@@ -294,6 +294,7 @@ export function detectHardwareProfile(input?: HardwareDetectionInput): HardwareP
 
   const isAndroid = /Android/i.test(ua);
   const isIOS = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && maxTouchPoints > 1);
+  const isIPhone = /iPhone|iPod/i.test(ua);
   const isMobileUa = isAndroid || isIOS || /Mobile|Tablet|SamsungBrowser|Silk|Kindle|SM-[TX]/i.test(ua);
   const isMobileGpu = /Mali|Adreno|PowerVR|Xclipse|Immortalis|Tegra|SwiftShader|llvmpipe|Apple A\d/i.test(gpuRenderer);
   const isMobileOrTablet = isMobileUa || isMobileGpu;
@@ -304,6 +305,7 @@ export function detectHardwareProfile(input?: HardwareDetectionInput): HardwareP
     );
   const isSoftwareRenderer = /SwiftShader|llvmpipe|Software Rasterizer|Microsoft Basic Render/i.test(gpuRenderer);
   const isVeryLowEndMobile =
+    isIPhone ||
     (memoryGb > 0 && memoryGb <= 3) ||
     cores <= 4 ||
     /Adreno \(TM\) [345]\d{2}|Mali-T\d|Mali-G5[12]|PowerVR GE/i.test(gpuRenderer);

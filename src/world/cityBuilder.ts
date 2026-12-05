@@ -3402,9 +3402,11 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
             float nightInterior = occupied * mix(0.55, 1.35, seedB) * (0.28 + 0.72 * uParallaxNight);
             float roomVis = mix(dayInterior, nightInterior, clamp(uParallaxNight * 1.15, 0.0, 1.0));
 
-            // Realistic dark interior glazing + crisp Schlick Fresnel sky reflection on outer pane
+            // Realistic dark interior glazing + crisp Schlick Fresnel sky reflection on outer pane (pow-free for Apple Metal WebGL!)
             float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);
-            float fres = 0.06 + 0.94 * pow(1.0 - ndv, 4.0);
+            float om = 1.0 - ndv;
+            float om2 = om * om;
+            float fres = 0.06 + 0.94 * (om2 * om2);
             vec3 interiorOut = roomCol * lightTint * (roomVis + occupied * 0.08 * (1.0 - uParallaxNight));
             // Gritty dust/water-spot patina on distressed windows
             float grime = uGlassGrime * (0.35 + 0.65 * (1.0 - pUv.y));
@@ -3691,11 +3693,10 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     };
 
     // Architectural window glass materials with real-time 3D Interior-Mapping (Room Parallax) shader!
-    const darkGlassMat = new THREE.MeshPhysicalMaterial({
+    const darkGlassMat = new THREE.MeshStandardMaterial({
       color: 0x162634,
       roughness: 0.06,
-      metalness: 0.35,
-      clearcoat: 1.0,
+      metalness: 0.38,
       envMapIntensity: 2.1,
     });
     attachInteriorParallax(darkGlassMat, { litBias: 0.16, coolTint: 0.45, grime: 0.06 });

@@ -2,7 +2,13 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="referrer" content="no-referrer" />
     <title>Sol Coast — Open-World Coastal Sandbox</title>
     <link rel="stylesheet" href="/src/styles.css" />
@@ -337,6 +343,14 @@
                   <option value="off">Off (Hidden)</option>
                 </select>
               </label>
+              <label class="gfx-row">
+                <span>Touch Controls (iPhone / iPad)</span>
+                <select id="gfx-touch-controls">
+                  <option value="auto">Auto (No Keyboard)</option>
+                  <option value="on">Always On</option>
+                  <option value="off">Off</option>
+                </select>
+              </label>
 
               <h3 class="gfx-subhead">Feature Toggles</h3>
               <div class="gfx-toggles">
@@ -369,6 +383,7 @@
                 <li><kbd>C</kbd> Cycle camera angle · <kbd>L</kbd> Headlights</li>
                 <li><kbd>P</kbd> Repaint current car · <kbd>H</kbd> Horn</li>
                 <li><kbd>T</kbd> Cycle Time of Day · <kbd>U</kbd> Audio · <kbd>F5</kbd> Quick Save</li>
+                <li><kbd>Touch</kbd> Left stick / slide-steer · Right actions / Gas &amp; Brake · Drag viewport to look · Pinch to zoom</li>
               </ul>
             </div>
 

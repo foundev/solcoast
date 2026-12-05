@@ -70,6 +70,16 @@ describe('Graphics Settings & Hardware Auto-Detection', () => {
     expect(samsungFlagshipTab.isMobileOrTablet).toBe(true);
     expect(samsungFlagshipTab.recommendedPreset).toBe('medium');
 
+    const iphone = detectHardwareProfile({
+      userAgent:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1',
+      maxTouchPoints: 5,
+      hardwareConcurrency: 6,
+      gpuRenderer: 'Apple GPU',
+    });
+    expect(iphone.isMobileOrTablet).toBe(true);
+    expect(iphone.recommendedPreset).toBe('low');
+
     const software = detectHardwareProfile({
       userAgent: 'Mozilla/5.0 (X11; Linux x86_64)',
       hardwareConcurrency: 8,

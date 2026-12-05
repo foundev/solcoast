@@ -960,10 +960,32 @@ export const DRACO_DECODER_PATH = '/draco/';
 
 export type AssetProgressCallback = (label?: string) => void;
 
-export function createSharedDracoLoader(): DRACOLoader {
+/**
+ * Runs async tasks with bounded concurrency so iPhone/iPad Safari never allocates
+ * 100+ simultaneous ArrayBuffers & WebGL uploads during startup (prevents iOS JetSam OOM).
+ */
+async function runBounded<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIdx = 0;
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  const workers = Array.from({ length: limit }, async () => {
+    while (nextIdx < items.length) {
+      const idx = nextIdx++;
+      results[idx] = await worker(items[idx]);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+export function createSharedDracoLoader(workerLimit = 4): DRACOLoader {
   const dracoLoader = new DRACOLoader();
   dracoLoader.setDecoderPath(DRACO_DECODER_PATH);
-  dracoLoader.setWorkerLimit(4);
+  dracoLoader.setWorkerLimit(Math.max(1, workerLimit));
   return dracoLoader;
 }
 
@@ -971,6 +993,7 @@ export async function loadGameAssets(
   renderer: THREE.WebGLRenderer,
   onItemLoaded?: AssetProgressCallback,
   sharedDracoLoader?: DRACOLoader,
+  maxConcurrency = 16,
 ): Promise<LoadedGameAssets> {
   const gltfLoader = new GLTFLoader();
   const ownsDraco = !sharedDracoLoader;
@@ -983,6 +1006,23 @@ export async function loadGameAssets(
 
   const texLoader = new THREE.TextureLoader();
 
+  // Lightweight async semaphore to keep peak iPhone/iPad Safari memory flat during startup!
+  let activeTasks = 0;
+  const waitQueue: (() => void)[] = [];
+  const withLimit = async <T>(fn: () => Promise<T>): Promise<T> => {
+    if (activeTasks >= maxConcurrency) {
+      await new Promise<void>((resolve) => waitQueue.push(resolve));
+    }
+    activeTasks++;
+    try {
+      return await fn();
+    } finally {
+      activeTasks--;
+      const next = waitQueue.shift();
+      if (next) next();
+    }
+  };
+
   const track = <T>(p: Promise<T>, label: string): Promise<T> =>
     p.then((val) => {
       onItemLoaded?.(label);
@@ -991,17 +1031,32 @@ export async function loadGameAssets(
 
   const loadGltfSafe = (url: string, label: string): Promise<GLTF | null> =>
     track(
-      new Promise((resolve) => {
-        gltfLoader.load(
-          url,
-          (gltf) => resolve(gltf),
-          undefined,
-          (err) => {
-            console.warn(`[SolCoast] Could not load GLB ${url}, using fallback.`, err);
-            resolve(null);
-          },
-        );
-      }),
+      withLimit(
+        () =>
+          new Promise<GLTF | null>((resolve) => {
+            gltfLoader.load(
+              url,
+              (gltf) => resolve(gltf),
+              undefined,
+              (err) => {
+                console.warn(`[SolCoast] Could not load GLB ${url}, using fallback.`, err);
+                resolve(null);
+              },
+            );
+          }),
+      ),
+      label,
+    );
+
+  const loadPbrLimited = (prefix: string, rx: number, ry: number, label: string) =>
+    track(
+      withLimit(() => loadPbrSet(texLoader, prefix, rx, ry)),
+      label,
+    );
+
+  const loadHdriLimited = (url: string, label: string) =>
+    track(
+      withLimit(() => loadHdri(rgbeLoader, pmrem, url)),
       label,
     );
 
@@ -1108,19 +1163,19 @@ export async function loadGameAssets(
     loadGltfSafe('/assets/animations/anim_kick.glb', 'Loading combat skeletal animations…'),
     loadGltfSafe('/assets/animations/anim_block.glb', 'Loading combat skeletal animations…'),
     loadGltfSafe('/assets/animations/anim_hit_react.glb', 'Loading combat skeletal animations…'),
-    track(loadHdri(rgbeLoader, pmrem, '/assets/hdri/sunset.hdr'), 'Generating Miami sky reflections…'),
-    track(loadHdri(rgbeLoader, pmrem, '/assets/hdri/midday.hdr'), 'Generating Miami sky reflections…'),
-    track(loadHdri(rgbeLoader, pmrem, '/assets/hdri/night.hdr'), 'Generating Miami sky reflections…'),
-    track(loadPbrSet(texLoader, 'asphalt', 1, 1), 'Streaming photographic PBR textures…'),
-    track(loadPbrSet(texLoader, 'sand', 18, 86), 'Streaming photographic PBR textures…'),
-    track(loadPbrSet(texLoader, 'wood', 1, 1), 'Streaming photographic PBR textures…'),
-    track(loadPbrSet(texLoader, 'concrete', 140, 140), 'Streaming photographic PBR textures…'),
-    track(loadPbrSet(texLoader, 'grass', 1, 1), 'Streaming photographic PBR textures…'),
-    track(loadPbrSet(texLoader, 'sidewalk', 1, 1), 'Streaming photographic PBR textures…'),
-    track(loadPbrSet(texLoader, 'paver_stone', 1, 1), 'Streaming photographic PBR textures…'),
-    track(loadPbrSet(texLoader, 'paver_brick', 1, 1), 'Streaming photographic PBR textures…'),
-    track(loadPbrSet(texLoader, 'roof_tile', 1, 1), 'Streaming photographic PBR textures…'),
-    track(loadPbrSet(texLoader, 'bark', 1, 3), 'Streaming photographic PBR textures…'),
+    loadHdriLimited('/assets/hdri/sunset.hdr', 'Generating Miami sky reflections…'),
+    loadHdriLimited('/assets/hdri/midday.hdr', 'Generating Miami sky reflections…'),
+    loadHdriLimited('/assets/hdri/night.hdr', 'Generating Miami sky reflections…'),
+    loadPbrLimited('asphalt', 1, 1, 'Streaming photographic PBR textures…'),
+    loadPbrLimited('sand', 18, 86, 'Streaming photographic PBR textures…'),
+    loadPbrLimited('wood', 1, 1, 'Streaming photographic PBR textures…'),
+    loadPbrLimited('concrete', 140, 140, 'Streaming photographic PBR textures…'),
+    loadPbrLimited('grass', 1, 1, 'Streaming photographic PBR textures…'),
+    loadPbrLimited('sidewalk', 1, 1, 'Streaming photographic PBR textures…'),
+    loadPbrLimited('paver_stone', 1, 1, 'Streaming photographic PBR textures…'),
+    loadPbrLimited('paver_brick', 1, 1, 'Streaming photographic PBR textures…'),
+    loadPbrLimited('roof_tile', 1, 1, 'Streaming photographic PBR textures…'),
+    loadPbrLimited('bark', 1, 3, 'Streaming photographic PBR textures…'),
   ]);
 
   pmrem.dispose();
@@ -1329,14 +1384,17 @@ export type InteriorTextureMap = Partial<Record<InteriorTextureKey, LoadedPbrTex
  */
 export async function loadInteriorTextures(
   onItemLoaded?: AssetProgressCallback,
+  concurrency = 6,
 ): Promise<InteriorTextureMap> {
   const loader = new THREE.TextureLoader();
-  const entries = await Promise.all(
-    INTERIOR_TEXTURE_KEYS.map(async (key): Promise<[InteriorTextureKey, LoadedPbrTextures | undefined]> => {
+  const entries = await runBounded(
+    INTERIOR_TEXTURE_KEYS,
+    concurrency,
+    async (key): Promise<[InteriorTextureKey, LoadedPbrTextures | undefined]> => {
       const set = await loadPbrSet(loader, `int_${key}`, 1, 1);
       onItemLoaded?.('Applying architectural interior textures…');
       return [key, set];
-    }),
+    },
   );
   const out: InteriorTextureMap = {};
   for (const [k, v] of entries) {
@@ -1346,11 +1404,12 @@ export async function loadInteriorTextures(
 }
 
 /**
- * Loads all 68 CC0 & custom Blender PBR interior furniture & world prop GLBs in parallel.
+ * Loads all 68 CC0 & custom Blender PBR interior furniture & world prop GLBs with bounded concurrency.
  */
 export async function loadInteriorPropAssets(
   onItemLoaded?: AssetProgressCallback,
   sharedDracoLoader?: DRACOLoader,
+  concurrency = 8,
 ): Promise<Map<InteriorPropKind, THREE.Group>> {
   const gltfLoader = new GLTFLoader();
   const ownsDraco = !sharedDracoLoader;
@@ -1380,7 +1439,7 @@ export async function loadInteriorPropAssets(
       );
     });
 
-  const entries = await Promise.all(INTERIOR_PROP_KINDS.map(loadOne));
+  const entries = await runBounded(INTERIOR_PROP_KINDS, concurrency, loadOne);
   if (ownsDraco) dracoLoader.dispose();
 
   const map = new Map<InteriorPropKind, THREE.Group>();
@@ -1391,11 +1450,12 @@ export async function loadInteriorPropAssets(
 }
 
 /**
- * Loads all 14 modular 3D architectural building kit GLBs (`public/assets/buildings/*.glb`) in parallel.
+ * Loads all 20 modular 3D architectural building kit GLBs (`public/assets/buildings/*.glb`) with bounded concurrency.
  */
 export async function loadBuildingKitAssets(
   onItemLoaded?: AssetProgressCallback,
   sharedDracoLoader?: DRACOLoader,
+  concurrency = 6,
 ): Promise<Map<BuildingKitKind, THREE.Group>> {
   const gltfLoader = new GLTFLoader();
   const ownsDraco = !sharedDracoLoader;
@@ -1419,7 +1479,7 @@ export async function loadBuildingKitAssets(
       );
     });
 
-  const entries = await Promise.all(BUILDING_KIT_KINDS.map(loadOne));
+  const entries = await runBounded(BUILDING_KIT_KINDS, concurrency, loadOne);
   if (ownsDraco) dracoLoader.dispose();
 
   const map = new Map<BuildingKitKind, THREE.Group>();

@@ -90,6 +90,7 @@ import { HudController } from './ui/hud';
 import { MinimapRenderer } from './ui/minimap';
 import { NpcDialogueController, type DialogueOption } from './ui/npcDialogue';
 import { QuestJournalController } from './ui/questJournal';
+import { TouchControlsController, type TouchControlsMode } from './ui/touchControls';
 import {
   BUILDING_KIT_KINDS,
   INTERIOR_PROP_KINDS,
@@ -379,14 +380,26 @@ async function bootstrap(): Promise<void> {
   const boatMeshes = createCoastalBoatMeshes(coastalBoats, scene, () => cityHandles.hideFallbackYachts());
 
   // Wait for ALL real 3D GLB models, Blender props, modular building kit, HDRI skies & PBR textures behind the
-  // loading screen using ONE shared Draco WASM worker pool (avoids competing worker pools during startup)!
-  const sharedDraco = createSharedDracoLoader();
-  const [assets, propsMap, buildingKitMap, interiorTexMap] = await Promise.all([
-    loadGameAssets(renderer, (label) => advanceLoading(label), sharedDraco),
-    loadInteriorPropAssets((label) => advanceLoading(label), sharedDraco),
-    loadBuildingKitAssets((label) => advanceLoading(label), sharedDraco),
-    loadInteriorTextures((label) => advanceLoading(label)),
-  ]);
+  // loading screen using ONE shared Draco WASM worker pool (1 worker + staged waves on iPhone/iPad to prevent iOS JetSam OOM!).
+  const isMobileHost = hwProfile.isMobileOrTablet;
+  const sharedDraco = createSharedDracoLoader(isMobileHost ? 1 : 4);
+  let assets: Awaited<ReturnType<typeof loadGameAssets>>;
+  let propsMap: Awaited<ReturnType<typeof loadInteriorPropAssets>>;
+  let buildingKitMap: Awaited<ReturnType<typeof loadBuildingKitAssets>>;
+  let interiorTexMap: Awaited<ReturnType<typeof loadInteriorTextures>>;
+  if (isMobileHost) {
+    assets = await loadGameAssets(renderer, (label) => advanceLoading(label), sharedDraco, 4);
+    buildingKitMap = await loadBuildingKitAssets((label) => advanceLoading(label), sharedDraco, 3);
+    propsMap = await loadInteriorPropAssets((label) => advanceLoading(label), sharedDraco, 4);
+    interiorTexMap = await loadInteriorTextures((label) => advanceLoading(label), 3);
+  } else {
+    [assets, propsMap, buildingKitMap, interiorTexMap] = await Promise.all([
+      loadGameAssets(renderer, (label) => advanceLoading(label), sharedDraco, 16),
+      loadInteriorPropAssets((label) => advanceLoading(label), sharedDraco, 8),
+      loadBuildingKitAssets((label) => advanceLoading(label), sharedDraco, 6),
+      loadInteriorTextures((label) => advanceLoading(label), 6),
+    ]);
+  }
   sharedDraco.dispose();
 
   // Rapier3D lives in its own ~4.3 MB lazy chunk, fetched only when a ragdoll
@@ -832,9 +845,25 @@ async function bootstrap(): Promise<void> {
     sound.unlock();
     window.removeEventListener('keydown', unlockAudioOnce);
     window.removeEventListener('mousedown', unlockAudioOnce);
+    window.removeEventListener('touchstart', unlockAudioOnce);
   };
   window.addEventListener('keydown', unlockAudioOnce);
   window.addEventListener('mousedown', unlockAudioOnce);
+  window.addEventListener('touchstart', unlockAudioOnce, { passive: true });
+
+  const touchControls = new TouchControlsController(input, {
+    onAudioUnlock: () => sound.unlock(),
+  });
+  const selTouchControls = document.getElementById('gfx-touch-controls') as HTMLSelectElement | null;
+  if (selTouchControls) {
+    selTouchControls.value = touchControls.getMode();
+    selTouchControls.addEventListener('change', () => {
+      const val = selTouchControls.value;
+      if (val === 'auto' || val === 'on' || val === 'off') {
+        touchControls.setMode(val as TouchControlsMode);
+      }
+    });
+  }
 
   const setPaused = (next: boolean) => {
     paused = next;
@@ -1597,6 +1626,14 @@ async function bootstrap(): Promise<void> {
     const snap = input.poll();
 
     if (bustedModalOpen) {
+      touchControls.syncState({
+        driving: false,
+        indoors: Boolean(activeInterior),
+        modalOpen: true,
+        interactPrompt: null,
+        hasActiveMission: Boolean(missions.active),
+        elevatorFloors: [],
+      });
       if (snap.interactPressed || snap.pausePressed) {
         dismissBustedSlip();
       }
@@ -1638,6 +1675,14 @@ async function bootstrap(): Promise<void> {
     }
 
     if (paused) {
+      touchControls.syncState({
+        driving: Boolean(getActiveVehicle()),
+        indoors: Boolean(activeInterior),
+        modalOpen: true,
+        interactPrompt: null,
+        hasActiveMission: Boolean(missions.active),
+        elevatorFloors: [],
+      });
       // Avoid burning GPU/battery at 60-120 FPS while frozen on the pause menu;
       // re-render a single preview frame whenever a graphics setting is toggled!
       if (!pausedRenderedOnce) {
@@ -1655,6 +1700,14 @@ async function bootstrap(): Promise<void> {
     // While conversing with an NPC or browsing the Quest Journal, keep the live 3D world gently rendered
     // behind the modal while freezing player locomotion and combat inputs!
     if (npcDialogue.isOpen || questJournal.isOpen) {
+      touchControls.syncState({
+        driving: Boolean(getActiveVehicle()),
+        indoors: Boolean(activeInterior),
+        modalOpen: true,
+        interactPrompt: null,
+        hasActiveMission: Boolean(missions.active),
+        elevatorFloors: [],
+      });
       elapsed += dt;
       missionNpcRenderer.update(
         dt,
@@ -2233,6 +2286,24 @@ async function bootstrap(): Promise<void> {
           effectiveScale: effectivePixelRatio,
           showPerfOverlay: graphicsSettings.showPerfOverlay,
           targetInfo: activeTargetInfo,
+        });
+        touchControls.syncState({
+          driving: false,
+          indoors: true,
+          modalOpen: false,
+          interactPrompt: promptText,
+          hasActiveMission: Boolean(missions.active),
+          elevatorFloors:
+            nearbyElevator && def.elevators
+              ? def.elevators
+                  .filter((e) => e.floor >= 0 && e.floor <= 3)
+                  .map((e) => ({
+                    floorNumber: (e.floor + 1) as 1 | 2 | 3 | 4,
+                    label: e.floorLabel,
+                    locked: Boolean(e.requiredKeycard && !ownedKeycards.has(e.requiredKeycard)),
+                    current: e.floor === currentFloor,
+                  }))
+              : [],
         });
         minimap.render(
           blueprint,
@@ -3317,6 +3388,14 @@ async function bootstrap(): Promise<void> {
       effectiveScale: effectivePixelRatio,
       showPerfOverlay: graphicsSettings.showPerfOverlay,
       targetInfo: activeTargetInfo,
+    });
+    touchControls.syncState({
+      driving: Boolean(activeVehicle),
+      indoors: false,
+      modalOpen: false,
+      interactPrompt: promptText,
+      hasActiveMission: Boolean(missions.active),
+      elevatorFloors: [],
     });
     minimap.render(
       blueprint,

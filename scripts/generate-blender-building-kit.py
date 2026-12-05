@@ -152,16 +152,8 @@ class KitBuilder:
         tmp = bmesh.new()
         bmesh.ops.create_cube(tmp, size=1.0)
         bmesh.ops.scale(tmp, vec=(w, d, h), verts=tmp.verts)
-        if bevel > 0.0:
-            bw = min(bevel, min(w, h, d) * 0.35)
-            bmesh.ops.bevel(
-                tmp,
-                geom=list(tmp.edges),
-                offset=bw,
-                segments=1,
-                affect="EDGES",
-                clamp_overlap=True,
-            )
+        # Skip sub-pixel edge bevels on architectural building kits so vertex buffers stay light for mobile Safari!
+        _ = bevel
         # Apply rotations in Three.js convention -> Blender
         rot_mat = Matrix.Identity(4)
         if ry:
@@ -590,6 +582,14 @@ class KitBuilder:
                 else:
                     self.box(wall_mat, recess, win_h + 0.02, pw + 0.02, n_off + sign * outer_n, cy, u_pos)
 
+            # Continuous wall-wide upper & lower window sash rails (2 boxes/wall instead of 2 per window!)
+            if axis == "z":
+                self.box(frame_mat, span_len - 0.12, 0.07, 0.08, cx, y_base + sill_h + win_h - 0.035, cz + sign * (glass_n + 0.04))
+                self.box(frame_mat, span_len - 0.12, 0.07, 0.08, cx, y_base + sill_h + 0.035, cz + sign * (glass_n + 0.04))
+            else:
+                self.box(frame_mat, 0.08, 0.07, span_len - 0.12, cx + sign * (glass_n + 0.04), y_base + sill_h + win_h - 0.035, cz)
+                self.box(frame_mat, 0.08, 0.07, span_len - 0.12, cx + sign * (glass_n + 0.04), y_base + sill_h + 0.035, cz)
+
             # Recessed windows + architectural trim
             for i in range(bays):
                 u = c_off - span_len * 0.5 + (i + 0.5) * bw
@@ -604,9 +604,6 @@ class KitBuilder:
 
                 if axis == "z":
                     self.quad(g_mat, win_w + 0.04, win_h + 0.04, "z", sign, u, wy, n_off + sign * glass_n)
-                    # Outer perimeter sash frame
-                    self.box(frame_mat, win_w, 0.07, 0.08, u, y_base + sill_h + win_h - 0.035, n_off + sign * (glass_n + 0.04))
-                    self.box(frame_mat, win_w, 0.07, 0.08, u, y_base + sill_h + 0.035, n_off + sign * (glass_n + 0.04))
                     for m in range(1, mullion_v + 1):
                         mx = u - win_w * 0.5 + (win_w * m) / (mullion_v + 1)
                         self.box(frame_mat, 0.06, win_h, 0.09, mx, wy, n_off + sign * (glass_n + 0.04))
@@ -614,27 +611,25 @@ class KitBuilder:
                         my = y_base + sill_h + (win_h * m) / (mullion_h + 1)
                         self.box(frame_mat, win_w, 0.06, 0.09, u, my, n_off + sign * (glass_n + 0.04))
                     if sill_out > 0:
-                        self.box(trim_mat, win_w + 0.22, 0.13, recess + sill_out, u, y_base + sill_h - 0.05, n_off + sign * (outer_n + sill_out * 0.5), bevel=0.02)
+                        self.box(trim_mat, win_w + 0.22, 0.13, recess + sill_out, u, y_base + sill_h - 0.05, n_off + sign * (outer_n + sill_out * 0.5))
                     if eyebrow_out > 0 and y_base >= 3.3:
-                        self.box(trim_mat, win_w + 0.34, 0.14, eyebrow_out + 0.12, u, y_base + sill_h + win_h + 0.08, n_off + sign * (half_n + eyebrow_out * 0.45), bevel=0.02)
+                        self.box(trim_mat, win_w + 0.34, 0.14, eyebrow_out + 0.12, u, y_base + sill_h + win_h + 0.08, n_off + sign * (half_n + eyebrow_out * 0.45))
                     if shutters:
                         sh_w = min(0.36, pier_w * 0.42)
                         for s_side in (-1, 1):
                             self.box(shutter_mat, sh_w, win_h, 0.06, u + s_side * (win_w * 0.5 + sh_w * 0.52), wy, n_off + sign * (half_n + 0.03))
                     if juliet and y_base >= 3.3:
                         self.box(frame_mat, win_w + 0.18, 0.06, 0.18, u, y_base + sill_h + 0.72, n_off + sign * (half_n + 0.08))
-                        for k in range(-2, 3):
-                            self.box(frame_mat, 0.035, 0.74, 0.04, u + k * (win_w * 0.2), y_base + sill_h + 0.36, n_off + sign * (half_n + 0.14))
+                        for k in (-1, 0, 1):
+                            self.box(frame_mat, 0.035, 0.74, 0.04, u + k * (win_w * 0.28), y_base + sill_h + 0.36, n_off + sign * (half_n + 0.14))
                     if barred:
-                        for k in range(-2, 3):
-                            self.box("PBR_Rust_Metal", 0.03, win_h, 0.03, u + k * (win_w * 0.2), wy, n_off + sign * (glass_n + 0.08))
+                        for k in (-1, 0, 1):
+                            self.box("PBR_Rust_Metal", 0.03, win_h, 0.03, u + k * (win_w * 0.26), wy, n_off + sign * (glass_n + 0.08))
                         self.box("PBR_Rust_Metal", win_w, 0.03, 0.03, u, wy, n_off + sign * (glass_n + 0.08))
                     if ac_chance > 0 and y_base >= 3.4 and hash2(seed + i * 7.3, y_base * 1.9 + sign) < ac_chance:
                         self.window_ac_unit("z", sign, u + win_w * 0.18, y_base + sill_h + 0.24, n_off + sign * half_n)
                 else:
                     self.quad(g_mat, win_w + 0.04, win_h + 0.04, "x", sign, n_off + sign * glass_n, wy, u)
-                    self.box(frame_mat, 0.08, 0.07, win_w, n_off + sign * (glass_n + 0.04), y_base + sill_h + win_h - 0.035, u)
-                    self.box(frame_mat, 0.08, 0.07, win_w, n_off + sign * (glass_n + 0.04), y_base + sill_h + 0.035, u)
                     for m in range(1, mullion_v + 1):
                         mz = u - win_w * 0.5 + (win_w * m) / (mullion_v + 1)
                         self.box(frame_mat, 0.09, win_h, 0.06, n_off + sign * (glass_n + 0.04), wy, mz)
@@ -642,20 +637,20 @@ class KitBuilder:
                         my = y_base + sill_h + (win_h * m) / (mullion_h + 1)
                         self.box(frame_mat, 0.09, 0.06, win_w, n_off + sign * (glass_n + 0.04), my, u)
                     if sill_out > 0:
-                        self.box(trim_mat, recess + sill_out, 0.13, win_w + 0.22, n_off + sign * (outer_n + sill_out * 0.5), y_base + sill_h - 0.05, u, bevel=0.02)
+                        self.box(trim_mat, recess + sill_out, 0.13, win_w + 0.22, n_off + sign * (outer_n + sill_out * 0.5), y_base + sill_h - 0.05, u)
                     if eyebrow_out > 0 and y_base >= 3.3:
-                        self.box(trim_mat, eyebrow_out + 0.12, 0.14, win_w + 0.34, n_off + sign * (half_n + eyebrow_out * 0.45), y_base + sill_h + win_h + 0.08, u, bevel=0.02)
+                        self.box(trim_mat, eyebrow_out + 0.12, 0.14, win_w + 0.34, n_off + sign * (half_n + eyebrow_out * 0.45), y_base + sill_h + win_h + 0.08, u)
                     if shutters:
                         sh_w = min(0.36, pier_w * 0.42)
                         for s_side in (-1, 1):
                             self.box(shutter_mat, 0.06, win_h, sh_w, n_off + sign * (half_n + 0.03), wy, u + s_side * (win_w * 0.5 + sh_w * 0.52))
                     if juliet and y_base >= 3.3:
                         self.box(frame_mat, 0.18, 0.06, win_w + 0.18, n_off + sign * (half_n + 0.08), y_base + sill_h + 0.72, u)
-                        for k in range(-2, 3):
-                            self.box(frame_mat, 0.04, 0.74, 0.035, n_off + sign * (half_n + 0.14), y_base + sill_h + 0.36, u + k * (win_w * 0.2))
+                        for k in (-1, 0, 1):
+                            self.box(frame_mat, 0.04, 0.74, 0.035, n_off + sign * (half_n + 0.14), y_base + sill_h + 0.36, u + k * (win_w * 0.28))
                     if barred:
-                        for k in range(-2, 3):
-                            self.box("PBR_Rust_Metal", 0.03, win_h, 0.03, n_off + sign * (glass_n + 0.08), wy, u + k * (win_w * 0.2))
+                        for k in (-1, 0, 1):
+                            self.box("PBR_Rust_Metal", 0.03, win_h, 0.03, n_off + sign * (glass_n + 0.08), wy, u + k * (win_w * 0.26))
                         self.box("PBR_Rust_Metal", 0.03, 0.03, win_w, n_off + sign * (glass_n + 0.08), wy, u)
                     if ac_chance > 0 and y_base >= 3.4 and hash2(seed + i * 7.3, y_base * 1.9 + sign + 3) < ac_chance:
                         self.window_ac_unit("x", sign, n_off + sign * half_n, y_base + sill_h + 0.24, u + win_w * 0.18)
@@ -987,12 +982,12 @@ def build_skyscraper_stepped():
         y = lobby_h + s * s1_h
         b.window_band(W, D, y, s1_h, dict(
             wall_mat="PBR_Concrete_Dark", trim_mat="Metal_Hvac", frame_mat="Metal_Dark",
-            bay_span=2.85, win_ratio=0.78, sill_frac=0.18, head_frac=0.12,
+            bay_span=3.8, win_ratio=0.78, sill_frac=0.18, head_frac=0.12,
             recess=0.28, mullion_v=1, lit_chance=0.46, cool_ratio=0.55, seed=401 + s * 13,
         ))
         b.box("Metal_Hvac", W + 0.26, 0.16, D + 0.26, 0, y + s1_h - 0.06, 0)
     mid_y = lobby_h + 8 * s1_h
-    _curtain_wall_fins(b, W, D, lobby_h, mid_y, spacing=2.85)
+    _curtain_wall_fins(b, W, D, lobby_h, mid_y, spacing=3.8)
 
     # Setback sky-terrace with glass balustrade
     b.box("Roof_Membrane", W - 0.4, 0.24, D - 0.4, 0, mid_y + 0.1, 0)
@@ -1006,10 +1001,10 @@ def build_skyscraper_stepped():
         y = mid_y + s * u_h
         b.window_band(uw, ud, y, u_h, dict(
             wall_mat="PBR_Concrete_Dark", trim_mat="Metal_Hvac", frame_mat="Metal_Dark",
-            bay_span=2.8, win_ratio=0.78, sill_frac=0.16, head_frac=0.12,
+            bay_span=3.6, win_ratio=0.78, sill_frac=0.16, head_frac=0.12,
             recess=0.26, mullion_v=1, lit_chance=0.54, cool_ratio=0.62, seed=481 + s * 19,
         ))
-    _curtain_wall_fins(b, uw, ud, mid_y, H, spacing=2.8)
+    _curtain_wall_fins(b, uw, ud, mid_y, H, spacing=3.6)
     b.rooftop_package(uw, ud, H, 44, dict(parapet_h=1.2, parapet_mat="PBR_Concrete_Dark", cooling_tower=True))
     b.box("Neon_Accent", uw + 0.20, 0.16, ud + 0.20, 0, H + 1.15, 0)
     b.cyl("Metal_Hvac", 0.08, 0.28, 7.5, 10, 0, H + 4.9, 0)
@@ -1030,14 +1025,14 @@ def build_skyscraper_slanted():
         is_mech = s == 5
         b.window_band(W, D, y, sh, dict(
             wall_mat="PBR_Concrete_Dark", trim_mat="Metal_Hvac", frame_mat="Metal_Dark",
-            bay_span=3.3, win_ratio=0.76 if not is_mech else 0.4,
+            bay_span=4.0, win_ratio=0.76 if not is_mech else 0.4,
             sill_frac=0.16, head_frac=0.14, recess=0.30,
-            mullion_v=2 if not is_mech else 4, lit_chance=0.44 if not is_mech else 0.0,
+            mullion_v=1 if not is_mech else 2, lit_chance=0.44 if not is_mech else 0.0,
             cool_ratio=0.60, seed=509 + s * 17,
         ))
         b.box("Metal_Hvac", W + 0.24, 0.14, D + 0.24, 0, y + sh - 0.06, 0)
     top_y = lobby_h + shaft_floors * sh
-    _curtain_wall_fins(b, W, D, lobby_h, top_y, spacing=3.3)
+    _curtain_wall_fins(b, W, D, lobby_h, top_y, spacing=4.0)
 
     # Sculpted slanted wedge architectural glass crown!
     crown_h = H - top_y
