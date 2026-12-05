@@ -108,7 +108,8 @@ def export_glb(filename, with_skins=False):
         filepath=out_path,
         export_format="GLB",
         export_yup=True,
-        export_draco_mesh_compression_enable=False,
+        export_draco_mesh_compression_enable=True,
+        export_draco_mesh_compression_level=6,
         export_image_format="JPEG",
         export_image_quality=84,
         export_materials="EXPORT",
@@ -547,8 +548,56 @@ def build_police_helicopter():
     hull_obj.data.materials.append(gold_trim)    # 2
     hull_obj.data.materials.append(canopy_glass) # 3
 
-    add_subsurf(hull_obj, 1)
+    add_subsurf(hull_obj, 2)
     set_smooth(hull_obj)
+
+    # Wire-strike protection cable cutters (upper cockpit roof + lower nose chin) & VHF blade antennas
+    for name_c, loc_c, rot_c in (
+        ("HeliWireCutterTop", (0.0, 1.85, 2.48), (-0.42, 0, 0)),
+        ("HeliWireCutterBot", (0.0, 2.25, 0.80), (0.48, 0, 0)),
+    ):
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=loc_c, rotation=rot_c)
+        wc = bpy.context.active_object
+        wc.name = name_c
+        wc.scale = (0.03, 0.28, 0.34)
+        bpy.ops.object.transform_apply(scale=True)
+        add_bevel(wc, 0.004, 1)
+        wc.data.materials.append(titanium)
+
+    # Windshield center spine & side door frame mullions for crisp realistic cockpit glass structure
+    bpy.ops.mesh.primitive_cylinder_add(vertices=10, radius=0.032, depth=1.12, location=(0.0, 2.42, 1.94), rotation=(0.82, 0, 0))
+    mull_c = bpy.context.active_object
+    mull_c.name = "HeliWindshieldCenterMullion"
+    set_smooth(mull_c)
+    mull_c.data.materials.append(titanium)
+    for side in (-1, 1):
+        bpy.ops.mesh.primitive_cylinder_add(vertices=10, radius=0.026, depth=1.18, location=(side * 0.72, 2.12, 1.94), rotation=(0.76, side * 0.24, 0))
+        mull_s = bpy.context.active_object
+        mull_s.name = f"HeliWindshieldPillar_{side}"
+        set_smooth(mull_s)
+        mull_s.data.materials.append(titanium)
+        # Boarding footstep bars along landing skids
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(side * 1.18, 0.95, 0.44))
+        step = bpy.context.active_object
+        step.name = f"HeliSkidStep_{side}"
+        step.scale = (0.14, 1.45, 0.028)
+        bpy.ops.object.transform_apply(scale=True)
+        add_bevel(step, 0.005, 1)
+        step.data.materials.append(titanium)
+
+    # Rotor swashplate & twin pitch control linkages above turbine mast
+    bpy.ops.mesh.primitive_cylinder_add(vertices=20, radius=0.26, depth=0.08, location=(0.0, 0.20, 3.04))
+    swash = bpy.context.active_object
+    swash.name = "HeliSwashplate"
+    set_smooth(swash)
+    swash.data.materials.append(titanium)
+    for k in range(4):
+        ka = k * math.pi * 0.5 + 0.4
+        bpy.ops.mesh.primitive_cylinder_add(vertices=8, radius=0.016, depth=0.32, location=(math.cos(ka) * 0.20, 0.20 + math.sin(ka) * 0.20, 3.22))
+        link = bpy.context.active_object
+        link.name = f"HeliPitchLink_{k}"
+        set_smooth(link)
+        link.data.materials.append(titanium)
 
     # Assign sleek SCPD two-tone black/white livery, gold side pinstripe, and panoramic wraparound glass canopy!
     for poly in hull_obj.data.polygons:

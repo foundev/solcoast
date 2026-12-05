@@ -149,10 +149,16 @@ export type BuildingKitKind =
   | 'kit_resort_terrace'
   | 'kit_med_courtyard'
   | 'kit_med_belvedere'
+  | 'kit_suburb_bungalow'
+  | 'kit_suburb_ranch'
   | 'kit_villa_modern'
   | 'kit_villa_terrace'
   | 'kit_club_lounge'
-  | 'kit_wynwood_gallery';
+  | 'kit_wynwood_gallery'
+  | 'kit_wynwood_loft'
+  | 'kit_slum_tenement'
+  | 'kit_slum_bodega'
+  | 'kit_slum_projects';
 
 export const BUILDING_KIT_KINDS: BuildingKitKind[] = [
   'kit_artdeco_ziggurat',
@@ -165,10 +171,16 @@ export const BUILDING_KIT_KINDS: BuildingKitKind[] = [
   'kit_resort_terrace',
   'kit_med_courtyard',
   'kit_med_belvedere',
+  'kit_suburb_bungalow',
+  'kit_suburb_ranch',
   'kit_villa_modern',
   'kit_villa_terrace',
   'kit_club_lounge',
   'kit_wynwood_gallery',
+  'kit_wynwood_loft',
+  'kit_slum_tenement',
+  'kit_slum_bodega',
+  'kit_slum_projects',
 ];
 
 export const INTERIOR_PROP_KINDS: InteriorPropKind[] = [
@@ -349,47 +361,139 @@ interface PedOutfitStyle {
 }
 
 const PED_STYLES: PedOutfitStyle[] = [
-  { topTint: 0xffffff, bottomTint: 0xffffff, shoeTint: 0xffffff, accessory: 'none', capColor: 0x222630 },
-  { topTint: 0xff8ea8, bottomTint: 0xdbe6f4, shoeTint: 0xf4f4f4, accessory: 'shades', capColor: 0xff5e8e },
-  { topTint: 0x7ef0e0, bottomTint: 0x9aa4b4, shoeTint: 0xffffff, accessory: 'cap', capColor: 0x162436 },
-  { topTint: 0xffe08a, bottomTint: 0x8ea2bd, shoeTint: 0xe6e0d8, accessory: 'shades', capColor: 0x222630 },
-  { topTint: 0xb0d8ff, bottomTint: 0xc2b8a8, shoeTint: 0xffffff, accessory: 'visor', capColor: 0xff6e9c },
-  { topTint: 0xffb07c, bottomTint: 0x7e8a9c, shoeTint: 0xd8dce4, accessory: 'none', capColor: 0x1c2838 },
-  { topTint: 0xd9b8ff, bottomTint: 0xdfe4ee, shoeTint: 0xf8f8f8, accessory: 'shades', capColor: 0x4b2ea0 },
-  { topTint: 0x8be89e, bottomTint: 0x8f98a6, shoeTint: 0xffffff, accessory: 'cap', capColor: 0x0f7c78 },
-  { topTint: 0xf4f6fa, bottomTint: 0x6c7c96, shoeTint: 0xffd07a, accessory: 'shades', capColor: 0xffffff },
-  { topTint: 0xff7c8a, bottomTint: 0x626c7c, shoeTint: 0xe8edf5, accessory: 'none', capColor: 0xd62856 },
-  { topTint: 0x66d9ff, bottomTint: 0xd0c6b6, shoeTint: 0xffffff, accessory: 'cap', capColor: 0x1a1e28 },
-  { topTint: 0x9ca6b8, bottomTint: 0x747e8e, shoeTint: 0xf0f4f8, accessory: 'visor', capColor: 0x2cf3ff },
+  { topTint: 0xf4f0e8, bottomTint: 0x3b4858, shoeTint: 0xeeece6, accessory: 'none', capColor: 0x22262e },
+  { topTint: 0xc26e5a, bottomTint: 0xd8d0c2, shoeTint: 0xebe8e0, accessory: 'shades', capColor: 0x263242 },
+  { topTint: 0x4b6e68, bottomTint: 0x7b7f86, shoeTint: 0xe6e4de, accessory: 'cap', capColor: 0x1c2836 },
+  { topTint: 0xd8c39e, bottomTint: 0x4a596c, shoeTint: 0xdcd6ca, accessory: 'shades', capColor: 0x22262e },
+  { topTint: 0x6c88a4, bottomTint: 0xc2b7a6, shoeTint: 0xf0eee8, accessory: 'visor', capColor: 0xd8d4ca },
+  { topTint: 0xb87e5c, bottomTint: 0x4e5560, shoeTint: 0xd2d4d8, accessory: 'none', capColor: 0x242c36 },
+  { topTint: 0x3a424d, bottomTint: 0xc8c0b2, shoeTint: 0xebeae4, accessory: 'shades', capColor: 0x2c3038 },
+  { topTint: 0x627358, bottomTint: 0x5d646e, shoeTint: 0xedece8, accessory: 'cap', capColor: 0x2b3e38 },
+  { topTint: 0xeae6dc, bottomTint: 0x4c5a6c, shoeTint: 0x8a6d4e, accessory: 'shades', capColor: 0xe6e2d8 },
+  { topTint: 0x8f4944, bottomTint: 0x484f5a, shoeTint: 0xe0e2e6, accessory: 'none', capColor: 0x342426 },
+  { topTint: 0x4e6c80, bottomTint: 0xc4baa8, shoeTint: 0xeeece6, accessory: 'cap', capColor: 0x1d222a },
+  { topTint: 0x7a808a, bottomTint: 0x363b42, shoeTint: 0xe6e8ec, accessory: 'visor', capColor: 0x2c3b4c },
 ];
 
 // Shared lightweight accessory meshes for crowd variety (reused geometry & materials)
 let sharedPedAcc: {
-  shadesLensGeo: THREE.BoxGeometry;
-  shadesBridgeGeo: THREE.BoxGeometry;
+  shadesLensGeo: THREE.BufferGeometry;
+  shadesBridgeGeo: THREE.BufferGeometry;
   capCrownGeo: THREE.SphereGeometry;
-  capBrimGeo: THREE.CylinderGeometry;
+  capBrimGeo: THREE.BufferGeometry;
   lensMat: THREE.MeshPhysicalMaterial;
   frameMat: THREE.MeshStandardMaterial;
 } | null = null;
 
+function buildSculptedWayfarerLenses(): THREE.BufferGeometry {
+  // Dual rounded Wayfarer lenses curved gently across the bridge (no flat brick across the face!)
+  const makeLens = (side: -1 | 1): THREE.BufferGeometry => {
+    const shape = new THREE.Shape();
+    shape.moveTo(-0.022, 0.014);
+    shape.quadraticCurveTo(0, 0.018, 0.022, 0.013);
+    shape.quadraticCurveTo(0.026, -0.002, 0.016, -0.014);
+    shape.quadraticCurveTo(0, -0.019, -0.017, -0.013);
+    shape.quadraticCurveTo(-0.026, -0.001, -0.022, 0.014);
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: 0.006,
+      bevelEnabled: true,
+      bevelThickness: 0.002,
+      bevelSize: 0.0015,
+      bevelSegments: 2,
+      curveSegments: 8,
+    });
+    geo.translate(side * 0.031, 0, -0.003);
+    // Gentle wrap-around curvature matching cheekbones
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      pos.setZ(i, z - x * x * 1.9);
+    }
+    geo.computeVertexNormals();
+    return geo;
+  };
+  const left = makeLens(-1);
+  const right = makeLens(1);
+  const merged = mergeBufferGeometriesSimple([left, right]);
+  left.dispose();
+  right.dispose();
+  return merged;
+}
+
+function buildSculptedWayfarerFrame(): THREE.BufferGeometry {
+  // Contoured brow bar + twin temple arms curving cleanly back over the ears
+  const parts: THREE.BufferGeometry[] = [];
+  const brow = new THREE.BoxGeometry(0.118, 0.0065, 0.009, 8, 1, 1);
+  const bp = brow.attributes.position;
+  for (let i = 0; i < bp.count; i++) {
+    const x = bp.getX(i);
+    bp.setZ(i, bp.getZ(i) - x * x * 1.9);
+  }
+  brow.computeVertexNormals();
+  parts.push(brow);
+  for (const side of [-1, 1]) {
+    const arm = new THREE.BoxGeometry(0.005, 0.006, 0.088);
+    arm.translate(side * 0.058, -0.002, -0.048);
+    parts.push(arm);
+  }
+  const merged = mergeBufferGeometriesSimple(parts);
+  for (const p of parts) p.dispose();
+  return merged;
+}
+
+function buildCurvedCapBrim(): THREE.BufferGeometry {
+  const geo = new THREE.CylinderGeometry(0.114, 0.118, 0.009, 20, 1, false, -Math.PI * 0.42, Math.PI * 0.84);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    // Classic arched baseball-cap bill curvature
+    const archDrop = -x * x * 1.25 - Math.max(0, z) * 0.08;
+    pos.setY(i, y + archDrop);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function mergeBufferGeometriesSimple(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const nonIndexed = geos.map((g) => (g.index ? g.toNonIndexed() : g.clone()));
+  let totalVerts = 0;
+  for (const g of nonIndexed) totalVerts += g.attributes.position.count;
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  let offset = 0;
+  for (const g of nonIndexed) {
+    if (!g.attributes.normal) g.computeVertexNormals();
+    positions.set(g.attributes.position.array as Float32Array, offset * 3);
+    normals.set(g.attributes.normal.array as Float32Array, offset * 3);
+    offset += g.attributes.position.count;
+    g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  return out;
+}
+
 function getSharedPedAccessories() {
   if (!sharedPedAcc) {
     sharedPedAcc = {
-      shadesLensGeo: new THREE.BoxGeometry(0.116, 0.032, 0.014),
-      shadesBridgeGeo: new THREE.BoxGeometry(0.122, 0.008, 0.012),
-      capCrownGeo: new THREE.SphereGeometry(0.112, 10, 7, 0, Math.PI * 2, 0, Math.PI * 0.54),
-      capBrimGeo: new THREE.CylinderGeometry(0.115, 0.115, 0.012, 10, 1, false, -Math.PI * 0.45, Math.PI * 0.9),
+      shadesLensGeo: buildSculptedWayfarerLenses(),
+      shadesBridgeGeo: buildSculptedWayfarerFrame(),
+      capCrownGeo: new THREE.SphereGeometry(0.112, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.54),
+      capBrimGeo: buildCurvedCapBrim(),
       lensMat: new THREE.MeshPhysicalMaterial({
         color: 0x09111c,
-        metalness: 0.3,
-        roughness: 0.08,
+        metalness: 0.35,
+        roughness: 0.06,
         clearcoat: 1.0,
       }),
       frameMat: new THREE.MeshStandardMaterial({
-        color: 0x1c222d,
-        metalness: 0.5,
-        roughness: 0.35,
+        color: 0x1c2028,
+        metalness: 0.55,
+        roughness: 0.32,
       }),
     };
   }
@@ -1008,9 +1112,9 @@ export async function loadGameAssets(
     track(loadHdri(rgbeLoader, pmrem, '/assets/hdri/midday.hdr'), 'Generating Miami sky reflections…'),
     track(loadHdri(rgbeLoader, pmrem, '/assets/hdri/night.hdr'), 'Generating Miami sky reflections…'),
     track(loadPbrSet(texLoader, 'asphalt', 1, 1), 'Streaming photographic PBR textures…'),
-    track(loadPbrSet(texLoader, 'sand', 10, 48), 'Streaming photographic PBR textures…'),
-    track(loadPbrSet(texLoader, 'wood', 14, 2), 'Streaming photographic PBR textures…'),
-    track(loadPbrSet(texLoader, 'concrete', 42, 42), 'Streaming photographic PBR textures…'),
+    track(loadPbrSet(texLoader, 'sand', 18, 86), 'Streaming photographic PBR textures…'),
+    track(loadPbrSet(texLoader, 'wood', 1, 1), 'Streaming photographic PBR textures…'),
+    track(loadPbrSet(texLoader, 'concrete', 140, 140), 'Streaming photographic PBR textures…'),
     track(loadPbrSet(texLoader, 'grass', 1, 1), 'Streaming photographic PBR textures…'),
     track(loadPbrSet(texLoader, 'sidewalk', 1, 1), 'Streaming photographic PBR textures…'),
     track(loadPbrSet(texLoader, 'paver_stone', 1, 1), 'Streaming photographic PBR textures…'),

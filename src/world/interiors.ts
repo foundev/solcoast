@@ -6254,57 +6254,92 @@ function createSignTexture(title: string, subtitle: string, bg: string, fg: stri
   c.width = 512;
   c.height = 128;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = bg;
+  // Brushed architectural metal/enamel sign plate with top specular sheen & recessed bevel
+  const grad = ctx.createLinearGradient(0, 0, 0, 128);
+  grad.addColorStop(0, bg);
+  grad.addColorStop(0.5, '#151820');
+  grad.addColorStop(1, '#0b0d12');
+  ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 128);
-  ctx.strokeStyle = accent;
-  ctx.lineWidth = 8;
-  ctx.strokeRect(8, 8, 496, 112);
 
-  ctx.fillStyle = fg;
-  ctx.font = 'bold 48px system-ui, sans-serif';
+  // Subtle brushed metal grain lines
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.025)';
+  for (let y = 0; y < 128; y += 3) {
+    ctx.fillRect(0, y, 512, 1);
+  }
+
+  // Refined thin architectural metallic trim rule (no chunky MS-Paint border!)
+  ctx.strokeStyle = 'rgba(218, 198, 160, 0.45)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(10, 10, 492, 108);
+  ctx.fillStyle = accent;
+  ctx.globalAlpha = 0.72;
+  ctx.fillRect(10, 10, 492, 3);
+  ctx.globalAlpha = 1.0;
+
+  // Drop shadow for backlit dimensional channel letters
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(title, 256, 54);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+  ctx.font = '700 40px Georgia, "Times New Roman", serif';
+  ctx.fillText(title, 258, 53);
+  ctx.fillStyle = fg;
+  ctx.fillText(title, 256, 51);
 
-  ctx.fillStyle = accent;
-  ctx.font = 'bold 18px system-ui, sans-serif';
-  ctx.fillText(subtitle, 256, 98);
+  ctx.fillStyle = 'rgba(225, 218, 206, 0.85)';
+  ctx.font = '600 15px system-ui, -apple-system, sans-serif';
+  ctx.fillText(subtitle.toUpperCase(), 256, 94);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   return tex;
 }
 
 function createGalleryArtworkTexture(seed: number): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 192;
+  c.width = 512;
+  c.height = 384;
   const ctx = c.getContext('2d')!;
+  // Contemporary Wynwood mixed-media abstract gallery painting (layered impasto, geometric planes, gallery matte!)
   const palettes = [
-    ['#150e2e', '#ff2e93', '#2cf3ff', '#ffd166'],
-    ['#0c2233', '#00f5d4', '#ff6b35', '#ffe66d'],
-    ['#2a1228', '#ff5e8e', '#ffcf5c', '#72efdd'],
-    ['#121b38', '#3a86ff', '#ff006e', '#ffbe0b'],
+    ['#1d242e', '#b84a39', '#d49a4a', '#e6dfd3', '#2e5f68'],
+    ['#1a1e24', '#2b5862', '#c86b42', '#e8dec8', '#7a342e'],
+    ['#242024', '#8c3b4a', '#c9a054', '#dfd8cc', '#384c60'],
+    ['#1c2329', '#3b6472', '#a8523c', '#e4dccb', '#566b52'],
   ];
   const p = palettes[seed % palettes.length];
-  const grad = ctx.createLinearGradient(0, 0, 256, 192);
-  grad.addColorStop(0, p[0]);
-  grad.addColorStop(1, p[1]);
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 192);
+  ctx.fillStyle = p[0];
+  ctx.fillRect(0, 0, 512, 384);
 
-  ctx.fillStyle = p[3];
-  ctx.beginPath();
-  ctx.arc(128 + ((seed % 3) - 1) * 35, 86, 46, 0, Math.PI * 2);
-  ctx.fill();
+  // Layered painterly color fields & diagonal architectural slashes
+  const g1 = ctx.createLinearGradient(0, 0, 512, 384);
+  g1.addColorStop(0, p[0]);
+  g1.addColorStop(0.55, p[4]);
+  g1.addColorStop(1, p[0]);
+  ctx.fillStyle = g1;
+  ctx.fillRect(16, 16, 480, 352);
 
-  ctx.fillStyle = p[2];
-  for (let i = 0; i < 4; i++) {
-    ctx.fillRect(18 + i * 16, 118 + i * 14, 180 - i * 24, 9);
+  for (let i = 0; i < 14; i++) {
+    const t = ((seed * 17 + i * 31) % 100) / 100;
+    const t2 = ((seed * 29 + i * 47) % 100) / 100;
+    ctx.fillStyle = p[(i % 3) + 1];
+    ctx.globalAlpha = 0.35 + (i % 3) * 0.2;
+    ctx.save();
+    ctx.translate(60 + t * 390, 50 + t2 * 280);
+    ctx.rotate((t - 0.5) * 1.4);
+    ctx.fillRect(-75, -24, 150, 48);
+    ctx.restore();
   }
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 8;
-  ctx.strokeRect(4, 4, 248, 184);
+  ctx.globalAlpha = 1.0;
+
+  // Fine gallery canvas framing & crisp museum border
+  ctx.strokeStyle = '#14161a';
+  ctx.lineWidth = 14;
+  ctx.strokeRect(7, 7, 498, 370);
+  ctx.strokeStyle = 'rgba(235, 228, 214, 0.55)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(16, 16, 480, 352);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -6844,72 +6879,72 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     r: InteriorRoomDef,
   ): { pbr: InteriorTextureKey; tint: number; trimHex: number; plinthHex: number } => {
     if (def.id === 'hotel-solaire') {
-      return { pbr: 'plaster', tint: 0xfbf0e4, trimHex: 0xf59eb2, plinthHex: 0xd9a84e };
+      return { pbr: 'plaster', tint: 0xe6ddd0, trimHex: 0x9b8976, plinthHex: 0x5c4f42 };
     }
     if (def.id === 'club-neon') {
-      return { pbr: 'concrete', tint: 0x151224, trimHex: 0x2cf3ff, plinthHex: 0x0b0914 };
+      return { pbr: 'concrete', tint: 0x22252c, trimHex: 0x5a6878, plinthHex: 0x14171c };
     }
     if (def.id === 'cafe-habana') {
-      return { pbr: 'plaster', tint: 0xf3d7b4, trimHex: 0xb5482c, plinthHex: 0x59341f };
+      return { pbr: 'plaster', tint: 0xdfd0ba, trimHex: 0x8f4c36, plinthHex: 0x543c2c };
     }
     if (def.id === 'sol-customs') {
-      return { pbr: 'concrete', tint: 0x2d3442, trimHex: 0xff8a3d, plinthHex: 0x181c24 };
+      return { pbr: 'concrete', tint: 0x3a3f46, trimHex: 0x8a5838, plinthHex: 0x22262b };
     }
     if (def.id === 'biscayne-vault') {
-      return { pbr: 'marble', tint: 0xefe9dd, trimHex: 0xd6a54b, plinthHex: 0x222832 };
+      return { pbr: 'marble', tint: 0xdad3c6, trimHex: 0x6e6250, plinthHex: 0x2b3038 };
     }
     if (def.id === 'marina-charter') {
-      return { pbr: 'plaster', tint: 0xf2f7fb, trimHex: 0x163854, plinthHex: 0x142c42 };
+      return { pbr: 'plaster', tint: 0xe4e6e4, trimHex: 0x2a4459, plinthHex: 0x1f3344 };
     }
     if (def.id === 'neon-arcade') {
-      return { pbr: 'concrete', tint: 0x1d1636, trimHex: 0xff2e93, plinthHex: 0x0f0c1d };
+      return { pbr: 'concrete', tint: 0x2b2d36, trimHex: 0x6e4a5c, plinthHex: 0x1a1c22 };
     }
     if (def.id === 'keysol-safehouse') {
-      return { pbr: 'plaster', tint: 0xfbf8f2, trimHex: 0x3ce8f5, plinthHex: 0xd8cfc2 };
+      return { pbr: 'plaster', tint: 0xe8e2d8, trimHex: 0x7b756b, plinthHex: 0xbcb4a8 };
     }
     if (def.id === 'bayview-penthouse') {
-      return { pbr: 'marble', tint: 0x262234, trimHex: 0xffcf5c, plinthHex: 0x161420 };
+      return { pbr: 'marble', tint: 0x2e3138, trimHex: 0x8f7a56, plinthHex: 0x1d2026 };
     }
     if (def.id === 'emerald-casino') {
-      return { pbr: 'marble', tint: 0x0e2a24, trimHex: 0xd6a54b, plinthHex: 0x091c18 };
+      return { pbr: 'marble', tint: 0x1b302a, trimHex: 0x9c8250, plinthHex: 0x12201c };
     }
     if (def.id === 'sol-precinct') {
-      return { pbr: 'concrete', tint: 0x2a3648, trimHex: 0x2cf3ff, plinthHex: 0x182230 };
+      return { pbr: 'concrete', tint: 0x3b4450, trimHex: 0x6c7a8a, plinthHex: 0x262d36 };
     }
     if (def.id === 'biscayne-med') {
-      return { pbr: 'plaster', tint: 0xf4f9fc, trimHex: 0x1ea8c6, plinthHex: 0xdbe8f0 };
+      return { pbr: 'plaster', tint: 0xe6eaec, trimHex: 0x4b7485, plinthHex: 0xbec9cf };
     }
     if (def.id === 'ocean-gym') {
-      return { pbr: 'plaster', tint: 0xfff0e4, trimHex: 0xff5e8e, plinthHex: 0x22c8d8 };
+      return { pbr: 'plaster', tint: 0xe5dcd0, trimHex: 0x7a685c, plinthHex: 0x455861 };
     }
     if (def.id === 'starlight-studio') {
-      return { pbr: 'concrete', tint: 0x221834, trimHex: 0xff70a6, plinthHex: 0x140e20 };
+      return { pbr: 'concrete', tint: 0x2e2c34, trimHex: 0x78656e, plinthHex: 0x1d1c22 };
     }
     if (def.id === 'port-hangar') {
-      return { pbr: 'concrete', tint: 0x2d3542, trimHex: 0xffcf5c, plinthHex: 0x1a202a };
+      return { pbr: 'concrete', tint: 0x3c4148, trimHex: 0x8c7648, plinthHex: 0x24282e };
     }
     if (def.id === 'port-exchange') {
-      return { pbr: 'concrete', tint: 0x2a3542, trimHex: 0x45d6c8, plinthHex: 0x17202b };
+      return { pbr: 'concrete', tint: 0x384048, trimHex: 0x527370, plinthHex: 0x232930 };
     }
     if (def.id === 'sunset-observatory') {
-      return { pbr: 'marble', tint: 0xeae4dc, trimHex: 0xd9a84e, plinthHex: 0x242038 };
+      return { pbr: 'marble', tint: 0xddd6cc, trimHex: 0x8c7754, plinthHex: 0x32343d };
     }
     if (def.id === 'grove-conservatory') {
-      return { pbr: 'plaster', tint: 0xf4efe4, trimHex: 0x2d8a68, plinthHex: 0x1c4a38 };
+      return { pbr: 'plaster', tint: 0xe6e0d4, trimHex: 0x3e6654, plinthHex: 0x2b4539 };
     }
     if (def.id === 'highlands-motorsport') {
-      return { pbr: 'concrete', tint: 0x1e192c, trimHex: 0xff3b78, plinthHex: 0x110e1a };
+      return { pbr: 'concrete', tint: 0x2c2e34, trimHex: 0x7c444c, plinthHex: 0x1b1d22 };
     }
     if (def.id === 'pelican-lighthouse') {
-      return { pbr: 'plaster', tint: 0xf7f5f0, trimHex: 0xc93b3b, plinthHex: 0x1b364d };
+      return { pbr: 'plaster', tint: 0xe8e4dc, trimHex: 0x8c3c36, plinthHex: 0x283e50 };
     }
     if (r.id === 'darkroom') {
-      return { pbr: 'concrete', tint: 0x161924, trimHex: 0x2cf3ff, plinthHex: 0x0d0f17 };
+      return { pbr: 'concrete', tint: 0x242730, trimHex: 0x4c6270, plinthHex: 0x16181e };
     }
     if (r.id === 'studio') {
-      return { pbr: 'brick', tint: 0xb86b52, trimHex: 0x262a35, plinthHex: 0x1c1f28 };
+      return { pbr: 'brick', tint: 0x9c5e4a, trimHex: 0x2c3038, plinthHex: 0x1e2128 };
     }
-    return { pbr: 'plaster', tint: 0xf0f2f7, trimHex: 0x1b1e28, plinthHex: 0x262a35 };
+    return { pbr: 'plaster', tint: 0xe4e2dc, trimHex: 0x2c3038, plinthHex: 0x343840 };
   };
 
   const extStoneMat = getStdMat(

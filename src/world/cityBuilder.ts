@@ -28,6 +28,7 @@ import {
   SOUTH_PIER,
   STARLIGHT_KEY_BOUNDS,
   getBeachHeight,
+  getDistrictAt,
   getGroundHeight,
   getShorelineX,
   getTerrainHeight,
@@ -158,11 +159,12 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
   }
 
   float waveHeight(vec2 p, float detailWeight) {
-    float h = noise(p * 0.16 + vec2(uTime * 0.42, -uTime * 0.28)) * 0.55;
+    float h = noise(p * 0.14 + vec2(uTime * 0.42, -uTime * 0.28)) * 0.50;
+    h += noise(p * 0.34 + vec2(-uTime * 0.58, uTime * 0.46)) * 0.28;
     if (uQuality > 1.5) {
-      h += noise(p * 0.42 + vec2(-uTime * 0.65, uTime * 0.52)) * 0.28;
       if (detailWeight > 0.02) {
-        h += noise(p * 1.05 + vec2(uTime * 0.9, uTime * 0.7)) * (0.14 * detailWeight);
+        h += noise(p * 0.85 + vec2(uTime * 0.88, uTime * 0.65)) * (0.16 * detailWeight);
+        h += noise(p * 1.95 + vec2(-uTime * 1.15, -uTime * 0.92)) * (0.07 * detailWeight);
       }
     }
     return h;
@@ -180,29 +182,30 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
       float nz = sin(vWorldPos.z * 0.13 - uTime * 0.95) * 0.12 + cos(vWorldPos.x * 0.16 + uTime * 0.72) * 0.08;
       normal = normalize(vec3(nx, 1.0, nz));
     } else {
-      // Distance-LOD wave normal (standard = 1 octave, ultra = 2-3 octaves)
-      float detailWeight = uQuality > 1.5 ? (1.0 - smoothstep(80.0, 145.0, dist)) : 0.0;
-      float eps = 0.35;
+      // Distance-LOD wave normal (standard = 2 octaves, ultra = 4 octaves with capillary chop)
+      float detailWeight = uQuality > 1.5 ? (1.0 - smoothstep(70.0, 165.0, dist)) : 0.0;
+      float eps = 0.28;
       float hC = waveHeight(vWorldPos.xz, detailWeight);
       float hX = waveHeight(vWorldPos.xz + vec2(eps, 0.0), detailWeight);
       float hZ = waveHeight(vWorldPos.xz + vec2(0.0, eps), detailWeight);
-      normal = normalize(vec3((hC - hX) * 0.58, 1.0, (hC - hZ) * 0.58));
+      normal = normalize(vec3((hC - hX) * 0.85, 1.0, (hC - hZ) * 0.85));
     }
 
     // Realistic coastal ocean depth transition around ALL 4 sides of the mainland + Key Sol
-    // (eliminates flat electric-cyan west/north horizons!)
     float shoreX = 203.5 + sin(vWorldPos.z * 0.018) * 5.5 + cos(vWorldPos.z * 0.041 + 0.7) * 2.5;
     float dEast = max(0.0, vWorldPos.x - (shoreX - 6.0));
     float dWest = max(0.0, -568.0 - vWorldPos.x);
     float dNorth = max(0.0, -572.0 - vWorldPos.z);
     float dSouth = max(0.0, vWorldPos.z - 196.0);
     float offshore = max(max(dEast, dWest), max(dNorth, dSouth));
-    float coastDist = clamp(offshore / 115.0, 0.0, 1.0);
-    // Natural realistic Atlantic palette: muted emerald-teal shallows -> deep oceanic navy-sapphire
-    vec3 shallowDay = vec3(0.055, 0.34, 0.42);
-    vec3 deepDay = vec3(0.014, 0.088, 0.185);
-    vec3 baseDay = mix(shallowDay, deepDay, smoothstep(0.0, 1.0, coastDist));
-    vec3 baseNight = vec3(0.008, 0.028, 0.068);
+    float coastDist = clamp(offshore / 125.0, 0.0, 1.0);
+    // Natural Miami Atlantic palette: translucent sandy-aqua swash -> emerald shelf -> deep sapphire ocean
+    vec3 swashDay = vec3(0.095, 0.42, 0.44);
+    vec3 shallowDay = vec3(0.038, 0.26, 0.35);
+    vec3 deepDay = vec3(0.011, 0.062, 0.155);
+    vec3 baseDay = mix(swashDay, shallowDay, smoothstep(0.0, 0.18, coastDist));
+    baseDay = mix(baseDay, deepDay, smoothstep(0.14, 1.0, coastDist));
+    vec3 baseNight = vec3(0.007, 0.024, 0.062);
     vec3 waterCol = mix(baseDay, baseNight, uNightFactor);
 
     // Subtle sunlit subsurface scattering through wave crests (ultra ocean only)
@@ -210,35 +213,48 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     if (uQuality > 1.5) {
       float sssDot = max(dot(viewDir, -sunDir + normal * 0.6), 0.0);
       float sss = sssDot * sssDot * sssDot * clamp(vWave + 0.35, 0.0, 1.0);
-      waterCol += vec3(0.03, 0.24, 0.28) * sss * (1.0 - uNightFactor * 0.85) * 0.45;
+      waterCol += vec3(0.025, 0.22, 0.24) * sss * (1.0 - uNightFactor * 0.85) * 0.42;
     }
 
     // Physically inspired Schlick Fresnel sky/horizon reflection
     float cosTheta = max(dot(viewDir, normal), 0.0);
     float omc = 1.0 - cosTheta;
     float omc2 = omc * omc;
-    float fresnel = 0.04 + 0.96 * (omc2 * omc2);
+    float fresnel = 0.03 + 0.97 * (omc2 * omc2);
     float refSun = max(dot(reflect(-viewDir, normal), sunDir), 0.0);
     float refSun2 = refSun * refSun;
-    vec3 skyReflect = mix(uFogColor * 0.78, uSunColor * 0.82, refSun2 * refSun2 * refSun2 * 0.38);
-    waterCol = mix(waterCol, skyReflect, clamp(fresnel * 0.90, 0.0, 0.92));
+    vec3 skyReflect = mix(uFogColor * 0.74, uSunColor * 0.80, refSun2 * refSun2 * refSun2 * 0.36);
+    waterCol = mix(waterCol, skyReflect, clamp(fresnel * 0.86, 0.0, 0.90));
 
     // Tight sparkling sun specular path + broader glitter
     vec3 halfVec = normalize(sunDir + viewDir);
     float ndh = max(dot(normal, halfVec), 0.0);
-    float specTight = ndh > 0.72 ? pow(ndh, 240.0) * 2.2 : 0.0;
-    float specBroad = (uQuality > 0.5 && ndh > 0.35) ? pow(ndh, 28.0) * 0.25 : 0.0;
-    waterCol += uSunColor * (specTight + specBroad) * mix(1.25, 0.28, uNightFactor);
+    float specTight = ndh > 0.72 ? pow(ndh, 260.0) * 2.4 : 0.0;
+    float specBroad = (uQuality > 0.5 && ndh > 0.35) ? pow(ndh, 32.0) * 0.24 : 0.0;
+    waterCol += uSunColor * (specTight + specBroad) * mix(1.22, 0.26, uNightFactor);
 
-    // Organic frothy shoreline surf hugging the curved Sol Beach coves (skipped on simple mode & offshore pixels!)
+    // Multi-band organic shoreline surf + lacy receding foam + soft wet-edge alpha feathering
+    float waterAlpha = 0.96;
     if (uQuality > 0.5) {
-      float beachZMask = smoothstep(-194.0, -180.0, vWorldPos.z) * smoothstep(198.0, 184.0, vWorldPos.z);
-      float shoreBand = beachZMask * smoothstep(shoreX + 20.0, shoreX + 1.5, vWorldPos.x) * smoothstep(shoreX - 10.0, shoreX - 1.5, vWorldPos.x);
+      float beachZMask = smoothstep(-194.0, -178.0, vWorldPos.z) * smoothstep(198.0, 182.0, vWorldPos.z);
+      float xFromShore = vWorldPos.x - shoreX;
+      // Soft shallow swash transparency right where the water meets the wet sand slope
+      float swashFade = mix(1.0, smoothstep(-5.5, 2.5, xFromShore), beachZMask);
+      waterAlpha = mix(0.32, 0.97, swashFade);
+
+      float shoreBand = beachZMask * smoothstep(26.0, 1.5, xFromShore) * smoothstep(-6.5, -1.0, xFromShore);
       if (shoreBand > 0.001) {
-        float foamNoise = noise(vWorldPos.xz * 0.38 + vec2(-uTime * 0.85, uTime * 0.2));
-        float surfWave = sin((vWorldPos.x - shoreX) * 0.42 - uTime * 2.4 + foamNoise * 3.0) * 0.5 + 0.5;
-        float foam = shoreBand * smoothstep(0.42, 0.80, surfWave * 0.65 + foamNoise * 0.55);
-        waterCol = mix(waterCol, vec3(0.94, 0.98, 1.0), foam * 0.72 * (1.0 - uNightFactor * 0.55));
+        float foamN1 = noise(vWorldPos.xz * 0.36 + vec2(-uTime * 0.72, uTime * 0.16));
+        float foamN2 = noise(vWorldPos.xz * 1.15 + vec2(-uTime * 0.45, -uTime * 0.32));
+        // Primary rolling shorebreaker crest + lacy receding swash foam web
+        float breaker = sin(xFromShore * 0.48 - uTime * 2.1 + foamN1 * 3.2) * 0.5 + 0.5;
+        float primaryFoam = smoothstep(0.46, 0.78, breaker * 0.62 + foamN1 * 0.52);
+        float lacyWeb = smoothstep(0.56, 0.82, foamN2 * 0.7 + foamN1 * 0.45) * smoothstep(14.0, -2.0, xFromShore);
+        float edgeRim = smoothstep(4.0, -1.5, xFromShore) * smoothstep(-5.8, -2.5, xFromShore) * (0.55 + foamN2 * 0.45);
+        float foam = clamp(shoreBand * (primaryFoam * 0.78 + lacyWeb * 0.48 + edgeRim * 0.75), 0.0, 1.0);
+        vec3 foamCol = mix(vec3(0.93, 0.95, 0.96), vec3(0.32, 0.38, 0.46), uNightFactor);
+        waterCol = mix(waterCol, foamCol, foam * 0.82);
+        waterAlpha = max(waterAlpha, foam * 0.88);
       }
     }
 
@@ -246,41 +262,51 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     float fogFactor = 1.0 - exp(-pow(dist * 0.00044, 2.0));
     waterCol = mix(waterCol, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
-    gl_FragColor = vec4(waterCol, 0.96);
+    gl_FragColor = vec4(waterCol, waterAlpha);
   }
 `;
 
 /**
- * Creates a gracefully arched 3D geometry for a single feathered palm frond.
+ * Creates a gracefully arched 3D geometry for a single feathered palm frond with natural V-fold
+ * and baked vertex-color canopy AO (darker shadowed petiole base -> sunlit outer drooping tip).
  */
-function createArchedFrondGeometry(length = 3.8, width = 1.65): THREE.BufferGeometry {
-  const segs = 9;
+function createArchedFrondGeometry(length = 4.4, width = 1.95): THREE.BufferGeometry {
+  const segs = 12;
   const geo = new THREE.PlaneGeometry(width, length, 2, segs);
   const pos = geo.attributes.position;
+  const colors = new Float32Array(pos.count * 3);
 
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i); // -w/2 .. +w/2
     const y = pos.getY(i); // -len/2 .. +len/2
     const t = (y + length * 0.5) / length; // 0 = base at crown, 1 = drooping tip
 
-    // Arch upward then droop gracefully outward along +Z
+    // Natural graceful palm arch rising out of crownshaft then sweeping down at tip
     const zOut = t * length;
-    const archY = Math.sin(t * Math.PI * 0.78) * 1.18 - t * t * 1.45;
-    // Slight V-fold across leaflet width so fronds catch 3D sunlight
-    const foldY = -Math.abs(x) * 0.18 * (0.4 + t * 0.6);
+    const archY = Math.sin(t * Math.PI * 0.72) * 1.38 - t * t * 1.82;
+    // Pronounced V-fold across leaflet width so fronds catch directional coastal sunlight
+    const foldY = -Math.abs(x) * 0.24 * (0.35 + t * 0.65);
 
     pos.setXYZ(i, x, archY + foldY, zOut);
+
+    // Baked inner-crown ambient occlusion + subtle warm sunlit tip shift
+    const ao = 0.54 + Math.pow(t, 0.7) * 0.52;
+    colors[i * 3] = Math.min(1.08, ao * (0.94 + t * 0.12));
+    colors[i * 3 + 1] = Math.min(1.08, ao * (0.98 + t * 0.08));
+    colors[i * 3 + 2] = Math.min(1.0, ao * 0.88);
   }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
   return geo;
 }
 
 /**
- * Builds a single merged BufferGeometry for a complete 11-frond palm crown
+ * Builds a single merged BufferGeometry for a lush 20-frond multi-tiered coastal palm crown
+ * (lower drooping mature ring, wide mid-tier sweeping fronds, ascending upper fronds & central spear)
  * so ALL palm crowns across the city render in 1 InstancedMesh draw call!
  */
 function createMergedPalmCrownGeometry(): THREE.BufferGeometry {
-  const baseFrond = createArchedFrondGeometry(3.8, 1.65);
+  const baseFrond = createArchedFrondGeometry(4.45, 1.95);
   const parts: THREE.BufferGeometry[] = [];
   const mat = new THREE.Matrix4();
   const quat = new THREE.Quaternion();
@@ -288,27 +314,54 @@ function createMergedPalmCrownGeometry(): THREE.BufferGeometry {
   const scale = new THREE.Vector3();
   const euler = new THREE.Euler();
 
-  const lowerCount = 7;
+  // Tier 1: 8 lower mature drooping fronds framing the wide coastal silhouette
+  const lowerCount = 8;
   for (let f = 0; f < lowerCount; f++) {
     const g = baseFrond.clone();
-    euler.set(0.16, (f / lowerCount) * Math.PI * 2, 0);
+    const jitter = ((f * 37) % 11 - 5) * 0.035;
+    euler.set(0.32 + (f % 2) * 0.08, (f / lowerCount) * Math.PI * 2 + jitter, ((f % 3) - 1) * 0.08);
     quat.setFromEuler(euler);
-    const sc = 0.95 + (f % 2) * 0.15;
+    const sc = 0.96 + (f % 3) * 0.09;
     scale.set(sc, sc, sc);
+    pos.set(0, -0.14, 0);
     mat.compose(pos, quat, scale);
     g.applyMatrix4(mat);
     parts.push(g);
   }
+  // Tier 2: 7 sweeping mid-canopy fronds filling every angle
+  const midCount = 7;
+  for (let f = 0; f < midCount; f++) {
+    const g = baseFrond.clone();
+    euler.set(-0.08 + (f % 2) * 0.09, ((f + 0.35) / midCount) * Math.PI * 2, ((f % 2) - 0.5) * 0.1);
+    quat.setFromEuler(euler);
+    const sc = 0.90 + (f % 2) * 0.10;
+    scale.set(sc, sc, sc);
+    pos.set(0, 0.04, 0);
+    mat.compose(pos, quat, scale);
+    g.applyMatrix4(mat);
+    parts.push(g);
+  }
+  // Tier 3: 4 ascending young upper fronds + 1 central vertical spear
   const upperCount = 4;
   for (let f = 0; f < upperCount; f++) {
     const g = baseFrond.clone();
-    euler.set(-0.34, ((f + 0.45) / upperCount) * Math.PI * 2, 0);
+    euler.set(-0.56, ((f + 0.5) / upperCount) * Math.PI * 2, 0);
     quat.setFromEuler(euler);
-    scale.set(0.76, 0.76, 0.76);
+    scale.set(0.72, 0.76, 0.72);
+    pos.set(0, 0.18, 0);
     mat.compose(pos, quat, scale);
     g.applyMatrix4(mat);
     parts.push(g);
   }
+  const spear = baseFrond.clone();
+  euler.set(-1.12, 0.4, 0);
+  quat.setFromEuler(euler);
+  scale.set(0.42, 0.56, 0.52);
+  pos.set(0, 0.25, 0);
+  mat.compose(pos, quat, scale);
+  spear.applyMatrix4(mat);
+  parts.push(spear);
+
   baseFrond.dispose();
   const merged = mergeGeometries(parts, false);
   parts.forEach((p) => p.dispose());
@@ -316,25 +369,41 @@ function createMergedPalmCrownGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Builds one canonical gently-curved tapered palm trunk (height = 10m, tip at (1.1, 10, 0))
- * instanced across every palm tree in Sol Coast!
+ * Builds a realistic sculpted Miami Royal / Coconut palm trunk (14 radial segs, 20 height rings)
+ * with flared root collar, subtle carved leaf-scar rings, smooth green upper crownshaft,
+ * and a tucked cluster of 6 sculpted coconuts right beneath the crown!
  */
 function createCanonicalPalmTrunkGeometry(): { geo: THREE.BufferGeometry; tipOffset: THREE.Vector3 } {
   const height = 10;
-  const tipOffset = new THREE.Vector3(1.1, height, 0);
+  const tipOffset = new THREE.Vector3(1.15, height, 0);
   const curve = new THREE.QuadraticBezierCurve3(
-    new THREE.Vector3(0, 0, 0),
-    new THREE.Vector3(0.38, height * 0.55, 0),
+    new THREE.Vector3(0, -0.35, 0),
+    new THREE.Vector3(0.44, height * 0.52, 0.12),
     tipOffset,
   );
-  const tubeSegs = 10;
-  const radialSegs = 7;
-  const trunkGeo = new THREE.TubeGeometry(curve, tubeSegs, 0.24, radialSegs, false);
+  const tubeSegs = 20;
+  const radialSegs = 12;
+  const trunkGeo = new THREE.TubeGeometry(curve, tubeSegs, 0.23, radialSegs, false);
   const posAttr = trunkGeo.attributes.position;
+  const uvAttr = trunkGeo.attributes.uv;
+  // TubeGeometry maps U along height & V around circumference; swap so horizontal leaf-scar rings wrap around trunk!
+  for (let i = 0; i < uvAttr.count; i++) {
+    const u = uvAttr.getX(i);
+    const v = uvAttr.getY(i);
+    uvAttr.setXY(i, v, u);
+  }
+  const colors = new Float32Array(posAttr.count * 3);
+
   for (let i = 0; i <= tubeSegs; i++) {
     const t = i / tubeSegs;
     const center = curve.getPointAt(t);
-    const scaleR = (1.52 - t * 0.76) * (1 + (t < 0.08 ? (0.08 - t) * 2.4 : 0));
+    // Basal root flare + classic gentle Royal Palm mid-trunk swell + subtle ringed scar ridges + emerald crownshaft!
+    const rootFlare = t < 0.1 ? (0.1 - t) * 3.4 : 0;
+    const royalSwell = Math.sin(t * Math.PI) * 0.14;
+    const ringRidge = t < 0.84 ? Math.sin(t * Math.PI * 36) * 0.035 : 0;
+    const crownShaft = t > 0.85 ? 0.92 + Math.sin(((t - 0.85) / 0.15) * Math.PI) * 0.12 : 1.0;
+    const scaleR = (1.38 - t * 0.56 + royalSwell + ringRidge) * (1 + rootFlare) * crownShaft;
+
     for (let j = 0; j <= radialSegs; j++) {
       const idx = i * (radialSegs + 1) + j;
       posAttr.setXYZ(
@@ -343,10 +412,53 @@ function createCanonicalPalmTrunkGeometry(): { geo: THREE.BufferGeometry; tipOff
         center.y + (posAttr.getY(idx) - center.y) * scaleR,
         center.z + (posAttr.getZ(idx) - center.z) * scaleR,
       );
+      if (t >= 0.85) {
+        // Glossy emerald-olive Royal Palm crownshaft right below the fronds!
+        const gFade = Math.min(1, (t - 0.85) / 0.05);
+        colors[idx * 3] = 0.86 * (1 - gFade) + 0.34 * gFade;
+        colors[idx * 3 + 1] = 0.84 * (1 - gFade) + 0.58 * gFade;
+        colors[idx * 3 + 2] = 0.78 * (1 - gFade) + 0.24 * gFade;
+      } else {
+        // Subtle ground-contact root darkening -> sun-bleached silvery coastal grey trunk
+        const baseAo = t < 0.12 ? 0.68 + (t / 0.12) * 0.32 : 1.0;
+        colors[idx * 3] = 0.94 * baseAo;
+        colors[idx * 3 + 1] = 0.92 * baseAo;
+        colors[idx * 3 + 2] = 0.88 * baseAo;
+      }
     }
   }
+  trunkGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   trunkGeo.computeVertexNormals();
-  return { geo: trunkGeo, tipOffset };
+
+  // Add 6 sculpted hanging coconuts tucked right under the crownshaft collar!
+  const parts: THREE.BufferGeometry[] = [trunkGeo.index ? trunkGeo.toNonIndexed() : trunkGeo];
+  if (trunkGeo.index) trunkGeo.dispose();
+  const nutOrigin = curve.getPointAt(0.92);
+  for (let c = 0; c < 6; c++) {
+    const a = (c / 6) * Math.PI * 2 + 0.35;
+    const nut = new THREE.SphereGeometry(0.145, 7, 5);
+    nut.scale(0.92, 1.16, 0.92);
+    nut.translate(
+      nutOrigin.x + Math.cos(a) * 0.28,
+      nutOrigin.y - 0.12 - (c % 2) * 0.12,
+      nutOrigin.z + Math.sin(a) * 0.28,
+    );
+    const ni = nut.toNonIndexed();
+    nut.dispose();
+    const nCount = ni.attributes.position.count;
+    const nc = new Float32Array(nCount * 3);
+    const isGreen = c % 2 === 0;
+    for (let k = 0; k < nCount; k++) {
+      nc[k * 3] = isGreen ? 0.36 : 0.42;
+      nc[k * 3 + 1] = isGreen ? 0.48 : 0.31;
+      nc[k * 3 + 2] = isGreen ? 0.20 : 0.18;
+    }
+    ni.setAttribute('color', new THREE.BufferAttribute(nc, 3));
+    parts.push(ni);
+  }
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  return { geo: merged, tipOffset };
 }
 
 function buildArchedCauseway(
@@ -1533,31 +1645,97 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   westRimWall.receiveShadow = true;
   root.add(westRimWall);
 
-  // 3. Boardwalk Promenade with weathered coastal timber planks
+  // 3. Boardwalk Promenade with crisp world-metric weathered coastal timber planks, edge curbs & dune posts
+  woodPbr.map.repeat.set(1, 1);
+  woodPbr.normalMap.repeat.set(1, 1);
+  woodPbr.roughnessMap.repeat.set(1, 1);
+  const createTimberDeckBox = (w: number, h: number, d: number, tileSize = 2.6): THREE.BoxGeometry => {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    const pos = geo.attributes.position;
+    const norm = geo.attributes.normal;
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      const nx = Math.abs(norm.getX(i));
+      const ny = Math.abs(norm.getY(i));
+      const px = pos.getX(i);
+      const py = pos.getY(i);
+      const pz = pos.getZ(i);
+      if (ny > 0.5) {
+        // Planks run perpendicular to promenade travel direction (realistic Miami Beach timber decking)
+        uv.setXY(i, px / tileSize, pz / tileSize);
+      } else if (nx > 0.5) {
+        uv.setXY(i, pz / tileSize, py / tileSize);
+      } else {
+        uv.setXY(i, px / tileSize, py / tileSize);
+      }
+    }
+    return geo;
+  };
+
   const boardwalkMat = new THREE.MeshStandardMaterial({
     map: woodPbr.map,
     normalMap: woodPbr.normalMap,
-    normalScale: new THREE.Vector2(0.9, 0.9),
+    normalScale: new THREE.Vector2(1.15, 1.15),
     roughnessMap: woodPbr.roughnessMap,
-    roughness: 1.0,
+    roughness: 0.94,
+    color: 0xd0bfa8,
   });
-  const boardwalk = new THREE.Mesh(new THREE.BoxGeometry(13.8, BOARDWALK_HEIGHT + 0.18, 376), boardwalkMat);
+  const boardwalk = new THREE.Mesh(createTimberDeckBox(13.8, BOARDWALK_HEIGHT + 0.18, 376, 2.8), boardwalkMat);
   boardwalk.position.set(158.9, BOARDWALK_HEIGHT - (BOARDWALK_HEIGHT + 0.18) * 0.5, 0);
   boardwalk.receiveShadow = true;
   root.add(boardwalk);
 
-  // 4. Sculpted 3D Golden Sandy Beach: rolling coastal dunes, curved scalloped shoreline & wet-sand gradient!
+  // Raised weathered cedar timber edge curbs & coastal dune-protection fence posts along east boardwalk edge
+  const cedarTrimMat = new THREE.MeshStandardMaterial({ color: 0x7d6b58, roughness: 0.92, metalness: 0.04 });
+  const ropeMat = new THREE.MeshStandardMaterial({ color: 0xb6a488, roughness: 0.95 });
+  const bwCurbGeos: THREE.BufferGeometry[] = [];
+  const bwRopeGeos: THREE.BufferGeometry[] = [];
+  for (const cx of [152.18, 165.62]) {
+    const curb = new THREE.BoxGeometry(0.28, 0.14, 376);
+    curb.translate(cx, BOARDWALK_HEIGHT + 0.05, 0);
+    bwCurbGeos.push(curb);
+  }
+  const duneOpenings = [-120, -40, 40, 120, SOUTH_PIER.centerZ];
+  let prevPostZ: number | null = null;
+  for (let pz = -184; pz <= 184; pz += 7.5) {
+    const inGap = duneOpenings.some((oz) => Math.abs(pz - oz) < 7.5);
+    if (inGap) {
+      prevPostZ = null;
+      continue;
+    }
+    const post = new THREE.BoxGeometry(0.15, 1.02, 0.15);
+    post.translate(165.65, BOARDWALK_HEIGHT + 0.51, pz);
+    bwCurbGeos.push(post);
+    const cap = new THREE.BoxGeometry(0.19, 0.06, 0.19);
+    cap.translate(165.65, BOARDWALK_HEIGHT + 1.03, pz);
+    bwCurbGeos.push(cap);
+    if (prevPostZ !== null) {
+      const segLen = pz - prevPostZ;
+      for (const ry of [0.46, 0.84]) {
+        const rope = new THREE.CylinderGeometry(0.022, 0.022, segLen, 6);
+        rope.rotateX(Math.PI * 0.5);
+        rope.translate(165.65, BOARDWALK_HEIGHT + ry, (pz + prevPostZ) * 0.5);
+        bwRopeGeos.push(rope);
+      }
+    }
+    prevPostZ = pz;
+  }
+  addMergedGroup(root, bwCurbGeos, cedarTrimMat, true, true);
+  if (bwRopeGeos.length > 0) addMergedGroup(root, bwRopeGeos, ropeMat, false, true);
+
+  // 4. Sculpted 3D Golden Sandy Beach: rolling coastal dunes, curved scalloped shoreline & glossy wet-sand swash!
   const beachCenterX = 203.5;
   const beachCenterZ = 2;
   const beachWidth = 76;
   const beachLen = 384;
-  const beachGeo = new THREE.PlaneGeometry(beachWidth, beachLen, 72, 160);
+  const beachGeo = new THREE.PlaneGeometry(beachWidth, beachLen, 84, 168);
   beachGeo.rotateX(-Math.PI * 0.5);
   const posAttr = beachGeo.attributes.position;
   const colors = new Float32Array(posAttr.count * 3);
-  const dryCrestCol = new THREE.Color(0xfff5e0);
-  const goldenCol = new THREE.Color(0xf2d9b0);
-  const wetSandCol = new THREE.Color(0x9e7d54);
+  const dryCrestCol = new THREE.Color(0xf6ead5);
+  const goldenCol = new THREE.Color(0xe5cea8);
+  const dampSandCol = new THREE.Color(0x9b805c);
+  const wetSandCol = new THREE.Color(0x5c4731);
   const tmpSandCol = new THREE.Color();
 
   for (let i = 0; i < posAttr.count; i++) {
@@ -1566,11 +1744,16 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     const wy = getBeachHeight(wx, wz);
     posAttr.setY(i, wy);
 
-    // Smooth wet-sand -> warm golden -> sun-bleached dune crest vertex shading
+    // Multi-stage dry crest -> golden sand -> damp shore -> dark glossy wet swash gradient
     const shoreX = getShorelineX(wz);
-    const wetBlend = THREE.MathUtils.clamp((wx - (shoreX - 7.5)) / 9.5, 0, 1);
+    const dampBlend = THREE.MathUtils.clamp((wx - (shoreX - 9.0)) / 7.0, 0, 1);
+    const wetBlend = THREE.MathUtils.clamp((wx - (shoreX - 4.2)) / 5.2, 0, 1);
     const crestBlend = THREE.MathUtils.clamp((wy - 0.35) / 0.65, 0, 1);
-    tmpSandCol.copy(goldenCol).lerp(dryCrestCol, crestBlend).lerp(wetSandCol, wetBlend);
+    tmpSandCol
+      .copy(goldenCol)
+      .lerp(dryCrestCol, crestBlend)
+      .lerp(dampSandCol, dampBlend * 0.72)
+      .lerp(wetSandCol, wetBlend);
     colors[i * 3 + 0] = tmpSandCol.r;
     colors[i * 3 + 1] = tmpSandCol.g;
     colors[i * 3 + 2] = tmpSandCol.b;
@@ -1581,50 +1764,91 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   const beachMat = new THREE.MeshStandardMaterial({
     map: sandPbr.map,
     normalMap: sandPbr.normalMap,
-    normalScale: new THREE.Vector2(1.15, 1.15),
+    normalScale: new THREE.Vector2(1.2, 1.2),
     roughnessMap: sandPbr.roughnessMap,
     roughness: 1.0,
     vertexColors: true,
   });
+  // Make the dark wet-sand swash zone physically glossy so coastal sky & sunlight reflect off wet shoreline sand!
+  beachMat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <roughnessmap_fragment>',
+      `#include <roughnessmap_fragment>
+      #ifdef USE_COLOR
+        float sandLuma = dot(vColor.rgb, vec3(0.299, 0.587, 0.114));
+        float wetMask = smoothstep(0.62, 0.32, sandLuma);
+        roughnessFactor = mix(roughnessFactor, 0.22, wetMask * 0.85);
+      #endif`,
+    );
+  };
+  beachMat.customProgramCacheKey = () => 'solcoast_wet_sand_v1';
   const beachMesh = new THREE.Mesh(beachGeo, beachMat);
   beachMesh.position.set(beachCenterX, 0, beachCenterZ);
   beachMesh.receiveShadow = true;
   root.add(beachMesh);
 
-  // Instanced coastal sea-oats & dune grass tufts along the upper rolling dunes (1 draw call!)
+  // Instanced natural arching coastal sea-oats & beach dune grass clumps (14 curved blades per clump, 1 draw call!)
   const tuftParts: THREE.BufferGeometry[] = [];
-  for (let b = 0; b < 7; b++) {
-    const ang = (b / 7) * Math.PI * 2 + (b % 2) * 0.25;
-    const blade = new THREE.ConeGeometry(0.06, 0.72 + (b % 3) * 0.14, 4);
-    blade.translate(0, 0.36, 0);
-    blade.rotateZ(0.28 + (b % 2) * 0.14);
-    blade.rotateY(ang);
-    tuftParts.push(blade);
+  for (let b = 0; b < 14; b++) {
+    const ang = (b / 14) * Math.PI * 2 + ((b * 37) % 10) * 0.06;
+    const bladeLen = 0.72 + (b % 4) * 0.18;
+    const bladeW = 0.065;
+    const segs = 4;
+    const g = new THREE.PlaneGeometry(bladeW, bladeLen, 1, segs);
+    const bp = g.attributes.position;
+    const bc = new Float32Array(bp.count * 3);
+    const archOut = 0.34 + (b % 3) * 0.14;
+    for (let vi = 0; vi < bp.count; vi++) {
+      const bx = bp.getX(vi);
+      const by = bp.getY(vi);
+      const t = (by + bladeLen * 0.5) / bladeLen; // 0=root .. 1=tip
+      const taper = 1.0 - t * 0.88;
+      const zCurve = t * t * archOut;
+      const yCurve = t * bladeLen * (1.0 - t * 0.22);
+      bp.setXYZ(vi, bx * taper, yCurve, zCurve);
+      // Natural root-to-golden-straw-tip sea oats gradient (never neon Play-Doh green!)
+      bc[vi * 3] = 0.28 + t * 0.46;
+      bc[vi * 3 + 1] = 0.34 + t * 0.36;
+      bc[vi * 3 + 2] = 0.20 + t * 0.18;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(bc, 3));
+    g.translate(Math.cos(ang) * 0.14, 0, Math.sin(ang) * 0.14);
+    g.rotateY(ang);
+    g.computeVertexNormals();
+    const ni = g.toNonIndexed();
+    g.dispose();
+    tuftParts.push(ni);
   }
   const duneGrassGeo = mergeGeometries(tuftParts, false);
   tuftParts.forEach((g) => g.dispose());
   const duneGrassMat = new THREE.MeshStandardMaterial({
-    color: 0x6c8a4a,
-    roughness: 0.88,
-    metalness: 0.02,
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.90,
+    metalness: 0.01,
+    side: THREE.DoubleSide,
   });
   const grassPositions: { x: number; y: number; z: number; s: number; r: number }[] = [];
-  for (let gz = -172; gz <= 172; gz += 5.5) {
+  // Cluster sea oats naturally along the upper dune ridge right beside the boardwalk!
+  for (let gz = -172; gz <= 172; gz += 4.2) {
     if (Math.abs(gz - SOUTH_PIER.centerZ) < 16) continue;
-    // Leave clean sandy boardwalk access gaps every 65m
     if (Math.abs(((gz + 32) % 68) - 34) < 5) continue;
-    for (let k = 0; k < 4; k++) {
+    // Organic dune clump clusters (2-3 dense patches rather than uniform scatter)
+    const patchHash = Math.abs(Math.sin(gz * 0.23) * 43758.5453) % 1;
+    if (patchHash < 0.28) continue;
+    const patchX = 166.5 + patchHash * 10.5;
+    for (let k = 0; k < 5; k++) {
       const hash = Math.abs(Math.sin(gz * 12.9898 + k * 78.233) * 43758.5453) % 1;
       const hash2 = Math.abs(Math.sin(gz * 39.346 + k * 11.135) * 24634.6345) % 1;
-      const gx = 167.2 + hash * 15.5;
-      const tz = gz + (hash2 - 0.5) * 4.5;
+      const gx = patchX + (hash - 0.5) * 4.2;
+      const tz = gz + (hash2 - 0.5) * 3.6;
       const gy = getBeachHeight(gx, tz);
-      if (gy > 0.24) {
+      if (gy > 0.28) {
         grassPositions.push({
           x: gx,
-          y: gy - 0.04,
+          y: gy - 0.05,
           z: tz,
-          s: 0.75 + hash2 * 0.75,
+          s: 0.82 + hash2 * 0.72,
           r: hash * Math.PI * 2,
         });
       }
@@ -1636,10 +1860,10 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   grassPositions.forEach((gp, idx) => {
     grassObj.position.set(gp.x, gp.y, gp.z);
     grassObj.rotation.set(0, gp.r, 0);
-    grassObj.scale.set(gp.s, gp.s * 0.9, gp.s);
+    grassObj.scale.set(gp.s * 1.15, gp.s * 0.92, gp.s * 1.15);
     grassObj.updateMatrix();
     duneGrassInst.setMatrixAt(idx, grassObj.matrix);
-    grassCol.setHSL(0.22 + (idx % 5) * 0.015, 0.34, 0.36 + (idx % 4) * 0.04);
+    grassCol.setHSL(0.16 + (idx % 5) * 0.018, 0.26, 0.72 + (idx % 4) * 0.05);
     duneGrassInst.setColorAt(idx, grassCol);
   });
   duneGrassInst.instanceMatrix.needsUpdate = true;
@@ -1745,37 +1969,143 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   portDeck.receiveShadow = true;
   root.add(portDeck);
 
-  // Industrial cargo containers & yellow harbor gantry crane silhouettes
-  const containerCols = [0xc93b2b, 0x1d6ea8, 0xd88a1e, 0x1f8a65];
+  // Corrugated ribbed shipping containers (stacked 2-high in realistic weathered maritime fleet tones)
+  const containerCols = [0x8c352b, 0x264b68, 0xa8762c, 0x2d5b49, 0x454d56];
   const portContainerSpecs = [
-    { x: -495, z: 274, ry: 0, c: 0 },
-    { x: -480, z: 274, ry: 0, c: 1 },
-    { x: -435, z: 274, ry: 0, c: 2 },
-    { x: -420, z: 274, ry: 0, c: 3 },
-    { x: -532, z: 274, ry: 0, c: 1 },
-    { x: -362, z: 224, ry: Math.PI * 0.5, c: 0 },
+    { x: -495, z: 274, ry: 0, c: 0, stack: 2 },
+    { x: -480, z: 274, ry: 0, c: 1, stack: 1 },
+    { x: -435, z: 274, ry: 0, c: 2, stack: 2 },
+    { x: -420, z: 274, ry: 0, c: 3, stack: 1 },
+    { x: -532, z: 274, ry: 0, c: 1, stack: 2 },
+    { x: -362, z: 224, ry: Math.PI * 0.5, c: 0, stack: 1 },
+    { x: -362, z: 238, ry: Math.PI * 0.5, c: 4, stack: 2 },
   ];
+  const cornerPostMat = new THREE.MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.78, metalness: 0.55 });
   for (const cs of portContainerSpecs) {
-    const cMat = new THREE.MeshStandardMaterial({ color: containerCols[cs.c], roughness: 0.62, metalness: 0.35 });
-    const box = new THREE.Mesh(new THREE.BoxGeometry(11.5, 2.8, 3.2), cMat);
-    box.position.set(cs.x, PORT_SOL_BOUNDS.baseY + 1.4, cs.z);
-    box.rotation.y = cs.ry;
-    box.castShadow = true;
-    box.receiveShadow = true;
-    root.add(box);
+    for (let tier = 0; tier < cs.stack; tier++) {
+      const colIdx = (cs.c + tier * 2) % containerCols.length;
+      const cGroup = new THREE.Group();
+      cGroup.position.set(cs.x, PORT_SOL_BOUNDS.baseY + 1.42 + tier * 2.84, cs.z);
+      cGroup.rotation.y = cs.ry + (tier > 0 ? 0.018 : 0);
+      const cMat = new THREE.MeshStandardMaterial({ color: containerCols[colIdx], roughness: 0.72, metalness: 0.32 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(11.6, 2.76, 2.9), cMat);
+      body.castShadow = true;
+      body.receiveShadow = true;
+      cGroup.add(body);
+      // Ribbed corrugated steel side flutes & reinforced corner ISO castings
+      for (let rx = -5.1; rx <= 5.1; rx += 0.85) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.52, 3.0), cMat);
+        rib.position.set(rx, 0, 0);
+        cGroup.add(rib);
+      }
+      for (const cx of [-5.72, 5.72]) {
+        for (const cz of [-1.42, 1.42]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.26, 2.84, 0.26), cornerPostMat);
+          post.position.set(cx, 0, cz);
+          cGroup.add(post);
+        }
+      }
+      root.add(cGroup);
+    }
   }
-  const craneMat = new THREE.MeshStandardMaterial({ color: 0xf0a828, roughness: 0.45, metalness: 0.6 });
+
+  // Sculpted Port of Miami-style Steel Lattice Container Gantry Cranes (A-frame truss, cantilevered boom, cab & spreader)
+  const craneSteelMat = new THREE.MeshStandardMaterial({ color: 0xb97c2c, roughness: 0.52, metalness: 0.58 });
+  const craneDarkMat = new THREE.MeshStandardMaterial({ color: 0x2c323b, roughness: 0.65, metalness: 0.68 });
+  const craneCabMat = new THREE.MeshStandardMaterial({ color: 0xd8dce2, roughness: 0.48, metalness: 0.25 });
+  const craneBeaconMat = new THREE.MeshStandardMaterial({
+    color: 0xff3b2f,
+    emissive: 0xff2218,
+    emissiveIntensity: 2.2,
+  });
+  neonMaterials.push(craneBeaconMat);
+
+  const addTrussStrut = (
+    parent: THREE.Group,
+    a: THREE.Vector3,
+    b: THREE.Vector3,
+    thickness: number,
+    mat: THREE.Material,
+  ) => {
+    const dir = new THREE.Vector3().subVectors(b, a);
+    const len = dir.length();
+    const m = new THREE.Mesh(new THREE.BoxGeometry(thickness, len, thickness), mat);
+    m.position.copy(a).addScaledVector(dir, 0.5);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    m.castShadow = true;
+    parent.add(m);
+  };
+
   for (const cx of [-510, -430]) {
     const crane = new THREE.Group();
     crane.position.set(cx, PORT_SOL_BOUNDS.baseY, 282);
-    for (const sx of [-5.5, 5.5]) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(1.1, 18, 1.1), craneMat);
-      leg.position.set(sx, 9, 0);
-      crane.add(leg);
+    // 4 tapered portal rail bogies & main A-frame steel legs
+    for (const sx of [-6.8, 6.8]) {
+      const bogie = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.2, 11.4), craneDarkMat);
+      bogie.position.set(sx, 0.6, 0);
+      crane.add(bogie);
+      const bFL = new THREE.Vector3(sx, 1.1, 4.6);
+      const bRL = new THREE.Vector3(sx, 1.1, -4.6);
+      const tF = new THREE.Vector3(sx * 0.78, 22.0, 2.2);
+      const tR = new THREE.Vector3(sx * 0.78, 22.0, -2.2);
+      const apex = new THREE.Vector3(sx * 0.78, 30.5, 0);
+      addTrussStrut(crane, bFL, tF, 0.62, craneSteelMat);
+      addTrussStrut(crane, bRL, tR, 0.62, craneSteelMat);
+      addTrussStrut(crane, tF, apex, 0.45, craneSteelMat);
+      addTrussStrut(crane, tR, apex, 0.45, craneSteelMat);
+      // Cross-bracing on portal legs
+      addTrussStrut(crane, new THREE.Vector3(sx * 0.92, 8.5, 3.8), new THREE.Vector3(sx * 0.85, 15.5, -3.0), 0.28, craneSteelMat);
+      addTrussStrut(crane, new THREE.Vector3(sx * 0.92, 8.5, -3.8), new THREE.Vector3(sx * 0.85, 15.5, 3.0), 0.28, craneSteelMat);
+      // Forestay & backstay tension cables from A-frame apex to boom ends
+      addTrussStrut(crane, apex, new THREE.Vector3(sx * 0.68, 21.8, 19.0), 0.14, craneDarkMat);
+      addTrussStrut(crane, apex, new THREE.Vector3(sx * 0.68, 21.8, -11.5), 0.14, craneDarkMat);
     }
-    const boom = new THREE.Mesh(new THREE.BoxGeometry(16, 1.4, 24), craneMat);
-    boom.position.set(0, 18.2, 5);
-    crane.add(boom);
+    // Horizontal portal tie beams & twin cantilevered box-truss boom rails extending out over harbor water (+Z)
+    for (const ty of [11.5, 21.6]) {
+      const tie = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.75, 0.85), craneSteelMat);
+      tie.position.set(0, ty, 0);
+      crane.add(tie);
+    }
+    for (const bx of [-4.6, 4.6]) {
+      const boomRail = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.35, 36.0), craneSteelMat);
+      boomRail.position.set(bx, 21.8, 4.8);
+      boomRail.castShadow = true;
+      crane.add(boomRail);
+    }
+    for (let bz = -11; bz <= 21; bz += 4) {
+      const cross = new THREE.Mesh(new THREE.BoxGeometry(9.8, 0.42, 0.42), craneSteelMat);
+      cross.position.set(0, 22.1, bz);
+      crane.add(cross);
+    }
+    // Machinery house atop the crane + hanging operator cab & container spreader trolley
+    const machHouse = new THREE.Mesh(new THREE.BoxGeometry(8.6, 3.4, 6.2), craneCabMat);
+    machHouse.position.set(0, 24.1, -1.2);
+    machHouse.castShadow = true;
+    crane.add(machHouse);
+    const trolley = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.85, 3.6), craneDarkMat);
+    trolley.position.set(0, 20.6, 10.5);
+    crane.add(trolley);
+    const opCab = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.2, 2.6), craneCabMat);
+    opCab.position.set(0, 18.8, 10.5);
+    crane.add(opCab);
+    // Steel wire cables descending to container spreader frame
+    for (const sx of [-2.4, 2.4]) {
+      for (const sz of [-0.9, 0.9]) {
+        const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 7.6, 5), craneDarkMat);
+        cable.position.set(sx, 16.5, 10.5 + sz);
+        crane.add(cable);
+      }
+    }
+    const spreader = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.55, 2.6), craneSteelMat);
+    spreader.position.set(0, 12.7, 10.5);
+    crane.add(spreader);
+    // Horizontal top steel crown girder linking left & right A-frame apexes (anchors aviation beacon!)
+    const crownBeam = new THREE.Mesh(new THREE.BoxGeometry(11.0, 0.55, 0.65), craneSteelMat);
+    crownBeam.position.set(0, 30.5, 0);
+    crane.add(crownBeam);
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 8), craneBeaconMat);
+    beacon.position.set(0, 31.05, 0);
+    crane.add(beacon);
     root.add(crane);
   }
 
@@ -2007,40 +2337,57 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   roadMarkingsGroup.visible = false; // Shown automatically once photo asphalt replaces procedural striped map
   root.add(roadMarkingsGroup);
 
-  // 6b. Painted Green Protected Miami Bike Lanes (with crisp white border & bicycle stencil!)
+  // 6b. Sun-faded Weathered Municipal Green Bike Lanes (muted aggregate coating + tire wear + chipped off-white stencils)
   //     and Curbside Parallel Parking Bay Lines — always visible, merged into 2 single draw calls!
   const createBikeLaneTexture = (): THREE.CanvasTexture => {
     const canvas = document.createElement('canvas');
     canvas.width = 128;
     canvas.height = 512;
     const ctx = canvas.getContext('2d')!;
-    // Miami coastal emerald bike-lane green paint
-    ctx.fillStyle = '#1b8a5a';
+    // Authentic sun-faded Miami municipal green thermoset asphalt coating (never neon mint!)
+    ctx.fillStyle = '#305745';
     ctx.fillRect(0, 0, 128, 512);
-    // Crisp white inner & outer lane boundary stripes
-    ctx.fillStyle = '#eef4fb';
-    ctx.fillRect(4, 0, 10, 512);
-    ctx.fillRect(114, 0, 10, 512);
-    // Subtle road wear grain
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.06)';
-    for (let y = 0; y < 512; y += 16) {
-      ctx.fillRect(16, y, 96, 2);
+    // Asphalt stone aggregate speckle & rubber tire scuff tracks down center
+    for (let i = 0; i < 1600; i++) {
+      const px = ((i * 73) % 128);
+      const py = ((i * 197 + Math.floor(i / 128) * 19) % 512);
+      const dark = i % 3 !== 0;
+      ctx.fillStyle = dark ? 'rgba(20, 24, 22, 0.22)' : 'rgba(195, 206, 198, 0.14)';
+      ctx.fillRect(px, py, 2, 2);
     }
-    // Painted white directional arrow
-    ctx.fillStyle = '#f4f8ff';
+    // Dual subtle tire-wear darkening tracks & dusty curb gutter gradient
+    const tireGrad = ctx.createLinearGradient(0, 0, 128, 0);
+    tireGrad.addColorStop(0.0, 'rgba(38, 36, 32, 0.34)');
+    tireGrad.addColorStop(0.28, 'rgba(18, 22, 20, 0.08)');
+    tireGrad.addColorStop(0.5, 'rgba(16, 20, 18, 0.22)');
+    tireGrad.addColorStop(0.72, 'rgba(18, 22, 20, 0.08)');
+    tireGrad.addColorStop(1.0, 'rgba(38, 36, 32, 0.30)');
+    ctx.fillStyle = tireGrad;
+    ctx.fillRect(0, 0, 128, 512);
+    // Sun-weathered off-white inner & outer lane boundary stripes
+    ctx.fillStyle = 'rgba(218, 222, 216, 0.86)';
+    ctx.fillRect(4, 0, 9, 512);
+    ctx.fillRect(115, 0, 9, 512);
+    // Subtle tar crack / expansion joint seams
+    ctx.fillStyle = 'rgba(22, 24, 24, 0.24)';
+    for (let y = 0; y < 512; y += 64) {
+      ctx.fillRect(14, y, 100, 2);
+    }
+    // Weathered painted off-white directional arrow
+    ctx.fillStyle = 'rgba(224, 228, 222, 0.84)';
     ctx.beginPath();
     ctx.moveTo(64, 72);
-    ctx.lineTo(90, 122);
-    ctx.lineTo(74, 122);
-    ctx.lineTo(74, 178);
-    ctx.lineTo(54, 178);
-    ctx.lineTo(54, 122);
-    ctx.lineTo(38, 122);
+    ctx.lineTo(88, 122);
+    ctx.lineTo(73, 122);
+    ctx.lineTo(73, 178);
+    ctx.lineTo(55, 178);
+    ctx.lineTo(55, 122);
+    ctx.lineTo(40, 122);
     ctx.closePath();
     ctx.fill();
-    // Painted white bicycle pavement icon (two wheels + diamond frame + handlebars)
-    ctx.strokeStyle = '#f4f8ff';
-    ctx.lineWidth = 7;
+    // Weathered painted bicycle pavement icon
+    ctx.strokeStyle = 'rgba(224, 228, 222, 0.84)';
+    ctx.lineWidth = 6.5;
     ctx.beginPath();
     ctx.arc(64, 290, 22, 0, Math.PI * 2);
     ctx.stroke();
@@ -2066,7 +2413,8 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     const bikeLaneTex = createBikeLaneTexture();
     const bikeLaneMat = new THREE.MeshStandardMaterial({
       map: bikeLaneTex,
-      roughness: 0.72,
+      roughness: 0.90,
+      metalness: 0.02,
       polygonOffset: true,
       polygonOffsetFactor: -3,
       polygonOffsetUnits: -3,
@@ -2219,7 +2567,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   const rampRise = SOUTH_PIER.deckY - BOARDWALK_HEIGHT;
   const rampSlope = Math.atan2(rampRise, rampLen);
   const rampMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(Math.hypot(rampLen, rampRise), 0.35, SOUTH_PIER.halfWidth * 2),
+    createTimberDeckBox(Math.hypot(rampLen, rampRise), 0.35, SOUTH_PIER.halfWidth * 2, 2.8),
     boardwalkMat,
   );
   rampMesh.position.set(
@@ -2233,7 +2581,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
 
   const deckLen = SOUTH_PIER.endX - SOUTH_PIER.rampEndX;
   const deckMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(deckLen, 0.42, SOUTH_PIER.halfWidth * 2),
+    createTimberDeckBox(deckLen, 0.42, SOUTH_PIER.halfWidth * 2, 2.8),
     boardwalkMat,
   );
   deckMesh.position.set(
@@ -2294,7 +2642,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   const dockRampSlope = Math.atan2(dockRampRise, dockRampLen);
   for (const dx of [-75, -15, 45]) {
     const dockRamp = new THREE.Mesh(
-      new THREE.BoxGeometry(8.5, 0.28, Math.hypot(dockRampLen, dockRampRise)),
+      createTimberDeckBox(8.5, 0.28, Math.hypot(dockRampLen, dockRampRise), 2.8),
       boardwalkMat,
     );
     dockRamp.position.set(dx, dockRampRise * 0.5 - 0.14, 190.5);
@@ -2302,7 +2650,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     dockRamp.receiveShadow = true;
     root.add(dockRamp);
 
-    const dock = new THREE.Mesh(new THREE.BoxGeometry(8.5, 0.45, 48), boardwalkMat);
+    const dock = new THREE.Mesh(createTimberDeckBox(8.5, 0.45, 48, 2.8), boardwalkMat);
     dock.position.set(dx, 0.45 - 0.225, 218);
     dock.receiveShadow = true;
     root.add(dock);
@@ -2312,6 +2660,234 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   const parkY = SIDEWALK_HEIGHT;
   const parkHandles = buildRebootedParks(root, streetLampMaterials, neonMaterials);
   const { fallbackHoopsGroup } = parkHandles;
+
+  // 10b. Architectural Urban Plazas on Biscayne Reserve Bank & Wynwood Art Gallery aprons
+  //      (replaces bare empty concrete pads while staying strictly clear of venue entrances, roads & mission markers!)
+  (() => {
+    const plazaStoneMat = new THREE.MeshStandardMaterial({ color: 0xcbc2b4, roughness: 0.84 });
+    const plazaDarkGraniteMat = new THREE.MeshStandardMaterial({ color: 0x2b3036, roughness: 0.34, metalness: 0.22 });
+    const plazaWaterMat = new THREE.MeshStandardMaterial({
+      color: 0x16424c,
+      roughness: 0.10,
+      metalness: 0.25,
+      envMapIntensity: 1.6,
+    });
+    const plazaSoilMat = new THREE.MeshStandardMaterial({ color: 0x3b3126, roughness: 0.96 });
+    const plazaBronzeMat = new THREE.MeshStandardMaterial({ color: 0x5c4832, roughness: 0.42, metalness: 0.72 });
+    const plazaTeakMat = new THREE.MeshStandardMaterial({ color: 0x7a5738, roughness: 0.72 });
+    const plazaCortenMat = new THREE.MeshStandardMaterial({ color: 0x7c3e26, roughness: 0.86, metalness: 0.22 });
+    const plazaFoliageMat = new THREE.MeshStandardMaterial({
+      color: 0x3d6338,
+      roughness: 0.84,
+      side: THREE.DoubleSide,
+    });
+    const plazaStainlessMat = new THREE.MeshStandardMaterial({
+      color: 0xd6dce2,
+      roughness: 0.18,
+      metalness: 0.92,
+      envMapIntensity: 1.65,
+    });
+
+    const addPlanterIsland = (
+      cx: number,
+      cz: number,
+      w: number,
+      d: number,
+      curbMat: THREE.Material,
+      shrubCount: number,
+    ) => {
+      const yBase = SIDEWALK_HEIGHT;
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(w, 0.56, d), curbMat);
+      wall.position.set(cx, yBase + 0.28, cz);
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      root.add(wall);
+      const soil = new THREE.Mesh(new THREE.BoxGeometry(w - 0.5, 0.08, d - 0.5), plazaSoilMat);
+      soil.position.set(cx, yBase + 0.54, cz);
+      soil.receiveShadow = true;
+      root.add(soil);
+      // Curved botanical tropical agave/fan-palm foliage sprays inside planter
+      for (let s = 0; s < shrubCount; s++) {
+        const fx = cx + ((s + 0.5) / shrubCount - 0.5) * (w - 1.6);
+        const fz = cz + ((s % 2 === 0 ? -0.18 : 0.18) * (d - 1.4));
+        const cluster = new THREE.Group();
+        cluster.position.set(fx, yBase + 0.56, fz);
+        for (let b = 0; b < 9; b++) {
+          const ang = (b / 9) * Math.PI * 2 + s * 0.7;
+          const leafLen = 0.65 + (b % 3) * 0.22;
+          const blade = new THREE.Mesh(new THREE.ConeGeometry(0.14, leafLen, 4), plazaFoliageMat);
+          blade.position.set(Math.cos(ang) * 0.24, leafLen * 0.36, Math.sin(ang) * 0.24);
+          blade.rotation.set(Math.sin(ang) * 0.62, ang, -Math.cos(ang) * 0.62);
+          blade.castShadow = true;
+          cluster.add(blade);
+        }
+        root.add(cluster);
+      }
+    };
+
+    const addPlazaBench = (cx: number, cz: number, ry: number) => {
+      const g = new THREE.Group();
+      g.position.set(cx, SIDEWALK_HEIGHT, cz);
+      g.rotation.y = ry;
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.12, 0.62), plazaTeakMat);
+      seat.position.set(0, 0.46, 0);
+      seat.castShadow = true;
+      g.add(seat);
+      for (const lx of [-1.0, 1.0]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.44, 0.56), plazaDarkGraniteMat);
+        leg.position.set(lx, 0.22, 0);
+        g.add(leg);
+      }
+      root.add(g);
+    };
+
+    // A) Biscayne Reserve Financial Plaza (west & north sides of bank, clear of entrance at -125.5, -65)
+    addPlanterIsland(-174, -82, 12, 5.2, plazaStoneMat, 5);
+    addPlanterIsland(-174, -46, 12, 5.2, plazaStoneMat, 5);
+    addPlanterIsland(-138, -90, 14, 4.4, plazaStoneMat, 6);
+    // Architectural granite reflecting basin centered in the west financial courtyard (-174, -64)
+    const basinRim = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.42, 16.0), plazaDarkGraniteMat);
+    basinRim.position.set(-174, SIDEWALK_HEIGHT + 0.21, -64);
+    basinRim.receiveShadow = true;
+    root.add(basinRim);
+    const basinWater = new THREE.Mesh(new THREE.PlaneGeometry(10.4, 14.8), plazaWaterMat);
+    basinWater.rotation.x = -Math.PI * 0.5;
+    basinWater.position.set(-174, SIDEWALK_HEIGHT + 0.43, -64);
+    root.add(basinWater);
+    // Sculptural brushed-bronze monolith spire in the reflecting pool
+    const monolith = new THREE.Mesh(new THREE.BoxGeometry(1.1, 4.4, 0.55), plazaBronzeMat);
+    monolith.position.set(-174, SIDEWALK_HEIGHT + 2.2, -64);
+    monolith.rotation.y = 0.35;
+    monolith.castShadow = true;
+    root.add(monolith);
+    addPlazaBench(-165.5, -70, Math.PI * 0.5);
+    addPlazaBench(-165.5, -58, Math.PI * 0.5);
+    addPlazaBench(-182.5, -64, Math.PI * 0.5);
+    addPlazaBench(-138, -85.5, 0);
+
+    // B) Wynwood Arts Sculpture & Mural Courtyard (southeast courtyard, strictly clear of gallery entrance & NE mission!)
+    const makeMuralTex = (variant: number): THREE.CanvasTexture => {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 256;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = variant === 0 ? '#2b2d32' : '#d8cfc0';
+      ctx.fillRect(0, 0, 512, 256);
+      // Contemporary geometric architectural Wynwood street-art composition (muted terracotta, cobalt, ochre, charcoal)
+      const cols =
+        variant === 0
+          ? ['#c45a3b', '#265373', '#d49a3a', '#e4ddd2', '#1d2126']
+          : ['#1f3a52', '#b84f34', '#3d6e5c', '#c9933b', '#24262b'];
+      ctx.fillStyle = cols[0];
+      ctx.beginPath();
+      ctx.moveTo(0, 256);
+      ctx.lineTo(190, 256);
+      ctx.lineTo(120, 0);
+      ctx.lineTo(0, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = cols[1];
+      ctx.beginPath();
+      ctx.arc(285, 130, 108, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = cols[2];
+      ctx.beginPath();
+      ctx.moveTo(310, 256);
+      ctx.lineTo(512, 256);
+      ctx.lineTo(512, 60);
+      ctx.lineTo(390, 145);
+      ctx.closePath();
+      ctx.fill();
+      // Bold architectural stencil stripes & concrete weathering grain
+      ctx.strokeStyle = cols[3];
+      ctx.lineWidth = 10;
+      for (let i = 0; i < 4; i++) {
+        ctx.beginPath();
+        ctx.moveTo(150 + i * 22, 20);
+        ctx.lineTo(220 + i * 22, 236);
+        ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(28, 28, 28, 0.16)';
+      for (let i = 0; i < 900; i++) {
+        ctx.fillRect((i * 89) % 512, (i * 137) % 256, 2, 2);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    };
+
+    const muralMat0 = new THREE.MeshStandardMaterial({ map: makeMuralTex(0), roughness: 0.86 });
+    const muralMat1 = new THREE.MeshStandardMaterial({ map: makeMuralTex(1), roughness: 0.86 });
+    const muralWall0 = new THREE.Mesh(new THREE.BoxGeometry(0.45, 4.2, 12.5), muralMat0);
+    muralWall0.position.set(-129, SIDEWALK_HEIGHT + 2.1, -234);
+    muralWall0.castShadow = true;
+    muralWall0.receiveShadow = true;
+    root.add(muralWall0);
+    const muralWall1 = new THREE.Mesh(new THREE.BoxGeometry(11.0, 3.8, 0.45), muralMat1);
+    muralWall1.position.set(-140, SIDEWALK_HEIGHT + 1.9, -218);
+    muralWall1.castShadow = true;
+    muralWall1.receiveShadow = true;
+    root.add(muralWall1);
+
+    // Brushed stainless-steel contemporary ribbon sculpture on honed travertine plinth
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.72, 3.8), plazaStoneMat);
+    plinth.position.set(-140, SIDEWALK_HEIGHT + 0.36, -234);
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    root.add(plinth);
+    const knot = new THREE.Mesh(new THREE.TorusKnotGeometry(1.15, 0.24, 64, 14, 2, 3), plazaStainlessMat);
+    knot.position.set(-140, SIDEWALK_HEIGHT + 2.35, -234);
+    knot.castShadow = true;
+    root.add(knot);
+
+    addPlanterIsland(-138, -250, 11.5, 4.0, plazaCortenMat, 5);
+    addPlanterIsland(-168, -214, 12.0, 3.8, plazaCortenMat, 5);
+    addPlazaBench(-146, -234, Math.PI * 0.5);
+    addPlazaBench(-134, -225, 0);
+
+    // Wynwood Gallery north sculpture lawn & street-art mural wall (clear of NE mission at -122, -276)
+    const muralWallNorth = new THREE.Mesh(new THREE.BoxGeometry(11.5, 3.9, 0.45), muralMat0);
+    muralWallNorth.position.set(-154, SIDEWALK_HEIGHT + 1.95, -264);
+    muralWallNorth.castShadow = true;
+    muralWallNorth.receiveShadow = true;
+    root.add(muralWallNorth);
+    addPlanterIsland(-146, -274, 11.0, 3.8, plazaCortenMat, 5);
+    addPlanterIsland(-174, -268, 10.5, 3.8, plazaCortenMat, 4);
+    addPlazaBench(-154, -268.5, 0);
+    addPlazaBench(-141, -264, Math.PI * 0.5);
+
+    // Sculptural multi-stemmed urban shade trees framing Biscayne Reserve Plaza & Wynwood Courtyard
+    const plazaTrunkMat = new THREE.MeshStandardMaterial({ color: 0x5c5146, roughness: 0.94 });
+    const addPlazaTree = (tx: number, tz: number, h: number) => {
+      const tg = new THREE.Group();
+      tg.position.set(tx, SIDEWALK_HEIGHT + 0.54, tz);
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, h * 0.58, 8), plazaTrunkMat);
+      trunk.position.y = h * 0.29;
+      trunk.castShadow = true;
+      tg.add(trunk);
+      for (let b = 0; b < 5; b++) {
+        const ang = (b / 5) * Math.PI * 2 + tx * 0.1;
+        const limb = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, h * 0.34, 6), plazaTrunkMat);
+        limb.position.set(Math.cos(ang) * 0.45, h * 0.62, Math.sin(ang) * 0.45);
+        limb.rotation.set(Math.sin(ang) * 0.55, ang, -Math.cos(ang) * 0.55);
+        tg.add(limb);
+        for (let k = 0; k < 4; k++) {
+          const ka = ang + (k - 1.5) * 0.65;
+          const card = new THREE.Mesh(new THREE.CircleGeometry(1.15, 7), plazaFoliageMat);
+          card.position.set(Math.cos(ka) * 1.15, h * 0.78 + (k % 2) * 0.35, Math.sin(ka) * 1.15);
+          card.rotation.set(-Math.PI * 0.42 + (k % 3) * 0.18, ka, 0);
+          card.castShadow = true;
+          tg.add(card);
+        }
+      }
+      root.add(tg);
+    };
+    addPlazaTree(-174, -82, 5.4);
+    addPlazaTree(-174, -46, 5.8);
+    addPlazaTree(-138, -90, 5.2);
+    addPlazaTree(-146, -274, 5.0);
+    addPlazaTree(-174, -268, 4.8);
+  })();
 
   const fallbackFountainGroup = new THREE.Group();
   const fountainRim = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 6.6, 1.1, 24), seawallMat);
@@ -2549,20 +3125,23 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     }
   }
 
-  // 12. Instanced Feathered-Frond Palm Trees (~1,275 meshes -> 2 InstancedMesh draw calls!)
+  // 12. Instanced Sculpted 20-Frond Miami Royal & Coastal Palm Trees (ringed silvery trunk + green crownshaft + coconuts!)
   const palmTrunkMat = new THREE.MeshStandardMaterial({
     map: palmBarkPbr.map,
     normalMap: palmBarkPbr.normalMap,
-    normalScale: new THREE.Vector2(1.1, 1.1),
+    normalScale: new THREE.Vector2(1.45, 1.45),
+    roughnessMap: palmBarkPbr.roughnessMap,
     roughness: 0.92,
+    vertexColors: true,
   });
   const palmFrondMat = new THREE.MeshStandardMaterial({
     map: palmFrondTex,
-    color: 0xaab598,
-    alphaTest: 0.35,
-    roughness: 0.78,
+    color: 0xc2cca8,
+    alphaTest: 0.34,
+    roughness: 0.72,
     metalness: 0.02,
     side: THREE.DoubleSide,
+    vertexColors: true,
   });
   const { geo: trunkGeo, tipOffset } = createCanonicalPalmTrunkGeometry();
   const crownGeo = createMergedPalmCrownGeometry();
@@ -2697,6 +3276,146 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   let gfxStreetPropsEnabled = true;
   let gfxFountainsEnabled = true;
   let lastNightApplied = -999;
+  const interiorParallaxNight = { value: 0.0 };
+
+  /**
+   * Injects a real-time 3D Interior-Mapping (virtual cube-room parallax) shader into architectural
+   * building glass materials so every window displays recessed 3D rooms, varied Venetian blinds,
+   * curtains, ceiling light strips, and crisp Fresnel sky reflection instead of flat blue quads!
+   */
+  const attachInteriorParallax = (
+    mat: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial,
+    opts: { litBias: number; coolTint: number; grime: number; storefront?: boolean },
+  ) => {
+    mat.customProgramCacheKey = () => `solcoast_int_parallax_${opts.litBias}_${opts.coolTint}_${opts.grime}_${opts.storefront ? 1 : 0}`;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uParallaxNight = interiorParallaxNight;
+      shader.uniforms.uLitBias = { value: opts.litBias };
+      shader.uniforms.uCoolTint = { value: opts.coolTint };
+      shader.uniforms.uGlassGrime = { value: opts.grime };
+      shader.uniforms.uIsStorefront = { value: opts.storefront ? 1.0 : 0.0 };
+
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          varying vec3 vIntWorldPos;
+          varying vec3 vIntWorldNormal;
+          varying vec2 vIntUv;`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          vIntUv = uv;
+          vec4 intWp = modelMatrix * vec4(transformed, 1.0);
+          vIntWorldPos = intWp.xyz;
+          vIntWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`,
+        );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform float uParallaxNight;
+          uniform float uLitBias;
+          uniform float uCoolTint;
+          uniform float uGlassGrime;
+          uniform float uIsStorefront;
+          varying vec3 vIntWorldPos;
+          varying vec3 vIntWorldNormal;
+          varying vec2 vIntUv;
+
+          float intHash21(vec2 p) {
+            p = fract(p * vec2(127.1, 311.7));
+            p += dot(p, p + 34.5);
+            return fract(p.x * p.y);
+          }`,
+        )
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+          {
+            vec3 N = normalize(vIntWorldNormal);
+            vec3 upRef = abs(N.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+            vec3 T = normalize(cross(upRef, N));
+            vec3 B = cross(N, T);
+            vec3 V = normalize(cameraPosition - vIntWorldPos);
+
+            // Per-window deterministic seed in world space so adjacent windows NEVER clone!
+            vec2 winCell = floor(vec2(dot(vIntWorldPos, T) * 0.42, vIntWorldPos.y * 0.34));
+            float seedA = intHash21(winCell + vec2(3.1, 7.7));
+            float seedB = intHash21(winCell + vec2(19.3, 41.9));
+            float seedC = intHash21(winCell + vec2(73.1, 11.4));
+
+            // Raycast virtual 3D room box behind glass pane (room coords [-1..1] x [-1..1] x [0..-depth])
+            vec2 pUv = fract(vIntUv);
+            vec2 roomXY = pUv * 2.0 - 1.0;
+            float roomDepth = mix(0.95, 1.45, uIsStorefront);
+            vec3 rayDir = vec3(-dot(V, T), -dot(V, B), -max(abs(dot(V, N)), 0.12));
+
+            vec3 tMax;
+            tMax.x = (sign(rayDir.x) - roomXY.x) / (rayDir.x + 1e-4 * (step(0.0, rayDir.x) * 2.0 - 1.0));
+            tMax.y = (sign(rayDir.y) - roomXY.y) / (rayDir.y + 1e-4 * (step(0.0, rayDir.y) * 2.0 - 1.0));
+            tMax.z = -roomDepth / rayDir.z;
+            float tHit = min(min(tMax.x, tMax.y), tMax.z);
+            vec3 hitPos = vec3(roomXY, 0.0) + rayDir * tHit;
+            float depthFade = clamp(1.0 + hitPos.z * 0.45, 0.22, 1.0);
+
+            // Distinguish ceiling, floor, back wall, and side walls inside virtual room
+            bool isCeiling = tHit >= tMax.y - 0.002 && rayDir.y > 0.0;
+            bool isFloor = tHit >= tMax.y - 0.002 && rayDir.y < 0.0;
+            bool isBack = tHit >= tMax.z - 0.002;
+
+            vec3 wallBase = mix(vec3(0.56, 0.50, 0.43), vec3(0.42, 0.48, 0.54), seedB);
+            vec3 roomCol = wallBase * (0.55 + 0.35 * depthFade);
+            if (isCeiling) {
+              roomCol = vec3(0.74, 0.72, 0.68);
+              // Recessed ceiling light fixture panel
+              float panel = step(abs(hitPos.x), 0.45) * step(abs(hitPos.z + roomDepth * 0.52), 0.26);
+              roomCol += vec3(1.15, 1.02, 0.84) * panel;
+            } else if (isFloor) {
+              roomCol = mix(vec3(0.24, 0.18, 0.14), vec3(0.26, 0.28, 0.32), seedC) * 0.72;
+            } else if (isBack) {
+              // Subtle interior furniture / desk / framed art silhouette band on back wall
+              float lowerDesk = smoothstep(-0.25, -0.35, hitPos.y);
+              float artFrame = step(abs(hitPos.x - (seedA - 0.5) * 0.6), 0.28) * step(abs(hitPos.y - 0.18), 0.24);
+              roomCol = mix(roomCol, roomCol * 0.52, lowerDesk * 0.7);
+              roomCol = mix(roomCol, vec3(0.22, 0.28, 0.35) + seedC * 0.2, artFrame * 0.65);
+            }
+
+            // Venetian blinds & side drapery variation per window
+            float blindDrop = mix(0.18, 0.78, seedA);
+            float hasBlinds = step(0.32, seedB) * (1.0 - uIsStorefront * 0.85);
+            float inBlind = hasBlinds * step(1.0 - blindDrop, pUv.y);
+            float slat = 0.78 + 0.22 * sin(pUv.y * 62.0);
+            roomCol = mix(roomCol, vec3(0.76, 0.73, 0.67) * slat, inBlind * 0.76);
+
+            // Side curtains on ~30% of residential windows
+            float hasCurtain = step(0.68, seedC) * (1.0 - uIsStorefront);
+            float inCurtain = hasCurtain * (1.0 - smoothstep(0.14, 0.22, min(pUv.x, 1.0 - pUv.x)));
+            roomCol = mix(roomCol, vec3(0.22, 0.20, 0.22), inCurtain * 0.82);
+
+            // Room illumination (warm residential tungsten, cool office daylight, or dark unlit room)
+            float occupied = step(1.0 - uLitBias, seedA);
+            vec3 lightTint = mix(vec3(1.0, 0.78, 0.48), vec3(0.76, 0.90, 1.0), step(1.0 - uCoolTint, seedC));
+            float dayInterior = mix(0.08, 0.22, uIsStorefront);
+            float nightInterior = occupied * mix(0.55, 1.35, seedB) * (0.28 + 0.72 * uParallaxNight);
+            float roomVis = mix(dayInterior, nightInterior, clamp(uParallaxNight * 1.15, 0.0, 1.0));
+
+            // Realistic dark interior glazing + crisp Schlick Fresnel sky reflection on outer pane
+            float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);
+            float fres = 0.06 + 0.94 * pow(1.0 - ndv, 4.0);
+            vec3 interiorOut = roomCol * lightTint * (roomVis + occupied * 0.08 * (1.0 - uParallaxNight));
+            // Gritty dust/water-spot patina on distressed windows
+            float grime = uGlassGrime * (0.35 + 0.65 * (1.0 - pUv.y));
+            interiorOut *= (1.0 - grime * 0.55);
+
+            diffuseColor.rgb = mix(diffuseColor.rgb * 0.55 + interiorOut * 0.65, diffuseColor.rgb, fres * 0.72);
+            totalEmissiveRadiance = interiorOut * (1.0 - fres * 0.58) * mix(0.55, 1.45, uParallaxNight);
+          }`,
+        );
+    };
+  };
 
   const applyGraphicsOptions = (opts: CityGraphicsOptions) => {
     waterUniforms.uQuality.value =
@@ -2782,6 +3501,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
 
     if (Math.abs(nightFactor - lastNightApplied) > 0.002) {
       lastNightApplied = nightFactor;
+      interiorParallaxNight.value = nightFactor;
       const lampFade = Math.max(0, Math.min(1, (nightFactor - 0.28) / 0.45));
       const neonIntensity = 0.14 + Math.pow(nightFactor, 1.2) * 1.15;
       for (const mat of neonMaterials) {
@@ -2846,12 +3566,9 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       sharedBuildingMats.terracottaTileMat.color.setHex(0xe8d8cc);
       sharedBuildingMats.terracottaTileMat.needsUpdate = true;
     }
+    // Keep our authentic ringed silvery-grey coastal palm bark on palmTrunkMat (oak bark belongs on Live Oaks, not palms!)
     if (textures.bark) {
-      palmTrunkMat.map = textures.bark.map;
-      palmTrunkMat.normalMap = textures.bark.normalMap;
-      palmTrunkMat.normalScale.set(1.2, 1.2);
-      palmTrunkMat.roughnessMap = textures.bark.roughnessMap;
-      palmTrunkMat.color.setHex(0xc8beae);
+      palmTrunkMat.normalScale.set(1.5, 1.5);
       palmTrunkMat.needsUpdate = true;
     }
     if (textures.concrete) {
@@ -2940,8 +3657,14 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       mediterranean: ['kit_med_courtyard', 'kit_med_belvedere'],
       villa: ['kit_villa_modern', 'kit_villa_terrace'],
       'neon-club': ['kit_club_lounge'],
-      'warehouse-mural': ['kit_wynwood_gallery'],
+      'warehouse-mural': ['kit_wynwood_gallery', 'kit_wynwood_loft'],
     };
+    const SLUM_KITS: BuildingKitKind[] = ['kit_slum_tenement', 'kit_slum_bodega', 'kit_slum_projects'];
+    const SUBURB_KITS: BuildingKitKind[] = ['kit_suburb_bungalow', 'kit_suburb_ranch', 'kit_med_courtyard'];
+    const SLUM_WALLS = [0xb8ab94, 0xa8a395, 0xc0aa94, 0x9aa59d, 0xa69b8d];
+    const SLUM_ACCENTS = [0x8c4234, 0x355e62, 0x9c7b38, 0x6b483a];
+    const SUBURB_WALLS = [0xe4dac6, 0xd8cbb6, 0xd4dcd2, 0xe6d3bc, 0xdad4c8];
+    const AWNING_PALETTE = [0x264b42, 0x8a3f2f, 0x263f5a, 0x6c4c34, 0x34524a];
 
     // Shared PBR material cache so all 160+ modular buildings reuse a compact pool of GPU shaders & Poly Haven maps!
     const matPool = new Map<string, THREE.Material>();
@@ -2952,6 +3675,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       roughness: number,
       metalness = 0.04,
       normalStrength = 0.85,
+      useVertexColors = true,
     ): THREE.MeshStandardMaterial => {
       const pbr = interiorTexMap[texKey];
       return new THREE.MeshStandardMaterial({
@@ -2962,55 +3686,108 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         roughnessMap: pbr?.roughnessMap ?? null,
         roughness,
         metalness,
+        vertexColors: useVertexColors,
       });
     };
 
-    // Architectural window glass materials (registered in windowMaterials for live day/night emissive lighting!)
+    // Architectural window glass materials with real-time 3D Interior-Mapping (Room Parallax) shader!
     const darkGlassMat = new THREE.MeshPhysicalMaterial({
-      color: 0x152b3d,
+      color: 0x162634,
       roughness: 0.06,
-      metalness: 0.48,
+      metalness: 0.35,
       clearcoat: 1.0,
-      envMapIntensity: 2.0,
+      envMapIntensity: 2.1,
     });
+    attachInteriorParallax(darkGlassMat, { litBias: 0.16, coolTint: 0.45, grime: 0.06 });
+
     const litWarmGlassMat = new THREE.MeshStandardMaterial({
-      color: 0x3b4d5c,
+      color: 0x2b3b4a,
       roughness: 0.08,
       metalness: 0.25,
       emissive: new THREE.Color(0xffd28e),
       emissiveIntensity: 0.25,
-      envMapIntensity: 1.5,
+      envMapIntensity: 1.75,
     });
+    attachInteriorParallax(litWarmGlassMat, { litBias: 0.82, coolTint: 0.15, grime: 0.05 });
+
     const litCoolGlassMat = new THREE.MeshStandardMaterial({
-      color: 0x344e62,
+      color: 0x263b4d,
       roughness: 0.08,
       metalness: 0.28,
       emissive: new THREE.Color(0xbce6ff),
       emissiveIntensity: 0.25,
-      envMapIntensity: 1.55,
+      envMapIntensity: 1.8,
     });
+    attachInteriorParallax(litCoolGlassMat, { litBias: 0.78, coolTint: 0.78, grime: 0.05 });
+
     const storefrontGlassMat = new THREE.MeshStandardMaterial({
-      color: 0x243848,
+      color: 0x1e2e3c,
       roughness: 0.06,
-      metalness: 0.34,
+      metalness: 0.32,
       emissive: new THREE.Color(0xffcf88),
       emissiveIntensity: 0.32,
-      envMapIntensity: 1.75,
+      envMapIntensity: 1.9,
     });
-    windowMaterials.push(litWarmGlassMat, litCoolGlassMat, storefrontGlassMat);
+    attachInteriorParallax(storefrontGlassMat, { litBias: 0.88, coolTint: 0.22, grime: 0.08, storefront: true });
 
-    const plasterTrimMat = makeTexturedStd('plaster', 0xf4efe5, 0.86, 0.03, 0.65);
-    const concreteBaseMat = makeTexturedStd('concrete', 0xb6bac2, 0.92, 0.06, 0.85);
-    const marbleTrimMat = makeTexturedStd('marble', 0xf6f3ec, 0.44, 0.06, 0.5);
-    const cedarWoodMat = makeTexturedStd('wood_panel', 0xb87b4a, 0.74, 0.04, 0.75);
+    const barredGlassMat = new THREE.MeshStandardMaterial({
+      color: 0x1a2026,
+      roughness: 0.22,
+      metalness: 0.2,
+      emissive: new THREE.Color(0xeec078),
+      emissiveIntensity: 0.22,
+      envMapIntensity: 1.15,
+    });
+    attachInteriorParallax(barredGlassMat, { litBias: 0.56, coolTint: 0.2, grime: 0.48 });
 
-    const resolveSemanticMaterial = (semName: string, spec: BuildingSpec): THREE.Material => {
+    windowMaterials.push(litWarmGlassMat, litCoolGlassMat, storefrontGlassMat, barredGlassMat);
+
+    const plasterTrimMat = makeTexturedStd('plaster', 0xf0ebe0, 0.86, 0.03, 0.65);
+    const concreteBaseMat = makeTexturedStd('concrete', 0xa8acb4, 0.92, 0.05, 0.92);
+    const marbleTrimMat = makeTexturedStd('marble', 0xf2eee6, 0.42, 0.05, 0.55);
+    const cedarWoodMat = makeTexturedStd('wood_panel', 0xa86f42, 0.74, 0.04, 0.82);
+    const corrugatedMetalMat = makeTexturedStd('concrete', 0x7a8086, 0.56, 0.65, 1.05);
+    const rustMetalMat = makeTexturedStd('brick', 0x623b2a, 0.82, 0.48, 1.0);
+    const shingleRoofMat = makeTexturedStd('concrete', 0x454341, 0.92, 0.04, 1.15);
+    const kitDarkMetalMat = sharedBuildingMats.darkMetalMat.clone();
+    kitDarkMetalMat.vertexColors = true;
+    const kitHvacMat = hvacMat.clone();
+    kitHvacMat.vertexColors = true;
+    const kitTerracottaMat = sharedBuildingMats.terracottaTileMat.clone();
+    kitTerracottaMat.vertexColors = true;
+    const kitRoofMembraneMat = sharedBuildingMats.roofMembraneMat.clone();
+    kitRoofMembraneMat.vertexColors = true;
+
+    const resolveSemanticMaterial = (
+      semName: string,
+      spec: BuildingSpec,
+      tier: 'luxury' | 'urban' | 'suburb' | 'slum',
+      seed: number,
+    ): THREE.Material => {
+      const effectiveWallColor =
+        tier === 'slum'
+          ? SLUM_WALLS[seed % SLUM_WALLS.length]
+          : tier === 'suburb'
+            ? SUBURB_WALLS[seed % SUBURB_WALLS.length]
+            : spec.wallColor;
+      const effectiveAccent =
+        tier === 'slum' ? SLUM_ACCENTS[seed % SLUM_ACCENTS.length] : spec.accentColor;
+
       switch (semName) {
         case 'PBR_Plaster_Wall': {
-          const k = `plaster_${spec.wallColor}`;
+          const k = `plaster_${effectiveWallColor}`;
           let m = matPool.get(k);
           if (!m) {
-            m = makeTexturedStd('plaster', spec.wallColor, 0.9, 0.03, 0.72);
+            m = makeTexturedStd('plaster', effectiveWallColor, 0.9, 0.03, 0.78);
+            matPool.set(k, m);
+          }
+          return m;
+        }
+        case 'PBR_Weathered_Stucco': {
+          const k = `weathered_${effectiveWallColor}`;
+          let m = matPool.get(k);
+          if (!m) {
+            m = makeTexturedStd('concrete', effectiveWallColor, 0.94, 0.02, 1.05);
             matPool.set(k, m);
           }
           return m;
@@ -3018,10 +3795,20 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         case 'PBR_Plaster_Trim':
           return plasterTrimMat;
         case 'PBR_Accent_Trim': {
-          const k = `accent_${spec.accentColor}`;
+          const k = `accent_${effectiveAccent}`;
           let m = matPool.get(k);
           if (!m) {
-            m = makeTexturedStd('plaster', spec.accentColor, 0.74, 0.06, 0.55);
+            m = makeTexturedStd('plaster', effectiveAccent, 0.76, 0.05, 0.6);
+            matPool.set(k, m);
+          }
+          return m;
+        }
+        case 'PBR_Awning_Fabric': {
+          const col = AWNING_PALETTE[seed % AWNING_PALETTE.length];
+          const k = `awning_${col}`;
+          let m = matPool.get(k);
+          if (!m) {
+            m = makeTexturedStd('plaster', col, 0.88, 0.02, 0.65);
             matPool.set(k, m);
           }
           return m;
@@ -3029,11 +3816,11 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         case 'PBR_Concrete_Base':
           return concreteBaseMat;
         case 'PBR_Concrete_Dark': {
-          const k = `darkconc_${spec.wallColor}`;
+          const k = `darkconc_${effectiveWallColor}`;
           let m = matPool.get(k);
           if (!m) {
-            const c = new THREE.Color(spec.wallColor).lerp(new THREE.Color(0x283242), 0.52);
-            m = makeTexturedStd('concrete', c.getHex(), 0.62, 0.24, 0.7);
+            const c = new THREE.Color(effectiveWallColor).lerp(new THREE.Color(0x222933), 0.56);
+            m = makeTexturedStd('concrete', c.getHex(), 0.64, 0.22, 0.75);
             matPool.set(k, m);
           }
           return m;
@@ -3042,24 +3829,30 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           const k = `brick_${spec.wallColor}`;
           let m = matPool.get(k);
           if (!m) {
-            const c = new THREE.Color(spec.wallColor).lerp(new THREE.Color(0xf6ebe4), 0.58);
-            m = makeTexturedStd('brick', c.getHex(), 0.9, 0.04, 0.95);
+            const c = new THREE.Color(spec.wallColor).lerp(new THREE.Color(0xebd8cc), 0.52);
+            m = makeTexturedStd('brick', c.getHex(), 0.91, 0.03, 1.0);
             matPool.set(k, m);
           }
           return m;
         }
         case 'PBR_Terracotta_Roof':
-          return sharedBuildingMats.terracottaTileMat;
+          return kitTerracottaMat;
+        case 'PBR_Shingle_Roof':
+          return shingleRoofMat;
+        case 'PBR_Corrugated_Metal':
+          return corrugatedMetalMat;
+        case 'PBR_Rust_Metal':
+          return rustMetalMat;
         case 'PBR_Marble_Trim':
           return marbleTrimMat;
         case 'PBR_Wood_Cedar':
           return cedarWoodMat;
         case 'Roof_Membrane':
-          return sharedBuildingMats.roofMembraneMat;
+          return kitRoofMembraneMat;
         case 'Metal_Dark':
-          return sharedBuildingMats.darkMetalMat;
+          return kitDarkMetalMat;
         case 'Metal_Hvac':
-          return hvacMat;
+          return kitHvacMat;
         case 'Glass_Window_Dark':
           return darkGlassMat;
         case 'Glass_Window_Lit':
@@ -3068,18 +3861,20 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           return litCoolGlassMat;
         case 'Glass_Storefront':
           return storefrontGlassMat;
+        case 'Glass_Window_Barred':
+          return barredGlassMat;
         case 'Glass_Balcony':
           return sharedBuildingMats.balconyGlassMat;
         case 'Pool_Water':
           return sharedBuildingMats.villaPoolMat;
         case 'Neon_Accent': {
-          if (spec.neonColor === undefined) return sharedBuildingMats.darkMetalMat;
+          if (spec.neonColor === undefined || tier === 'slum' || tier === 'suburb') return kitDarkMetalMat;
           let nm = sharedBuildingMats.neonCache.get(spec.neonColor);
           if (!nm) {
             nm = new THREE.MeshStandardMaterial({
               color: spec.neonColor,
               emissive: spec.neonColor,
-              emissiveIntensity: 1.5,
+              emissiveIntensity: 1.25,
               roughness: 0.2,
             });
             sharedBuildingMats.neonCache.set(spec.neonColor, nm);
@@ -3100,11 +3895,39 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       const b = bl.spec;
       if (bl.isShowcase || b.id === 'south-pier-lighthouse') continue;
 
-      const variants = STYLE_KIT_MAP[b.style];
-      if (!variants || variants.length === 0) continue;
-
       let seed = 0;
       for (let c = 0; c < b.id.length; c++) seed = (seed * 31 + b.id.charCodeAt(c)) >>> 0;
+
+      // Coherent Miami socioeconomic neighborhood routing:
+      // - Everglade Edge & Port Sol / Airfield: gritty tenements, bodegas, concrete projects
+      // - Coconut Grove & residential Coral Heights / North Highlands: middle-class CBS suburbs & ranch homes
+      // - Sunset Hills / Key Sol / Starlight Key / Emerald Cay / North Beach: ultra-wealthy villas & wave resorts
+      // - Ocean Drive / Downtown / Wynwood / Neon Strip: iconic Art Deco, glass financial skyline, industrial arts lofts
+      const district = getDistrictAt(b.x, b.z).id;
+      let tier: 'luxury' | 'urban' | 'suburb' | 'slum' = 'urban';
+      let variants: BuildingKitKind[] | undefined = STYLE_KIT_MAP[b.style];
+
+      if (district === 'everglade-edge' || district === 'port-sol' || district === 'sol-airfield') {
+        tier = 'slum';
+        variants = b.style === 'warehouse-mural' ? ['kit_slum_bodega', 'kit_wynwood_gallery'] : SLUM_KITS;
+      } else if (district === 'coconut-grove' || (district === 'coral-heights' && b.x < -305 && (seed % 3 !== 0))) {
+        tier = 'suburb';
+        variants = SUBURB_KITS;
+      } else if (district === 'north-highlands' && b.style !== 'resort-tower') {
+        tier = 'suburb';
+        variants = SUBURB_KITS;
+      } else if (
+        district === 'sunset-hills' ||
+        district === 'key-sol' ||
+        district === 'starlight-key' ||
+        district === 'emerald-cay' ||
+        district === 'bayview-heights' ||
+        district === 'north-beach'
+      ) {
+        tier = 'luxury';
+      }
+
+      if (!variants || variants.length === 0) continue;
       const kind = variants[seed % variants.length];
       const src = kitMap.get(kind);
       if (!src) continue;
@@ -3116,7 +3939,14 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
 
       const inst = src.clone(true);
       inst.position.set(b.x, b.baseY, b.z);
-      inst.scale.set(b.width / nativeW, b.height / nativeH, b.depth / nativeD);
+      // Cap suburban & slum vertical scale so houses/tenements keep authentic realistic story heights!
+      const targetH =
+        tier === 'suburb'
+          ? Math.min(b.height, 10.2 + (seed % 3) * 0.6)
+          : tier === 'slum'
+            ? Math.min(b.height, 11.8 + (seed % 3) * 0.8)
+            : b.height;
+      inst.scale.set(b.width / nativeW, targetH / nativeH, b.depth / nativeD);
       // Rotate square-footprint buildings in 90-degree increments for extra skyline variety (exact collider preservation!)
       if (Math.abs(b.width - b.depth) < 1.2) {
         inst.rotation.y = ((seed >> 2) % 4) * (Math.PI * 0.5);
@@ -3129,14 +3959,16 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         if (!(obj instanceof THREE.Mesh)) return;
         const rawMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
         const semName = (rawMat && 'name' in rawMat ? rawMat.name : '') || obj.name;
-        obj.material = resolveSemanticMaterial(semName, b);
+        obj.material = resolveSemanticMaterial(semName, b, tier, seed);
         const isPrimaryShell =
           semName === 'PBR_Plaster_Wall' ||
+          semName === 'PBR_Weathered_Stucco' ||
           semName === 'PBR_Concrete_Dark' ||
           semName === 'PBR_Concrete_Base' ||
           semName === 'PBR_Brick_Wall' ||
           semName === 'PBR_Plaster_Trim' ||
-          semName === 'PBR_Terracotta_Roof';
+          semName === 'PBR_Terracotta_Roof' ||
+          semName === 'PBR_Shingle_Roof';
         obj.castShadow = isPrimaryShell;
         obj.receiveShadow = true;
         if (isPrimaryShell) kitShadows.push(obj);

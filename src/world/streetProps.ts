@@ -8,6 +8,7 @@ import {
   SIDEWALK_HEIGHT,
   SOUTH_PIER,
   STREET_ZS,
+  getDistrictAt,
   getGroundHeight,
   getTerrainHeight,
 } from './cityData';
@@ -83,26 +84,39 @@ function createNeonSignTexture(title: string, subtitle: string, bgHex: string, f
   canvas.height = 160;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = bgHex;
+  // Architectural brushed dark-bronze / charcoal hotel marquee plate (subtle depth, zero cartoon box!)
+  const grad = ctx.createLinearGradient(0, 0, 0, 160);
+  grad.addColorStop(0, '#1d2129');
+  grad.addColorStop(0.5, bgHex === '#0f0b1f' ? '#14171f' : '#181c24');
+  grad.addColorStop(1, '#0e1016');
+  ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 160);
 
-  // Double Art Deco glowing border
-  ctx.strokeStyle = accentHex;
-  ctx.lineWidth = 6;
-  ctx.strokeRect(8, 8, 496, 144);
-  ctx.strokeStyle = fgHex;
-  ctx.lineWidth = 2;
-  ctx.strokeRect(18, 18, 476, 124);
+  // Subtle brushed metal grain
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.025)';
+  for (let y = 0; y < 160; y += 3) ctx.fillRect(0, y, 512, 1);
 
-  ctx.fillStyle = fgHex;
-  ctx.font = '900 54px system-ui, sans-serif';
+  // Refined thin Art Deco brass pinstripe border
+  ctx.strokeStyle = 'rgba(214, 184, 122, 0.72)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(12, 12, 488, 136);
+  ctx.strokeStyle = accentHex;
+  ctx.globalAlpha = 0.45;
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(20, 20, 472, 120);
+  ctx.globalAlpha = 1.0;
+
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(title, 256, 68);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+  ctx.font = '700 44px Georgia, "Times New Roman", serif';
+  ctx.fillText(title, 258, 66);
+  ctx.fillStyle = fgHex === '#ffe680' ? '#f3e5c3' : '#f4f1ea';
+  ctx.fillText(title, 256, 64);
 
-  ctx.fillStyle = accentHex;
-  ctx.font = '700 22px system-ui, sans-serif';
-  ctx.fillText(subtitle, 256, 118);
+  ctx.fillStyle = '#c9b48a';
+  ctx.font = '600 17px system-ui, -apple-system, sans-serif';
+  ctx.fillText(subtitle.toUpperCase(), 256, 114);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -116,32 +130,56 @@ function createBillboardTexture(headline: string, sub: string, gradA: string, gr
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
 
+  // Muted, realistic editorial outdoor-advertising print aesthetic (no MS-Paint circles!)
   const grad = ctx.createLinearGradient(0, 0, 512, 256);
-  grad.addColorStop(0, gradA);
-  grad.addColorStop(1, gradB);
+  grad.addColorStop(0, '#141923');
+  grad.addColorStop(0.58, gradA);
+  grad.addColorStop(1, '#1d2532');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 256);
 
-  // Decorative Miami sunset sun & stripes
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+  // Subtle architectural editorial diagonal color band
+  ctx.save();
+  ctx.fillStyle = gradB;
+  ctx.globalAlpha = 0.24;
   ctx.beginPath();
-  ctx.arc(410, 128, 82, 0, Math.PI * 2);
+  ctx.moveTo(310, 0);
+  ctx.lineTo(512, 0);
+  ctx.lineTo(512, 256);
+  ctx.lineTo(240, 256);
+  ctx.closePath();
   ctx.fill();
+  ctx.restore();
 
-  ctx.fillStyle = 'rgba(10, 14, 28, 0.72)';
-  ctx.fillRect(24, 24, 154, 34);
-  ctx.fillStyle = '#2cf3ff';
-  ctx.font = '800 16px system-ui, sans-serif';
+  // Subtle print halftone & weather vignette
+  const vig = ctx.createRadialGradient(256, 128, 60, 256, 128, 320);
+  vig.addColorStop(0, 'rgba(0,0,0,0)');
+  vig.addColorStop(1, 'rgba(6,8,12,0.45)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, 512, 256);
+
+  // Crisp editorial eyebrow tag
+  ctx.fillStyle = 'rgba(235, 224, 200, 0.9)';
+  ctx.fillRect(28, 30, 4, 24);
+  ctx.fillStyle = '#e8dcc4';
+  ctx.font = '700 15px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText(badge, 36, 46);
+  ctx.fillText(badge.toUpperCase(), 42, 48);
 
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '900 56px system-ui, sans-serif';
-  ctx.fillText(headline, 24, 134);
+  // Editorial display headline with crisp drop shadow
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+  ctx.font = '800 50px Georgia, "Times New Roman", serif';
+  ctx.fillText(headline, 30, 134);
+  ctx.fillStyle = '#f5f2eb';
+  ctx.fillText(headline, 28, 132);
 
-  ctx.fillStyle = '#ffe9b8';
-  ctx.font = '700 24px system-ui, sans-serif';
-  ctx.fillText(sub, 24, 192);
+  ctx.fillStyle = 'rgba(228, 220, 204, 0.88)';
+  ctx.font = '600 19px system-ui, -apple-system, sans-serif';
+  ctx.fillText(sub, 28, 186);
+
+  // Thin bottom print margin bar
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.fillRect(28, 222, 456, 2);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -188,6 +226,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
     coastal: [],
     mediterranean: [],
     urban: [],
+    gritty: [],
   };
   const curbSkirtGeos: THREE.BufferGeometry[] = [];
 
@@ -258,6 +297,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
   const coastalPbr = createDistrictSidewalkPbr('coastal');
   const medPbr = createDistrictSidewalkPbr('mediterranean');
   const urbanPbr = createDistrictSidewalkPbr('urban');
+  const grittyPbr = createDistrictSidewalkPbr('gritty');
   const curbPbr = createCurbstonePbr();
 
   const sidewalkTopMats: Record<SidewalkDistrictStyle, THREE.MeshStandardMaterial> = {
@@ -280,6 +320,13 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
       normalMap: urbanPbr.normalMap,
       normalScale: new THREE.Vector2(0.75, 0.75),
       roughnessMap: urbanPbr.roughnessMap,
+      roughness: 1.0,
+    }),
+    gritty: new THREE.MeshStandardMaterial({
+      map: grittyPbr.map,
+      normalMap: grittyPbr.normalMap,
+      normalScale: new THREE.Vector2(1.05, 1.05),
+      roughnessMap: grittyPbr.roughnessMap,
       roughness: 1.0,
     }),
   };
@@ -323,13 +370,20 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
       const cx = (minX + maxX) * 0.5;
       const cz = (minZ + maxZ) * 0.5;
 
-      // Pick district-specific sidewalk paving style by world position
+      // Pick socioeconomic district-specific sidewalk paving style by world position
+      const distId = getDistrictAt(cx, cz).id;
       const style: SidewalkDistrictStyle =
-        cx >= 70 || (cz <= -200 && cx >= -20)
-          ? 'coastal'
-          : cx <= -200
-            ? 'mediterranean'
-            : 'urban';
+        distId === 'everglade-edge' || distId === 'port-sol' || distId === 'sol-airfield'
+          ? 'gritty'
+          : distId === 'ocean-drive' ||
+              distId === 'north-beach' ||
+              distId === 'neon-strip' ||
+              distId === 'key-sol' ||
+              distId === 'bayview-heights'
+            ? 'coastal'
+            : distId === 'sunset-hills' || distId === 'coral-heights' || distId === 'coconut-grove'
+              ? 'mediterranean'
+              : 'urban';
 
       collectTerrainBlockGeos(cx, cz, w, d, style);
 
@@ -378,8 +432,19 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
     }
   }
 
-  // Merge all 64 city blocks into 4 single meshes (3 paving styles + 1 granite curb skirt)!
-  for (const style of ['coastal', 'mediterranean', 'urban'] as const) {
+  // Add Ocean Drive East Coastal Promenade between Ocean Drive east curb & Boardwalk west edge!
+  const promMinX = 140 + halfRoad + 0.4;
+  const promMaxX = 152.1;
+  const promW = promMaxX - promMinX;
+  const promCx = (promMinX + promMaxX) * 0.5;
+  for (let s = 0; s < 4; s++) {
+    const z0 = -188 + s * 94;
+    const z1 = z0 + 94;
+    collectTerrainBlockGeos(promCx, (z0 + z1) * 0.5, promW, 94, 'coastal');
+  }
+
+  // Merge all city blocks & Ocean Drive East Promenade into 5 single meshes (4 paving styles + 1 granite curb skirt)!
+  for (const style of ['coastal', 'mediterranean', 'urban', 'gritty'] as const) {
     const list = topGeosByStyle[style];
     if (list.length > 0) {
       const merged = mergeGeometries(list, false);
@@ -649,52 +714,68 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
     culledProps.push({ obj: gantry, x: sigSpec.x, z: sigSpec.z, maxDistSq: 175 * 175 });
   }
 
-  // 3. Readable Neon Hotel & District Marquees (shared exact coords with blueprint.propObbs!)
+  // 3. Architectural Hotel & District Monument Signs (refined proportions, stone plinths & bronze frame!)
+  const bronzeTrimMat = new THREE.MeshStandardMaterial({ color: 0x7c6438, metalness: 0.85, roughness: 0.28 });
+  const galvSteelMat = new THREE.MeshStandardMaterial({ color: 0x78808a, metalness: 0.72, roughness: 0.44 });
   for (const m of blueprint.marquees) {
     const tex = createNeonSignTexture(m.title, m.sub, m.bg, m.fg, m.acc);
     const mat = new THREE.MeshStandardMaterial({
       map: tex,
-      emissive: new THREE.Color(0xffffff),
+      emissive: new THREE.Color(0xfff4df),
       emissiveMap: tex,
-      emissiveIntensity: 0.9,
-      roughness: 0.3,
+      emissiveIntensity: 0.42,
+      roughness: 0.34,
+      metalness: 0.12,
     });
     signMaterials.push(mat);
 
     const signFrame = new THREE.Group();
-    signFrame.position.set(m.x, getGroundHeight(m.x, m.z) + 5.8, m.z);
+    const gy = getGroundHeight(m.x, m.z);
+    signFrame.position.set(m.x, gy + 4.35, m.z);
     signFrame.rotation.y = Math.PI * 0.5;
 
-    const board = new THREE.Mesh(new THREE.BoxGeometry(8.6, 2.7, 0.35), [
+    // Refined 5.4m x 1.65m brushed-bronze framed architectural fascia box
+    const board = new THREE.Mesh(new THREE.BoxGeometry(5.4, 1.65, 0.34), [
       poleMat,
       poleMat,
-      poleMat,
-      poleMat,
+      bronzeTrimMat,
+      bronzeTrimMat,
       mat,
       mat,
     ]);
     board.castShadow = true;
     signFrame.add(board);
 
-    // Support brackets into facade
-    for (const bx of [-3.2, 3.2]) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 5.8, 6), poleMat);
-      post.position.set(bx, -2.9, 0);
-      signFrame.add(post);
+    // Top & bottom architectural cornice moldings
+    const capTop = new THREE.Mesh(new THREE.BoxGeometry(5.62, 0.12, 0.44), bronzeTrimMat);
+    capTop.position.y = 0.88;
+    const capBot = new THREE.Mesh(new THREE.BoxGeometry(5.58, 0.10, 0.42), bronzeTrimMat);
+    capBot.position.y = -0.87;
+    signFrame.add(capTop, capBot);
+
+    // Grounded architectural steel piers with carved coral-stone plinth bases
+    for (const bx of [-2.25, 2.25]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 3.6, 10), poleMat);
+      post.position.set(bx, -2.55, 0);
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.72, 0.46), planterStoneMat);
+      plinth.position.set(bx, -4.0, 0);
+      const collar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.10, 0.32), bronzeTrimMat);
+      collar.position.set(bx, -3.62, 0);
+      signFrame.add(post, plinth, collar);
     }
 
     root.add(signFrame);
   }
 
-  // 4. Roadside & Rooftop Miami Billboards (shared exact coords with blueprint.propObbs!)
+  // 4. Roadside & Rooftop Miami Billboards (real galvanized monopole, catwalk grate & overhead floodlight hoods!)
   for (const bb of blueprint.billboards) {
     const tex = createBillboardTexture(bb.headline, bb.sub, bb.a, bb.b, bb.badge);
     const faceMat = new THREE.MeshStandardMaterial({
       map: tex,
-      emissive: new THREE.Color(0xffffff),
+      emissive: new THREE.Color(0xfff6e8),
       emissiveMap: tex,
-      emissiveIntensity: 0.65,
-      roughness: 0.35,
+      emissiveIntensity: 0.36,
+      roughness: 0.44,
     });
     signMaterials.push(faceMat);
 
@@ -702,12 +783,17 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
     g.position.set(bb.x, bb.y, bb.z);
     g.rotation.y = bb.yaw;
 
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.4, 8.2, 10), poleMat);
+    // Flanged concrete footing + tapered steel monopole column
+    const footing = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.72, 0.55, 12), planterStoneMat);
+    footing.position.y = 0.275;
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.30, 0.40, 8.2, 12), galvSteelMat);
     leg.position.y = 4.1;
     leg.castShadow = true;
-    g.add(leg);
+    const crossHead = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.42, 0.62), galvSteelMat);
+    crossHead.position.y = 7.4;
+    g.add(footing, leg, crossHead);
 
-    const panel = new THREE.Mesh(new THREE.BoxGeometry(11.5, 5.4, 0.48), [
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(11.4, 5.2, 0.46), [
       poleMat,
       poleMat,
       poleMat,
@@ -715,9 +801,25 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
       faceMat,
       faceMat,
     ]);
-    panel.position.y = 9.4;
+    panel.position.y = 9.6;
     panel.castShadow = true;
     g.add(panel);
+
+    // Front maintenance catwalk walkway & safety rail + 4 angled overhead floodlight booms
+    for (const side of [-1, 1]) {
+      const walk = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.08, 0.68), galvSteelMat);
+      walk.position.set(0, 6.92, side * 0.62);
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.05, 0.05), galvSteelMat);
+      rail.position.set(0, 7.65, side * 0.92);
+      g.add(walk, rail);
+      for (const lx of [-4.0, -1.35, 1.35, 4.0]) {
+        const boom = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 1.15), galvSteelMat);
+        boom.position.set(lx, 6.82, side * 0.95);
+        const lampHood = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.16, 0.28), poleMat);
+        lampHood.position.set(lx, 6.92, side * 1.48);
+        g.add(boom, lampHood);
+      }
+    }
 
     root.add(g);
   }
@@ -1019,16 +1121,17 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
     applyPhotoTextures(textures: LoadedGameAssets['textures']) {
       // Upgrade all 64 city block sidewalks & granite curbs from synthetic canvas fills to real 1K Poly Haven PBR!
       if (textures.sidewalk) {
-        for (const [style, tint] of [
-          ['coastal', 0xd6d1c6],
-          ['urban', 0xc2c5ca],
+        for (const [style, tint, rough, normScale] of [
+          ['coastal', 0xd8d2c6, 0.9, 1.05],
+          ['urban', 0xbcc0c5, 0.93, 1.08],
+          ['gritty', 0x8f8c84, 0.97, 1.35],
         ] as const) {
           const m = sidewalkTopMats[style];
           m.map = textures.sidewalk.map;
           m.normalMap = textures.sidewalk.normalMap;
-          m.normalScale.set(1.05, 1.05);
+          m.normalScale.set(normScale, normScale);
           m.roughnessMap = textures.sidewalk.roughnessMap;
-          m.roughness = 0.92;
+          m.roughness = rough;
           m.color.setHex(tint);
           m.needsUpdate = true;
         }

@@ -221,12 +221,12 @@ export function createSidewalkPbrSet(): PbrTextureSet {
   return { map, normalMap, roughnessMap };
 }
 
-export type SidewalkDistrictStyle = 'coastal' | 'mediterranean' | 'urban';
+export type SidewalkDistrictStyle = 'coastal' | 'mediterranean' | 'urban' | 'gritty';
 
 /**
  * High-resolution 512x512 district-specific sidewalk PBR set (2x2 scored slabs = 2.4m x 2.4m repeat).
  * Produces crisp expansion joints, beveled joint normal grooves, trowel-brushed concrete aggregate,
- * and slab-to-slab tonal variation.
+ * slab-to-slab tonal variation, and weathered grime/cracks in working-class industrial barrios.
  */
 export function createDistrictSidewalkPbr(style: SidewalkDistrictStyle): PbrTextureSet {
   const size = 512;
@@ -244,15 +244,21 @@ export function createDistrictSidewalkPbr(style: SidewalkDistrictStyle): PbrText
   const dImg = dCtx.createImageData(size, size);
   const rImg = rCtx.createImageData(size, size);
 
-  // Base RGB palettes tailored per Miami district
+  // Base RGB palettes tailored per Miami socioeconomic district
   const baseRgb =
     style === 'coastal'
-      ? [230, 220, 204] // Sun-warmed Ocean Drive coral-limestone terrazzo
+      ? [226, 218, 202] // Sun-warmed Ocean Drive coral-limestone terrazzo
       : style === 'mediterranean'
-        ? [214, 178, 148] // Warm Coral Heights travertine & terracotta pavers
-        : [192, 190, 185]; // Brushed architectural urban concrete
+        ? [210, 178, 150] // Warm Coral Heights travertine & terracotta pavers
+        : style === 'gritty'
+          ? [144, 140, 134] // Weathered cracked concrete in Everglade Edge & Port Sol
+          : [186, 185, 181]; // Brushed architectural urban concrete
   const jointRgb =
-    style === 'mediterranean' ? [138, 108, 86] : [118, 116, 112];
+    style === 'mediterranean'
+      ? [134, 106, 86]
+      : style === 'gritty'
+        ? [76, 74, 68]
+        : [116, 114, 110];
   const cell = style === 'mediterranean' ? 128 : 256; // 4x4 pavers for Coral Heights, 2x2 slabs elsewhere
 
   for (let y = 0; y < size; y++) {
@@ -266,32 +272,39 @@ export function createDistrictSidewalkPbr(style: SidewalkDistrictStyle): PbrText
       const lx = sx % cell;
 
       const edgeDist = Math.min(lx, cell - 1 - lx, ly, cell - 1 - ly);
-      const isJoint = edgeDist < 3;
+      const isJoint = edgeDist < (style === 'gritty' ? 4 : 3);
       const isBevel = !isJoint && edgeDist < 7;
 
       const micro = hash2(x, y);
       const medium = hash2(Math.floor(x / 3), Math.floor(y / 3));
       const brush = hash2(Math.floor(x / 10), Math.floor(y / 2));
-      const slabVar = (hash2(col + 17, row + 31) - 0.5) * 16;
+      const slabVar = (hash2(col + 17, row + 31) - 0.5) * (style === 'gritty' ? 24 : 16);
+
+      // Hairline concrete cracks & dark oil/damp patches for distressed working-class districts
+      const crackWave = Math.sin(x * 0.045 + Math.sin(y * 0.03) * 2.2) * 18 + (y % 256) - 128;
+      const isCrack = style === 'gritty' && Math.abs(crackWave) < 1.35 && hash2(Math.floor(x / 8), Math.floor(y / 8)) > 0.28;
+      const grimePatch = style === 'gritty' ? hash2(Math.floor(x / 24), Math.floor(y / 24)) : 0;
+      const stainDark = style === 'gritty' && grimePatch > 0.62 ? (grimePatch - 0.62) * 65 : 0;
 
       // Subtle coastal terrazzo coral/quartz aggregate flecks
       const isFleck = style === 'coastal' && micro > 0.965;
       const fleckWarm = isFleck ? (hash2(x + 9, y + 5) > 0.5 ? 1 : -1) : 0;
 
-      const grain = (micro * 0.4 + medium * 0.35 + brush * 0.25 - 0.5) * 20;
+      const grain = (micro * 0.4 + medium * 0.35 + brush * 0.25 - 0.5) * (style === 'gritty' ? 28 : 20);
       const idx = (y * size + x) * 4;
 
-      if (isJoint) {
-        dImg.data[idx] = Math.max(0, Math.min(255, Math.round(jointRgb[0] + grain * 0.6)));
-        dImg.data[idx + 1] = Math.max(0, Math.min(255, Math.round(jointRgb[1] + grain * 0.6)));
-        dImg.data[idx + 2] = Math.max(0, Math.min(255, Math.round(jointRgb[2] + grain * 0.6)));
-        rImg.data[idx] = rImg.data[idx + 1] = rImg.data[idx + 2] = 245;
-        height[y * size + x] = 0.05;
+      if (isJoint || isCrack) {
+        const darkMul = isCrack ? 0.88 : 1.0;
+        dImg.data[idx] = Math.max(0, Math.min(255, Math.round((jointRgb[0] + grain * 0.6) * darkMul)));
+        dImg.data[idx + 1] = Math.max(0, Math.min(255, Math.round((jointRgb[1] + grain * 0.6) * darkMul)));
+        dImg.data[idx + 2] = Math.max(0, Math.min(255, Math.round((jointRgb[2] + grain * 0.6) * darkMul)));
+        rImg.data[idx] = rImg.data[idx + 1] = rImg.data[idx + 2] = 248;
+        height[y * size + x] = isCrack ? 0.14 : 0.05;
       } else {
         const bevelShade = isBevel ? -9 : 0;
-        let r = baseRgb[0] + slabVar + grain + bevelShade;
-        let g = baseRgb[1] + slabVar + grain + bevelShade;
-        let b = baseRgb[2] + slabVar + grain + bevelShade;
+        let r = baseRgb[0] + slabVar + grain + bevelShade - stainDark;
+        let g = baseRgb[1] + slabVar + grain + bevelShade - stainDark * 0.95;
+        let b = baseRgb[2] + slabVar + grain + bevelShade - stainDark * 0.85;
         if (fleckWarm > 0) {
           r += 18;
           g -= 8;
@@ -304,8 +317,8 @@ export function createDistrictSidewalkPbr(style: SidewalkDistrictStyle): PbrText
         dImg.data[idx] = Math.max(0, Math.min(255, Math.round(r)));
         dImg.data[idx + 1] = Math.max(0, Math.min(255, Math.round(g)));
         dImg.data[idx + 2] = Math.max(0, Math.min(255, Math.round(b)));
-        const rough = isBevel ? 0.88 : style === 'coastal' ? 0.7 : 0.78;
-        const rv = Math.round(Math.max(0.45, Math.min(0.96, rough + (medium - 0.5) * 0.14)) * 255);
+        const rough = isBevel ? 0.88 : style === 'gritty' ? 0.88 : style === 'coastal' ? 0.72 : 0.8;
+        const rv = Math.round(Math.max(0.48, Math.min(0.98, rough + (medium - 0.5) * 0.16)) * 255);
         rImg.data[idx] = rImg.data[idx + 1] = rImg.data[idx + 2] = rv;
         height[y * size + x] = (isBevel ? 0.55 : 0.82) + micro * 0.18;
       }
@@ -1609,94 +1622,131 @@ export function createStorefrontPbr(): PbrTextureSet {
 }
 
 /**
- * Feathered pinnate Miami palm frond alpha-cutout texture so palm trees look lush
- * and botanical instead of low-poly cones.
+ * High-resolution 512x1024 botanical pinnate Miami palm frond alpha-cutout texture:
+ * 46 pairs of dense overlapping tapering leaflets with natural midrib veins, sunlit olive-emerald
+ * variation, and subtle weathered straw tips (zero spiky cartoon stick-legs!).
  */
 export function createPalmFrondTexture(): THREE.CanvasTexture {
-  const w = 256;
-  const h = 512;
+  const w = 512;
+  const h = 1024;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, w, h);
 
-  // Central woody rachis stem
+  // Tapering central woody rachis petiole (thicker at base, needle-fine at tip)
   const stemGrad = ctx.createLinearGradient(0, h, 0, 0);
-  stemGrad.addColorStop(0, '#5a6e34');
-  stemGrad.addColorStop(1, '#3b7c37');
+  stemGrad.addColorStop(0, '#5a6330');
+  stemGrad.addColorStop(0.35, '#4c6d32');
+  stemGrad.addColorStop(1, '#3e692c');
   ctx.fillStyle = stemGrad;
-  ctx.fillRect(w * 0.5 - 4, 16, 8, h - 16);
+  ctx.beginPath();
+  ctx.moveTo(w * 0.5 - 10, h);
+  ctx.lineTo(w * 0.5 + 10, h);
+  ctx.lineTo(w * 0.5 + 2.5, 22);
+  ctx.lineTo(w * 0.5 - 2.5, 22);
+  ctx.closePath();
+  ctx.fill();
 
-  // Draw 28 pairs of individual tapered palm leaflets fanning out
-  const pairs = 28;
-  for (let i = 0; i < pairs; i++) {
-    const t = i / (pairs - 1); // 0 = base, 1 = tip
-    const y = h - 22 - t * (h - 46);
-    const envelope = Math.sin(Math.pow(t, 0.72) * Math.PI);
-    const len = 18 + envelope * 108;
-    const thickness = 5 + envelope * 4.5;
+  // 46 dense pairs of lush arching palm leaflets with double-pass depth (dark under-leaflets + sunlit top leaflets)
+  const pairs = 46;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < pairs; i++) {
+      const t = i / (pairs - 1); // 0 = base near crown, 1 = tip
+      const y = h - 38 - t * (h - 72);
+      const envelope = Math.sin(Math.pow(t, 0.62) * Math.PI);
+      const len = (36 + envelope * 212) * (pass === 0 ? 0.94 : 1.0);
+      const thickness = (11 + envelope * 8.5) * (pass === 0 ? 1.05 : 0.88);
 
-    for (const side of [-1, 1]) {
-      const shade = 24 + Math.round((hash2(i, side + 2) - 0.5) * 26);
-      const r = 34 + Math.round(t * 20) + Math.round(shade * 0.25);
-      const g = 112 + Math.round(t * 36) + shade;
-      const b = 46 + Math.round(t * 14);
-      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      for (const side of [-1, 1]) {
+        const j = hash2(i * 3 + pass * 71, side + 4);
+        const shade = Math.round((j - 0.5) * 26) + (pass === 0 ? -18 : 10);
+        const dryTip = j > 0.86 ? 24 : 0;
+        const r = Math.max(18, Math.min(185, 42 + Math.round(t * 24) + Math.round(shade * 0.4) + dryTip));
+        const g = Math.max(36, Math.min(180, 88 + Math.round(t * 30) + shade + Math.round(dryTip * 0.5)));
+        const b = Math.max(16, Math.min(110, 32 + Math.round(t * 10) + Math.round(shade * 0.25)));
+        ctx.fillStyle = `rgb(${r},${g},${b})`;
 
-      ctx.beginPath();
-      ctx.moveTo(w * 0.5, y);
-      const midX = w * 0.5 + side * len * 0.58;
-      const midY = y - 14 - t * 12;
-      const tipX = w * 0.5 + side * len;
-      const tipY = y - 6 - t * 18 + (1 - t) * 14;
-      ctx.quadraticCurveTo(midX, midY - thickness * 0.6, tipX, tipY);
-      ctx.quadraticCurveTo(midX, midY + thickness * 0.65, w * 0.5, y + thickness * 0.45);
-      ctx.closePath();
-      ctx.fill();
+        const droop = (1 - t) * 44 + (pass === 0 ? 16 : -6) + (j - 0.5) * 18;
+        const sweep = -28 - t * 48;
+        const midX = w * 0.5 + side * len * 0.56;
+        const midY = y + sweep * 0.48 + droop * 0.28;
+        const tipX = w * 0.5 + side * len;
+        const tipY = y + sweep + droop;
+
+        ctx.beginPath();
+        ctx.moveTo(w * 0.5 + side * 2, y);
+        ctx.quadraticCurveTo(midX, midY - thickness * 0.58, tipX, tipY);
+        ctx.quadraticCurveTo(midX, midY + thickness * 0.62, w * 0.5 + side * 2, y + thickness * 0.42);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
   }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
 
 /**
- * Ringed fibrous palm trunk diffuse + normal textures.
+ * Ringed silvery-grey Cuban Royal & fibrous Coastal Palm trunk PBR set (256px)
+ * with realistic horizontal leaf-scar rings and vertical fiber crevices.
  */
 export function createPalmBarkPbrSet(): PbrTextureSet {
-  const size = 128;
+  const size = 256;
   const dCanvas = document.createElement('canvas');
   dCanvas.width = size;
   dCanvas.height = size;
   const dCtx = dCanvas.getContext('2d')!;
+  const rCanvas = document.createElement('canvas');
+  rCanvas.width = size;
+  rCanvas.height = size;
+  const rCtx = rCanvas.getContext('2d')!;
   const height = new Float32Array(size * size);
   const dImg = dCtx.createImageData(size, size);
+  const rImg = rCtx.createImageData(size, size);
 
   for (let y = 0; y < size; y++) {
-    const ring = Math.sin((y / size) * Math.PI * 18) * 0.5 + 0.5;
+    // Authentic horizontal leaf-scar rings with sharp ridge + shadowed groove beneath
+    const phase = (y / size) * 14.0;
+    const frac = phase - Math.floor(phase);
+    const ringScar = frac < 0.22 ? 0.16 : 0.66 + Math.sin(frac * Math.PI) * 0.28;
+    const bandTone = (hash2(Math.floor(phase), 13) - 0.5) * 24;
     for (let x = 0; x < size; x++) {
-      const n = hash2(x, y) * 0.4 + ring * 0.6;
-      height[y * size + x] = n;
+      const fiber = hash2(Math.floor(x / 3), Math.floor(y / 5)) * 0.45 + hash2(x, y) * 0.55;
+      const h = ringScar * 0.76 + fiber * 0.24;
+      height[y * size + x] = h;
       const idx = (y * size + x) * 4;
-      dImg.data[idx] = Math.round(115 + n * 42);
-      dImg.data[idx + 1] = Math.round(96 + n * 35);
-      dImg.data[idx + 2] = Math.round(78 + n * 28);
+      // Weathered coastal warm silvery-tan palm bark with crisp dark horizontal scar rings
+      const lum = 92 + h * 68 + bandTone;
+      dImg.data[idx] = Math.max(36, Math.min(205, Math.round(lum + 10)));
+      dImg.data[idx + 1] = Math.max(34, Math.min(198, Math.round(lum + 3)));
+      dImg.data[idx + 2] = Math.max(30, Math.min(186, Math.round(lum - 9)));
       dImg.data[idx + 3] = 255;
+      const rv = Math.round((0.88 + (1 - h) * 0.1) * 255);
+      rImg.data[idx] = rImg.data[idx + 1] = rImg.data[idx + 2] = rv;
+      rImg.data[idx + 3] = 255;
     }
   }
   dCtx.putImageData(dImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
 
   const map = new THREE.CanvasTexture(dCanvas);
   map.wrapS = THREE.RepeatWrapping;
   map.wrapT = THREE.RepeatWrapping;
   map.repeat.set(1, 5);
   map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
 
-  const normalMap = heightToNormalTexture(height, size, 2.5, 1, 5);
-  const roughnessMap = map;
+  const roughnessMap = new THREE.CanvasTexture(rCanvas);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.repeat.set(1, 5);
+
+  const normalMap = heightToNormalTexture(height, size, 3.2, 1, 5);
   return { map, normalMap, roughnessMap };
 }
 
@@ -1951,31 +2001,31 @@ export function createLeafClusterTexture(
       ctx.stroke();
     }
 
-    // Layered botanical leaves: dark shadowed inner foliage -> mid-tone -> sunlit outer tips
-    const leafCount = variant === 'poinciana' ? 170 : 140;
+    // Dense multi-layered organic botanical foliage spray (320+ fine leaves with shaded core -> sunlit crown!)
+    const leafCount = variant === 'poinciana' ? 320 : 280;
     for (let i = 0; i < leafCount; i++) {
       const a = rnd() * Math.PI * 2;
-      const dist = Math.pow(rnd(), 0.62) * 195;
+      const dist = Math.pow(rnd(), 0.56) * 208;
       const lx = cx + Math.cos(a) * dist;
       const ly = cy + Math.sin(a) * dist;
-      const orient = a + (rnd() - 0.5) * 1.1;
-      const radial = dist / 195; // 0 = shadowed core, 1 = sunlit outer rim
+      const orient = a + (rnd() - 0.5) * 1.4;
+      const radial = dist / 208; // 0 = shadowed core, 1 = sunlit outer rim
 
-      const lw = variant === 'poinciana' ? 16 + rnd() * 12 : 24 + rnd() * 18;
-      const lh = variant === 'poinciana' ? 6.5 + rnd() * 4 : 11 + rnd() * 8;
+      const lw = variant === 'poinciana' ? 11 + rnd() * 9 : 16 + rnd() * 14;
+      const lh = variant === 'poinciana' ? 4.5 + rnd() * 3.5 : 8 + rnd() * 6;
 
-      const r = Math.round(28 + radial * 36 + rnd() * 14);
-      const g = Math.round(58 + radial * 54 + rnd() * 18);
-      const b = Math.round(22 + radial * 20 + rnd() * 10);
+      // Natural deep subtropical Live Oak / Poinciana emerald-olive (muted, realistic, never neon!)
+      const r = Math.round(20 + radial * 30 + rnd() * 14);
+      const g = Math.round(44 + radial * 48 + rnd() * 18);
+      const b = Math.round(18 + radial * 18 + rnd() * 10);
       ctx.fillStyle = `rgb(${r},${g},${b})`;
       ctx.beginPath();
       ctx.ellipse(lx, ly, lw, lh, orient, 0, Math.PI * 2);
       ctx.fill();
 
-      // Subtle central leaf vein highlight on outer sunlit leaves
-      if (radial > 0.45 && i % 3 === 0) {
-        ctx.strokeStyle = `rgba(${Math.min(255, r + 26)},${Math.min(255, g + 34)},${Math.min(255, b + 16)},0.45)`;
-        ctx.lineWidth = 1.5;
+      if (radial > 0.45 && i % 4 === 0) {
+        ctx.strokeStyle = `rgba(${Math.min(255, r + 22)},${Math.min(255, g + 28)},${Math.min(255, b + 14)},0.42)`;
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.moveTo(lx - Math.cos(orient) * lw * 0.7, ly - Math.sin(orient) * lw * 0.7);
         ctx.lineTo(lx + Math.cos(orient) * lw * 0.7, ly + Math.sin(orient) * lw * 0.7);
@@ -1983,25 +2033,25 @@ export function createLeafClusterTexture(
       }
     }
 
-    // Delicate scattered tropical floral petal clusters for Poinciana / Bougainvillea / Hibiscus!
+    // Natural subtropical floral sprays blended organically into outer canopy (never cartoon orange blobs!)
     if (variant !== 'oak') {
-      const bloomCount = variant === 'poinciana' ? 95 : 70;
+      const bloomCount = variant === 'poinciana' ? 110 : 85;
       for (let i = 0; i < bloomCount; i++) {
         const a = rnd() * Math.PI * 2;
-        const dist = Math.pow(rnd(), 0.65) * 188;
+        const dist = (0.25 + Math.pow(rnd(), 0.72) * 0.75) * 194;
         const bx = cx + Math.cos(a) * dist;
         const by = cy + Math.sin(a) * dist;
         const petals = 4 + Math.floor(rnd() * 2);
-        const pr = variant === 'poinciana' ? 11 + rnd() * 8 : 13 + rnd() * 9;
+        const pr = variant === 'poinciana' ? 7.5 + rnd() * 5.5 : 9 + rnd() * 6;
         for (let p = 0; p < petals; p++) {
           const pa = (p / petals) * Math.PI * 2 + rnd() * 0.4;
           const v = rnd();
           if (variant === 'poinciana') {
-            ctx.fillStyle = `rgb(${Math.round(198 + v * 48)}, ${Math.round(48 + v * 42)}, ${Math.round(24 + v * 18)})`;
+            ctx.fillStyle = `rgb(${Math.round(176 + v * 46)}, ${Math.round(46 + v * 36)}, ${Math.round(28 + v * 16)})`;
           } else if (variant === 'bougainvillea') {
-            ctx.fillStyle = `rgb(${Math.round(186 + v * 58)}, ${Math.round(34 + v * 36)}, ${Math.round(108 + v * 46)})`;
+            ctx.fillStyle = `rgb(${Math.round(166 + v * 48)}, ${Math.round(32 + v * 30)}, ${Math.round(92 + v * 38)})`;
           } else {
-            ctx.fillStyle = `rgb(${Math.round(225 + v * 28)}, ${Math.round(140 + v * 58)}, ${Math.round(34 + v * 24)})`;
+            ctx.fillStyle = `rgb(${Math.round(196 + v * 34)}, ${Math.round(126 + v * 46)}, ${Math.round(32 + v * 20)})`;
           }
           ctx.beginPath();
           ctx.ellipse(

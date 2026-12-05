@@ -96,20 +96,20 @@ export interface TrafficStepContext {
 const TRAFFIC_MODELS: CarModelKind[] = ['taxi', 'suv', 'ev', 'coupe', 'gt', 'jdm', 'spyder'];
 
 const TRAFFIC_COLORS = [
-  0xeef2f7,
-  0x2254a4,
-  0xd85c18,
-  0x158a64,
-  0xc42848,
-  0xd1a024,
-  0x5842a4,
-  0x1c7a88,
-  0x36404f,
-  0xb9c3cf,
-  0x18253a,
-  0xd4507a,
-  0x26a69a,
-  0xc8a96e,
+  0xeaeef2, // Glacier Pearl White
+  0x222730, // Obsidian Metallic
+  0x9aa2ac, // GT Silver Metallic
+  0x4a525d, // Gunmetal Slate
+  0x1a3454, // Deep Sapphire Blue
+  0x941e28, // Crimson Metallic
+  0xc8cdd4, // Liquid Platinum
+  0x181c22, // Jet Black
+  0x7c7468, // Titanium Bronze
+  0x244238, // British Racing Green
+  0x2c4a6b, // Coastal Steel Blue
+  0x6b2834, // Deep Burgundy
+  0x848b94, // Nardo Grey
+  0xb5a68e, // Warm Champagne
 ];
 
 export const TRAFFIC_RENDER_DIST = 225;
@@ -1391,6 +1391,10 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
             obj.material = tailMat;
           } else if (matName === 'clearlens' || matName.includes('clear lamp')) {
             obj.material = headMat;
+          } else if (matName.includes('tire') || matName.includes('rubber') || matName.includes('tyre')) {
+            obj.material = tireMat;
+          } else if (matName.includes('rim') || matName.includes('alloy') || matName.includes('wheel')) {
+            obj.material = rimMat;
           }
         });
 

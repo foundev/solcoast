@@ -29,12 +29,12 @@ export interface PaintFinish {
 }
 
 export const PAINT_FINISHES: PaintFinish[] = [
-  { name: 'Sunset Coral', hex: 0xe8386b, accentHex: 0xffc6d9, caliperHex: 0xffcf33 },
-  { name: 'Electric Cyan', hex: 0x00b8e6, accentHex: 0xaaf7ff, caliperHex: 0xff3b5c },
-  { name: 'Pearl White', hex: 0xf0f3f8, accentHex: 0xffcf5c, caliperHex: 0xe62e4d },
-  { name: 'Midnight Violet', hex: 0x5624d6, accentHex: 0xff3ea5, caliperHex: 0x38f2ff },
-  { name: 'Art Deco Mint', hex: 0x1fc794, accentHex: 0xd1fff0, caliperHex: 0xffcf33 },
-  { name: 'Solar Gold', hex: 0xe89e1e, accentHex: 0xfff0b3, caliperHex: 0xe62e4d },
+  { name: 'Rosso Corsa', hex: 0xa6121f, accentHex: 0xd8c8be, caliperHex: 0xe6b822 },
+  { name: 'GT Silver Metallic', hex: 0x9aa2ac, accentHex: 0xdde3eb, caliperHex: 0xc81e2b },
+  { name: 'Glacier Pearl', hex: 0xeaeef2, accentHex: 0x262c36, caliperHex: 0xc81e2b },
+  { name: 'Obsidian Metallic', hex: 0x141820, accentHex: 0x9da5b0, caliperHex: 0xe6b822 },
+  { name: 'Biscayne Sapphire', hex: 0x163868, accentHex: 0xc2d0e4, caliperHex: 0xd8a824 },
+  { name: 'Champagne Bronze', hex: 0x9e835c, accentHex: 0xe8dec8, caliperHex: 0xb81d2a },
 ];
 
 /** Exact measured cockpit driver-seat Hips anchor (local to vehicle bodyGroup) for every 3D car model */
@@ -974,14 +974,27 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
   const finish = PAINT_FINISHES[state.paintIndex % PAINT_FINISHES.length];
   const initialColorHex = state.config.customColorHex ?? finish.hex;
 
-  // True high-gloss metallic automotive clearcoat paint reflecting PMREM sky & clouds!
+  // Authentic metallic automotive basecoat + clearcoat finish reflecting HDRI sky & surroundings
   const paintMaterial = new THREE.MeshPhysicalMaterial({
     color: initialColorHex,
-    metalness: 0.72,
-    roughness: 0.14,
+    metalness: 0.58,
+    roughness: 0.17,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.04,
-    envMapIntensity: 1.85,
+    clearcoatRoughness: 0.05,
+    envMapIntensity: 1.65,
+  });
+
+  const alloyRimMat = new THREE.MeshStandardMaterial({
+    color: 0xb8c0ca,
+    metalness: 0.92,
+    roughness: 0.22,
+    envMapIntensity: 1.5,
+  });
+
+  const rubberTireMat = new THREE.MeshStandardMaterial({
+    color: 0x181a1e,
+    metalness: 0.04,
+    roughness: 0.88,
   });
 
   const accentMaterial = new THREE.MeshStandardMaterial({
@@ -1663,12 +1676,27 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
         matName.includes('clear lamp')
       ) {
         obj.material = headlightMaterial;
-      } else if (name === 'trim' || matName === 'carbon_fiber') {
+      } else if (name === 'trim' || matName === 'carbon_fiber' || matName.includes('plastic') || matName.includes('grille')) {
         obj.material = carbonMat;
       } else if (matName === 'metal_chrome' || matName === 'chrome') {
         obj.material = chromeMat;
       } else if (name === 'brakes' || matName.includes('brake caliper')) {
         obj.material = caliperMaterial;
+      } else if (
+        matName.includes('tire') ||
+        matName.includes('tyre') ||
+        matName.includes('rubber') ||
+        name.includes('tire')
+      ) {
+        obj.material = rubberTireMat;
+      } else if (
+        matName.includes('rim') ||
+        matName.includes('alloy') ||
+        matName.includes('wheel') ||
+        matName === 'metal_gray' ||
+        name.includes('rim')
+      ) {
+        obj.material = alloyRimMat;
       }
     });
 
@@ -1720,6 +1748,8 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
     for (const sp of headGlowSprites) sp.material.dispose();
     for (const sp of tailGlowSprites) sp.material.dispose();
     paintMaterial.dispose();
+    alloyRimMat.dispose();
+    rubberTireMat.dispose();
     accentMaterial.dispose();
     caliperMaterial.dispose();
     carbonMat.dispose();

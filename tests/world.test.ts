@@ -378,8 +378,8 @@ describe('Sol Coast World Blueprint', () => {
     }
   });
 
-  it('validates all 14 modular 3D building kit GLBs for glTF integrity, deep hillside foundations, and zero floating ground patios', async () => {
-    expect(BUILDING_KIT_KINDS.length).toBe(14);
+  it('validates all 20 modular 3D building kit GLBs for glTF integrity, deep hillside foundations, and zero floating ground patios', async () => {
+    expect(BUILDING_KIT_KINDS.length).toBe(20);
     const loader = new GLTFLoader();
     const knownSemanticMats = new Set([
       'PBR_Plaster_Wall',
@@ -401,6 +401,12 @@ describe('Sol Coast World Blueprint', () => {
       'Glass_Balcony',
       'Pool_Water',
       'Neon_Accent',
+      'PBR_Weathered_Stucco',
+      'PBR_Corrugated_Metal',
+      'PBR_Awning_Fabric',
+      'PBR_Rust_Metal',
+      'PBR_Shingle_Roof',
+      'Glass_Window_Barred',
     ]);
 
     const decoder = new TextDecoder('ascii');
@@ -460,7 +466,7 @@ describe('Sol Coast World Blueprint', () => {
       expect(maxGroundOutX, `${kind} zero floating ground protrusion X`).toBeLessThanOrEqual(0.35);
       expect(maxGroundOutZ, `${kind} zero floating ground protrusion Z`).toBeLessThanOrEqual(0.35);
     }
-  });
+  }, 20000);
 
   it('seals all 21 unified enterable buildings with watertight corners, clerestory step walls, zero room overlaps, and unified shell masking', () => {
     // Every unified enterable venue must hide its generic placeholder shell in cityBuilder

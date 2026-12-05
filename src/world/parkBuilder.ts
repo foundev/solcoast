@@ -411,7 +411,10 @@ export function buildRebootedParks(
 
   const parkY = SIDEWALK_HEIGHT;
 
-  /** Places an organic crossed-card botanical foliage tuft (3 intersecting angled alpha leaf cards!). */
+  /**
+   * Places a dense volumetric botanical foliage cluster (5 intersecting angled curved cards)
+   * so tree canopies look full, rounded, and natural from every street & aerial angle!
+   */
   const addFoliageTuft = (
     cardKey: 'oakCard' | 'poincianaCard' | 'bougainvilleaCard' | 'hibiscusCard' | 'fernCard',
     cx: number,
@@ -421,23 +424,33 @@ export function buildRebootedParks(
     seed: number,
     horizontalCap = true,
   ) => {
-    const planes = horizontalCap ? 3 : 2;
+    const planes = horizontalCap ? 5 : 3;
     for (let p = 0; p < planes; p++) {
-      const g = new THREE.PlaneGeometry(size, size);
-      if (p === 2) {
-        // Slightly tilted horizontal canopy leaf card so top-down & elevated views look lush & leafy!
-        g.rotateX(-Math.PI * 0.44 + ((seed * 37) % 10) * 0.015);
+      const g = new THREE.PlaneGeometry(size, size, 2, 2);
+      // Slight dome curvature on each card eliminates flat cardboard edge glare!
+      const pos = g.attributes.position;
+      for (let vi = 0; vi < pos.count; vi++) {
+        const px = pos.getX(vi) / (size * 0.5);
+        const py = pos.getY(vi) / (size * 0.5);
+        pos.setZ(vi, -(px * px + py * py) * size * 0.14);
+      }
+      g.computeVertexNormals();
+      if (p === 4) {
+        g.rotateX(-Math.PI * 0.46 + ((seed * 37) % 10) * 0.014);
         g.rotateY(seed * 1.7);
+      } else if (p === 3) {
+        g.rotateX(-Math.PI * 0.28);
+        g.rotateY(seed * 0.9 + 1.1);
       } else {
-        g.rotateX(((p === 0 ? 1 : -1) * 0.24) + (((seed + p) * 19) % 7 - 3) * 0.04);
-        g.rotateY(seed * 1.3 + (p * Math.PI) / 2);
+        g.rotateX(((p % 2 === 0 ? 1 : -1) * 0.26) + (((seed + p) * 19) % 7 - 3) * 0.05);
+        g.rotateY(seed * 1.3 + (p * Math.PI) / 3);
       }
       g.translate(cx, cy, cz);
       b.push(cardKey, g);
     }
   };
 
-  // Reusable architectural & botanical builders
+  // Reusable architectural & botanical builders — gnarled multi-level Live Oaks & umbrella Royal Poincianas!
   const addSculptedShadeTree = (
     tx: number,
     tz: number,
@@ -446,43 +459,67 @@ export function buildRebootedParks(
     seed = 1,
   ) => {
     const ty = getTerrainHeight(tx, tz) + SIDEWALK_HEIGHT;
-    const trunkH = 3.1 * scale;
-    // Deep root-flared fissured bark trunk anchored 1.2m below terrain (zero hillside float!)
-    b.cyl('bark', 0.24 * scale, 0.44 * scale, trunkH + 1.2, 8, tx, ty + (trunkH - 1.2) * 0.5, tz);
+    const trunkH = 3.2 * scale;
+    // Root-flared gnarled trunk anchored 1.2m below terrain (zero hillside float!)
+    b.cyl('bark', 0.26 * scale, 0.54 * scale, trunkH + 1.2, 10, tx, ty + (trunkH - 1.2) * 0.5, tz);
+    // Exposed surface buttress root flares around trunk base
+    for (let r = 0; r < 4; r++) {
+      const ra = (r / 4) * Math.PI * 2 + seed * 0.5;
+      const rg = new THREE.CylinderGeometry(0.08 * scale, 0.20 * scale, 1.05 * scale, 6);
+      rg.rotateZ(-0.92);
+      rg.rotateY(-ra);
+      rg.translate(tx + Math.cos(ra) * 0.36 * scale, ty + 0.14 * scale, tz + Math.sin(ra) * 0.36 * scale);
+      b.push('bark', rg);
+    }
 
     const cardKey = species === 'poinciana' ? 'poincianaCard' : 'oakCard';
 
-    // 5 spreading gnarled structural boughs + secondary forks + layered alpha-tested leaf-sprig cards!
-    const limbCount = 5;
+    // 6 spreading gnarled primary boughs + 12 secondary fork twigs + rich multi-layered canopy dome!
+    const limbCount = 6;
     for (let i = 0; i < limbCount; i++) {
       const ang = (i / limbCount) * Math.PI * 2 + seed * 0.73;
-      const limbLen = (2.7 + (i % 2) * 0.6) * scale;
-      const lx = tx + Math.cos(ang) * limbLen * 0.46;
-      const lz = tz + Math.sin(ang) * limbLen * 0.46;
+      const limbLen = (2.8 + (i % 2) * 0.65) * scale;
+      const lx = tx + Math.cos(ang) * limbLen * 0.44;
+      const lz = tz + Math.sin(ang) * limbLen * 0.44;
       const ly = ty + trunkH + limbLen * 0.26;
-      const tilt = 0.74 + (i % 2) * 0.14;
-      const g = new THREE.CylinderGeometry(0.09 * scale, 0.2 * scale, limbLen, 6);
+      const tilt = (species === 'poinciana' ? 0.88 : 0.76) + (i % 2) * 0.12;
+      const g = new THREE.CylinderGeometry(0.10 * scale, 0.22 * scale, limbLen, 7);
       g.rotateZ(-tilt);
       g.rotateY(-ang);
       g.translate(lx, ly, lz);
       b.push('bark', g);
 
-      // Tip foliage cluster (crossed alpha-cutout leafy branch cards — real jagged leaf edges!)
-      const tipX = tx + Math.cos(ang) * limbLen * 0.92;
-      const tipZ = tz + Math.sin(ang) * limbLen * 0.92;
-      const tipY = ty + trunkH + limbLen * 0.62;
-      addFoliageTuft(cardKey, tipX, tipY, tipZ, (3.2 + (i % 2) * 0.5) * scale, seed * 11 + i * 7, true);
+      // Secondary upper fork branch
+      const tipX = tx + Math.cos(ang) * limbLen * 0.86;
+      const tipZ = tz + Math.sin(ang) * limbLen * 0.86;
+      const tipY = ty + trunkH + limbLen * 0.54;
+      for (const side of [-1, 1]) {
+        const subAng = ang + side * 0.46;
+        const subLen = 1.65 * scale;
+        const sg = new THREE.CylinderGeometry(0.05 * scale, 0.10 * scale, subLen, 6);
+        sg.rotateZ(-0.62);
+        sg.rotateY(-subAng);
+        sg.translate(
+          tipX + Math.cos(subAng) * subLen * 0.38,
+          tipY + subLen * 0.32,
+          tipZ + Math.sin(subAng) * subLen * 0.38,
+        );
+        b.push('bark', sg);
 
-      // Mid-limb secondary foliage tuft filling canopy volume naturally
-      const midX = tx + Math.cos(ang + 0.32) * limbLen * 0.56;
-      const midZ = tz + Math.sin(ang + 0.32) * limbLen * 0.56;
-      const midY = ty + trunkH + limbLen * 0.82;
-      addFoliageTuft(cardKey, midX, midY, midZ, 2.9 * scale, seed * 17 + i * 5, true);
+        const fx = tipX + Math.cos(subAng) * subLen * 0.75;
+        const fz = tipZ + Math.sin(subAng) * subLen * 0.75;
+        const fy = tipY + subLen * 0.55;
+        addFoliageTuft(cardKey, fx, fy, fz, (2.75 + (i % 2) * 0.35) * scale, seed * 11 + i * 7 + side * 3, true);
+      }
+
+      // Mid-bough lush under-canopy foliage
+      addFoliageTuft('oakCard', tipX * 0.6 + tx * 0.4, tipY + 0.55 * scale, tipZ * 0.6 + tz * 0.4, 2.8 * scale, seed * 17 + i * 5, true);
     }
 
-    // Upper central leafy crown unifying the shade tree with organic dappled sky gaps!
-    addFoliageTuft(cardKey, tx, ty + trunkH + 2.55 * scale, tz, 3.8 * scale, seed * 23, true);
-    addFoliageTuft('oakCard', tx + 0.35 * scale, ty + trunkH + 2.05 * scale, tz - 0.3 * scale, 3.1 * scale, seed * 29, true);
+    // Full sunlit upper umbrella dome unifying the canopy naturally
+    addFoliageTuft(cardKey, tx, ty + trunkH + 2.65 * scale, tz, 3.8 * scale, seed * 23, true);
+    addFoliageTuft(cardKey, tx + 0.9 * scale, ty + trunkH + 2.25 * scale, tz - 0.6 * scale, 3.1 * scale, seed * 29, true);
+    addFoliageTuft('oakCard', tx - 0.8 * scale, ty + trunkH + 2.15 * scale, tz + 0.7 * scale, 3.0 * scale, seed * 37, true);
   };
 
   const addParkGlobeLamp = (lx: number, lz: number, height = 3.8) => {

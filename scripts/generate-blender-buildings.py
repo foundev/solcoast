@@ -32,6 +32,7 @@ def clear_scene():
 
 def make_mat(name, base_color, roughness=0.5, metallic=0.0, emission=None, emission_strength=0.0, coat=0.0, alpha=1.0):
     mat = bpy.data.materials.new(name=name)
+    mat.use_nodes = True
     bsdf = mat.node_tree.nodes.get("Principled BSDF")
     bsdf.inputs["Base Color"].default_value = (*base_color, 1.0)
     bsdf.inputs["Roughness"].default_value = roughness
@@ -295,18 +296,18 @@ def export_building_glb(filename):
 # Footprint b-108: width=14.7 (X), depth=22.4 (Y), Ocean Drive front = +X (+7.35)
 def build_hotel_solaire():
     clear_scene()
-    stucco_cream = make_mat("PBR_Plaster_Cream", (0.98, 0.93, 0.88), roughness=0.72)
-    stucco_coral = make_mat("PBR_Plaster_Coral", (0.98, 0.75, 0.78), roughness=0.72)
-    marble = make_mat("PBR_Marble_Lobby", (0.95, 0.91, 0.85), roughness=0.22, coat=0.5)
-    brass = make_mat("Metal_Brass", (0.90, 0.72, 0.30), roughness=0.20, metallic=0.94)
-    dark_bronze = make_mat("Metal_Bronze", (0.18, 0.15, 0.14), roughness=0.32, metallic=0.82)
-    warm_glass = make_mat("Glass_Warm_Hotel", (0.72, 0.88, 0.98), roughness=0.06, metallic=0.12, emission=(1.0, 0.82, 0.52), emission_strength=0.35, coat=1.0, alpha=0.34)
-    lobby_glass = make_mat("Glass_Lobby_Hotel", (0.76, 0.90, 0.98), roughness=0.04, metallic=0.08, emission=(1.0, 0.85, 0.58), emission_strength=0.30, coat=1.0, alpha=0.28)
-    interior_glow = make_mat("Interior_Warm_Hotel", (0.98, 0.88, 0.72), roughness=0.55, emission=(1.0, 0.82, 0.52), emission_strength=0.95)
-    neon_pink = make_mat("Neon_Pink", (1.0, 0.36, 0.65), roughness=0.1, emission=(1.0, 0.32, 0.62), emission_strength=3.5)
-    neon_cyan = make_mat("Neon_Cyan", (0.18, 0.94, 1.0), roughness=0.1, emission=(0.15, 0.92, 1.0), emission_strength=3.2)
-    carpet = make_mat("Fabric_Carpet", (0.58, 0.08, 0.16), roughness=0.88)
-    balcony_glass = make_mat("Glass_Railing", (0.72, 0.90, 0.96), roughness=0.08, metallic=0.1, alpha=0.36, coat=1.0)
+    stucco_cream = make_mat("PBR_Plaster_Cream", (0.91, 0.86, 0.78), roughness=0.82)
+    stucco_coral = make_mat("PBR_Plaster_Coral", (0.76, 0.56, 0.50), roughness=0.78)
+    marble = make_mat("PBR_Marble_Lobby", (0.88, 0.84, 0.76), roughness=0.34, coat=0.35)
+    brass = make_mat("Metal_Brass", (0.78, 0.62, 0.28), roughness=0.26, metallic=0.92)
+    dark_bronze = make_mat("Metal_Bronze", (0.16, 0.14, 0.13), roughness=0.36, metallic=0.78)
+    warm_glass = make_mat("Glass_Warm_Hotel", (0.20, 0.28, 0.36), roughness=0.06, metallic=0.22, emission=(0.95, 0.76, 0.46), emission_strength=0.22, coat=1.0, alpha=0.52)
+    lobby_glass = make_mat("Glass_Lobby_Hotel", (0.22, 0.30, 0.38), roughness=0.05, metallic=0.18, emission=(0.95, 0.80, 0.52), emission_strength=0.20, coat=1.0, alpha=0.42)
+    interior_glow = make_mat("Interior_Warm_Hotel", (0.76, 0.66, 0.52), roughness=0.65, emission=(0.92, 0.74, 0.46), emission_strength=0.45)
+    neon_pink = make_mat("Neon_Pink", (0.90, 0.46, 0.54), roughness=0.2, emission=(0.92, 0.46, 0.54), emission_strength=1.4)
+    neon_cyan = make_mat("Neon_Cyan", (0.38, 0.76, 0.82), roughness=0.2, emission=(0.38, 0.76, 0.82), emission_strength=1.3)
+    carpet = make_mat("Fabric_Carpet", (0.42, 0.08, 0.12), roughness=0.92)
+    balcony_glass = make_mat("Glass_Railing", (0.26, 0.42, 0.50), roughness=0.08, metallic=0.18, alpha=0.48, coat=1.0)
 
     w, d = 14.5, 22.2
     front_x = w * 0.5  # +7.25
@@ -598,17 +599,17 @@ def build_cafe_habana():
 # Footprint b-43: width=24.0 (X), depth=24.2 (Y), Wynwood Arts front = -X (-12.0)
 def build_wynwood_gallery():
     clear_scene()
-    white_concrete = make_mat("PBR_Plaster_MuseumWhite", (0.95, 0.96, 0.98), roughness=0.62)
-    arch_concrete = make_mat("PBR_Concrete_Museum", (0.64, 0.66, 0.70), roughness=0.68)
-    black_steel = make_mat("Metal_BlackSteel", (0.09, 0.10, 0.13), roughness=0.30, metallic=0.85)
-    chrome = make_mat("Metal_ChromeArt", (0.94, 0.96, 0.99), roughness=0.06, metallic=0.99)
-    gallery_glass = make_mat("Glass_GalleryBright", (0.82, 0.93, 1.0), roughness=0.04, metallic=0.08, emission=(0.98, 0.94, 0.85), emission_strength=0.28, coat=1.0, alpha=0.30)
-    skylight_glass = make_mat("Glass_Skylight", (0.80, 0.93, 1.0), roughness=0.06, emission=(0.75, 0.88, 1.0), emission_strength=0.25, coat=1.0, alpha=0.34)
-    gallery_interior = make_mat("Interior_GalleryWhite", (0.96, 0.95, 0.92), roughness=0.5, emission=(1.0, 0.96, 0.88), emission_strength=0.85)
-    neon_gold = make_mat("Neon_GalleryGold", (1.0, 0.80, 0.25), roughness=0.1, emission=(1.0, 0.80, 0.25), emission_strength=3.2)
-    mural_magenta = make_mat("Art_MuralMagenta", (0.95, 0.18, 0.55), roughness=0.45)
-    mural_cyan = make_mat("Art_MuralCyan", (0.12, 0.85, 0.95), roughness=0.45)
-    mural_gold = make_mat("Art_MuralGold", (1.0, 0.76, 0.16), roughness=0.45)
+    white_concrete = make_mat("PBR_Plaster_MuseumWhite", (0.86, 0.85, 0.82), roughness=0.80)
+    arch_concrete = make_mat("PBR_Concrete_Museum", (0.52, 0.53, 0.55), roughness=0.84)
+    black_steel = make_mat("Metal_BlackSteel", (0.10, 0.11, 0.13), roughness=0.36, metallic=0.82)
+    chrome = make_mat("Metal_ChromeArt", (0.86, 0.88, 0.92), roughness=0.12, metallic=0.95)
+    gallery_glass = make_mat("Glass_GalleryBright", (0.24, 0.32, 0.38), roughness=0.05, metallic=0.18, emission=(0.94, 0.88, 0.78), emission_strength=0.18, coat=1.0, alpha=0.42)
+    skylight_glass = make_mat("Glass_Skylight", (0.26, 0.36, 0.44), roughness=0.06, emission=(0.70, 0.82, 0.94), emission_strength=0.16, coat=1.0, alpha=0.45)
+    gallery_interior = make_mat("Interior_GalleryWhite", (0.82, 0.80, 0.76), roughness=0.65, emission=(0.96, 0.90, 0.80), emission_strength=0.42)
+    neon_gold = make_mat("Neon_GalleryGold", (0.88, 0.68, 0.28), roughness=0.22, emission=(0.88, 0.68, 0.28), emission_strength=1.5)
+    mural_magenta = make_mat("Art_MuralMagenta", (0.64, 0.22, 0.28), roughness=0.78)
+    mural_cyan = make_mat("Art_MuralCyan", (0.20, 0.48, 0.56), roughness=0.78)
+    mural_gold = make_mat("Art_MuralGold", (0.78, 0.58, 0.22), roughness=0.76)
 
     w, d = 23.6, 23.8
     front_x = -w * 0.5  # -11.8

@@ -1167,14 +1167,14 @@ export function isPointOnRoad(
   return false;
 }
 
-const ART_DECO_WALLS = [0xf4d6df, 0xd4ece4, 0xd4e8f4, 0xf6ebd4, 0xe7dcf0, 0xf4dfcd];
-const ART_DECO_ACCENTS = [0xd96688, 0x3ba8b8, 0xd99b4e, 0x4ba88a, 0x9b6eb8];
-const NEON_COLORS = [0xff2e93, 0x00f0ff, 0xffc83d, 0x52ffaa, 0xc35cff];
-const SKYSCRAPER_WALLS = [0x264258, 0x2d5068, 0x1e354a, 0x345870, 0x2a4960];
-const VILLA_WALLS = [0xf6f2ea, 0xfaf4ea, 0xedf2f4];
-const MEDITERRANEAN_WALLS = [0xf0d9be, 0xebc4a2, 0xf3e4ce, 0xe5b89e, 0xefd5ae];
-const TERRACOTTA_ROOFS = [0xc25435, 0xb5482c, 0xcf633e, 0xa84126];
-const RESORT_WALLS = [0xf2f7fb, 0xeaf4f8, 0xf7f9fc];
+const ART_DECO_WALLS = [0xebe0d4, 0xd8dfd8, 0xe8d8cf, 0xede6d8, 0xdfd8cf, 0xe5d6c5];
+const ART_DECO_ACCENTS = [0xb56b6e, 0x467e85, 0xb88c54, 0x4a7f6d, 0x7c667f];
+const NEON_COLORS = [0xe85a8e, 0x3ecae0, 0xebb95a, 0x56c89a, 0x9b72d4];
+const SKYSCRAPER_WALLS = [0x3b4958, 0x455362, 0x2f3b48, 0x4d5966, 0x384452];
+const VILLA_WALLS = [0xf0ece3, 0xede6da, 0xe6e8e8];
+const MEDITERRANEAN_WALLS = [0xe2ccb2, 0xd9b898, 0xe6d6c0, 0xd4ad8e, 0xdfc6a4];
+const TERRACOTTA_ROOFS = [0xa84c32, 0x9c422a, 0xb55939, 0x8f3a23];
+const RESORT_WALLS = [0xeaeef2, 0xe4eaee, 0xefece6];
 const MURAL_SEEDS = [0x110000, 0x110001, 0x110002, 0x110003];
 
 export function createCityBlueprint(): CityBlueprint {
@@ -2489,7 +2489,7 @@ export function createCityBlueprint(): CityBlueprint {
 
   // 7. Beach lifeguard towers & umbrellas following the curving shoreline
   const lifeguardZs = [-95, 10, 105];
-  const lifeguardColors = [0xff6f9c, 0x3ce8f5, 0xffd166];
+  const lifeguardColors = [0xc26e5c, 0x4b7e86, 0xc9a86a];
   lifeguardZs.forEach((z, idx) => {
     const x = getShorelineX(z) - 14.5;
     beachProps.push({
@@ -2502,7 +2502,7 @@ export function createCityBlueprint(): CityBlueprint {
     });
   });
 
-  const umbrellaColors = [0xff5e8e, 0x2cf3ff, 0xffcf5c, 0x46f7b4, 0xffffff];
+  const umbrellaColors = [0x264b68, 0x9c4836, 0xc8b48c, 0x3b6354, 0xe8e2d5];
   for (let z = -150; z <= 135; z += 22) {
     if (Math.abs(z - SOUTH_PIER.centerZ) < 18) continue;
     const shore = getShorelineX(z);
@@ -2729,7 +2729,7 @@ export function createCityBlueprint(): CityBlueprint {
   }
 
   // 10e. Ocean Drive Sidewalk Cafés & Boardwalk Bougainvillea Stone Planters
-  const cafeColors = [0xff5e8e, 0x22d3ee, 0xf59e0b, 0x34d399];
+  const cafeColors = [0x24463c, 0x8f4030, 0x283e56, 0xc8b99e];
   for (let z = -155; z <= 125; z += 26) {
     if (STREET_ZS.some((sz) => Math.abs(z - sz) < 16)) continue;
     // Skip right in front of Hotel Solaire entrance (z = -62.0)
@@ -2923,13 +2923,13 @@ export function createCityBlueprint(): CityBlueprint {
   // 10n. Club Neon Rear VIP Parking Lot & North Valet Lot: Drivable 3D Nightclub Cars, Floodlight Poles & Entrance Arch!
   //      (Spawned as live drivable VehicleStates in main.ts so players can hop into & drive every VIP lot car!)
   const parkedLotCars: ParkedLotCarSpec[] = [
-    { x: 56.6, y: SIDEWALK_HEIGHT + 0.02, z: -87.0, yaw: -Math.PI * 0.5, modelKind: 'gt', paintHex: 0xff2e93 },
-    { x: 56.6, y: SIDEWALK_HEIGHT + 0.02, z: -75.0, yaw: -Math.PI * 0.5, modelKind: 'spyder', paintHex: 0x2cf3ff },
-    { x: 56.6, y: SIDEWALK_HEIGHT + 0.02, z: -63.0, yaw: -Math.PI * 0.5, modelKind: 'suv', paintHex: 0x161824 },
-    { x: 56.6, y: SIDEWALK_HEIGHT + 0.02, z: -36.5, yaw: -Math.PI * 0.5, modelKind: 'jdm', paintHex: 0xa855f7 },
-    { x: 33.4, y: SIDEWALK_HEIGHT + 0.02, z: -53.0, yaw: Math.PI * 0.5, modelKind: 'coupe', paintHex: 0xffcf5c },
-    { x: 33.4, y: SIDEWALK_HEIGHT + 0.02, z: -45.0, yaw: Math.PI * 0.5, modelKind: 'ev', paintHex: 0xe6edf5 },
-    { x: 10.0, y: SIDEWALK_HEIGHT + 0.02, z: -93.6, yaw: Math.PI, modelKind: 'gt', paintHex: 0x141a2b },
+    { x: 56.6, y: SIDEWALK_HEIGHT + 0.02, z: -87.0, yaw: -Math.PI * 0.5, modelKind: 'gt', paintHex: 0x9c1622 },
+    { x: 56.6, y: SIDEWALK_HEIGHT + 0.02, z: -75.0, yaw: -Math.PI * 0.5, modelKind: 'spyder', paintHex: 0xa2aab4 },
+    { x: 56.6, y: SIDEWALK_HEIGHT + 0.02, z: -63.0, yaw: -Math.PI * 0.5, modelKind: 'suv', paintHex: 0x161922 },
+    { x: 56.6, y: SIDEWALK_HEIGHT + 0.02, z: -36.5, yaw: -Math.PI * 0.5, modelKind: 'jdm', paintHex: 0x1e385c },
+    { x: 33.4, y: SIDEWALK_HEIGHT + 0.02, z: -53.0, yaw: Math.PI * 0.5, modelKind: 'coupe', paintHex: 0x9e845c },
+    { x: 33.4, y: SIDEWALK_HEIGHT + 0.02, z: -45.0, yaw: Math.PI * 0.5, modelKind: 'ev', paintHex: 0xe8ecf0 },
+    { x: 10.0, y: SIDEWALK_HEIGHT + 0.02, z: -93.6, yaw: Math.PI, modelKind: 'gt', paintHex: 0x1a382c },
   ];
   // Parking lot floodlight poles & VIP Parking entrance arch columns
   for (const [lx, lz] of [
@@ -3019,7 +3019,7 @@ export function createCityBlueprint(): CityBlueprint {
   // 10o-2. Curbside Parallel Parking Bays (painted white T-marks along street edges) + Solar Parking Meters + Drivable Parked Cars!
   const parkingAvenues = [70, -20, -110, -200, -290, -380]; // Collins, Neon, Biscayne, Wynwood, Palm Grove, Coral Way
   const streetCarModels: ParkedLotCarSpec['modelKind'][] = ['coupe', 'ev', 'suv', 'jdm', 'gt', 'spyder'];
-  const streetCarPaints = [0xe8eef5, 0x1e293b, 0x2563eb, 0xdc2626, 0x10b981, 0xf59e0b, 0x64748b, 0x0ea5e9, 0x7c3aed, 0xf97316];
+  const streetCarPaints = [0xe8ecf0, 0x1e242e, 0x243f60, 0x8c2028, 0x22463a, 0x9c8258, 0x626a74, 0xa8b0ba, 0x383d46, 0x7a4834];
   let curbCarSeed = 0;
 
   for (const ax of parkingAvenues) {
@@ -3088,7 +3088,7 @@ export function createCityBlueprint(): CityBlueprint {
 
   // 10o-3. Sidewalk Restaurant Terraces (teak deck, planter rail, tables, chairs, umbrellas & warm night lanterns!)
   //        Placed along building frontages (±13.3m from avenue center) across ALL vibrant dining districts!
-  const terraceColors = [0xff5e8e, 0x22d3ee, 0xf59e0b, 0x34d399, 0xe76f51, 0x3a86ff];
+  const terraceColors = [0x24483e, 0x8c3f2f, 0xc8b89a, 0x273d56, 0x6b4b34, 0x38524a];
   const diningAvenues = [140, 70, -20, -110, -200, -290, -380];
   let terraceIdx = 0;
   for (const ax of diningAvenues) {
