@@ -348,6 +348,8 @@ export interface LoadedGameAssets {
   clonePoliceCar: (kind: PoliceVehicleModelKind) => THREE.Group | null;
   clonePoliceHelicopter: () => THREE.Group | null;
   cloneBoatModel: (kind: BoatModelKind) => THREE.Group | null;
+  /** Releases one-shot GLTF template wrappers after boot while keeping carGltfs intact for vehicle hijacking. */
+  releasePostBootTemplates: () => void;
 }
 
 // Curated Miami coastal & streetwear palettes to give 50+ distinct pedestrian looks
@@ -500,6 +502,150 @@ function getSharedPedAccessories() {
   return sharedPedAcc;
 }
 
+function closeTextureImage(tex: THREE.Texture | null | undefined): void {
+  if (!tex) return;
+  const img = tex.image as { close?: () => void; width?: number; height?: number } | undefined;
+  if (img && typeof img.close === 'function') {
+    try {
+      img.close();
+    } catch {
+      // already closed
+    }
+  } else if (typeof HTMLCanvasElement !== 'undefined' && img instanceof HTMLCanvasElement) {
+    img.width = 0;
+    img.height = 0;
+  }
+}
+
+/**
+ * Downscales a THREE.Texture in place on memory-constrained mobile hosts (e.g. iPhone Safari),
+ * converting the resized result into an ImageBitmap and immediately releasing the temporary
+ * <canvas> backing store + original full-res ImageBitmap so iOS WebKit's strict Canvas pool
+ * and GPU VRAM stay far below JetSam limits.
+ */
+async function downscaleTextureInPlace(tex: THREE.Texture, maxSize: number): Promise<void> {
+  if (maxSize <= 0 || typeof document === 'undefined') return;
+  const img = tex.image as
+    | (CanvasImageSource & { width?: number; height?: number; close?: () => void })
+    | undefined;
+  if (!img || typeof img.width !== 'number' || typeof img.height !== 'number') return;
+  if (img.width <= maxSize && img.height <= maxSize) return;
+
+  const scale = maxSize / Math.max(img.width, img.height);
+  const cw = Math.max(32, Math.round(img.width * scale));
+  const ch = Math.max(32, Math.round(img.height * scale));
+  const c = document.createElement('canvas');
+  c.width = cw;
+  c.height = ch;
+  const ctx = c.getContext('2d');
+  if (!ctx) {
+    c.width = 0;
+    c.height = 0;
+    return;
+  }
+
+  const needsFlip = tex.flipY;
+  if (needsFlip) {
+    // Pre-flip into the canvas so ImageBitmap uploads with flipY = false cleanly on all WebGL/Safari builds
+    ctx.translate(0, ch);
+    ctx.scale(1, -1);
+  }
+  ctx.drawImage(img, 0, 0, cw, ch);
+
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bmp = await createImageBitmap(c);
+      c.width = 0;
+      c.height = 0;
+      if (typeof img.close === 'function') {
+        try {
+          img.close();
+        } catch {
+          // ignore
+        }
+      }
+      tex.image = bmp;
+      tex.flipY = false;
+      tex.needsUpdate = true;
+      return;
+    } catch {
+      // Fall through to canvas fallback below
+    }
+  }
+
+  if (needsFlip) {
+    // Canvas fallback will use WebGL UNPACK_FLIP_Y_WEBGL = true, so redraw unflipped
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.drawImage(img, 0, 0, cw, ch);
+  }
+  tex.image = c;
+  tex.needsUpdate = true;
+}
+
+/**
+ * Downscales all embedded GLB textures on memory-constrained phones (e.g. iPhone Safari).
+ * Optionally strips secondary detail maps (normal/roughness/metalness/ao) on small props
+ * where albedo alone looks clean on a phone screen while reclaiming hundreds of MB of VRAM.
+ */
+async function downscaleGltfTextures(
+  root: THREE.Object3D,
+  maxSize: number,
+  stripSecondaryMaps = false,
+): Promise<void> {
+  if (maxSize <= 0 || typeof document === 'undefined') return;
+  const toDownscale = new Set<THREE.Texture>();
+  const toDispose = new Set<THREE.Texture>();
+
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const raw of mats) {
+      if (!(raw instanceof THREE.MeshStandardMaterial)) continue;
+      if (raw.map) toDownscale.add(raw.map);
+      if (raw.emissiveMap) toDownscale.add(raw.emissiveMap);
+      if (raw.aoMap) {
+        // AO maps double texture memory with minimal visual gain on phones
+        toDispose.add(raw.aoMap);
+        raw.aoMap = null;
+      }
+      if (stripSecondaryMaps) {
+        if (raw.normalMap) {
+          toDispose.add(raw.normalMap);
+          raw.normalMap = null;
+        }
+        if (raw.roughnessMap) {
+          toDispose.add(raw.roughnessMap);
+          raw.roughnessMap = null;
+        }
+        if (raw.metalnessMap) {
+          toDispose.add(raw.metalnessMap);
+          raw.metalnessMap = null;
+        }
+        if (raw.bumpMap) {
+          toDispose.add(raw.bumpMap);
+          raw.bumpMap = null;
+        }
+      } else {
+        if (raw.normalMap) toDownscale.add(raw.normalMap);
+        if (raw.roughnessMap) toDownscale.add(raw.roughnessMap);
+        if (raw.metalnessMap) toDownscale.add(raw.metalnessMap);
+        if (raw.bumpMap) toDownscale.add(raw.bumpMap);
+      }
+    }
+  });
+
+  // Never dispose a texture that is still referenced as an albedo/emissive map on another material
+  for (const t of toDispose) {
+    if (toDownscale.has(t)) continue;
+    closeTextureImage(t);
+    t.dispose();
+  }
+  for (const t of toDownscale) {
+    await downscaleTextureInPlace(t, maxSize);
+  }
+}
+
 function loadTexture(
   loader: THREE.TextureLoader,
   url: string,
@@ -512,36 +658,16 @@ function loadTexture(
     loader.load(
       url,
       (tex) => {
-        // On memory-constrained phones (e.g. iPhone Safari), downscale 1K PBR JPEGs to 512px
-        // immediately so 66 PBR maps use ~85 MB GPU RAM instead of ~350 MB!
-        const img = tex.image as (HTMLImageElement & { width?: number; height?: number }) | undefined;
-        if (
-          maxSize > 0 &&
-          img &&
-          typeof img.width === 'number' &&
-          typeof img.height === 'number' &&
-          (img.width > maxSize || img.height > maxSize) &&
-          typeof document !== 'undefined'
-        ) {
-          const scale = maxSize / Math.max(img.width, img.height);
-          const cw = Math.max(64, Math.round(img.width * scale));
-          const ch = Math.max(64, Math.round(img.height * scale));
-          const c = document.createElement('canvas');
-          c.width = cw;
-          c.height = ch;
-          const ctx = c.getContext('2d');
-          if (ctx) {
-            ctx.drawImage(img, 0, 0, cw, ch);
-            tex.image = c;
-            tex.needsUpdate = true;
-          }
-        }
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.RepeatWrapping;
         tex.repeat.set(repeatX, repeatY);
         tex.anisotropy = maxSize > 0 ? 2 : 8;
         if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
-        resolve(tex);
+        if (maxSize > 0) {
+          void downscaleTextureInPlace(tex, maxSize).then(() => resolve(tex));
+        } else {
+          resolve(tex);
+        }
       },
       undefined,
       reject,
@@ -1064,7 +1190,13 @@ export async function loadGameAssets(
           new Promise<GLTF | null>((resolve) => {
             gltfLoader.load(
               url,
-              (gltf) => resolve(gltf),
+              (gltf) => {
+                if (maxTextureSize > 0) {
+                  void downscaleGltfTextures(gltf.scene, maxTextureSize, false).then(() => resolve(gltf));
+                } else {
+                  resolve(gltf);
+                }
+              },
               undefined,
               (err) => {
                 console.warn(`[SolCoast] Could not load GLB ${url}, using fallback.`, err);
@@ -1315,7 +1447,7 @@ export async function loadGameAssets(
     return { scene: cloned, animations: mocapClips, preferredWalkClip };
   };
 
-  return {
+  const loadedAssets: LoadedGameAssets = {
     ferrariGltf,
     carGltfs,
     boatGltfs,
@@ -1382,7 +1514,19 @@ export async function loadGameAssets(
       if (!g) return null;
       return g.scene.clone(true);
     },
+    releasePostBootTemplates() {
+      for (const k of Object.keys(boatGltfs) as BoatModelKind[]) {
+        delete boatGltfs[k];
+      }
+      for (const k of Object.keys(staffGltfs) as NpcUniformKind[]) {
+        delete staffGltfs[k];
+      }
+      pedestrianGltfs.length = 0;
+      loadedAssets.protagonistGltf = null;
+      loadedAssets.ferrariGltf = null;
+    },
   };
+  return loadedAssets;
 }
 
 export type InteriorTextureKey =
@@ -1441,11 +1585,13 @@ export async function loadInteriorPropAssets(
   onItemLoaded?: AssetProgressCallback,
   sharedDracoLoader?: DRACOLoader,
   concurrency = 8,
+  maxTextureSize = 0,
 ): Promise<Map<InteriorPropKind, THREE.Group>> {
   const gltfLoader = new GLTFLoader();
   const ownsDraco = !sharedDracoLoader;
   const dracoLoader = sharedDracoLoader ?? createSharedDracoLoader();
   gltfLoader.setDRACOLoader(dracoLoader);
+  const propTexCap = maxTextureSize > 0 ? Math.min(maxTextureSize, 128) : 0;
 
   const loadOne = (kind: InteriorPropKind): Promise<[InteriorPropKind, THREE.Group | null]> =>
     new Promise((resolve) => {
@@ -1458,8 +1604,15 @@ export async function loadInteriorPropAssets(
               obj.receiveShadow = false;
             }
           });
-          onItemLoaded?.('Furnishing hotels, clubs & beachfront props…');
-          resolve([kind, gltf.scene]);
+          const finish = () => {
+            onItemLoaded?.('Furnishing hotels, clubs & beachfront props…');
+            resolve([kind, gltf.scene]);
+          };
+          if (propTexCap > 0) {
+            void downscaleGltfTextures(gltf.scene, propTexCap, true).then(finish);
+          } else {
+            finish();
+          }
         },
         undefined,
         (err) => {

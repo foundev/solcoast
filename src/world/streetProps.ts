@@ -1121,7 +1121,18 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
   return {
     root,
     applyPhotoTextures(textures: LoadedGameAssets['textures']) {
-      // Upgrade all 64 city block sidewalks & granite curbs from synthetic canvas fills to real 1K Poly Haven PBR!
+      const disposedFallback = new Set<THREE.Texture>();
+      const releaseOld = (tex: THREE.Texture | null | undefined, replacement: THREE.Texture) => {
+        if (!tex || tex === replacement || disposedFallback.has(tex)) return;
+        disposedFallback.add(tex);
+        const img = tex.image as unknown;
+        if (typeof HTMLCanvasElement !== 'undefined' && img instanceof HTMLCanvasElement) {
+          img.width = 0;
+          img.height = 0;
+        }
+        tex.dispose();
+      };
+      // Upgrade all 64 city block sidewalks & granite curbs from synthetic canvas fills to real Poly Haven PBR!
       if (textures.sidewalk) {
         for (const [style, tint, rough, normScale] of [
           ['coastal', 0xd8d2c6, 0.9, 1.05],
@@ -1129,6 +1140,9 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
           ['gritty', 0x8f8c84, 0.97, 1.35],
         ] as const) {
           const m = sidewalkTopMats[style];
+          releaseOld(m.map, textures.sidewalk.map);
+          releaseOld(m.normalMap, textures.sidewalk.normalMap);
+          releaseOld(m.roughnessMap, textures.sidewalk.roughnessMap);
           m.map = textures.sidewalk.map;
           m.normalMap = textures.sidewalk.normalMap;
           m.normalScale.set(normScale, normScale);
@@ -1137,6 +1151,9 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
           m.color.setHex(tint);
           m.needsUpdate = true;
         }
+        releaseOld(curbEdgeMat.map, textures.sidewalk.map);
+        releaseOld(curbEdgeMat.normalMap, textures.sidewalk.normalMap);
+        releaseOld(curbEdgeMat.roughnessMap, textures.sidewalk.roughnessMap);
         curbEdgeMat.map = textures.sidewalk.map;
         curbEdgeMat.normalMap = textures.sidewalk.normalMap;
         curbEdgeMat.roughnessMap = textures.sidewalk.roughnessMap;
@@ -1145,6 +1162,9 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
       }
       if (textures.paverStone) {
         const med = sidewalkTopMats.mediterranean;
+        releaseOld(med.map, textures.paverStone.map);
+        releaseOld(med.normalMap, textures.paverStone.normalMap);
+        releaseOld(med.roughnessMap, textures.paverStone.roughnessMap);
         med.map = textures.paverStone.map;
         med.normalMap = textures.paverStone.normalMap;
         med.normalScale.set(1.15, 1.15);

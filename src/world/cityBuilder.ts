@@ -3583,6 +3583,16 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     }
   };
 
+  const disposeTexAndCanvas = (tex: THREE.Texture | null | undefined) => {
+    if (!tex) return;
+    const img = tex.image as unknown;
+    if (typeof HTMLCanvasElement !== 'undefined' && img instanceof HTMLCanvasElement) {
+      img.width = 0;
+      img.height = 0;
+    }
+    tex.dispose();
+  };
+
   const applyPhotoTextures = (textures: LoadedGameAssets['textures']) => {
     parkHandles.applyPhotoTextures(textures);
     if (textures.roofTile) {
@@ -3605,9 +3615,9 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       mainlandMat.roughnessMap = textures.concrete.roughnessMap;
       mainlandMat.color.setHex(0xb8bac0);
       mainlandMat.needsUpdate = true;
-      sidewalkPbr.map.dispose();
-      sidewalkPbr.normalMap.dispose();
-      sidewalkPbr.roughnessMap.dispose();
+      disposeTexAndCanvas(sidewalkPbr.map);
+      disposeTexAndCanvas(sidewalkPbr.normalMap);
+      disposeTexAndCanvas(sidewalkPbr.roughnessMap);
     }
     if (textures.sand) {
       beachMat.map = textures.sand.map;
@@ -3620,18 +3630,18 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       keySandMat.normalMap = textures.sand.normalMap;
       keySandMat.roughnessMap = textures.sand.roughnessMap;
       keySandMat.needsUpdate = true;
-      sandPbr.map.dispose();
-      sandPbr.normalMap.dispose();
-      sandPbr.roughnessMap.dispose();
+      disposeTexAndCanvas(sandPbr.map);
+      disposeTexAndCanvas(sandPbr.normalMap);
+      disposeTexAndCanvas(sandPbr.roughnessMap);
     }
     if (textures.wood) {
       boardwalkMat.map = textures.wood.map;
       boardwalkMat.normalMap = textures.wood.normalMap;
       boardwalkMat.roughnessMap = textures.wood.roughnessMap;
       boardwalkMat.needsUpdate = true;
-      woodPbr.map.dispose();
-      woodPbr.normalMap.dispose();
-      woodPbr.roughnessMap.dispose();
+      disposeTexAndCanvas(woodPbr.map);
+      disposeTexAndCanvas(woodPbr.normalMap);
+      disposeTexAndCanvas(woodPbr.roughnessMap);
     }
     if (textures.asphalt) {
       // Road ribbon UVs already store (1, rep), so a single shared photo asphalt repeat (1.5, 0.85) covers ALL roads!
@@ -3659,9 +3669,9 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       intersectionMat.color.setHex(0x808690);
       intersectionMat.needsUpdate = true;
       roadMarkingsGroup.visible = true;
-      asphaltPbr.map.dispose();
-      asphaltPbr.normalMap.dispose();
-      asphaltPbr.roughnessMap.dispose();
+      disposeTexAndCanvas(asphaltPbr.map);
+      disposeTexAndCanvas(asphaltPbr.normalMap);
+      disposeTexAndCanvas(asphaltPbr.roughnessMap);
     }
   };
 

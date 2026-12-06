@@ -8751,6 +8751,11 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
           if (!pbr) continue;
           if (b.mat.map && b.mat.map !== pbr.map && !disposedFallbackMaps.has(b.mat.map)) {
             disposedFallbackMaps.add(b.mat.map);
+            const img = b.mat.map.image as unknown;
+            if (typeof HTMLCanvasElement !== 'undefined' && img instanceof HTMLCanvasElement) {
+              img.width = 0;
+              img.height = 0;
+            }
             b.mat.map.dispose();
           }
           b.mat.map = pbr.map;

@@ -245,6 +245,32 @@ export function detectInteriorFootstepSurface(floorPbr: string): FootstepSurface
   return 'concrete';
 }
 
+const MAX_NPC_VOICE_CACHE = 12;
+const MAX_POLICE_AUDIO_CACHE = 16;
+const PINNED_POLICE_AUDIO = new Set(['siren_wail', 'siren_yelp', 'heli_rotor', 'radio_squelch']);
+
+/**
+ * Explicitly disconnects transient WebAudio node chains once playback ends.
+ * Prevents native audio-render-thread node accumulation on iOS Safari WebKit over long sessions.
+ */
+function autoDisconnect(src: AudioScheduledSourceNode, ...nodes: AudioNode[]): void {
+  src.onended = () => {
+    src.onended = null;
+    try {
+      src.disconnect();
+    } catch {
+      // ignore
+    }
+    for (let i = 0; i < nodes.length; i++) {
+      try {
+        nodes[i].disconnect();
+      } catch {
+        // ignore
+      }
+    }
+  };
+}
+
 export interface WorldAmbienceParams {
   elapsed: number;
   inCar: boolean;
@@ -720,7 +746,16 @@ export class SoundEngine {
       .then((buf) => (buf ? ctx.decodeAudioData(buf) : null))
       .then((decoded) => {
         if (decoded) {
+          this.policeAudioCache.delete(stem);
           this.policeAudioCache.set(stem, decoded);
+          if (this.policeAudioCache.size > MAX_POLICE_AUDIO_CACHE) {
+            for (const oldKey of this.policeAudioCache.keys()) {
+              if (!PINNED_POLICE_AUDIO.has(oldKey)) {
+                this.policeAudioCache.delete(oldKey);
+                if (this.policeAudioCache.size <= MAX_POLICE_AUDIO_CACHE) break;
+              }
+            }
+          }
         }
         this.policeAudioPending.delete(stem);
         return decoded;
@@ -765,6 +800,11 @@ export class SoundEngine {
       } catch {
         // already stopped
       }
+      try {
+        src.disconnect();
+      } catch {
+        // ignore
+      }
     }
     const cb = this.activeNpcVoiceOnEnd;
     this.activeNpcVoiceOnEnd = null;
@@ -786,7 +826,13 @@ export class SoundEngine {
       .then((buf) => (buf ? ctx.decodeAudioData(buf) : null))
       .then((decoded) => {
         if (decoded) {
+          this.npcVoiceCache.delete(stem);
           this.npcVoiceCache.set(stem, decoded);
+          while (this.npcVoiceCache.size > MAX_NPC_VOICE_CACHE) {
+            const oldest = this.npcVoiceCache.keys().next().value;
+            if (oldest === undefined) break;
+            this.npcVoiceCache.delete(oldest);
+          }
         }
         this.npcVoicePending.delete(stem);
         return decoded;
@@ -828,6 +874,13 @@ export class SoundEngine {
       this.activeNpcVoiceSource = src;
       this.activeNpcVoiceOnEnd = opts?.onEnd ?? null;
       src.onended = () => {
+        src.onended = null;
+        try {
+          src.disconnect();
+          g.disconnect();
+        } catch {
+          // ignore
+        }
         if (this.activeNpcVoiceSource === src) {
           this.activeNpcVoiceSource = null;
           const cb = this.activeNpcVoiceOnEnd;
@@ -892,6 +945,11 @@ export class SoundEngine {
         if (this.sirenMp3Source) {
           try {
             this.sirenMp3Source.stop();
+          } catch {
+            // ignore
+          }
+          try {
+            this.sirenMp3Source.disconnect();
           } catch {
             // ignore
           }
@@ -974,6 +1032,13 @@ export class SoundEngine {
       src.connect(g);
       g.connect(ctx.destination);
       src.onended = () => {
+        src.onended = null;
+        try {
+          src.disconnect();
+          g.disconnect();
+        } catch {
+          // ignore
+        }
         if (this.activeVoiceSource === src) {
           this.activeVoiceSource = null;
         }
@@ -1004,6 +1069,7 @@ export class SoundEngine {
     src.connect(bp);
     bp.connect(ng);
     ng.connect(this.ctx.destination);
+    autoDisconnect(src, bp, ng);
     src.start(now, Math.random() * 1.2, 0.075);
 
     // Dual police dispatch chirp
@@ -1020,6 +1086,7 @@ export class SoundEngine {
       g.gain.exponentialRampToValueAtTime(0.0006, now + offset + 0.075);
       osc.connect(g);
       g.connect(this.ctx.destination);
+      autoDisconnect(osc, g);
       osc.start(now + offset);
       osc.stop(now + offset + 0.085);
     }
@@ -1158,6 +1225,7 @@ export class SoundEngine {
         src.connect(bp);
         bp.connect(g);
         g.connect(this.ctx.destination);
+        autoDisconnect(src, bp, g);
         src.start(now, Math.random() * 1.2, 0.16);
       } else if (profile === 'exotic-v12' || profile === 'muscle-v8' || profile === 'flat6') {
         // Warm, muted dual-clutch exhaust pressure puff (lowpass filtered, no harsh buzz)
@@ -1173,6 +1241,7 @@ export class SoundEngine {
         src.connect(lp);
         lp.connect(g);
         g.connect(this.ctx.destination);
+        autoDisconnect(src, lp, g);
         src.start(now, Math.random() * 1.2, 0.085);
       } else {
         // Very subtle muted mechanical shift thump on V6 / Taxi / SUV
@@ -1186,6 +1255,7 @@ export class SoundEngine {
         tg.gain.exponentialRampToValueAtTime(0.0006, now + 0.06);
         thud.connect(tg);
         tg.connect(this.ctx.destination);
+        autoDisconnect(thud, tg);
         thud.start(now);
         thud.stop(now + 0.07);
       }
@@ -1207,6 +1277,7 @@ export class SoundEngine {
       src.connect(bp);
       bp.connect(g);
       g.connect(this.ctx.destination);
+      autoDisconnect(src, bp, g);
       src.start(now, Math.random() * 1.2, 0.1);
     }
   }
@@ -1337,6 +1408,18 @@ export class SoundEngine {
       thumpVol = 0.032;
     }
 
+    const hasThump = thumpVol > 0.001;
+    let pendingPannerUsers = hasThump ? 2 : 1;
+    const releasePanner = () => {
+      if (--pendingPannerUsers <= 0) {
+        try {
+          panner.disconnect();
+        } catch {
+          // ignore
+        }
+      }
+    };
+
     const startOffset = Math.random() * 1.4;
     nGain.gain.setValueAtTime(0.0008, now);
     nGain.gain.linearRampToValueAtTime(noiseVol * v, now + 0.006);
@@ -1345,10 +1428,21 @@ export class SoundEngine {
     src.connect(filter);
     filter.connect(nGain);
     nGain.connect(panner);
+    src.onended = () => {
+      src.onended = null;
+      try {
+        src.disconnect();
+        filter.disconnect();
+        nGain.disconnect();
+      } catch {
+        // ignore
+      }
+      releasePanner();
+    };
     src.start(now, startOffset, dur + 0.01);
 
     // 2. Subtle damped heel-weight body thud (gives steps real physical grounding)
-    if (thumpVol > 0.001) {
+    if (hasThump) {
       const osc = this.ctx.createOscillator();
       const oGain = this.ctx.createGain();
       osc.type = 'sine';
@@ -1361,6 +1455,16 @@ export class SoundEngine {
 
       osc.connect(oGain);
       oGain.connect(panner);
+      osc.onended = () => {
+        osc.onended = null;
+        try {
+          osc.disconnect();
+          oGain.disconnect();
+        } catch {
+          // ignore
+        }
+        releasePanner();
+      };
       osc.start(now);
       osc.stop(now + 0.06);
     }
@@ -1392,6 +1496,7 @@ export class SoundEngine {
     oGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.11);
     osc.connect(oGain);
     oGain.connect(this.ctx.destination);
+    autoDisconnect(osc, oGain);
     osc.start(now);
     osc.stop(now + 0.12);
 
@@ -1408,6 +1513,7 @@ export class SoundEngine {
     src.connect(filter);
     filter.connect(nGain);
     nGain.connect(this.ctx.destination);
+    autoDisconnect(src, filter, nGain);
     src.start(now, Math.random() * 1.2, 0.1);
   }
 
@@ -1434,6 +1540,7 @@ export class SoundEngine {
         g.gain.exponentialRampToValueAtTime(0.0006, now + decay);
         osc.connect(g);
         g.connect(this.ctx.destination);
+        autoDisconnect(osc, g);
         osc.start(now);
         osc.stop(now + decay + 0.02);
       }
@@ -1454,6 +1561,7 @@ export class SoundEngine {
     clickSrc.connect(clickFilter);
     clickFilter.connect(clickGain);
     clickGain.connect(this.ctx.destination);
+    autoDisconnect(clickSrc, clickFilter, clickGain);
     clickSrc.start(now, Math.random() * 1.2, 0.04);
 
     // Solid door shut thump slightly after handle latch
@@ -1468,6 +1576,7 @@ export class SoundEngine {
     thudGain.gain.exponentialRampToValueAtTime(0.0006, tClose + 0.11);
     thud.connect(thudGain);
     thudGain.connect(this.ctx.destination);
+    autoDisconnect(thud, thudGain);
     thud.start(tClose);
     thud.stop(tClose + 0.12);
   }
@@ -1496,6 +1605,7 @@ export class SoundEngine {
     src.connect(bp);
     bp.connect(g);
     g.connect(this.ctx.destination);
+    autoDisconnect(src, bp, g);
     src.start(now, Math.random() * 1.2, dur + 0.02);
   }
 
@@ -1516,6 +1626,7 @@ export class SoundEngine {
     g.gain.exponentialRampToValueAtTime(0.0008, now + (heavy ? 0.18 : 0.11));
     osc.connect(g);
     g.connect(this.ctx.destination);
+    autoDisconnect(osc, g);
     osc.start(now);
     osc.stop(now + (heavy ? 0.2 : 0.12));
 
@@ -1532,6 +1643,7 @@ export class SoundEngine {
     snap.connect(filter);
     filter.connect(ng);
     ng.connect(this.ctx.destination);
+    autoDisconnect(snap, filter, ng);
     snap.start(now, Math.random() * 1.2, heavy ? 0.12 : 0.075);
   }
 
@@ -1561,6 +1673,7 @@ export class SoundEngine {
       gain.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.24);
       osc.connect(gain);
       gain.connect(this.ctx.destination);
+      autoDisconnect(osc, gain);
       osc.start(t0);
       osc.stop(t0 + 0.26);
     });
@@ -1597,6 +1710,7 @@ export class SoundEngine {
 
     thump.connect(thumpGain);
     thumpGain.connect(this.ctx.destination);
+    autoDisconnect(thump, thumpGain);
     thump.start(now);
     thump.stop(now + 0.24);
 
@@ -1618,6 +1732,7 @@ export class SoundEngine {
       src.connect(filter);
       filter.connect(nGain);
       nGain.connect(this.ctx.destination);
+      autoDisconnect(src, filter, nGain);
       src.start(now, Math.random() * 1.2, dur + 0.01);
     }
   }
@@ -1647,6 +1762,7 @@ export class SoundEngine {
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.ctx.destination);
+    autoDisconnect(src, filter, gain);
     src.start(now, Math.random() * 1.0, dur + 0.02);
   }
 
@@ -1674,6 +1790,7 @@ export class SoundEngine {
 
     osc.connect(gain);
     gain.connect(this.ctx.destination);
+    autoDisconnect(osc, gain);
     osc.start(now);
     osc.stop(now + dur + 0.01);
 
@@ -1694,6 +1811,7 @@ export class SoundEngine {
       src.connect(filter);
       filter.connect(nGain);
       nGain.connect(this.ctx.destination);
+      autoDisconnect(src, filter, nGain);
       src.start(now, Math.random() * 1.1, nDur + 0.01);
     }
   }
@@ -1715,6 +1833,7 @@ export class SoundEngine {
     subGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.72);
     sub.connect(subGain);
     subGain.connect(this.ctx.destination);
+    autoDisconnect(sub, subGain);
     sub.start(now);
     sub.stop(now + 0.74);
 
@@ -1734,6 +1853,7 @@ export class SoundEngine {
       src.connect(filter);
       filter.connect(nGain);
       nGain.connect(this.ctx.destination);
+      autoDisconnect(src, filter, nGain);
       src.start(now, Math.random() * 0.4, 0.92);
     }
   }
@@ -1763,6 +1883,7 @@ export class SoundEngine {
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.ctx.destination);
+    autoDisconnect(src, filter, gain);
     src.start(now, Math.random() * 0.6, dur + 0.02);
   }
 }

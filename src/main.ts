@@ -406,9 +406,9 @@ async function bootstrap(): Promise<void> {
   const boatMeshes = createCoastalBoatMeshes(coastalBoats, scene, () => cityHandles.hideFallbackYachts());
 
   // Wait for ALL real 3D GLB models, Blender props, modular building kit, HDRI skies & PBR textures behind the
-  // loading screen using ONE shared Draco WASM worker pool (1 worker + staged waves + 512px textures on iPhone!).
+  // loading screen using ONE shared Draco WASM worker pool (1 worker + staged waves + 256px/128px textures on iPhone!).
   const isMobileHost = hwProfile.isMobileOrTablet;
-  const mobileTexCap = isIPhoneHost ? 512 : 0;
+  const mobileTexCap = isIPhoneHost ? 256 : 0;
   // On iPhone, skip loading 3x Float/HalfFloat HDRI skies (~72 MB GPU VRAM saved) and use the crisp procedural SkySystem dome.
   const skipHdris = isIPhoneHost;
   const sharedDraco = createSharedDracoLoader(isMobileHost ? 1 : 4);
@@ -419,12 +419,12 @@ async function bootstrap(): Promise<void> {
   if (isMobileHost) {
     assets = await loadGameAssets(renderer, (label) => advanceLoading(label), sharedDraco, 4, mobileTexCap, skipHdris);
     buildingKitMap = await loadBuildingKitAssets((label) => advanceLoading(label), sharedDraco, 3);
-    propsMap = await loadInteriorPropAssets((label) => advanceLoading(label), sharedDraco, 4);
+    propsMap = await loadInteriorPropAssets((label) => advanceLoading(label), sharedDraco, 4, mobileTexCap);
     interiorTexMap = await loadInteriorTextures((label) => advanceLoading(label), 3, mobileTexCap);
   } else {
     [assets, propsMap, buildingKitMap, interiorTexMap] = await Promise.all([
       loadGameAssets(renderer, (label) => advanceLoading(label), sharedDraco, 16, 0, false),
-      loadInteriorPropAssets((label) => advanceLoading(label), sharedDraco, 8),
+      loadInteriorPropAssets((label) => advanceLoading(label), sharedDraco, 8, 0),
       loadBuildingKitAssets((label) => advanceLoading(label), sharedDraco, 6),
       loadInteriorTextures((label) => advanceLoading(label), 6, 0),
     ]);
@@ -514,6 +514,7 @@ async function bootstrap(): Promise<void> {
   // Release template Map wrappers once all instances have been cloned/attached (shared geometries/textures stay alive)
   propsMap.clear();
   buildingKitMap.clear();
+  assets.releasePostBootTemplates();
   advanceLoading('Entering Sol Coast…', 1);
   if (isMobileHost) await yieldFrame();
 
