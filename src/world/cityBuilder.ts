@@ -703,6 +703,7 @@ function buildBuildingMesh(
   lobbyGlassMat: THREE.MeshPhysicalMaterial,
   hvacMat: THREE.MeshStandardMaterial,
   shared: SharedBuildingMaterials,
+  lightweightFallback = true,
 ): { group: THREE.Group; detailGroup: THREE.Group; shadowMeshes: THREE.Mesh[] } {
   const group = new THREE.Group();
   group.position.set(b.x, b.baseY, b.z);
@@ -811,7 +812,15 @@ function buildBuildingMesh(
 
   let wallMat = facadeCache.get(key);
   if (!wallMat) {
-    if (b.style === 'villa' || b.style === 'pavilion') {
+    if (lightweightFallback && b.style !== 'pavilion') {
+      // Lightweight placeholder material replaced by 3D GLB building kits before Frame 1
+      // (avoids allocating ~100 unused 1024x1024 procedural canvas textures = ~400 MB RAM on iPhone Safari!)
+      wallMat = new THREE.MeshStandardMaterial({
+        color: b.wallColor,
+        roughness: 0.85,
+        metalness: b.style === 'skyscraper' ? 0.35 : 0.05,
+      });
+    } else if (b.style === 'villa' || b.style === 'pavilion') {
       const stPbr = createStuccoPbr(b.wallColor);
       wallMat = new THREE.MeshStandardMaterial({
         map: stPbr.map,
@@ -3975,12 +3984,21 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         if (isPrimaryShell) kitShadows.push(obj);
       });
 
-      // Hide procedural fallback & wire the 3D GLB kit instance directly into distance/shadow LOD tracking!
-      bl.group.visible = false;
+      // Dispose procedural fallback geometry & wire the 3D GLB kit instance directly into distance/shadow LOD tracking!
+      disposeSubtree(bl.group);
       buildingKitRoot.add(inst);
       bl.group = inst;
       bl.detailGroup = new THREE.Group(); // Keep full GLB silhouette visible up to maxDistSq (460m / 720m)
       bl.shadowMeshes = kitShadows;
+    }
+    // Dispose any procedural fallback wall materials & canvas textures now superseded by GLB kits!
+    for (const [k, mat] of facadeCache.entries()) {
+      if (k.startsWith('pavilion-')) continue;
+      mat.map?.dispose();
+      mat.normalMap?.dispose();
+      mat.roughnessMap?.dispose();
+      mat.emissiveMap?.dispose();
+      mat.dispose();
     }
   };
 

@@ -151,9 +151,9 @@ async function bootstrap(): Promise<void> {
     loadingTip.textContent = tips[Math.floor(Math.random() * tips.length)];
   }
 
-  // Total real tracked asset items: 47 core game assets (incl. 6 Blender combat clips) + Blender/CC0 props + 14 building kit GLBs + 8 interior PBR sets + world build + GPU warm-up
+  // Total real tracked asset items: 57 core game assets + Blender/CC0 props + 20 building kit GLBs + 12 interior PBR sets + scene assembly
   const totalSteps =
-    47 + INTERIOR_PROP_KINDS.length + BUILDING_KIT_KINDS.length + INTERIOR_TEXTURE_KEYS.length + 3;
+    57 + INTERIOR_PROP_KINDS.length + BUILDING_KIT_KINDS.length + INTERIOR_TEXTURE_KEYS.length + 6;
   let completedSteps = 0;
   const advanceLoading = (label?: string, count = 1) => {
     completedSteps = Math.min(totalSteps, completedSteps + count);
@@ -370,34 +370,37 @@ async function bootstrap(): Promise<void> {
   const playerMesh = createPlayerMesh(scene);
   const missionNpcRenderer = createMissionNpcRenderer(scene);
 
-  // Ambient AI traffic cars (112 across 7 real 3D models with invisible horizon streaming),
-  // 216 varied locals & joggers across 52 citywide stroll corridors, & 13 coastal boats/ships
-  const trafficCars = createTrafficCars(blueprint.trafficNodes, 112);
+  // Ambient AI traffic cars & varied locals (leaner clone pools on iPhone to stay well under iOS JetSam RAM!)
+  const isIPhoneHost = /iPhone|iPod/i.test(navigator.userAgent ?? '');
+  const trafficPoolSize = isIPhoneHost ? 48 : 112;
+  const pedPoolSize = isIPhoneHost ? 64 : 216;
+  const trafficCars = createTrafficCars(blueprint.trafficNodes, trafficPoolSize);
   const trafficMeshes = createTrafficMeshes(trafficCars, scene);
-  const pedestrians = createPedestrians(216, sidewalkGraph);
+  const pedestrians = createPedestrians(pedPoolSize, sidewalkGraph);
   const pedestrianMeshes = createPedestrianMeshes(pedestrians, scene);
   const coastalBoats = createCoastalBoatFleet();
   const boatMeshes = createCoastalBoatMeshes(coastalBoats, scene, () => cityHandles.hideFallbackYachts());
 
   // Wait for ALL real 3D GLB models, Blender props, modular building kit, HDRI skies & PBR textures behind the
-  // loading screen using ONE shared Draco WASM worker pool (1 worker + staged waves on iPhone/iPad to prevent iOS JetSam OOM!).
+  // loading screen using ONE shared Draco WASM worker pool (1 worker + staged waves + 512px textures on iPhone!).
   const isMobileHost = hwProfile.isMobileOrTablet;
+  const mobileTexCap = isIPhoneHost ? 512 : 0;
   const sharedDraco = createSharedDracoLoader(isMobileHost ? 1 : 4);
   let assets: Awaited<ReturnType<typeof loadGameAssets>>;
   let propsMap: Awaited<ReturnType<typeof loadInteriorPropAssets>>;
   let buildingKitMap: Awaited<ReturnType<typeof loadBuildingKitAssets>>;
   let interiorTexMap: Awaited<ReturnType<typeof loadInteriorTextures>>;
   if (isMobileHost) {
-    assets = await loadGameAssets(renderer, (label) => advanceLoading(label), sharedDraco, 4);
+    assets = await loadGameAssets(renderer, (label) => advanceLoading(label), sharedDraco, 4, mobileTexCap);
     buildingKitMap = await loadBuildingKitAssets((label) => advanceLoading(label), sharedDraco, 3);
     propsMap = await loadInteriorPropAssets((label) => advanceLoading(label), sharedDraco, 4);
-    interiorTexMap = await loadInteriorTextures((label) => advanceLoading(label), 3);
+    interiorTexMap = await loadInteriorTextures((label) => advanceLoading(label), 3, mobileTexCap);
   } else {
     [assets, propsMap, buildingKitMap, interiorTexMap] = await Promise.all([
-      loadGameAssets(renderer, (label) => advanceLoading(label), sharedDraco, 16),
+      loadGameAssets(renderer, (label) => advanceLoading(label), sharedDraco, 16, 0),
       loadInteriorPropAssets((label) => advanceLoading(label), sharedDraco, 8),
       loadBuildingKitAssets((label) => advanceLoading(label), sharedDraco, 6),
-      loadInteriorTextures((label) => advanceLoading(label), 6),
+      loadInteriorTextures((label) => advanceLoading(label), 6, 0),
     ]);
   }
   sharedDraco.dispose();
@@ -427,6 +430,10 @@ async function bootstrap(): Promise<void> {
   };
 
   // Attach every HD 3D model, uniform, HDRI reflection & photographic PBR texture BEFORE rendering the first frame!
+  const yieldFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  advanceLoading('Assembling Sol Coast skyline…', 1);
+  if (isMobileHost) await yieldFrame();
+
   sky.setHdriSet(assets.hdris);
   cityHandles.applyPhotoTextures(assets.textures);
   streetProps.applyPhotoTextures(assets.textures);
@@ -451,6 +458,9 @@ async function bootstrap(): Promise<void> {
     // captures it from the live avatar on first spawn anyway.
   }
 
+  advanceLoading('Populating streets & venues…', 1);
+  if (isMobileHost) await yieldFrame();
+
   if (assets.pedestrianGltfs.length > 0) {
     pedestrianMeshes.attachGltfPeople((idx) => assets.clonePedestrian(idx));
     interiorSystem.attachGltfNpcs((idx, uniform) => assets.clonePedestrian(idx, uniform));
@@ -466,11 +476,17 @@ async function bootstrap(): Promise<void> {
     streetProps.attachGltfProps(propsMap);
     worldActivityVisuals.attachProps(propsMap);
   }
+
+  advanceLoading('Placing architectural buildings…', 1);
+  if (isMobileHost) await yieldFrame();
+
   if (buildingKitMap.size > 0) {
     cityHandles.attachBuildingKit(buildingKitMap, interiorTexMap);
   }
   interiorSystem.applyPbrTextures(interiorTexMap);
   cityHandles.applyShowcaseTextures(interiorTexMap);
+  advanceLoading('Entering Sol Coast…', 1);
+  if (isMobileHost) await yieldFrame();
 
   const input = new InputManager(canvas);
   const cameraCtrl = new CameraController();

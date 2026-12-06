@@ -506,15 +506,40 @@ function loadTexture(
   srgb: boolean,
   repeatX = 1,
   repeatY = 1,
+  maxSize = 0,
 ): Promise<THREE.Texture> {
   return new Promise((resolve, reject) => {
     loader.load(
       url,
       (tex) => {
+        // On memory-constrained phones (e.g. iPhone Safari), downscale 1K PBR JPEGs to 512px
+        // immediately so 66 PBR maps use ~85 MB GPU RAM instead of ~350 MB!
+        const img = tex.image as (HTMLImageElement & { width?: number; height?: number }) | undefined;
+        if (
+          maxSize > 0 &&
+          img &&
+          typeof img.width === 'number' &&
+          typeof img.height === 'number' &&
+          (img.width > maxSize || img.height > maxSize) &&
+          typeof document !== 'undefined'
+        ) {
+          const scale = maxSize / Math.max(img.width, img.height);
+          const cw = Math.max(64, Math.round(img.width * scale));
+          const ch = Math.max(64, Math.round(img.height * scale));
+          const c = document.createElement('canvas');
+          c.width = cw;
+          c.height = ch;
+          const ctx = c.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(img, 0, 0, cw, ch);
+            tex.image = c;
+            tex.needsUpdate = true;
+          }
+        }
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.RepeatWrapping;
         tex.repeat.set(repeatX, repeatY);
-        tex.anisotropy = 8;
+        tex.anisotropy = maxSize > 0 ? 2 : 8;
         if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
         resolve(tex);
       },
@@ -529,12 +554,13 @@ async function loadPbrSet(
   prefix: string,
   repeatX = 1,
   repeatY = 1,
+  maxSize = 0,
 ): Promise<LoadedPbrTextures | undefined> {
   try {
     const [map, normalMap, roughnessMap] = await Promise.all([
-      loadTexture(loader, `/assets/textures/${prefix}_diff.jpg`, true, repeatX, repeatY),
-      loadTexture(loader, `/assets/textures/${prefix}_nor.jpg`, false, repeatX, repeatY),
-      loadTexture(loader, `/assets/textures/${prefix}_rough.jpg`, false, repeatX, repeatY),
+      loadTexture(loader, `/assets/textures/${prefix}_diff.jpg`, true, repeatX, repeatY, maxSize),
+      loadTexture(loader, `/assets/textures/${prefix}_nor.jpg`, false, repeatX, repeatY, maxSize),
+      loadTexture(loader, `/assets/textures/${prefix}_rough.jpg`, false, repeatX, repeatY, maxSize),
     ]);
     return { map, normalMap, roughnessMap };
   } catch (err) {
@@ -994,6 +1020,7 @@ export async function loadGameAssets(
   onItemLoaded?: AssetProgressCallback,
   sharedDracoLoader?: DRACOLoader,
   maxConcurrency = 16,
+  maxTextureSize = 0,
 ): Promise<LoadedGameAssets> {
   const gltfLoader = new GLTFLoader();
   const ownsDraco = !sharedDracoLoader;
@@ -1050,7 +1077,7 @@ export async function loadGameAssets(
 
   const loadPbrLimited = (prefix: string, rx: number, ry: number, label: string) =>
     track(
-      withLimit(() => loadPbrSet(texLoader, prefix, rx, ry)),
+      withLimit(() => loadPbrSet(texLoader, prefix, rx, ry, maxTextureSize)),
       label,
     );
 
@@ -1385,13 +1412,14 @@ export type InteriorTextureMap = Partial<Record<InteriorTextureKey, LoadedPbrTex
 export async function loadInteriorTextures(
   onItemLoaded?: AssetProgressCallback,
   concurrency = 6,
+  maxTextureSize = 0,
 ): Promise<InteriorTextureMap> {
   const loader = new THREE.TextureLoader();
   const entries = await runBounded(
     INTERIOR_TEXTURE_KEYS,
     concurrency,
     async (key): Promise<[InteriorTextureKey, LoadedPbrTextures | undefined]> => {
-      const set = await loadPbrSet(loader, `int_${key}`, 1, 1);
+      const set = await loadPbrSet(loader, `int_${key}`, 1, 1, maxTextureSize);
       onItemLoaded?.('Applying architectural interior textures…');
       return [key, set];
     },

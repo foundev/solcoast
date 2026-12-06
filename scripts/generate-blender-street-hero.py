@@ -58,7 +58,7 @@ def add_box(name, size, loc, mat, rot=(0, 0, 0), bevel=0.01):
     if bevel > 0:
         mod = obj.modifiers.new("Bevel", "BEVEL")
         mod.width = min(bevel, min(size) * 0.35)
-        mod.segments = 2
+        mod.segments = 1
         bpy.ops.object.modifier_apply(modifier=mod.name)
     bpy.ops.object.shade_smooth()
     obj.data.materials.append(mat)
