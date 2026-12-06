@@ -1006,12 +1006,14 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
   if (groundPoolsInst.instanceColor) groundPoolsInst.instanceColor.needsUpdate = true;
   root.add(groundPoolsInst);
 
-  // Pool of 8 real dynamic PointLights that naturally light up roads, cars, sidewalks, terraces & peds at dusk/night
-  const STREET_POINT_LIGHT_COUNT = 8;
+  // Pool of 4 real dynamic PointLights that naturally light up roads, cars, sidewalks, terraces & peds at dusk/night.
+  // Keep `.visible` constant during gameplay (only changed in applyGraphicsOptions) and modulate `.intensity` so
+  // Three.js never triggers synchronous mid-game GLSL shader recompilations or Metal PSO leaks!
+  const STREET_POINT_LIGHT_COUNT = 4;
   const streetPointLights: THREE.PointLight[] = [];
   for (let i = 0; i < STREET_POINT_LIGHT_COUNT; i++) {
-    const pl = new THREE.PointLight(0xfff0d4, 0, 22, 1.85);
-    pl.visible = false;
+    const pl = new THREE.PointLight(0xfff0d4, 0, 24, 1.75);
+    pl.visible = true;
     root.add(pl);
     streetPointLights.push(pl);
   }
@@ -1167,10 +1169,9 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
       bollardInst.visible = opts.streetProps;
       haloPoints.visible = opts.streetProps;
       groundPoolsInst.visible = opts.streetProps;
-      if (!opts.streetProps) {
-        for (const pl of streetPointLights) {
-          pl.visible = false;
-        }
+      for (const pl of streetPointLights) {
+        pl.visible = opts.streetProps;
+        if (!opts.streetProps) pl.intensity = 0;
       }
 
       if (!opts.fountainsAndBirds) {
@@ -1542,8 +1543,8 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
       }
 
       // Dynamically move the 8 pooled REAL Three.js PointLights to the 8 nearest streetlamps around the player!
-      if (lampsActive && lampHeads.length > 0) {
-        const activeCount = gfxStreetPropsEnabled ? STREET_POINT_LIGHT_COUNT : 4;
+      if (lampsActive && gfxStreetPropsEnabled && lampHeads.length > 0) {
+        const activeCount = STREET_POINT_LIGHT_COUNT;
         const maxRangeSq = 100 * 100;
         for (let k = 0; k < activeCount; k++) {
           nearestLampIdx[k] = -1;
@@ -1566,26 +1567,24 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
           nearestLampIdx[pos] = i;
         }
 
-        const baseIntensity = lampFade * 11.5;
+        const baseIntensity = lampFade * 12.0;
         for (let k = 0; k < STREET_POINT_LIGHT_COUNT; k++) {
           const pl = streetPointLights[k];
-          const idx = k < activeCount ? nearestLampIdx[k] : -1;
+          const idx = nearestLampIdx[k];
           if (idx >= 0) {
             const lh = lampHeads[idx];
             pl.position.set(lh.x, lh.y - 0.35, lh.z);
             pl.color.setHex(lh.color).lerp(naturalWarmWhite, 0.45);
             // Smooth fade-out at outer edge of 100m radius so lights never pop abruptly
             const distFade = Math.max(0, 1 - Math.sqrt(nearestLampDistSq[k]) / 100);
-            pl.intensity = baseIntensity * Math.min(1, distFade * 2.2);
-            pl.visible = pl.intensity > 0.15;
+            const intensity = baseIntensity * Math.min(1, distFade * 2.2);
+            pl.intensity = intensity > 0.15 ? intensity : 0;
           } else {
-            pl.visible = false;
             pl.intensity = 0;
           }
         }
       } else {
         for (let k = 0; k < STREET_POINT_LIGHT_COUNT; k++) {
-          streetPointLights[k].visible = false;
           streetPointLights[k].intensity = 0;
         }
       }

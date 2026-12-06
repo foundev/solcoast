@@ -206,16 +206,20 @@ export class SkySystem {
       uTime: { value: 0 },
     };
 
-    const skyGeo = new THREE.SphereGeometry(980, 40, 24);
+    // Radius 200 with depthTest=false & renderOrder=-1000 draws behind all geometry
+    // regardless of camera.far (420..1250), so low/near draw-distance presets never clip the sky!
+    const skyGeo = new THREE.SphereGeometry(200, 32, 20);
     const skyMat = new THREE.ShaderMaterial({
       vertexShader: SKY_VERTEX_SHADER,
       fragmentShader: SKY_FRAGMENT_SHADER,
       uniforms: this.uniforms,
       side: THREE.BackSide,
       depthWrite: false,
+      depthTest: false,
       fog: false,
     });
     this.skyMesh = new THREE.Mesh(skyGeo, skyMat);
+    this.skyMesh.renderOrder = -1000;
     this.skyMesh.frustumCulled = false;
     scene.add(this.skyMesh);
 
@@ -306,17 +310,16 @@ export class SkySystem {
 
   public setInteriorMode(active: boolean): void {
     this.interiorMode = active;
+    // Keep sunLight.visible, hemiLight.visible, and scene.fog constant (zero intensity/density indoors)
+    // so entering or exiting buildings NEVER triggers a synchronous GLSL shader recompilation!
     if (active) {
       this.skyMesh.visible = false;
-      this.sunLight.visible = false;
-      this.hemiLight.visible = false;
-      this.scene.fog = null;
+      this.sunLight.intensity = 0;
+      this.hemiLight.intensity = 0;
+      this.fog.density = 0;
       this.scene.background = INTERIOR_BG;
       this.scene.environmentIntensity = this.reflectionsQuality === 'off' ? 0 : 0.42;
     } else {
-      this.sunLight.visible = true;
-      this.hemiLight.visible = true;
-      this.scene.fog = this.fog;
       this.activeHdriKey = null; // Force immediate HDRI/sky restoration on next update
       this.lastEnvHour = -999;
     }
@@ -353,6 +356,18 @@ export class SkySystem {
 
     this.skyMesh.position.copy(focusPos);
 
+    if (this.interiorMode) {
+      this.skyMesh.visible = false;
+      this.sunLight.intensity = 0;
+      this.hemiLight.intensity = 0;
+      this.fog.density = 0;
+      this.scene.background = INTERIOR_BG;
+      this.scene.environmentIntensity = this.reflectionsQuality === 'off' ? 0 : 0.42;
+      this.updateResult.nightFactor = nightFactor;
+      this.updateResult.timeLabel = formatTimeLabel(h);
+      return this.updateResult;
+    }
+
     // Use real Poly Haven photographic HDRI sky & reflections when loaded; fall back to procedural PMREM
     const desiredKey: keyof LoadedHdriSet =
       nightFactor > 0.55 ? 'night' : sunsetBand > 0.35 || h < 8.5 || h > 15.8 ? 'sunset' : 'midday';
@@ -375,7 +390,7 @@ export class SkySystem {
         this.scene.environment = null;
       } else {
         const hourDiff = Math.abs(h - this.lastEnvHour);
-        if (hourDiff > 0.18 || this.envRenderTarget === null) {
+        if (hourDiff > 2.0 || this.envRenderTarget === null) {
           this.ensureProceduralPmrem();
           this.lastEnvHour = h;
           const nextRT = this.pmrem!.fromScene(this.envScene!, 0.035);

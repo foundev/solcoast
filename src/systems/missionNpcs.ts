@@ -148,10 +148,24 @@ interface NameplateSlot {
   badgeEl: HTMLSpanElement;
   nameEl: HTMLSpanElement;
   roleEl: HTMLSpanElement;
+  hidden: boolean;
+  lastTransform: string;
+  lastName: string;
+  lastRole: string;
+  lastColor: string;
+  lastBadgeText: string;
+  lastBadgeClass: string;
 }
 
 const MAX_NAMEPLATES = 12;
 const _projVec = new THREE.Vector3();
+const QUEST_PRIORITY_ORDER: Record<QuestMarkerState, number> = {
+  turn_in: 4,
+  available: 3,
+  replayable: 2,
+  in_progress: 1,
+  none: 0,
+};
 
 export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer {
   const root = new THREE.Group();
@@ -288,13 +302,28 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
       roleEl.className = 'npc-np-role';
       el.append(topRow, roleEl);
       nameplateLayer.appendChild(el);
-      slots.push({ el, badgeEl, nameEl, roleEl });
+      slots.push({
+        el,
+        badgeEl,
+        nameEl,
+        roleEl,
+        hidden: true,
+        lastTransform: '',
+        lastName: '',
+        lastRole: '',
+        lastColor: '',
+        lastBadgeText: '',
+        lastBadgeClass: 'npc-np-badge',
+      });
     }
   }
 
   const hideAllNameplates = () => {
     for (const s of slots) {
-      s.el.classList.add('hidden');
+      if (!s.hidden) {
+        s.hidden = true;
+        s.el.classList.add('hidden');
+      }
     }
   };
 
@@ -340,27 +369,50 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
         if (sx < -60 || sx > vw + 60 || sy < -40 || sy > vh + 40) return;
 
         const slot = slots[usedSlots++];
-        slot.el.classList.remove('hidden');
-        slot.el.style.transform = `translate3d(${Math.round(sx)}px, ${Math.round(sy)}px, 0) translate(-50%, -100%)`;
-        slot.nameEl.textContent = name;
-        slot.roleEl.textContent = `<${role}>`;
-        slot.nameEl.style.color = accentColor;
+        if (slot.hidden) {
+          slot.hidden = false;
+          slot.el.classList.remove('hidden');
+        }
+        const transformStr = `translate3d(${Math.round(sx)}px, ${Math.round(sy)}px, 0) translate(-50%, -100%)`;
+        if (slot.lastTransform !== transformStr) {
+          slot.lastTransform = transformStr;
+          slot.el.style.transform = transformStr;
+        }
+        if (slot.lastName !== name) {
+          slot.lastName = name;
+          slot.nameEl.textContent = name;
+        }
+        if (slot.lastRole !== role) {
+          slot.lastRole = role;
+          slot.roleEl.textContent = `<${role}>`;
+        }
+        if (slot.lastColor !== accentColor) {
+          slot.lastColor = accentColor;
+          slot.nameEl.style.color = accentColor;
+        }
 
+        let badgeText = '';
+        let badgeClass = 'npc-np-badge hidden';
         if (markerState === 'available') {
-          slot.badgeEl.textContent = '!';
-          slot.badgeEl.className = 'npc-np-badge badge-gold';
+          badgeText = '!';
+          badgeClass = 'npc-np-badge badge-gold';
         } else if (markerState === 'turn_in') {
-          slot.badgeEl.textContent = '?';
-          slot.badgeEl.className = 'npc-np-badge badge-gold';
+          badgeText = '?';
+          badgeClass = 'npc-np-badge badge-gold';
         } else if (markerState === 'replayable') {
-          slot.badgeEl.textContent = '!';
-          slot.badgeEl.className = 'npc-np-badge badge-mint';
+          badgeText = '!';
+          badgeClass = 'npc-np-badge badge-mint';
         } else if (markerState === 'in_progress') {
-          slot.badgeEl.textContent = '?';
-          slot.badgeEl.className = 'npc-np-badge badge-silver';
-        } else {
-          slot.badgeEl.textContent = '';
-          slot.badgeEl.className = 'npc-np-badge hidden';
+          badgeText = '?';
+          badgeClass = 'npc-np-badge badge-silver';
+        }
+        if (slot.lastBadgeText !== badgeText) {
+          slot.lastBadgeText = badgeText;
+          slot.badgeEl.textContent = badgeText;
+        }
+        if (slot.lastBadgeClass !== badgeClass) {
+          slot.lastBadgeClass = badgeClass;
+          slot.badgeEl.className = badgeClass;
         }
       };
 
@@ -415,13 +467,6 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
       }
 
       // 2. Update doorway `!` badges for indoor-giver venues when outdoors (highest priority state wins!)
-      const priorityOrder: Record<QuestMarkerState, number> = {
-        turn_in: 4,
-        available: 3,
-        replayable: 2,
-        in_progress: 1,
-        none: 0,
-      };
       for (const db of doorwayBadges) {
         if (activeInterior !== null) {
           db.marker.visible = false;
@@ -435,7 +480,7 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
         let bestState: QuestMarkerState = 'none';
         for (const m of db.missions) {
           const st = missions.getNpcQuestMarkerState(m.giver.npcId);
-          if (priorityOrder[st] > priorityOrder[bestState]) {
+          if (QUEST_PRIORITY_ORDER[st] > QUEST_PRIORITY_ORDER[bestState]) {
             bestState = st;
           }
         }
@@ -479,7 +524,10 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
 
       // Hide any unused nameplate slots cleanly
       for (let i = usedSlots; i < slots.length; i++) {
-        slots[i].el.classList.add('hidden');
+        if (!slots[i].hidden) {
+          slots[i].hidden = true;
+          slots[i].el.classList.add('hidden');
+        }
       }
 
       if (hideNameplates) hideAllNameplates();

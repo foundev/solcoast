@@ -627,7 +627,10 @@ interface BuiltBuildingLod {
   spec: BuildingSpec;
   group: THREE.Group;
   detailGroup: THREE.Group;
+  detailMeshes?: THREE.Mesh[];
+  detailVisible: boolean;
   shadowMeshes: THREE.Mesh[];
+  shadowVisible: boolean;
   x: number;
   z: number;
   maxDistSq: number;
@@ -3122,7 +3125,9 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       spec: b,
       group: built.group,
       detailGroup: built.detailGroup,
+      detailVisible: true,
       shadowMeshes: built.shadowMeshes,
+      shadowVisible: true,
       x: b.x,
       z: b.z,
       maxDistSq: maxDist * maxDist,
@@ -3498,10 +3503,22 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       const visible = dSq < bl.maxDistSq * gfxBuildingScaleSq;
       bl.group.visible = visible;
       if (visible) {
-        bl.detailGroup.visible = dSq < DETAIL_DIST_SQ;
+        const showDetail = dSq < DETAIL_DIST_SQ;
+        if (showDetail !== bl.detailVisible) {
+          bl.detailVisible = showDetail;
+          bl.detailGroup.visible = showDetail;
+          if (bl.detailMeshes) {
+            for (let m = 0; m < bl.detailMeshes.length; m++) {
+              bl.detailMeshes[m].visible = showDetail;
+            }
+          }
+        }
         const castSh = gfxShadowsEnabled && dSq < SHADOW_DIST_SQ;
-        for (let s = 0; s < bl.shadowMeshes.length; s++) {
-          bl.shadowMeshes[s].castShadow = castSh;
+        if (castSh !== bl.shadowVisible) {
+          bl.shadowVisible = castSh;
+          for (let s = 0; s < bl.shadowMeshes.length; s++) {
+            bl.shadowMeshes[s].castShadow = castSh;
+          }
         }
       }
     }
@@ -3965,6 +3982,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       }
 
       const kitShadows: THREE.Mesh[] = [];
+      const kitDetails: THREE.Mesh[] = [];
       inst.traverse((obj) => {
         if (!(obj instanceof THREE.Mesh)) return;
         const rawMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
@@ -3979,17 +3997,30 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           semName === 'PBR_Plaster_Trim' ||
           semName === 'PBR_Terracotta_Roof' ||
           semName === 'PBR_Shingle_Roof';
+        const isCloseDetail =
+          semName === 'Metal_Dark' ||
+          semName === 'Metal_Hvac' ||
+          semName === 'PBR_Rust_Metal' ||
+          semName === 'PBR_Awning_Fabric' ||
+          semName === 'PBR_Wood_Cedar' ||
+          semName === 'Glass_Balcony' ||
+          semName === 'Pool_Water' ||
+          semName === 'Neon_Accent';
         obj.castShadow = isPrimaryShell;
         obj.receiveShadow = true;
         if (isPrimaryShell) kitShadows.push(obj);
+        if (isCloseDetail) kitDetails.push(obj);
       });
 
-      // Dispose procedural fallback geometry & wire the 3D GLB kit instance directly into distance/shadow LOD tracking!
+      // Dispose procedural fallback geometry & wire the 3D GLB kit instance directly into distance/shadow/detail LOD tracking!
       disposeSubtree(bl.group);
       buildingKitRoot.add(inst);
       bl.group = inst;
-      bl.detailGroup = new THREE.Group(); // Keep full GLB silhouette visible up to maxDistSq (460m / 720m)
+      bl.detailGroup = new THREE.Group();
+      bl.detailMeshes = kitDetails.length > 0 ? kitDetails : undefined;
+      bl.detailVisible = true;
       bl.shadowMeshes = kitShadows;
+      bl.shadowVisible = true;
     }
     // Dispose any procedural fallback wall materials & canvas textures now superseded by GLB kits!
     for (const [k, mat] of facadeCache.entries()) {

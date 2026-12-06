@@ -8613,17 +8613,18 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
   const storefronts: OutdoorStorefrontHandle[] = [];
 
   // Shared fixed-size pool of 8 PointLights + 1 interior HemisphereLight.
-  // Inactive lights are toggled `visible = false` so Three.js compiles a 0-PointLight PBR shader outdoors!
+  // Keep `.visible` constant at runtime (only changed when lightBudget changes in Settings) and
+  // zero `.intensity` when inactive so Three.js NEVER recompiles shaders when driving past storefronts!
   const LIGHT_POOL_SIZE = 8;
   const lightPool: THREE.PointLight[] = [];
   for (let i = 0; i < LIGHT_POOL_SIZE; i++) {
     const pt = new THREE.PointLight(0xfff1dc, 0, 28, 1.35);
-    pt.visible = false;
+    pt.visible = true;
     scene.add(pt);
     lightPool.push(pt);
   }
   const interiorHemi = new THREE.HemisphereLight(0xfff1dc, 0x2a2834, 0);
-  interiorHemi.visible = false;
+  interiorHemi.visible = true;
   scene.add(interiorHemi);
 
   let gfxLightBudget: 2 | 4 | 8 = 8;
@@ -8661,6 +8662,11 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
       gfxWindowPeek = opts.windowPeek;
       gfxBuildingScaleSq = opts.buildingScale * opts.buildingScale;
       gfxFountainsEnabled = opts.fountainsAndBirds;
+      for (let i = 0; i < LIGHT_POOL_SIZE; i++) {
+        const enabled = i < gfxLightBudget;
+        lightPool[i].visible = enabled;
+        if (!enabled) lightPool[i].intensity = 0;
+      }
     },
 
     attachGltfNpcs(clonePedestrian) {
@@ -9010,7 +9016,6 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
       for (let i = 0; i < LIGHT_POOL_SIZE; i++) {
         const pt = lightPool[i];
         const enabledSlot = lightsActive && i < budget;
-        pt.visible = enabledSlot;
         const spec = enabledSlot ? assignedSpecs[i] : undefined;
         if (spec) {
           pt.position.set(spec.worldX, spec.worldY, spec.worldZ);
@@ -9023,11 +9028,9 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
       }
       if (activeVenue) {
         const pr = activeVenue.def.rooms[0];
-        interiorHemi.visible = true;
         interiorHemi.color.setHex(pr.lightColor);
         interiorHemi.intensity = pr.ambientIntensity * (budget === 2 ? 1.45 : budget === 4 ? 1.2 : 1.0);
       } else {
-        interiorHemi.visible = false;
         interiorHemi.intensity = 0;
       }
     },

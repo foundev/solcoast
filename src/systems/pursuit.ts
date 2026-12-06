@@ -3049,10 +3049,11 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
   heliSearchlightOrigin.add(heliLensFlare);
 
   // Real physical Three.js SpotLight casting directional xenon illumination onto streets, cars & player!
+  // Kept visible = true permanently (intensity = 0 when inactive) to avoid mid-game GLSL shader recompiles.
   const heliSpotTarget = new THREE.Object3D();
   root.add(heliSpotTarget);
   const heliSpotLight = new THREE.SpotLight(0xeef6ff, 0, 145, 0.175, 0.52, 1.15);
-  heliSpotLight.visible = false;
+  heliSpotLight.visible = true;
   heliSpotLight.target = heliSpotTarget;
   root.add(heliSpotLight);
 
@@ -3413,7 +3414,6 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
       heliRoot.visible = heli.active;
       searchlightBeam.visible = heli.active;
       spotPoolMesh.visible = heli.active;
-      heliSpotLight.visible = heli.active;
       if (heli.active) {
         heliRoot.position.set(heli.x, heli.y, heli.z);
         heliRoot.rotation.y = -heli.yaw;

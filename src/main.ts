@@ -61,6 +61,7 @@ import {
 import { CrashEffectsSystem } from './systems/crashEffects';
 import {
   DRAW_DISTANCE_PROFILES,
+  createPresetSettings,
   detectHardwareProfile,
   loadGraphicsSettings,
   probeGpuRendererString,
@@ -170,9 +171,14 @@ async function bootstrap(): Promise<void> {
   advanceLoading('Building Sol Coast metropolis…', 1);
 
   // Detect host device tier (powerful Mac/PC vs Samsung tablet / mobile) and load persisted graphics preferences
+  const isIPhoneHost = /iPhone|iPod/i.test(navigator.userAgent ?? '');
   const initialProbeGpu = probeGpuRendererString();
   const initialHwProfile = detectHardwareProfile({ gpuRenderer: initialProbeGpu });
   let graphicsSettings: GraphicsSettings = loadGraphicsSettings(initialHwProfile.recommendedPreset);
+  if (isIPhoneHost && graphicsSettings.preset === 'low') {
+    // Ensure returning iPhone players receive updated low-preset VRAM guardrails (e.g. reflections: 'off')
+    graphicsSettings = createPresetSettings('low');
+  }
   const activeWebGLAntialias = graphicsSettings.antialias;
 
   const renderer = new THREE.WebGLRenderer({
@@ -180,6 +186,25 @@ async function bootstrap(): Promise<void> {
     antialias: activeWebGLAntialias,
     powerPreference: 'high-performance',
   });
+  let webglContextLost = false;
+  canvas.addEventListener(
+    'webglcontextlost',
+    (e) => {
+      e.preventDefault();
+      webglContextLost = true;
+      console.warn('[SolCoast] WebGL context lost; pausing render loop.');
+    },
+    false,
+  );
+  canvas.addEventListener(
+    'webglcontextrestored',
+    () => {
+      webglContextLost = false;
+      renderer.setPixelRatio(effectivePixelRatio);
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+    },
+    false,
+  );
   const hwProfile = detectHardwareProfile({
     gpuRenderer: probeGpuRendererString(renderer.getContext()) || initialProbeGpu,
   });
@@ -371,7 +396,6 @@ async function bootstrap(): Promise<void> {
   const missionNpcRenderer = createMissionNpcRenderer(scene);
 
   // Ambient AI traffic cars & varied locals (leaner clone pools on iPhone to stay well under iOS JetSam RAM!)
-  const isIPhoneHost = /iPhone|iPod/i.test(navigator.userAgent ?? '');
   const trafficPoolSize = isIPhoneHost ? 48 : 112;
   const pedPoolSize = isIPhoneHost ? 64 : 216;
   const trafficCars = createTrafficCars(blueprint.trafficNodes, trafficPoolSize);
@@ -385,19 +409,21 @@ async function bootstrap(): Promise<void> {
   // loading screen using ONE shared Draco WASM worker pool (1 worker + staged waves + 512px textures on iPhone!).
   const isMobileHost = hwProfile.isMobileOrTablet;
   const mobileTexCap = isIPhoneHost ? 512 : 0;
+  // On iPhone, skip loading 3x Float/HalfFloat HDRI skies (~72 MB GPU VRAM saved) and use the crisp procedural SkySystem dome.
+  const skipHdris = isIPhoneHost;
   const sharedDraco = createSharedDracoLoader(isMobileHost ? 1 : 4);
   let assets: Awaited<ReturnType<typeof loadGameAssets>>;
   let propsMap: Awaited<ReturnType<typeof loadInteriorPropAssets>>;
   let buildingKitMap: Awaited<ReturnType<typeof loadBuildingKitAssets>>;
   let interiorTexMap: Awaited<ReturnType<typeof loadInteriorTextures>>;
   if (isMobileHost) {
-    assets = await loadGameAssets(renderer, (label) => advanceLoading(label), sharedDraco, 4, mobileTexCap);
+    assets = await loadGameAssets(renderer, (label) => advanceLoading(label), sharedDraco, 4, mobileTexCap, skipHdris);
     buildingKitMap = await loadBuildingKitAssets((label) => advanceLoading(label), sharedDraco, 3);
     propsMap = await loadInteriorPropAssets((label) => advanceLoading(label), sharedDraco, 4);
     interiorTexMap = await loadInteriorTextures((label) => advanceLoading(label), 3, mobileTexCap);
   } else {
     [assets, propsMap, buildingKitMap, interiorTexMap] = await Promise.all([
-      loadGameAssets(renderer, (label) => advanceLoading(label), sharedDraco, 16, 0),
+      loadGameAssets(renderer, (label) => advanceLoading(label), sharedDraco, 16, 0, false),
       loadInteriorPropAssets((label) => advanceLoading(label), sharedDraco, 8),
       loadBuildingKitAssets((label) => advanceLoading(label), sharedDraco, 6),
       loadInteriorTextures((label) => advanceLoading(label), 6, 0),
@@ -485,6 +511,9 @@ async function bootstrap(): Promise<void> {
   }
   interiorSystem.applyPbrTextures(interiorTexMap);
   cityHandles.applyShowcaseTextures(interiorTexMap);
+  // Release template Map wrappers once all instances have been cloned/attached (shared geometries/textures stay alive)
+  propsMap.clear();
+  buildingKitMap.clear();
   advanceLoading('Entering Sol Coast…', 1);
   if (isMobileHost) await yieldFrame();
 
@@ -849,6 +878,23 @@ async function bootstrap(): Promise<void> {
     });
     if (saveWorld(payload) && showBadge) {
       hud.flashSaved();
+    }
+  };
+
+  let deferredSavePending = false;
+  const persistDeferred = (showBadge = true) => {
+    if (deferredSavePending) return;
+    deferredSavePending = true;
+    const run = () => {
+      deferredSavePending = false;
+      persistNow(showBadge);
+    };
+    const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
+      .requestIdleCallback;
+    if (typeof ric === 'function') {
+      ric(run, { timeout: 1500 });
+    } else {
+      setTimeout(run, 0);
     }
   };
 
@@ -1588,6 +1634,7 @@ async function bootstrap(): Promise<void> {
 
   const tick = (now: number) => {
     requestAnimationFrame(tick);
+    if (webglContextLost) return;
 
     // Optional FPS cap (e.g. 30 or 60 FPS) to keep tablets cool and frame-paced without stutter
     if (!paused && graphicsSettings.fpsLimit > 0) {
@@ -1610,8 +1657,9 @@ async function bootstrap(): Promise<void> {
       fpsFrames = 0;
       fpsTimer = 0;
 
-      // Optional dynamic resolution scaling: gently drops pixel ratio if FPS dips, restores when smooth
-      if (!paused && graphicsSettings.dynamicResolution) {
+      // Optional dynamic resolution scaling: gently drops pixel ratio if FPS dips, restores when smooth.
+      // Disabled on iOS/mobile hosts where frequent WebGL framebuffer reallocations can spike memory.
+      if (!paused && graphicsSettings.dynamicResolution && !isMobileHost) {
         dynResTimer += 0.5;
         if (dynResTimer >= 1.5) {
           dynResTimer = 0;
@@ -2254,9 +2302,9 @@ async function bootstrap(): Promise<void> {
         });
 
         autoSaveTimer += dt;
-        if (autoSaveTimer >= 15) {
+        if (autoSaveTimer >= 30) {
           autoSaveTimer = 0;
-          persistNow(true);
+          persistDeferred(true);
         }
         const keyBadges: string[] = [];
         if (ownedKeycards.has('hotel-suite-201')) keyBadges.push('201');
@@ -3368,9 +3416,9 @@ async function bootstrap(): Promise<void> {
     });
 
     autoSaveTimer += dt;
-    if (autoSaveTimer >= 15) {
+    if (autoSaveTimer >= 30) {
       autoSaveTimer = 0;
-      persistNow(true);
+      persistDeferred(true);
     }
 
     hud.update({

@@ -890,7 +890,8 @@ export interface ActiveHeadlightRig {
 /** Single shared SpotLight rig attached dynamically to whichever car the player is driving (1 SpotLight total!) */
 export function createActiveHeadlightRig(scene: THREE.Scene): ActiveHeadlightRig {
   const spot = new THREE.SpotLight(0xfff7e8, 0, 56, Math.PI * 0.25, 0.58, 1.45);
-  spot.visible = false;
+  // Keep visible = true permanently and modulate intensity so Three.js never recompiles shaders on toggle/dusk!
+  spot.visible = true;
   const target = new THREE.Object3D();
   spot.target = target;
   scene.add(spot);
@@ -903,10 +904,8 @@ export function createActiveHeadlightRig(scene: THREE.Scene): ActiveHeadlightRig
       const beamFade = Math.max(0, Math.min(1, (nightFactor - 0.28) / 0.45));
       if (!activeVehicle || !activeVehicle.headlightsOn || beamFade <= 0.01) {
         spot.intensity = 0;
-        spot.visible = false;
         return;
       }
-      spot.visible = true;
       const fwd = forwardFromYaw(activeVehicle.yaw);
       spot.position.set(
         activeVehicle.x + fwd.x * 2.35,

@@ -1,6 +1,8 @@
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { createPedestrians, stepPedestrians } from '../src/entities/pedestrians';
 import { createTrafficCars, findNearestTrafficCar, stepTraffic } from '../src/entities/traffic';
+import { DEFAULT_VEHICLES, createActiveHeadlightRig, createVehicleState } from '../src/entities/vehicle';
 import {
   GRAPHICS_PRESETS,
   GRAPHICS_SETTINGS_VERSION,
@@ -188,5 +190,29 @@ describe('Graphics Settings & Hardware Auto-Detection', () => {
     // Default start time is bright Miami afternoon (not dark dusk)
     expect(TIME_PRESETS[0].hour).toBeGreaterThanOrEqual(12);
     expect(TIME_PRESETS[0].hour).toBeLessThanOrEqual(16);
+  });
+
+  it('keeps low preset VRAM-safe for iPhones and avoids dynamic SpotLight visibility flips', () => {
+    const low = GRAPHICS_PRESETS.low;
+    expect(low.shadows).toBe('off');
+    expect(low.postProcessing).toBe('off');
+    expect(low.reflections).toBe('off');
+    expect(low.drawDistance).toBe('near');
+    expect(low.interiorLightBudget).toBe(2);
+    expect(low.resolutionScale).toBeLessThanOrEqual(0.75);
+
+    const scene = new THREE.Scene();
+    const rig = createActiveHeadlightRig(scene);
+    const v = createVehicleState(DEFAULT_VEHICLES[0]);
+    expect(rig.spot.visible).toBe(true);
+    rig.sync(null, 0);
+    expect(rig.spot.visible).toBe(true);
+    expect(rig.spot.intensity).toBe(0);
+    rig.sync(v, 1.0);
+    expect(rig.spot.visible).toBe(true);
+    expect(rig.spot.intensity).toBeGreaterThan(0);
+    rig.sync(v, 0);
+    expect(rig.spot.visible).toBe(true);
+    expect(rig.spot.intensity).toBe(0);
   });
 });

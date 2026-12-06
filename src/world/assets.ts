@@ -1021,15 +1021,16 @@ export async function loadGameAssets(
   sharedDracoLoader?: DRACOLoader,
   maxConcurrency = 16,
   maxTextureSize = 0,
+  skipHdris = false,
 ): Promise<LoadedGameAssets> {
   const gltfLoader = new GLTFLoader();
   const ownsDraco = !sharedDracoLoader;
   const dracoLoader = sharedDracoLoader ?? createSharedDracoLoader();
   gltfLoader.setDRACOLoader(dracoLoader);
 
-  const rgbeLoader = new RGBELoader();
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  pmrem.compileEquirectangularShader();
+  const rgbeLoader = skipHdris ? null : new RGBELoader();
+  const pmrem = skipHdris ? null : new THREE.PMREMGenerator(renderer);
+  pmrem?.compileEquirectangularShader();
 
   const texLoader = new THREE.TextureLoader();
 
@@ -1082,10 +1083,12 @@ export async function loadGameAssets(
     );
 
   const loadHdriLimited = (url: string, label: string) =>
-    track(
-      withLimit(() => loadHdri(rgbeLoader, pmrem, url)),
-      label,
-    );
+    skipHdris || !rgbeLoader || !pmrem
+      ? track(Promise.resolve<HdriPair | null>(null), label)
+      : track(
+          withLimit(() => loadHdri(rgbeLoader, pmrem, url)),
+          label,
+        );
 
   const [
     ferrariGltf,
@@ -1205,7 +1208,7 @@ export async function loadGameAssets(
     loadPbrLimited('bark', 1, 3, 'Streaming photographic PBR textures…'),
   ]);
 
-  pmrem.dispose();
+  pmrem?.dispose();
   if (ownsDraco) dracoLoader.dispose();
 
   const carGltfs: Partial<Record<CarModelKind, GLTF>> = {};

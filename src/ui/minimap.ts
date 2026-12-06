@@ -236,7 +236,7 @@ export class MinimapRenderer {
     // Throttle 2D minimap redraws (live = every 2nd frame ~30Hz, throttled = every 5th frame ~12Hz)
     const skipMod = this.mode === 'throttled' ? 5 : 2;
     this.frameSkip = (this.frameSkip + 1) % skipMod;
-    if (this.frameSkip !== 0 && this.staticMapCanvas && !activeInterior) return;
+    if (this.frameSkip !== 0 && (this.staticMapCanvas || activeInterior)) return;
 
     const ctx = this.ctx;
     const s = this.size;
@@ -400,19 +400,18 @@ export class MinimapRenderer {
 
     const scale = s / 420;
     const staticCanvas = this.ensureStaticMap(blueprint);
-
-    const toMap = (wx: number, wz: number) => ({
-      mx: half + (wx - player.x) * scale,
-      my: half + (wz - player.z) * scale,
-    });
+    const px0 = player.x;
+    const pz0 = player.z;
+    const clipLo = -10;
+    const clipHi = s + 10;
 
     ctx.fillStyle = '#092438';
     ctx.fillRect(0, 0, s, s);
 
     // Blit pre-rendered static city map in ONE fast GPU-accelerated drawImage call
     const ratio = scale / CACHE_SCALE;
-    const destX = half + (WORLD_MIN_X - player.x) * scale;
-    const destY = half + (WORLD_MIN_Z - player.z) * scale;
+    const destX = half + (WORLD_MIN_X - px0) * scale;
+    const destY = half + (WORLD_MIN_Z - pz0) * scale;
     ctx.drawImage(staticCanvas, destX, destY, staticCanvas.width * ratio, staticCanvas.height * ratio);
 
     ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
@@ -422,42 +421,50 @@ export class MinimapRenderer {
         : traffic.length;
     for (let i = 0; i < trafficLim; i++) {
       const t = traffic[i];
-      const tp = toMap(t.x, t.z);
-      ctx.fillRect(tp.mx - 1.5, tp.my - 1.5, 3, 3);
+      const mx = half + (t.x - px0) * scale;
+      const my = half + (t.z - pz0) * scale;
+      if (mx < clipLo || mx > clipHi || my < clipLo || my > clipHi) continue;
+      ctx.fillRect(mx - 1.5, my - 1.5, 3, 3);
     }
 
     for (const v of vehicles) {
-      const vp = toMap(v.x, v.z);
+      const mx = half + (v.x - px0) * scale;
+      const my = half + (v.z - pz0) * scale;
+      if (mx < clipLo || mx > clipHi || my < clipLo || my > clipHi) continue;
       ctx.fillStyle = v.id === player.vehicleId ? '#ffffff' : '#ff5e8e';
       ctx.beginPath();
-      ctx.arc(vp.mx, vp.my, 3.6, 0, Math.PI * 2);
+      ctx.arc(mx, my, 3.6, 0, Math.PI * 2);
       ctx.fill();
     }
 
     if (!missions.active) {
+      ctx.font = '900 8px system-ui';
+      ctx.textAlign = 'center';
+      ctx.strokeStyle = '#090e1c';
+      ctx.lineWidth = 1.2;
       for (const m of MISSIONS) {
-        const mp = toMap(m.startX, m.startZ);
+        const mx = half + (m.startX - px0) * scale;
+        const my = half + (m.startZ - pz0) * scale;
+        if (mx < clipLo || mx > clipHi || my < clipLo || my > clipHi) continue;
         const done = missions.completedIds.has(m.id);
         ctx.fillStyle = done ? '#46f7b4' : '#ffcf5c';
         ctx.beginPath();
-        ctx.arc(mp.mx, mp.my, 5.4, 0, Math.PI * 2);
+        ctx.arc(mx, my, 5.4, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = '#090e1c';
-        ctx.lineWidth = 1.2;
         ctx.stroke();
         ctx.fillStyle = '#090e1c';
-        ctx.font = '900 8px system-ui';
-        ctx.textAlign = 'center';
-        ctx.fillText('!', mp.mx, mp.my + 2.8);
+        ctx.fillText('!', mx, my + 2.8);
       }
     }
 
     // Enterable interior doorway markers (warm amber diamonds on minimap!)
     ctx.fillStyle = '#ffb347';
     for (const venue of INTERIORS) {
-      const vp = toMap(venue.entranceX, venue.entranceZ);
+      const mx = half + (venue.entranceX - px0) * scale;
+      const my = half + (venue.entranceZ - pz0) * scale;
+      if (mx < clipLo || mx > clipHi || my < clipLo || my > clipHi) continue;
       ctx.save();
-      ctx.translate(vp.mx, vp.my);
+      ctx.translate(mx, my);
       ctx.rotate(Math.PI * 0.25);
       ctx.fillRect(-3.2, -3.2, 6.4, 6.4);
       ctx.restore();
@@ -466,17 +473,21 @@ export class MinimapRenderer {
     // Drive-in Respray & Heat-Clear Bays (orange bordered squares)
     ctx.fillStyle = '#ff8a3d';
     for (const bay of RESPRAY_BAYS) {
-      const bp = toMap(bay.x, bay.z);
-      ctx.fillRect(bp.mx - 2.6, bp.my - 2.6, 5.2, 5.2);
+      const mx = half + (bay.x - px0) * scale;
+      const my = half + (bay.z - pz0) * scale;
+      if (mx < clipLo || mx > clipHi || my < clipLo || my > clipHi) continue;
+      ctx.fillRect(mx - 2.6, my - 2.6, 5.2, 5.2);
     }
 
     // Uncollected Cash Stashes (small mint green pips)
     ctx.fillStyle = '#46f7b4';
     for (const stash of CASH_STASHES) {
       if (collectedStashes?.has(stash.id)) continue;
-      const sp = toMap(stash.x, stash.z);
+      const mx = half + (stash.x - px0) * scale;
+      const my = half + (stash.z - pz0) * scale;
+      if (mx < clipLo || mx > clipHi || my < clipLo || my > clipHi) continue;
       ctx.beginPath();
-      ctx.arc(sp.mx, sp.my, 2.3, 0, Math.PI * 2);
+      ctx.arc(mx, my, 2.3, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -524,7 +535,8 @@ export class MinimapRenderer {
       (isSearching || pursuitMeta?.phase === 'dispatched') &&
       pursuitMeta?.hasLastKnown
     ) {
-      const lp = toMap(pursuitMeta.lastKnownX, pursuitMeta.lastKnownZ);
+      const lmx = half + (pursuitMeta.lastKnownX - px0) * scale;
+      const lmy = half + (pursuitMeta.lastKnownZ - pz0) * scale;
       const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.006);
       ctx.save();
       ctx.strokeStyle =
@@ -534,16 +546,16 @@ export class MinimapRenderer {
       ctx.lineWidth = 1.4;
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
-      ctx.arc(lp.mx, lp.my, 18 + pulse * 4, 0, Math.PI * 2);
+      ctx.arc(lmx, lmy, 18 + pulse * 4, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.strokeStyle = '#ffcf5c';
       ctx.lineWidth = 1.3;
       ctx.beginPath();
-      ctx.moveTo(lp.mx - 4, lp.my);
-      ctx.lineTo(lp.mx + 4, lp.my);
-      ctx.moveTo(lp.mx, lp.my - 4);
-      ctx.lineTo(lp.mx, lp.my + 4);
+      ctx.moveTo(lmx - 4, lmy);
+      ctx.lineTo(lmx + 4, lmy);
+      ctx.moveTo(lmx, lmy - 4);
+      ctx.lineTo(lmx, lmy + 4);
       ctx.stroke();
       ctx.restore();
     }
@@ -552,15 +564,17 @@ export class MinimapRenderer {
     if (patrolCruisers) {
       for (const pc of patrolCruisers) {
         if (!pc.active) continue;
-        const cp = toMap(pc.x, pc.z);
+        const mx = half + (pc.x - px0) * scale;
+        const my = half + (pc.z - pz0) * scale;
+        if (mx < -40 || mx > s + 40 || my < -40 || my > s + 40) continue;
         if (wantedActive) {
-          drawVisionCone(cp.mx, cp.my, pc.yaw, pc.visionRange, pc.visionHalfAngle, pc.hasVisual);
+          drawVisionCone(mx, my, pc.yaw, pc.visionRange, pc.visionHalfAngle, pc.hasVisual);
         }
         ctx.fillStyle = pc.hasVisual ? (flash ? '#ff2a55' : '#2cf3ff') : '#38b6ff';
-        ctx.fillRect(cp.mx - 3, cp.my - 3, 6, 6);
+        ctx.fillRect(mx - 3, my - 3, 6, 6);
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 0.8;
-        ctx.strokeRect(cp.mx - 3, cp.my - 3, 6, 6);
+        ctx.strokeRect(mx - 3, my - 3, 6, 6);
       }
     }
 
@@ -568,13 +582,15 @@ export class MinimapRenderer {
     if (policeOfficers) {
       for (const off of policeOfficers) {
         if (!off.active || off.downedTimer > 0) continue;
-        const op = toMap(off.x, off.z);
+        const mx = half + (off.x - px0) * scale;
+        const my = half + (off.z - pz0) * scale;
+        if (mx < -30 || mx > s + 30 || my < -30 || my > s + 30) continue;
         if (wantedActive) {
-          drawVisionCone(op.mx, op.my, off.yaw, off.visionRange, off.visionHalfAngle, off.hasVisual);
+          drawVisionCone(mx, my, off.yaw, off.visionRange, off.visionHalfAngle, off.hasVisual);
         }
         ctx.fillStyle = off.hasVisual ? (flash ? '#ff2a55' : '#2cf3ff') : '#52c7ff';
         ctx.beginPath();
-        ctx.arc(op.mx, op.my, 3.0, 0, Math.PI * 2);
+        ctx.arc(mx, my, 3.0, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#081224';
         ctx.lineWidth = 1.0;
@@ -586,9 +602,11 @@ export class MinimapRenderer {
     if (pursuitCruisers) {
       for (const c of pursuitCruisers) {
         if (!c.active) continue;
-        const cp = toMap(c.x, c.z);
+        const mx = half + (c.x - px0) * scale;
+        const my = half + (c.z - pz0) * scale;
+        if (mx < -40 || mx > s + 40 || my < -40 || my > s + 40) continue;
         if (wantedActive) {
-          drawVisionCone(cp.mx, cp.my, c.yaw, c.visionRange, c.visionHalfAngle, c.hasVisual);
+          drawVisionCone(mx, my, c.yaw, c.visionRange, c.visionHalfAngle, c.hasVisual);
         }
         ctx.strokeStyle = isSearching
           ? 'rgba(255, 207, 92, 0.45)'
@@ -597,7 +615,7 @@ export class MinimapRenderer {
             : 'rgba(44, 243, 255, 0.4)';
         ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.arc(cp.mx, cp.my, 7.2, 0, Math.PI * 2);
+        ctx.arc(mx, my, 7.2, 0, Math.PI * 2);
         ctx.stroke();
         ctx.fillStyle = isSearching
           ? flash
@@ -607,7 +625,7 @@ export class MinimapRenderer {
             ? '#ff2a55'
             : '#2cf3ff';
         ctx.beginPath();
-        ctx.arc(cp.mx, cp.my, 4.2, 0, Math.PI * 2);
+        ctx.arc(mx, my, 4.2, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -615,19 +633,21 @@ export class MinimapRenderer {
     // 5-Star SCPD Air-1 Police Helicopter (glowing searchlight pool + rotating chopper icon!)
     const heli = pursuitMeta?.helicopter;
     if (wantedActive && heli?.active) {
-      const sp = toMap(heli.spotX, heli.spotZ);
+      const smx = half + (heli.spotX - px0) * scale;
+      const smy = half + (heli.spotZ - pz0) * scale;
       const spotR = Math.max(6, heli.spotRadius * scale);
       ctx.save();
       ctx.fillStyle = heli.hasVisual ? 'rgba(255, 76, 98, 0.24)' : 'rgba(255, 244, 182, 0.20)';
       ctx.strokeStyle = heli.hasVisual ? 'rgba(255, 76, 98, 0.72)' : 'rgba(255, 236, 152, 0.65)';
       ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.arc(sp.mx, sp.my, spotR, 0, Math.PI * 2);
+      ctx.arc(smx, smy, spotR, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      const hp = toMap(heli.x, heli.z);
-      ctx.translate(hp.mx, hp.my);
+      const hmx = half + (heli.x - px0) * scale;
+      const hmy = half + (heli.z - pz0) * scale;
+      ctx.translate(hmx, hmy);
       ctx.rotate(heli.rotorAngle * 0.7);
       ctx.strokeStyle = flash ? '#ff3a66' : '#3bf4ff';
       ctx.lineWidth = 1.6;
@@ -646,13 +666,14 @@ export class MinimapRenderer {
 
     const target = missions.getCurrentTarget();
     if (target) {
-      const tp = toMap(target.x, target.z);
-      const dx = tp.mx - half;
-      const dy = tp.my - half;
+      const tmx = half + (target.x - px0) * scale;
+      const tmy = half + (target.z - pz0) * scale;
+      const dx = tmx - half;
+      const dy = tmy - half;
       const maxR = half - 10;
       const len = Math.hypot(dx, dy);
-      const cx = len > maxR ? half + (dx / len) * maxR : tp.mx;
-      const cy = len > maxR ? half + (dy / len) * maxR : tp.my;
+      const cx = len > maxR ? half + (dx / len) * maxR : tmx;
+      const cy = len > maxR ? half + (dy / len) * maxR : tmy;
 
       ctx.strokeStyle = 'rgba(255, 207, 92, 0.5)';
       ctx.lineWidth = 1.5;
