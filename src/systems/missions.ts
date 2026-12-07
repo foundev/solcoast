@@ -573,7 +573,7 @@ const CORE_MISSIONS: MissionDef[] = [
         'Take your fastest coupe east, trip the Ocean Drive speed radar at 105+ MPH, run north across North Bay Causeway while shaking Heat Level 2, and deliver clean to Starlight Key East Overlook.',
       intelPrompt: 'Can you clear my Heat if patrol locks on?',
       intelResponse:
-        'Any orange Respray Bay across the city wipes Heat instantly for $100 — there’s one right outside my shop and another over by North Beach!',
+        'Any orange Respray Garage across the city wipes Heat instantly for $100 — there’s one right outside my shop and another over by North Beach!',
       acceptLine: 'Buyer wants proof of speed. Hit 105+ MPH past Ocean Drive radar and watch out for patrol!',
       inProgressLine: 'Hit 105+ MPH past Ocean Drive radar, shake the heat, and deliver to Starlight Key!',
       replayGreeting: 'Another Starlight buyer wants a speed-certified delivery — up for another $6,500 run?',

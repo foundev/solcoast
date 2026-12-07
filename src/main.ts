@@ -146,7 +146,7 @@ async function bootstrap(): Promise<void> {
     'Tip: Look for glowing golden [!] markers above sidewalk & indoor contacts — press [E] to talk, ask for intel, and accept contracts!',
     'Tip: Press [J] anytime to open your full Mission Journal, inspect all 50 contracts, and lock GPS directly onto any contact.',
     'Tip: On foot, tap Left-Click (or [G]) for a 3-hit melee combo (Jab → Cross → Power Kick KO) and hold [Q] or Right-Click to guard!',
-    'Tip: Pull into any orange Respray Bay in a car and press [E] to swap paint and clear City Heat.',
+    'Tip: Drive into any orange Respray Garage bay (follow the minimap square) and press [E] to swap paint and clear City Heat.',
   ];
   if (loadingTip) {
     loadingTip.textContent = tips[Math.floor(Math.random() * tips.length)];
@@ -1443,7 +1443,7 @@ async function bootstrap(): Promise<void> {
               pursuit.clearHeat();
               sound.playChime('paint');
               speakStem('venue_customs_wipe');
-              npcDialogue.setSpeech('Profile wiped clean and ECU tuned! Pull into the orange bay outside anytime for fresh paint.');
+              npcDialogue.setSpeech('Profile wiped clean and ECU tuned! Drive into the orange garage bay outside anytime for fresh paint.');
               hud.showToast('Rico cleared City Heat (-$100)!', 'success');
               persistNow(false);
             } else {

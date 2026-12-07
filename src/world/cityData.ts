@@ -368,7 +368,52 @@ const TERRAIN_FLAT_PADS = [
   { minX: -12, maxX: 62, minZ: -12, maxZ: 62 }, // Palm Plaza Central Park
   { minX: -372, maxX: -298, minZ: -12, maxZ: 62 }, // Coral Park & Basketball Courts
   { minX: -372, maxX: -298, minZ: -282, maxZ: -208 }, // Sol Coast Stadium / Arena
+  { minX: -197, maxX: -153, minZ: -157, maxZ: -113 }, // Biscayne Express Respray garage lot
+  { minX: 73, maxX: 117, minZ: -287, maxZ: -243 }, // North Beach Paint & Tune garage lot
+  { minX: -67, maxX: -23, minZ: -697, maxZ: -653 }, // Bayview Ridge Service garage lot
 ];
+
+/** Drive-in respray garage shell (open front faces `yaw`; pad center is the trigger point). */
+export interface ResprayGarageSpec {
+  id: string;
+  district: DistrictId;
+  x: number;
+  z: number;
+  /** Entry facing: 0 = -Z north, PI/2 = +X east, PI = +Z south, -PI/2 = -X west (same convention as stunt ramps). */
+  yaw: number;
+}
+
+/** Respray garages sit on sidewalk lots beside their roads — never in the middle of the street. */
+export const RESPRAY_GARAGES: ResprayGarageSpec[] = [
+  { id: 'bay-sol-customs', district: 'everglade-edge', x: -618, z: -134, yaw: Math.PI },
+  { id: 'bay-port-sol', district: 'port-sol', x: -470, z: 275, yaw: 0 },
+  { id: 'bay-downtown', district: 'downtown-biscayne', x: -175, z: -135, yaw: Math.PI },
+  { id: 'bay-north-beach', district: 'north-beach', x: 95, z: -265, yaw: 0 },
+  { id: 'bay-key-sol', district: 'key-sol', x: 292, z: -238, yaw: 0 },
+  { id: 'bay-bayview', district: 'bayview-heights', x: -45, z: -675, yaw: Math.PI },
+  { id: 'bay-emerald-cay', district: 'emerald-cay', x: 534, z: -235, yaw: 0 },
+  { id: 'bay-pelican-reef', district: 'pelican-cay', x: 505, z: -415, yaw: -Math.PI * 0.5 },
+  { id: 'bay-airfield-hangar', district: 'sol-airfield', x: -818, z: -272, yaw: 0 },
+];
+
+/** Garage shell dimensions shared by collision (here) and visuals (worldActivities). */
+export const RESPRAY_GARAGE_WIDTH = 14;
+export const RESPRAY_GARAGE_DEPTH = 12;
+export const RESPRAY_GARAGE_WALL_HEIGHT = 4.6;
+export const RESPRAY_GARAGE_WALL_THICK = 0.5;
+
+/** Outer lot rect (building + driveway apron) used to clear procedural buildings from garage lots. */
+function resprayGarageLotRect(g: ResprayGarageSpec): { minX: number; maxX: number; minZ: number; maxZ: number } {
+  const facingNS = Math.abs(Math.cos(g.yaw)) > 0.5; // facing north/south → lot runs along Z
+  const halfW = facingNS ? RESPRAY_GARAGE_WIDTH * 0.5 + 2 : RESPRAY_GARAGE_DEPTH * 0.5 + 2;
+  const halfD = facingNS ? RESPRAY_GARAGE_DEPTH * 0.5 + 12 : RESPRAY_GARAGE_WIDTH * 0.5 + 2;
+  // Apron extends toward the street (entry side).
+  const fx = Math.sin(g.yaw);
+  const fz = -Math.cos(g.yaw);
+  const cxA = g.x + fx * 4;
+  const czA = g.z + fz * 4;
+  return { minX: cxA - halfW, maxX: cxA + halfW, minZ: czA - halfD, maxZ: czA + halfD };
+}
 
 /**
  * Continuous, deterministic real-world mainland terrain elevation (meters above sea level).
@@ -1551,6 +1596,8 @@ export function createCityBlueprint(): CityBlueprint {
       buildings.splice(i, 1);
     }
   }
+  // Snapshot surviving grid buildings so respray-garage lots only ever clear procedural boxes.
+  const PROCEDURAL_BUILDING_IDS = new Set(buildings.map((b) => b.id));
 
   // Exact world-space building specs & multi-wing exterior wall footprint colliders for all 10 unified enterable buildings
   const hotelMainCol: AABB = { minX: 108.0, maxX: 124.0, minZ: -72.0, maxZ: -40.0, minY: 0, maxY: 16.0 };
@@ -2164,6 +2211,46 @@ export function createCityBlueprint(): CityBlueprint {
       collider,
     });
     colliders.push(collider);
+  }
+
+  // 3d. Respray garages: clear procedural grid buildings from each sidewalk lot,
+  //     then push open-front U-wall colliders (side + back walls; front stays drivable).
+  for (const g of RESPRAY_GARAGES) {
+    const lot = resprayGarageLotRect(g);
+    for (let i = buildings.length - 1; i >= 0; i--) {
+      const b = buildings[i];
+      if (!PROCEDURAL_BUILDING_IDS.has(b.id)) continue;
+      const overlap =
+        b.collider.maxX > lot.minX && b.collider.minX < lot.maxX &&
+        b.collider.maxZ > lot.minZ && b.collider.minZ < lot.maxZ;
+      if (overlap) {
+        const cIdx = colliders.indexOf(b.collider);
+        if (cIdx !== -1) colliders.splice(cIdx, 1);
+        buildings.splice(i, 1);
+      }
+    }
+    const gy = getGroundHeight(g.x, g.z);
+    const minY = gy - 2.0;
+    const maxY = gy + RESPRAY_GARAGE_WALL_HEIGHT;
+    const t = RESPRAY_GARAGE_WALL_THICK * 0.5;
+    const facingNS = Math.abs(Math.cos(g.yaw)) > 0.5;
+    const hw = RESPRAY_GARAGE_WIDTH * 0.5;
+    const hd = RESPRAY_GARAGE_DEPTH * 0.5;
+    if (facingNS) {
+      const backZ = g.yaw === 0 ? g.z + hd : g.z - hd;
+      colliders.push(
+        { minX: g.x - hw, maxX: g.x - hw + RESPRAY_GARAGE_WALL_THICK, minZ: g.z - hd - t, maxZ: g.z + hd + t, minY, maxY },
+        { minX: g.x + hw - RESPRAY_GARAGE_WALL_THICK, maxX: g.x + hw, minZ: g.z - hd - t, maxZ: g.z + hd + t, minY, maxY },
+        { minX: g.x - hw - t, maxX: g.x + hw + t, minZ: backZ - t, maxZ: backZ + t, minY, maxY },
+      );
+    } else {
+      const backX = g.yaw === -Math.PI * 0.5 ? g.x + hd : g.x - hd;
+      colliders.push(
+        { minX: g.x - hd - t, maxX: g.x + hd + t, minZ: g.z - hw, maxZ: g.z - hw + RESPRAY_GARAGE_WALL_THICK, minY, maxY },
+        { minX: g.x - hd - t, maxX: g.x + hd + t, minZ: g.z + hw - RESPRAY_GARAGE_WALL_THICK, maxZ: g.z + hw, minY, maxY },
+        { minX: backX - t, maxX: backX + t, minZ: g.z - hw - t, maxZ: g.z + hw + t, minY, maxY },
+      );
+    }
   }
 
   // Key Sol Island central Modernist Basalt Infinity Fountain (301, -200)

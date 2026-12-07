@@ -470,7 +470,7 @@ export class MinimapRenderer {
       ctx.restore();
     }
 
-    // Drive-in Respray & Heat-Clear Bays (orange bordered squares)
+    // Drive-in Respray Garages (orange bordered squares at garage pad centers)
     ctx.fillStyle = '#ff8a3d';
     for (const bay of RESPRAY_BAYS) {
       const mx = half + (bay.x - px0) * scale;

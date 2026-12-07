@@ -2866,7 +2866,7 @@ export const INTERIORS: InteriorDef[] = [
         actionToast: 'Rico tuned your timing & cleared your city profile (-$100)! Pull into the bay outside for paint.',
         lines: [
           'Rico: "Welcome to Sol Coast Customs! Need a hot respray, turbo tune, or a midnight boost contract?"',
-          'Rico: "Pull any ride into our drive-in Respray Bay outside to shake heat and swap paint in seconds."',
+          'Rico: "Pull any ride into our drive-in Respray Garage outside to shake heat and swap paint in seconds."',
         ],
       },
       {

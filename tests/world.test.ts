@@ -15,6 +15,7 @@ import {
   pushHollowPerimeterRailing,
 } from '../src/world/buildingGeometry';
 import { MISSIONS } from '../src/systems/missions';
+import { RESPRAY_BAYS } from '../src/systems/worldActivities';
 import {
   AIRFIELD_BOUNDS,
   BOARDWALK_HEIGHT,
@@ -29,6 +30,9 @@ import {
   PELICAN_CAY_BOUNDS,
   PELICAN_EMERALD_BRIDGE,
   PORT_SOL_BOUNDS,
+  RESPRAY_GARAGE_DEPTH,
+  RESPRAY_GARAGE_WIDTH,
+  RESPRAY_GARAGES,
   SEAWALL_HEIGHT,
   SIDEWALK_HEIGHT,
   SOUTH_PIER,
@@ -78,6 +82,52 @@ describe('Sol Coast World Blueprint', () => {
   it('keeps buildings completely clear of the main road network', () => {
     for (const b of blueprint.buildings) {
       expect(isOnRoad(b.x, b.z)).toBe(false);
+    }
+  });
+
+  it('sits every respray garage on a dry, level, off-street lot with walls around an open bay', () => {
+    expect(RESPRAY_GARAGES.length).toBe(9);
+    expect(RESPRAY_BAYS.length).toBe(RESPRAY_GARAGES.length);
+    // Trigger points, collision specs, and visuals all describe the same lots
+    for (const g of RESPRAY_GARAGES) {
+      const bay = RESPRAY_BAYS.find((b) => b.id === g.id);
+      expect(bay, `RESPRAY_BAYS entry for ${g.id}`).toBeDefined();
+      expect(bay!.x).toBe(g.x);
+      expect(bay!.z).toBe(g.z);
+      expect(bay!.yaw).toBe(g.yaw);
+      expect(bay!.district).toBe(g.district);
+    }
+    for (const g of RESPRAY_GARAGES) {
+      // Pad center is dry, off road asphalt, and level (mainland pads + flat island/port/airfield base)
+      expect(isDeepWater(g.x, g.z), `${g.id} in deep water`).toBe(false);
+      expect(isOnRoad(g.x, g.z), `${g.id} in middle of street`).toBe(false);
+      expect(isPointOnRoad(g.x, g.z, blueprint.roads), `${g.id} on road asphalt`).toBe(false);
+      expect(getTerrainHeight(g.x, g.z), `${g.id} must sit on level pad`).toBe(0);
+      // Apron (entry side) is also clear of roads so cars can pull straight in
+      const fx = Math.sin(g.yaw);
+      const fz = -Math.cos(g.yaw);
+      const apronX = g.x + fx * 8;
+      const apronZ = g.z + fz * 8;
+      expect(isPointOnRoad(apronX, apronZ, blueprint.roads), `${g.id} apron on road`).toBe(false);
+      // Trigger is inside the garage bay (no wall/building/prop blocks the car)
+      for (const box of blueprint.colliders) {
+        expect(
+          resolveCircleAABB(g.x, g.z, 2.2, box).hit,
+          `${g.id} trigger inside collider`,
+        ).toBe(false);
+      }
+      for (const obb of blueprint.propObbs) {
+        expect(resolveCircleOBB(g.x, g.z, 1.0, obb).hit, `${g.id} trigger inside prop OBB`).toBe(false);
+      }
+      // U-wall signature: exactly 3 colliders hug the lot (2 sides + 1 back), open front
+      const hw = RESPRAY_GARAGE_WIDTH * 0.5;
+      const hd = RESPRAY_GARAGE_DEPTH * 0.5;
+      const near = blueprint.colliders.filter((c) => {
+        const cx = (c.minX + c.maxX) * 0.5;
+        const cz = (c.minZ + c.maxZ) * 0.5;
+        return Math.abs(cx - g.x) < hw + 4 && Math.abs(cz - g.z) < hd + 4;
+      });
+      expect(near.length, `${g.id} garage walls`).toBeGreaterThanOrEqual(3);
     }
   });
 

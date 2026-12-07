@@ -2,7 +2,16 @@ import * as THREE from 'three';
 import { distXZ } from '../core/math';
 import { speedToMph, type VehicleState } from '../entities/vehicle';
 import type { InteriorPropKind } from '../world/assets';
-import { STUNT_RAMPS, getGroundHeight, type StuntRampSpec } from '../world/cityData';
+import {
+  RESPRAY_GARAGE_DEPTH,
+  RESPRAY_GARAGE_WALL_HEIGHT,
+  RESPRAY_GARAGE_WALL_THICK,
+  RESPRAY_GARAGE_WIDTH,
+  RESPRAY_GARAGES,
+  STUNT_RAMPS,
+  getGroundHeight,
+  type StuntRampSpec,
+} from '../world/cityData';
 import type { DistrictId } from '../world/types';
 
 export interface CashStashSpec {
@@ -20,6 +29,8 @@ export interface ResprayBaySpec {
   district: DistrictId;
   x: number;
   z: number;
+  /** Garage entry facing (same yaw convention as stunt ramps; 0 = north). */
+  yaw: number;
   cost: number;
 }
 
@@ -72,17 +83,28 @@ export const CASH_STASHES: CashStashSpec[] = [
   { id: 'stash-pelican-reef', label: 'Pelican Reef Lighthouse Cache', district: 'pelican-cay', x: 534, z: -380, rewardCash: 1650 },
 ];
 
-export const RESPRAY_BAYS: ResprayBaySpec[] = [
-  { id: 'bay-sol-customs', name: 'Sol Coast Customs Bay', district: 'everglade-edge', x: -560, z: -155, cost: 100 },
-  { id: 'bay-port-sol', name: 'Port Sol Harbor Garage', district: 'port-sol', x: -560, z: 225, cost: 100 },
-  { id: 'bay-downtown', name: 'Biscayne Express Respray', district: 'downtown-biscayne', x: -200, z: -110, cost: 100 },
-  { id: 'bay-north-beach', name: 'North Beach Paint & Tune', district: 'north-beach', x: 70, z: -290, cost: 100 },
-  { id: 'bay-key-sol', name: 'Key Sol Island Valet Bay', district: 'key-sol', x: 262, z: -176, cost: 100 },
-  { id: 'bay-bayview', name: 'Bayview Ridge Service Bay', district: 'bayview-heights', x: -20, z: -650, cost: 100 },
-  { id: 'bay-emerald-cay', name: 'Emerald Cay Casino Valet Bay', district: 'emerald-cay', x: 472, z: -165, cost: 100 },
-  { id: 'bay-pelican-reef', name: 'Pelican Reef Boathouse Spray', district: 'pelican-cay', x: 472, z: -348, cost: 100 },
-  { id: 'bay-airfield-hangar', name: 'Sol Airfield Hangar Respray', district: 'sol-airfield', x: -828, z: -290, cost: 100 },
-];
+const RESPRAY_BAY_NAMES: Record<string, string> = {
+  'bay-sol-customs': 'Sol Coast Customs Bay',
+  'bay-port-sol': 'Port Sol Harbor Garage',
+  'bay-downtown': 'Biscayne Express Respray',
+  'bay-north-beach': 'North Beach Paint & Tune',
+  'bay-key-sol': 'Key Sol Island Valet Bay',
+  'bay-bayview': 'Bayview Ridge Service Bay',
+  'bay-emerald-cay': 'Emerald Cay Casino Valet Bay',
+  'bay-pelican-reef': 'Pelican Reef Boathouse Spray',
+  'bay-airfield-hangar': 'Sol Airfield Hangar Respray',
+};
+
+/** Trigger points are the garage pad centers defined in cityData (off-street sidewalk lots). */
+export const RESPRAY_BAYS: ResprayBaySpec[] = RESPRAY_GARAGES.map((g) => ({
+  id: g.id,
+  name: RESPRAY_BAY_NAMES[g.id] ?? g.id,
+  district: g.district,
+  x: g.x,
+  z: g.z,
+  yaw: g.yaw,
+  cost: 100,
+}));
 
 export const SPEED_TRAPS: SpeedTrapSpec[] = [
   { id: 'trap-ocean-drive', name: 'Ocean Drive Radar', district: 'ocean-drive', x: 140, z: -60, targetMph: 105, rewardCash: 750 },
@@ -519,12 +541,15 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
     stashHandles.push({ id: s.id, group: g, spinner, fallback: fb, x: s.x, z: s.z });
   }
 
-  // 3. Drive-In Respray & Heat-Clear Bays (glowing neon magenta/orange drive-in pad + overhead arch)
-  const bayArchMat = new THREE.MeshStandardMaterial({ color: 0x1a202c, metalness: 0.75, roughness: 0.3 });
+  // 3. Drive-In Respray Garages (enclosed U-wall bay + roof + concrete apron on a sidewalk lot)
+  const garageWallMat = new THREE.MeshStandardMaterial({ color: 0x232a35, metalness: 0.45, roughness: 0.62 });
+  const garageRoofMat = new THREE.MeshStandardMaterial({ color: 0x161c24, metalness: 0.6, roughness: 0.45 });
+  const garagePadMat = new THREE.MeshStandardMaterial({ color: 0x3b414b, metalness: 0.15, roughness: 0.85 });
+  const garageTrimMat = new THREE.MeshStandardMaterial({ color: 0xff8a3d, metalness: 0.3, roughness: 0.4 });
   const bayNeonMat = new THREE.MeshStandardMaterial({
     color: 0xff8a3d,
     emissive: 0xff8a3d,
-    emissiveIntensity: 1.8,
+    emissiveIntensity: 1.9,
   });
   const bayRingMat = new THREE.MeshBasicMaterial({
     color: 0xff8a3d,
@@ -532,25 +557,94 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
     opacity: 0.65,
     side: THREE.DoubleSide,
   });
+  const W = RESPRAY_GARAGE_WIDTH;
+  const D = RESPRAY_GARAGE_DEPTH;
+  const H = RESPRAY_GARAGE_WALL_HEIGHT;
+  const T = RESPRAY_GARAGE_WALL_THICK;
+  const garagePropSlots = new Map<string, { lift: THREE.Group; toolbox: THREE.Group; tireRack: THREE.Group; spray: THREE.Group }>();
+  const paintBayTokens: { texture: THREE.CanvasTexture; canvas: HTMLCanvasElement }[] = [];
   for (const bay of RESPRAY_BAYS) {
     const g = new THREE.Group();
     const gy = getGroundHeight(bay.x, bay.z);
     g.position.set(bay.x, gy, bay.z);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(3.6, 4.4, 28), bayRingMat);
+    g.rotation.y = -bay.yaw; // local -Z = entry front (same convention as stunt ramps)
+    const frontZ = -D * 0.5;
+    const backZ = D * 0.5;
+
+    // Concrete floor slab + dusty apron apron in front of the bay door
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(W + 0.8, 0.12, D + 0.8), garagePadMat);
+    pad.position.y = 0.06;
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(W - 1.2, 0.08, 9), garagePadMat);
+    apron.position.set(0, 0.04, frontZ - 4.5);
+    g.add(pad, apron);
+
+    // Side walls + back wall (match cityData colliders exactly)
+    for (const sx of [-(W * 0.5 - T * 0.5), W * 0.5 - T * 0.5]) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(T, H, D + T), garageWallMat);
+      wall.position.set(sx, H * 0.5, 0);
+      g.add(wall);
+    }
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(W + T, H, T), garageWallMat);
+    backWall.position.set(0, H * 0.5, backZ - T * 0.5);
+    g.add(backWall);
+
+    // Roof slab + header beam over the open front (opening ~3.4m tall, 13m wide)
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(W + 1.4, 0.35, D + 1.4), garageRoofMat);
+    roof.position.set(0, H + 0.18, 0);
+    const header = new THREE.Mesh(new THREE.BoxGeometry(W + T, 1.1, 0.42), garageWallMat);
+    header.position.set(0, 3.95, frontZ + 0.21);
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(W - 0.6, 0.16, 0.46), garageTrimMat);
+    trim.position.set(0, 3.42, frontZ + 0.21);
+    const neon = new THREE.Mesh(new THREE.BoxGeometry(W - 1.0, 0.1, 0.48), bayNeonMat);
+    neon.position.set(0, 3.34, frontZ + 0.21);
+    g.add(roof, header, trim, neon);
+
+    // Glowing spray ring on the bay floor
+    const ring = new THREE.Mesh(new THREE.RingGeometry(3.4, 4.2, 28), bayRingMat);
     ring.rotation.x = -Math.PI * 0.5;
-    ring.position.y = 0.08;
+    ring.position.set(0, 0.14, 0.5);
     g.add(ring);
 
-    for (const sx of [-4.2, 4.2]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.32, 4.2, 0.32), bayArchMat);
-      post.position.set(sx, 2.1, 0);
-      g.add(post);
-    }
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.45, 0.42), bayArchMat);
-    beam.position.set(0, 4.2, 0);
-    const neon = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.12, 0.48), bayNeonMat);
-    neon.position.set(0, 3.92, 0);
-    g.add(beam, neon);
+    // Paint-bay sign face above the door (canvas texture, no DOM)
+    const signCanvas = document.createElement('canvas');
+    signCanvas.width = 512;
+    signCanvas.height = 128;
+    const ctx = signCanvas.getContext('2d')!;
+    ctx.fillStyle = '#12171f';
+    ctx.fillRect(0, 0, 512, 128);
+    ctx.strokeStyle = '#ff8a3d';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(4, 4, 504, 120);
+    ctx.fillStyle = '#ff8a3d';
+    ctx.font = 'bold 44px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('RESPRAY', 256, 48);
+    ctx.fillStyle = '#e8ecf2';
+    ctx.font = '28px sans-serif';
+    ctx.fillText(bay.name.toUpperCase(), 256, 92);
+    const signTex = new THREE.CanvasTexture(signCanvas);
+    signTex.colorSpace = THREE.SRGBColorSpace;
+    paintBayTokens.push({ texture: signTex, canvas: signCanvas });
+    const sign = new THREE.Mesh(
+      new THREE.PlaneGeometry(W - 1.2, 1.05),
+      new THREE.MeshStandardMaterial({ map: signTex, emissive: 0x33_22_11, emissiveIntensity: 0.6, metalness: 0.2, roughness: 0.5 }),
+    );
+    sign.position.set(0, 3.95, frontZ - 0.01);
+    sign.rotation.y = Math.PI;
+    g.add(sign);
+
+    // Interior equipment slots (clone GLB props in attachProps)
+    const lift = new THREE.Group();
+    lift.position.set(-3.4, 0.12, 1.6);
+    const toolbox = new THREE.Group();
+    toolbox.position.set(-6.0, 0.12, 4.2);
+    const tireRack = new THREE.Group();
+    tireRack.position.set(5.6, 0.12, 4.6);
+    const spray = new THREE.Group();
+    spray.position.set(4.8, 0.12, -3.4);
+    g.add(lift, toolbox, tireRack, spray);
+    garagePropSlots.set(bay.id, { lift, toolbox, tireRack, spray });
     root.add(g);
   }
 
@@ -625,6 +719,34 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
           inst.scale.setScalar(1.35);
           sh.spinner.add(inst);
           sh.fallback.visible = false;
+        }
+      }
+      const liftSrc = propsMap.get('garage_car_lift');
+      const toolboxSrc = propsMap.get('garage_toolbox');
+      const tireRackSrc = propsMap.get('garage_tire_rack');
+      const spraySrc = propsMap.get('spray_paint');
+      if (liftSrc || toolboxSrc || tireRackSrc || spraySrc) {
+        for (const slot of garagePropSlots.values()) {
+          if (liftSrc) {
+            const inst = liftSrc.clone(true);
+            inst.scale.setScalar(0.95);
+            slot.lift.add(inst);
+          }
+          if (toolboxSrc) {
+            const inst = toolboxSrc.clone(true);
+            inst.scale.setScalar(0.95);
+            slot.toolbox.add(inst);
+          }
+          if (tireRackSrc) {
+            const inst = tireRackSrc.clone(true);
+            inst.scale.setScalar(0.95);
+            slot.tireRack.add(inst);
+          }
+          if (spraySrc) {
+            const inst = spraySrc.clone(true);
+            inst.scale.setScalar(1.4);
+            slot.spray.add(inst);
+          }
         }
       }
       const atmSrc = propsMap.get('atm_terminal');

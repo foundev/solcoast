@@ -1285,7 +1285,7 @@ export const EXPANSION_MISSIONS: MissionDef[] = [
         'Load the salvage crates, cross Emerald Causeway & Key Sol to Ocean Drive (triggers 3-Star coastal sweep), shake your heat, and hand the salvage to Harbor Master Viktor inside Port Sol Exchange.',
       intelPrompt: 'Any safe spots to dump heat near Port Sol?',
       intelResponse:
-        'Port Sol Harbor Garage respray bay sits right outside Port Sol Maritime Exchange at (-560, 225) — duck in, spray clean, and walk inside!',
+        'Port Sol Harbor Garage — the drive-in respray garage south of the yard avenue at (-470, 275) — duck in, spray clean, and walk inside!',
       acceptLine: 'Crates are strapped in your trunk. Run them straight to Port Sol!',
       inProgressLine: 'Coast Watch is sweeping the channel — get those crates to Viktor clean.',
       replayGreeting: 'Tide uncovered another sunken crate on the reef. Ready for another Port Sol run?',
