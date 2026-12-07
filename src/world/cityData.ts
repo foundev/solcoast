@@ -91,6 +91,8 @@ export const NORTH_CAUSEWAY = {
   centerZ: -380,
   halfWidth: 9.5,
   peakY: 4.4,
+  /** Arch asymmetry: >1 shifts the crest toward the far end, <1 toward the near end. */
+  asym: 0.85,
 };
 
 export const ISLAND_LINK_BRIDGE = {
@@ -99,6 +101,7 @@ export const ISLAND_LINK_BRIDGE = {
   endZ: -268,
   halfWidth: 8.0,
   peakY: 2.8,
+  asym: 1.3,
 };
 
 export const EMERALD_CAY_BOUNDS = {
@@ -115,6 +118,7 @@ export const EMERALD_CAUSEWAY = {
   centerZ: -200,
   halfWidth: 9.0,
   peakY: 4.5,
+  asym: 0.9,
 };
 
 export const PELICAN_CAY_BOUNDS = {
@@ -131,6 +135,7 @@ export const PELICAN_CAUSEWAY = {
   centerZ: -380,
   halfWidth: 9.0,
   peakY: 4.4,
+  asym: 1.1,
 };
 
 export const PELICAN_EMERALD_BRIDGE = {
@@ -139,6 +144,7 @@ export const PELICAN_EMERALD_BRIDGE = {
   endZ: -266,
   halfWidth: 8.5,
   peakY: 3.4,
+  asym: 0.8,
 };
 
 export const AIRFIELD_BOUNDS = {
@@ -552,6 +558,7 @@ export const CAUSEWAY = {
   centerZ: -200,
   halfWidth: 9.5,
   peakY: 4.0,
+  asym: 1.15,
 };
 
 /** Arched cedar timber footbridge spanning the Koi & Lotus Pond in Grove Botanical Park. */
@@ -679,6 +686,184 @@ export const DISTRICTS: Record<DistrictId, DistrictInfo> = {
 
 export const ALL_DISTRICT_IDS = Object.keys(DISTRICTS) as DistrictId[];
 
+type IslandEdge = 'west' | 'east' | 'north' | 'south';
+
+interface IslandLanding {
+  edge: IslandEdge;
+  at: number;
+  half: number;
+}
+
+interface IslandBoundsLike {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+/**
+ * Causeway landing corridors per island. Edges stay straight (indent tapers
+ * to zero) at landings so bridges always touch dry ground.
+ */
+const KEY_SOL_LANDINGS: IslandLanding[] = [
+  { edge: 'west', at: CAUSEWAY.centerZ, half: CAUSEWAY.halfWidth + 6 },
+  { edge: 'east', at: EMERALD_CAUSEWAY.centerZ, half: EMERALD_CAUSEWAY.halfWidth + 6 },
+  { edge: 'south', at: ISLAND_LINK_BRIDGE.centerX, half: ISLAND_LINK_BRIDGE.halfWidth + 6 },
+];
+
+const STARLIGHT_LANDINGS: IslandLanding[] = [
+  { edge: 'west', at: NORTH_CAUSEWAY.centerZ, half: NORTH_CAUSEWAY.halfWidth + 6 },
+  { edge: 'east', at: PELICAN_CAUSEWAY.centerZ, half: PELICAN_CAUSEWAY.halfWidth + 6 },
+  { edge: 'north', at: ISLAND_LINK_BRIDGE.centerX, half: ISLAND_LINK_BRIDGE.halfWidth + 6 },
+];
+
+const EMERALD_LANDINGS: IslandLanding[] = [
+  { edge: 'west', at: EMERALD_CAUSEWAY.centerZ, half: EMERALD_CAUSEWAY.halfWidth + 6 },
+  { edge: 'south', at: PELICAN_EMERALD_BRIDGE.centerX, half: PELICAN_EMERALD_BRIDGE.halfWidth + 6 },
+];
+
+const PELICAN_LANDINGS: IslandLanding[] = [
+  { edge: 'west', at: PELICAN_CAUSEWAY.centerZ, half: PELICAN_CAUSEWAY.halfWidth + 6 },
+  { edge: 'north', at: PELICAN_EMERALD_BRIDGE.centerX, half: PELICAN_EMERALD_BRIDGE.halfWidth + 6 },
+];
+
+function landingTaper(edge: IslandEdge, pos: number, landings: readonly IslandLanding[]): number {
+  let best = 1;
+  for (const l of landings) {
+    if (l.edge !== edge) continue;
+    const d = Math.abs(pos - l.at) - l.half;
+    if (d <= 0) return 0;
+    if (d < 8) {
+      const u = d / 8;
+      best = Math.min(best, u * u * (3 - 2 * u));
+    }
+  }
+  return best;
+}
+
+/** Cove indent (meters inward) of one edge at one along-edge position. */
+function edgeIndent(
+  b: IslandBoundsLike,
+  landings: readonly IslandLanding[],
+  edge: IslandEdge,
+  pos: number,
+): number {
+  const phase = (b.minX + b.maxX) * 0.013 + (b.minZ + b.maxZ) * 0.007;
+  const amp = 3.8;
+  switch (edge) {
+    case 'west':
+      return Math.max(0, Math.sin(pos * 0.083 + phase)) * amp * landingTaper('west', pos, landings);
+    case 'east':
+      return Math.max(0, Math.sin(pos * 0.091 + phase * 1.7 + 1.3)) * amp * landingTaper('east', pos, landings);
+    case 'north':
+      return Math.max(0, Math.sin(pos * 0.079 + phase * 2.1 + 2.6)) * amp * landingTaper('north', pos, landings);
+    case 'south':
+      return Math.max(0, Math.sin(pos * 0.087 + phase * 0.9 + 4.1)) * amp * landingTaper('south', pos, landings);
+  }
+}
+
+/**
+ * Signed clearance to the wavy island edge (meters; positive inside). The
+ * skirt (4m) matches the shoreline sand taper in cityBuilder, so the visual
+ * beach meets physics at the same line.
+ */
+function islandEdgeClearance(
+  b: IslandBoundsLike,
+  landings: readonly IslandLanding[],
+  x: number,
+  z: number,
+  skirt: number,
+): number {
+  return Math.min(
+    x - (b.minX - skirt + edgeIndent(b, landings, 'west', z)),
+    b.maxX + skirt - edgeIndent(b, landings, 'east', z) - x,
+    z - (b.minZ - skirt + edgeIndent(b, landings, 'north', x)),
+    b.maxZ + skirt - edgeIndent(b, landings, 'south', x) - z,
+  );
+}
+
+export interface PeninsulaSpec {
+  bounds: IslandBoundsLike;
+  landings: readonly IslandLanding[];
+  /** Per-edge outward skirt in meters (0 = exact bounds). */
+  skirts: { west: number; east: number; north: number; south: number };
+}
+
+/**
+ * Mainland-connected peninsulas (Port Sol, Airfield). The attach edge is
+ * fully landed (no coves); the water edges scallop exactly like the islands.
+ * Physics skirts: Port extends 2m north into its approach ramp, Airfield 2m
+ * east into the Palmetto approach.
+ */
+export const PORT_PENINSULA: PeninsulaSpec = {
+  bounds: PORT_SOL_BOUNDS,
+  landings: [{ edge: 'north', at: (PORT_SOL_BOUNDS.minX + PORT_SOL_BOUNDS.maxX) * 0.5, half: 10000 }],
+  skirts: { west: 0, east: 0, north: 2, south: 0 },
+};
+
+export const AIRFIELD_PENINSULA: PeninsulaSpec = {
+  bounds: AIRFIELD_BOUNDS,
+  landings: [{ edge: 'east', at: (AIRFIELD_BOUNDS.minZ + AIRFIELD_BOUNDS.maxZ) * 0.5, half: 10000 }],
+  skirts: { west: 0, east: 2, north: 0, south: 0 },
+};
+
+/** Signed clearance (meters, positive inside) to a peninsula's wavy edge. */
+export function peninsulaClearance(spec: PeninsulaSpec, x: number, z: number): number {
+  const b = spec.bounds;
+  const s = spec.skirts;
+  return Math.min(
+    x - (b.minX - s.west + edgeIndent(b, spec.landings, 'west', z)),
+    b.maxX + s.east - edgeIndent(b, spec.landings, 'east', z) - x,
+    z - (b.minZ - s.north + edgeIndent(b, spec.landings, 'north', x)),
+    b.maxZ + s.south - edgeIndent(b, spec.landings, 'south', x) - z,
+  );
+}
+
+/**
+ * Cove indent (meters inward from the skirt-expanded edge) for one peninsula
+ * edge at one along-edge position — lets the builder extrude shaped decks.
+ */
+export function peninsulaEdgeIndent(spec: PeninsulaSpec, edge: IslandEdge, pos: number): number {
+  return edgeIndent(spec.bounds, spec.landings, edge, pos);
+}
+
+export type PeninsulaEdge = IslandEdge;
+
+/**
+ * Offshore-island containment with deterministic scalloped edges ("coves").
+ * Cuts in up to 3.8m from the expanded bounds — never past the exact bounds,
+ * so loops, venues, and causeway landings stay dry. Shared identically by
+ * getBaseGroundHeight and isDeepWater so ground and water always agree.
+ */
+function islandContains(
+  b: IslandBoundsLike,
+  landings: readonly IslandLanding[],
+  x: number,
+  z: number,
+  skirt: number,
+): boolean {
+  return islandEdgeClearance(b, landings, x, z, skirt) >= 0;
+}
+
+export type IslandId = 'key-sol' | 'emerald-cay' | 'pelican-cay' | 'starlight-key';
+
+/**
+ * Signed clearance (meters, positive inside) to the wavy edge of the named
+ * island, for shaping beach meshes to the same line physics uses.
+ */
+export function getIslandClearance(island: IslandId, x: number, z: number): number {
+  switch (island) {
+    case 'key-sol':
+      return islandEdgeClearance(KEY_SOL_BOUNDS, KEY_SOL_LANDINGS, x, z, 4);
+    case 'emerald-cay':
+      return islandEdgeClearance(EMERALD_CAY_BOUNDS, EMERALD_LANDINGS, x, z, 4);
+    case 'pelican-cay':
+      return islandEdgeClearance(PELICAN_CAY_BOUNDS, PELICAN_LANDINGS, x, z, 4);
+    case 'starlight-key':
+      return islandEdgeClearance(STARLIGHT_KEY_BOUNDS, STARLIGHT_LANDINGS, x, z, 4);
+  }
+}
+
 /**
  * Computes optional stunt-ramp height lift above base ground at (x, z).
  * Returns 0 when not on a ramp.
@@ -727,7 +912,7 @@ function getBaseGroundHeight(x: number, z: number): number {
     Math.abs(z - CAUSEWAY.centerZ) <= CAUSEWAY.halfWidth
   ) {
     const t = (x - CAUSEWAY.startX) / (CAUSEWAY.endX - CAUSEWAY.startX);
-    const arch = Math.sin(t * Math.PI) * CAUSEWAY.peakY;
+    const arch = Math.sin(Math.PI * Math.pow(t, CAUSEWAY.asym)) * CAUSEWAY.peakY;
     const baseBlend = t * KEY_SOL_BOUNDS.baseY;
     return baseBlend + arch;
   }
@@ -739,7 +924,7 @@ function getBaseGroundHeight(x: number, z: number): number {
     Math.abs(z - NORTH_CAUSEWAY.centerZ) <= NORTH_CAUSEWAY.halfWidth
   ) {
     const t = (x - NORTH_CAUSEWAY.startX) / (NORTH_CAUSEWAY.endX - NORTH_CAUSEWAY.startX);
-    const arch = Math.sin(t * Math.PI) * NORTH_CAUSEWAY.peakY;
+    const arch = Math.sin(Math.PI * Math.pow(t, NORTH_CAUSEWAY.asym)) * NORTH_CAUSEWAY.peakY;
     const baseBlend = t * STARLIGHT_KEY_BOUNDS.baseY;
     return baseBlend + arch;
   }
@@ -751,7 +936,7 @@ function getBaseGroundHeight(x: number, z: number): number {
     Math.abs(x - ISLAND_LINK_BRIDGE.centerX) <= ISLAND_LINK_BRIDGE.halfWidth
   ) {
     const t = (z - ISLAND_LINK_BRIDGE.startZ) / (ISLAND_LINK_BRIDGE.endZ - ISLAND_LINK_BRIDGE.startZ);
-    const arch = Math.sin(t * Math.PI) * ISLAND_LINK_BRIDGE.peakY;
+    const arch = Math.sin(Math.PI * Math.pow(t, ISLAND_LINK_BRIDGE.asym)) * ISLAND_LINK_BRIDGE.peakY;
     const baseBlend = STARLIGHT_KEY_BOUNDS.baseY * (1 - t) + KEY_SOL_BOUNDS.baseY * t;
     return baseBlend + arch;
   }
@@ -763,7 +948,7 @@ function getBaseGroundHeight(x: number, z: number): number {
     Math.abs(z - EMERALD_CAUSEWAY.centerZ) <= EMERALD_CAUSEWAY.halfWidth
   ) {
     const t = (x - EMERALD_CAUSEWAY.startX) / (EMERALD_CAUSEWAY.endX - EMERALD_CAUSEWAY.startX);
-    const arch = Math.sin(t * Math.PI) * EMERALD_CAUSEWAY.peakY;
+    const arch = Math.sin(Math.PI * Math.pow(t, EMERALD_CAUSEWAY.asym)) * EMERALD_CAUSEWAY.peakY;
     const baseBlend = KEY_SOL_BOUNDS.baseY * (1 - t) + EMERALD_CAY_BOUNDS.baseY * t;
     return baseBlend + arch;
   }
@@ -775,7 +960,7 @@ function getBaseGroundHeight(x: number, z: number): number {
     Math.abs(z - PELICAN_CAUSEWAY.centerZ) <= PELICAN_CAUSEWAY.halfWidth
   ) {
     const t = (x - PELICAN_CAUSEWAY.startX) / (PELICAN_CAUSEWAY.endX - PELICAN_CAUSEWAY.startX);
-    const arch = Math.sin(t * Math.PI) * PELICAN_CAUSEWAY.peakY;
+    const arch = Math.sin(Math.PI * Math.pow(t, PELICAN_CAUSEWAY.asym)) * PELICAN_CAUSEWAY.peakY;
     const baseBlend = STARLIGHT_KEY_BOUNDS.baseY * (1 - t) + PELICAN_CAY_BOUNDS.baseY * t;
     return baseBlend + arch;
   }
@@ -787,52 +972,33 @@ function getBaseGroundHeight(x: number, z: number): number {
     Math.abs(x - PELICAN_EMERALD_BRIDGE.centerX) <= PELICAN_EMERALD_BRIDGE.halfWidth
   ) {
     const t = (z - PELICAN_EMERALD_BRIDGE.startZ) / (PELICAN_EMERALD_BRIDGE.endZ - PELICAN_EMERALD_BRIDGE.startZ);
-    const arch = Math.sin(t * Math.PI) * PELICAN_EMERALD_BRIDGE.peakY;
+    const arch = Math.sin(Math.PI * Math.pow(t, PELICAN_EMERALD_BRIDGE.asym)) * PELICAN_EMERALD_BRIDGE.peakY;
     const baseBlend = PELICAN_CAY_BOUNDS.baseY * (1 - t) + EMERALD_CAY_BOUNDS.baseY * t;
     return baseBlend + arch;
   }
 
-  // Key Sol luxury island
-  if (
-    x >= KEY_SOL_BOUNDS.minX - 4 &&
-    x <= KEY_SOL_BOUNDS.maxX + 4 &&
-    z >= KEY_SOL_BOUNDS.minZ - 4 &&
-    z <= KEY_SOL_BOUNDS.maxZ + 4
-  ) {
+  // Key Sol luxury island (scalloped cove edges, +4m skirt shared with isDeepWater)
+  if (islandContains(KEY_SOL_BOUNDS, KEY_SOL_LANDINGS, x, z, 4)) {
     return KEY_SOL_BOUNDS.baseY;
   }
 
   // Emerald Cay luxury casino resort island
-  if (
-    x >= EMERALD_CAY_BOUNDS.minX - 4 &&
-    x <= EMERALD_CAY_BOUNDS.maxX + 4 &&
-    z >= EMERALD_CAY_BOUNDS.minZ - 4 &&
-    z <= EMERALD_CAY_BOUNDS.maxZ + 4
-  ) {
+  if (islandContains(EMERALD_CAY_BOUNDS, EMERALD_LANDINGS, x, z, 4)) {
     return EMERALD_CAY_BOUNDS.baseY;
   }
 
   // Pelican Reef Lighthouse Cay offshore island
-  if (
-    x >= PELICAN_CAY_BOUNDS.minX - 4 &&
-    x <= PELICAN_CAY_BOUNDS.maxX + 4 &&
-    z >= PELICAN_CAY_BOUNDS.minZ - 4 &&
-    z <= PELICAN_CAY_BOUNDS.maxZ + 4
-  ) {
+  if (islandContains(PELICAN_CAY_BOUNDS, PELICAN_LANDINGS, x, z, 4)) {
     return PELICAN_CAY_BOUNDS.baseY;
   }
 
   // Starlight Key offshore resort island
-  if (
-    x >= STARLIGHT_KEY_BOUNDS.minX - 4 &&
-    x <= STARLIGHT_KEY_BOUNDS.maxX + 4 &&
-    z >= STARLIGHT_KEY_BOUNDS.minZ - 4 &&
-    z <= STARLIGHT_KEY_BOUNDS.maxZ + 4
-  ) {
+  if (islandContains(STARLIGHT_KEY_BOUNDS, STARLIGHT_LANDINGS, x, z, 4)) {
     return STARLIGHT_KEY_BOUNDS.baseY;
   }
 
-  // Sol Coast Airfield Executive Tarmac & Runway (smooth approach off Palmetto Expwy)
+  // Sol Coast Airfield Executive Tarmac & Runway (smooth approach off Palmetto
+  // Expwy on the attached east edge; scalloped coves on the water edges)
   if (
     x >= AIRFIELD_BOUNDS.minX &&
     x <= AIRFIELD_BOUNDS.maxX + 2 &&
@@ -843,10 +1009,13 @@ function getBaseGroundHeight(x: number, z: number): number {
       const t = clamp((AIRFIELD_BOUNDS.maxX + 2 - x) / 8, 0, 1);
       return t * AIRFIELD_BOUNDS.baseY;
     }
-    return AIRFIELD_BOUNDS.baseY;
+    if (peninsulaClearance(AIRFIELD_PENINSULA, x, z) >= 0) {
+      return AIRFIELD_BOUNDS.baseY;
+    }
   }
 
-  // Port Sol Cargo Terminal peninsula (smooth approach off Marina Blvd)
+  // Port Sol Cargo Terminal peninsula (smooth approach off Marina Blvd on the
+  // attached north edge; scalloped coves on the water edges)
   if (
     x >= PORT_SOL_BOUNDS.minX &&
     x <= PORT_SOL_BOUNDS.maxX &&
@@ -857,7 +1026,9 @@ function getBaseGroundHeight(x: number, z: number): number {
       const t = clamp((z - (PORT_SOL_BOUNDS.minZ - 2)) / 8, 0, 1);
       return t * PORT_SOL_BOUNDS.baseY;
     }
-    return PORT_SOL_BOUNDS.baseY;
+    if (peninsulaClearance(PORT_PENINSULA, x, z) >= 0) {
+      return PORT_SOL_BOUNDS.baseY;
+    }
   }
 
   // Marina Cove wooden yacht piers & smooth approach ramps from promenade
@@ -1022,63 +1193,54 @@ export function isDeepWater(x: number, z: number): boolean {
     return false;
   }
 
-  // On Key Sol Island
-  if (
-    x >= KEY_SOL_BOUNDS.minX &&
-    x <= KEY_SOL_BOUNDS.maxX &&
-    z >= KEY_SOL_BOUNDS.minZ &&
-    z <= KEY_SOL_BOUNDS.maxZ
-  ) {
+  // On Key Sol Island (scalloped cove edges shared with getBaseGroundHeight)
+  if (islandContains(KEY_SOL_BOUNDS, KEY_SOL_LANDINGS, x, z, 4)) {
     return false;
   }
 
   // On Emerald Cay Island
-  if (
-    x >= EMERALD_CAY_BOUNDS.minX &&
-    x <= EMERALD_CAY_BOUNDS.maxX &&
-    z >= EMERALD_CAY_BOUNDS.minZ &&
-    z <= EMERALD_CAY_BOUNDS.maxZ
-  ) {
+  if (islandContains(EMERALD_CAY_BOUNDS, EMERALD_LANDINGS, x, z, 4)) {
     return false;
   }
 
   // On Pelican Reef Lighthouse Island
-  if (
-    x >= PELICAN_CAY_BOUNDS.minX &&
-    x <= PELICAN_CAY_BOUNDS.maxX &&
-    z >= PELICAN_CAY_BOUNDS.minZ &&
-    z <= PELICAN_CAY_BOUNDS.maxZ
-  ) {
+  if (islandContains(PELICAN_CAY_BOUNDS, PELICAN_LANDINGS, x, z, 4)) {
     return false;
   }
 
   // On Starlight Key Island
-  if (
-    x >= STARLIGHT_KEY_BOUNDS.minX &&
-    x <= STARLIGHT_KEY_BOUNDS.maxX &&
-    z >= STARLIGHT_KEY_BOUNDS.minZ &&
-    z <= STARLIGHT_KEY_BOUNDS.maxZ
-  ) {
+  if (islandContains(STARLIGHT_KEY_BOUNDS, STARLIGHT_LANDINGS, x, z, 4)) {
     return false;
   }
 
-  // On Sol Coast Airfield
+  // Peninsula approach ramps win over coves here exactly as in getBaseGroundHeight
   if (
     x >= AIRFIELD_BOUNDS.minX &&
-    x <= AIRFIELD_BOUNDS.maxX + 4 &&
+    x > AIRFIELD_BOUNDS.maxX - 6 &&
+    x <= AIRFIELD_BOUNDS.maxX + 2 &&
     z >= AIRFIELD_BOUNDS.minZ &&
     z <= AIRFIELD_BOUNDS.maxZ
   ) {
     return false;
   }
-
-  // On Port Sol Cargo Terminal Peninsula
   if (
     x >= PORT_SOL_BOUNDS.minX &&
     x <= PORT_SOL_BOUNDS.maxX &&
-    z >= PORT_SOL_BOUNDS.minZ &&
-    z <= PORT_SOL_BOUNDS.maxZ
+    z >= PORT_SOL_BOUNDS.minZ - 2 &&
+    z < PORT_SOL_BOUNDS.minZ + 6
   ) {
+    return false;
+  }
+
+  // On Sol Coast Airfield (scalloped water edges shared with getBaseGroundHeight;
+  // east of the +2 skirt the mainland continues anyway)
+  if (peninsulaClearance(AIRFIELD_PENINSULA, x, z) >= 0) {
+    return false;
+  }
+
+  // On Port Sol Cargo Terminal Peninsula (scalloped water edges shared with
+  // getBaseGroundHeight, including the minZ-2 north approach)
+  if (peninsulaClearance(PORT_PENINSULA, x, z) >= 0) {
     return false;
   }
 
@@ -1105,11 +1267,36 @@ export function isDeepWater(x: number, z: number): boolean {
   return true;
 }
 
+function onHBridge(
+  x: number,
+  z: number,
+  b: { startX: number; endX: number; centerZ: number; halfWidth: number },
+): boolean {
+  return x >= b.startX && x <= b.endX && Math.abs(z - b.centerZ) <= b.halfWidth;
+}
+
+function onVBridge(
+  x: number,
+  z: number,
+  b: { centerX: number; startZ: number; endZ: number; halfWidth: number },
+): boolean {
+  return z >= b.startZ && z <= b.endZ && Math.abs(x - b.centerX) <= b.halfWidth;
+}
+
 export function getDistrictAt(x: number, z: number): DistrictInfo {
-  if (x >= 410 && z <= -290) return DISTRICTS['pelican-cay'];
-  if (x >= 410 && z >= -285 && z <= -115) return DISTRICTS['emerald-cay'];
-  if (x >= 180 && z <= -300) return DISTRICTS['starlight-key'];
-  if (x >= 180 && z <= -115) return DISTRICTS['key-sol'];
+  // Offshore districts own their wavy footprint plus 25m of near-shore water
+  // (and the causeway decks leading to them) — open ocean no longer reads as
+  // an island merely for sharing its latitude.
+  if (onHBridge(x, z, PELICAN_CAUSEWAY)) return DISTRICTS['pelican-cay'];
+  if (onVBridge(x, z, PELICAN_EMERALD_BRIDGE)) return DISTRICTS['emerald-cay'];
+  if (onHBridge(x, z, NORTH_CAUSEWAY)) return DISTRICTS['starlight-key'];
+  if (onVBridge(x, z, ISLAND_LINK_BRIDGE)) return DISTRICTS['starlight-key'];
+  if (onHBridge(x, z, EMERALD_CAUSEWAY)) return DISTRICTS['emerald-cay'];
+  if (onHBridge(x, z, CAUSEWAY)) return DISTRICTS['key-sol'];
+  if (getIslandClearance('pelican-cay', x, z) >= -25) return DISTRICTS['pelican-cay'];
+  if (getIslandClearance('emerald-cay', x, z) >= -25) return DISTRICTS['emerald-cay'];
+  if (getIslandClearance('starlight-key', x, z) >= -25) return DISTRICTS['starlight-key'];
+  if (getIslandClearance('key-sol', x, z) >= -25) return DISTRICTS['key-sol'];
   if (x >= 216 && Math.abs(z - SOUTH_PIER.centerZ) <= 22) return DISTRICTS['south-pier'];
   if (x <= -780 && z >= -570 && z <= -180) return DISTRICTS['sol-airfield'];
   if (z >= 190 && x >= PORT_SOL_BOUNDS.minX - 10 && x <= PORT_SOL_BOUNDS.maxX + 10) return DISTRICTS['port-sol'];
@@ -1472,16 +1659,18 @@ export function createCityBlueprint(): CityBlueprint {
       }
 
       // Varied urban block subdivisions so blocks aren't repetitive 2x2 grids!
-      const cols =
-        style === 'skyscraper' && rng() < 0.45
+      const bigLot = rng() < 0.12;
+      const cols = bigLot
+        ? 1
+        : style === 'skyscraper' && rng() < 0.45
           ? 1
           : style === 'resort-tower' && rng() < 0.5
             ? 1
             : style === 'warehouse-mural' && rng() < 0.4
               ? 1
               : 2;
-      const rows = style === 'resort-tower' && cols === 1 ? 1 : 2;
-      const gap = 6.5;
+      const rows = bigLot || (style === 'resort-tower' && cols === 1) ? 1 : 2;
+      const gap = 4 + rng() * 5;
       const cellW = (maxX - minX - gap * (cols - 1)) / cols;
       const cellD = (maxZ - minZ - gap * (rows - 1)) / rows;
 
@@ -1489,8 +1678,10 @@ export function createCityBlueprint(): CityBlueprint {
         for (let cz = 0; cz < rows; cz++) {
           const w = cellW * (0.76 + rng() * 0.18);
           const d = cellD * (0.76 + rng() * 0.18);
-          const x = minX + cx * (cellW + gap) + cellW * 0.5;
-          const z = minZ + cz * (cellD + gap) + cellD * 0.5;
+          const slackX = (cellW - w) * 0.5;
+          const slackZ = (cellD - d) * 0.5;
+          const x = minX + cx * (cellW + gap) + cellW * 0.5 + (rng() - 0.5) * slackX;
+          const z = minZ + cz * (cellD + gap) + cellD * 0.5 + (rng() - 0.5) * slackZ;
 
           let height: number;
           let wallColor: number;

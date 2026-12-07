@@ -1907,6 +1907,28 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     expect(crosswalkEdges.length).toBeGreaterThan(250);
     expect(swGraph.pois.length).toBeGreaterThan(15);
 
+    // Every sidewalk graph node is reachable from node 0 (no orphaned loops)
+    {
+      const adj = new Map<number, number[]>();
+      for (const e of swGraph.edges) {
+        const a = adj.get(e.fromNode) ?? [];
+        a.push(e.toNode);
+        adj.set(e.fromNode, a);
+      }
+      const seen = new Set<number>([0]);
+      const stack = [0];
+      while (stack.length > 0) {
+        const c = stack.pop()!;
+        for (const nb of adj.get(c) ?? []) {
+          if (!seen.has(nb)) {
+            seen.add(nb);
+            stack.push(nb);
+          }
+        }
+      }
+      expect(seen.size).toBe(swGraph.nodes.length);
+    }
+
     // Every sidewalk graph node sits on dry walkable ground outside building colliders
     for (const node of swGraph.nodes) {
       expect(isDeepWater(node.x, node.z), `sidewalk node ${node.id} (${node.x},${node.z}) in deep water`).toBe(false);

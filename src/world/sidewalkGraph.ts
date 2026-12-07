@@ -13,7 +13,17 @@ export interface SidewalkNode {
   /** True for curb-corner nodes that border a crosswalk */
   isCorner: boolean;
   /** Optional scenic zone tag for distribution/streaming */
-  zone: 'city' | 'boardwalk' | 'beach' | 'pier' | 'marina' | 'park' | 'key-sol';
+  zone:
+    | 'city'
+    | 'boardwalk'
+    | 'beach'
+    | 'pier'
+    | 'marina'
+    | 'park'
+    | 'key-sol'
+    | 'starlight-key'
+    | 'emerald-cay'
+    | 'pelican-cay';
 }
 
 export interface SidewalkEdge {
@@ -302,17 +312,143 @@ export function buildSidewalkGraph(blueprint?: CityBlueprint): SidewalkGraph {
     }
   }
 
-  // 9. Key Sol Luxury Island Loop
-  const keySolPts = [
-    { x: 254, z: -245 },
-    { x: 344, z: -245 },
-    { x: 344, z: -155 },
-    { x: 254, z: -155 },
-  ];
-  const keyIds = keySolPts.map((pt) => addNode(pt.x, pt.z, false, 'key-sol'));
-  for (let i = 0; i < keyIds.length; i++) {
-    addUndirectedEdge(keyIds[i], keyIds[(i + 1) % keyIds.length], 'scenic');
-  }
+  // 9. Offshore Island Pedestrian Loops + Causeway Walkways
+  // Every island loop has edge midpoints facing its causeways, and the
+  // causeway chains connect the islands to the seawall promenade (and thus
+  // to the mainland grid) instead of leaving Key Sol orphaned.
+  const walkChain = (pts: Array<{ x: number; z: number }>, zone: SidewalkNode['zone']): number[] => {
+    const ids = pts.map((pt) => addNode(pt.x, pt.z, false, zone));
+    for (let i = 1; i < ids.length; i++) {
+      addUndirectedEdge(ids[i - 1], ids[i], 'scenic');
+    }
+    return ids;
+  };
+
+  // Key Sol Luxury Island Loop (corners + causeway-facing midpoints)
+  const keyNW = addNode(254, -245, false, 'key-sol');
+  const keyN = addNode(338, -245, false, 'key-sol');
+  const keyNE = addNode(344, -245, false, 'key-sol');
+  const keyE = addNode(344, -200, false, 'key-sol');
+  const keySE = addNode(344, -155, false, 'key-sol');
+  const keySW = addNode(254, -155, false, 'key-sol');
+  const keyW = addNode(254, -200, false, 'key-sol');
+  addUndirectedEdge(keyNW, keyN, 'scenic');
+  addUndirectedEdge(keyN, keyNE, 'scenic');
+  addUndirectedEdge(keyNE, keyE, 'scenic');
+  addUndirectedEdge(keyE, keySE, 'scenic');
+  addUndirectedEdge(keySE, keySW, 'scenic');
+  addUndirectedEdge(keySW, keyW, 'scenic');
+  addUndirectedEdge(keyW, keyNW, 'scenic');
+
+  // Starlight Key Resort Island Loop
+  const stNW = addNode(254, -430, false, 'starlight-key');
+  const stN = addNode(326, -430, false, 'starlight-key');
+  const stNE = addNode(398, -430, false, 'starlight-key');
+  const stE = addNode(398, -380, false, 'starlight-key');
+  const stSE = addNode(398, -338, false, 'starlight-key');
+  const stS = addNode(338, -338, false, 'starlight-key');
+  const stSW = addNode(254, -338, false, 'starlight-key');
+  const stW = addNode(254, -380, false, 'starlight-key');
+  addUndirectedEdge(stNW, stN, 'scenic');
+  addUndirectedEdge(stN, stNE, 'scenic');
+  addUndirectedEdge(stNE, stE, 'scenic');
+  addUndirectedEdge(stE, stSE, 'scenic');
+  addUndirectedEdge(stSE, stS, 'scenic');
+  addUndirectedEdge(stS, stSW, 'scenic');
+  addUndirectedEdge(stSW, stW, 'scenic');
+  addUndirectedEdge(stW, stNW, 'scenic');
+
+  // Emerald Cay Casino Island Loop
+  const emNW = addNode(464, -246, false, 'emerald-cay');
+  const emN = addNode(534, -246, false, 'emerald-cay');
+  const emNE = addNode(604, -246, false, 'emerald-cay');
+  const emE = addNode(604, -200, false, 'emerald-cay');
+  const emSE = addNode(604, -154, false, 'emerald-cay');
+  const emSW = addNode(464, -154, false, 'emerald-cay');
+  const emW = addNode(464, -200, false, 'emerald-cay');
+  addUndirectedEdge(emNW, emN, 'scenic');
+  addUndirectedEdge(emN, emNE, 'scenic');
+  addUndirectedEdge(emNE, emE, 'scenic');
+  addUndirectedEdge(emE, emSE, 'scenic');
+  addUndirectedEdge(emSE, emSW, 'scenic');
+  addUndirectedEdge(emSW, emW, 'scenic');
+  addUndirectedEdge(emW, emNW, 'scenic');
+
+  // Pelican Reef Lighthouse Cay Loop
+  const pelNW = addNode(464, -430, false, 'pelican-cay');
+  const pelN = addNode(534, -430, false, 'pelican-cay');
+  const pelNE = addNode(604, -430, false, 'pelican-cay');
+  const pelE = addNode(604, -380, false, 'pelican-cay');
+  const pelSE = addNode(604, -338, false, 'pelican-cay');
+  const pelS = addNode(534, -338, false, 'pelican-cay');
+  const pelSW = addNode(464, -338, false, 'pelican-cay');
+  const pelW = addNode(464, -380, false, 'pelican-cay');
+  addUndirectedEdge(pelNW, pelN, 'scenic');
+  addUndirectedEdge(pelN, pelNE, 'scenic');
+  addUndirectedEdge(pelNE, pelE, 'scenic');
+  addUndirectedEdge(pelE, pelSE, 'scenic');
+  addUndirectedEdge(pelSE, pelS, 'scenic');
+  addUndirectedEdge(pelS, pelSW, 'scenic');
+  addUndirectedEdge(pelSW, pelW, 'scenic');
+  addUndirectedEdge(pelW, pelNW, 'scenic');
+
+  // Seawall promenade along North Bay (connects the two mainland causeways
+  // to the Boardwalk at the north end)
+  const seawall = walkChain(
+    [
+      { x: 155, z: -191 },
+      { x: 155, z: -230 },
+      { x: 155, z: -300 },
+      { x: 155, z: -371 },
+    ],
+    'city',
+  );
+  addUndirectedEdge(seawall[0], bwWestIds[0], 'scenic');
+
+  // Causeway walkways on the bridge shoulders (mid-deck nodes stay dry via
+  // the bridge decks; the chain represents the deck walk)
+  const causewayKey = walkChain(
+    [
+      { x: 200, z: -191.3 },
+      { x: 249, z: -191.3 },
+    ],
+    'key-sol',
+  );
+  addUndirectedEdge(seawall[0], causewayKey[0], 'scenic');
+  addUndirectedEdge(causewayKey[causewayKey.length - 1], keyW, 'scenic');
+  const causewayStar = walkChain(
+    [
+      { x: 200, z: -371.3 },
+      { x: 249, z: -371.3 },
+    ],
+    'starlight-key',
+  );
+  addUndirectedEdge(seawall[3], causewayStar[0], 'scenic');
+  addUndirectedEdge(causewayStar[causewayStar.length - 1], stW, 'scenic');
+  const causewayEmerald = walkChain([{ x: 403, z: -191.3 }], 'emerald-cay');
+  addUndirectedEdge(keyE, causewayEmerald[0], 'scenic');
+  addUndirectedEdge(causewayEmerald[0], emW, 'scenic');
+  const causewayPelican = walkChain([{ x: 430, z: -371.3 }], 'pelican-cay');
+  addUndirectedEdge(stE, causewayPelican[0], 'scenic');
+  addUndirectedEdge(causewayPelican[0], pelW, 'scenic');
+  const linkKeyStar = walkChain(
+    [
+      { x: 345.5, z: -312 },
+      { x: 345.5, z: -272 },
+    ],
+    'key-sol',
+  );
+  addUndirectedEdge(stS, linkKeyStar[0], 'scenic');
+  addUndirectedEdge(linkKeyStar[linkKeyStar.length - 1], keyN, 'scenic');
+  const linkEmeraldPelican = walkChain(
+    [
+      { x: 541.5, z: -312 },
+      { x: 541.5, z: -272 },
+    ],
+    'emerald-cay',
+  );
+  addUndirectedEdge(pelS, linkEmeraldPelican[0], 'scenic');
+  addUndirectedEdge(linkEmeraldPelican[linkEmeraldPelican.length - 1], emN, 'scenic');
 
   // 10. Smart-Object POIs for realistic pedestrian pausing (storefronts, cafés, benches, ocean overlooks)
   const storefrontPois: SidewalkPoi[] = [

@@ -18,6 +18,7 @@ import { MISSIONS } from '../src/systems/missions';
 import { RESPRAY_BAYS } from '../src/systems/worldActivities';
 import {
   AIRFIELD_BOUNDS,
+  AVENUE_XS,
   BOARDWALK_HEIGHT,
   CAUSEWAY,
   EMERALD_CAUSEWAY,
@@ -85,6 +86,23 @@ describe('Sol Coast World Blueprint', () => {
     }
   });
 
+  it('varies block setbacks instead of centering every building in its cell', () => {
+    const setbacks: number[] = [];
+    for (const b of blueprint.buildings) {
+      let bx = -1;
+      for (let i = 0; i < AVENUE_XS.length - 1; i++) {
+        if (b.x > AVENUE_XS[i] && b.x < AVENUE_XS[i + 1]) {
+          bx = i;
+          break;
+        }
+      }
+      if (bx < 0) continue;
+      setbacks.push(b.x - b.width * 0.5 - AVENUE_XS[bx]);
+    }
+    expect(setbacks.length).toBeGreaterThan(100);
+    expect(Math.max(...setbacks) - Math.min(...setbacks)).toBeGreaterThan(1.5);
+  });
+
   it('sits every respray garage on a dry, level, off-street lot with walls around an open bay', () => {
     expect(RESPRAY_GARAGES.length).toBe(9);
     expect(RESPRAY_BAYS.length).toBe(RESPRAY_GARAGES.length);
@@ -131,6 +149,39 @@ describe('Sol Coast World Blueprint', () => {
     }
   });
 
+  it('cuts scalloped coves into island edges while keeping landings and interiors dry', () => {
+    // Causeway landings stay dry to the full skirt at island base height
+    expect(isDeepWater(250, -200)).toBe(false);
+    expect(getGroundHeight(250, -200)).toBeCloseTo(KEY_SOL_BOUNDS.baseY, 3);
+    // Interior venue points stay dry at island base height
+    expect(isDeepWater(292, -238)).toBe(false);
+    expect(getGroundHeight(292, -238)).toBeCloseTo(KEY_SOL_BOUNDS.baseY, 3);
+    // Scalloped edge: waterline varies along the west edge (coves) and never
+    // cuts inside the exact island bounds
+    const waterlineOffsets: number[] = [];
+    const scannedZ: number[] = [];
+    for (let z = KEY_SOL_BOUNDS.minZ + 6; z <= KEY_SOL_BOUNDS.maxZ - 6; z += 2) {
+      if (Math.abs(z - CAUSEWAY.centerZ) < 24) continue;
+      scannedZ.push(z);
+      for (let x = KEY_SOL_BOUNDS.minX - 6; x <= KEY_SOL_BOUNDS.minX + 6; x += 0.5) {
+        if (!isDeepWater(x, z)) {
+          waterlineOffsets.push(x - (KEY_SOL_BOUNDS.minX - 4));
+          break;
+        }
+      }
+    }
+    expect(waterlineOffsets.length).toBeGreaterThan(10);
+    expect(Math.max(...waterlineOffsets) - Math.min(...waterlineOffsets)).toBeGreaterThan(1.5);
+    expect(Math.min(...waterlineOffsets)).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...waterlineOffsets)).toBeLessThanOrEqual(4.5);
+    // Deep cove: ground and water agree at sea level
+    const coveZ = scannedZ.find((z) => isDeepWater(KEY_SOL_BOUNDS.minX - 1, z));
+    expect(coveZ).toBeDefined();
+    if (coveZ !== undefined) {
+      expect(getGroundHeight(KEY_SOL_BOUNDS.minX - 1, coveZ)).toBeLessThan(KEY_SOL_BOUNDS.baseY);
+    }
+  });
+
   it('provides smooth elevation for Sidewalks, Boardwalk, Seawall, Dock Ramps, Sculpted Dunes, South Pier, and Causeway', () => {
     expect(getGroundHeight(140, 0)).toBe(0); // Ocean Drive asphalt
     expect(getGroundHeight(128, 20)).toBeCloseTo(SIDEWALK_HEIGHT, 3); // Raised city block sidewalk
@@ -139,6 +190,9 @@ describe('Sol Coast World Blueprint', () => {
     expect(getGroundHeight(-75, 190.5)).toBeCloseTo(0.225, 2); // Smooth Marina dock approach ramp
     expect(getGroundHeight(-75, 210)).toBeCloseTo(0.45, 3); // Marina timber yacht dock
     expect(getGroundHeight(200, CAUSEWAY.centerZ)).toBeGreaterThan(3.5); // Bridge crest
+    // Each bridge crest is asymmetric: the far side sits higher on Key Sol Causeway
+    expect(getGroundHeight(220, CAUSEWAY.centerZ)).toBeGreaterThan(getGroundHeight(180, CAUSEWAY.centerZ));
+    expect(getGroundHeight(180, NORTH_CAUSEWAY.centerZ)).toBeGreaterThan(getGroundHeight(220, NORTH_CAUSEWAY.centerZ));
     expect(getGroundHeight(280, -200)).toBeCloseTo(KEY_SOL_BOUNDS.baseY, 3); // Key Sol Island
     expect(getGroundHeight(SOUTH_PIER.startX, SOUTH_PIER.centerZ)).toBeCloseTo(BOARDWALK_HEIGHT, 3); // Pier ramp flush with boardwalk
     expect(getGroundHeight(240, SOUTH_PIER.centerZ)).toBeCloseTo(SOUTH_PIER.deckY, 3); // South Pier deck
@@ -233,6 +287,13 @@ describe('Sol Coast World Blueprint', () => {
     expect(getDistrictAt(-470, -420).id).toBe('sunset-hills');
     expect(getDistrictAt(-470, -40).id).toBe('coconut-grove');
     expect(getDistrictAt(-110, -470).id).toBe('north-highlands');
+    // Islands own footprint + near-shore water, not the whole open ocean
+    expect(getDistrictAt(300, -470).id).toBe('starlight-key');
+    expect(getDistrictAt(300, -545).id).not.toBe('starlight-key');
+    expect(getDistrictAt(300, -545).id).not.toBe('key-sol');
+    // Causeway decks still belong to their island
+    expect(getDistrictAt(200, -200).id).toBe('key-sol');
+    expect(getDistrictAt(200, -380).id).toBe('starlight-key');
   });
 
   it('places every mission giver off road asphalt on dry, obstacle-free sidewalks/plazas or inside real venues', () => {

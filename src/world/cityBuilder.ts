@@ -11,6 +11,7 @@ import type {
 } from './assets';
 import {
   AIRFIELD_BOUNDS,
+  AIRFIELD_PENINSULA,
   BOARDWALK_HEIGHT,
   CAUSEWAY,
   EMERALD_CAUSEWAY,
@@ -22,6 +23,7 @@ import {
   PELICAN_CAUSEWAY,
   PELICAN_CAY_BOUNDS,
   PELICAN_EMERALD_BRIDGE,
+  PORT_PENINSULA,
   PORT_SOL_BOUNDS,
   SEAWALL_HEIGHT,
   SIDEWALK_HEIGHT,
@@ -30,8 +32,11 @@ import {
   getBeachHeight,
   getDistrictAt,
   getGroundHeight,
+  getIslandClearance,
   getShorelineX,
   getTerrainHeight,
+  peninsulaEdgeIndent,
+  type PeninsulaSpec,
 } from './cityData';
 import {
   FACADE_TILE_METRICS,
@@ -1561,6 +1566,42 @@ export const UNIFIED_VENUE_BUILDING_IDS = new Set([
   'b-pelican-lighthouse',
 ]);
 
+/**
+ * Solid quay deck whose footprint follows the peninsula's scalloped water
+ * edges (the attached mainland edge stays straight). Top sits at baseY.
+ */
+function createShapedQuayDeck(
+  spec: PeninsulaSpec,
+  deckSkirts: { west: number; east: number; north: number; south: number },
+  baseY: number,
+  depth: number,
+  material: THREE.Material,
+): THREE.Mesh {
+  const b = spec.bounds;
+  const step = 2;
+  const pts: THREE.Vector2[] = [];
+  // Shape space is (worldX, -worldZ); walk N -> E -> S -> W.
+  for (let x = b.minX; x <= b.maxX + 0.01; x += step) {
+    pts.push(new THREE.Vector2(x, -(b.minZ - deckSkirts.north + peninsulaEdgeIndent(spec, 'north', x))));
+  }
+  for (let z = b.minZ + step; z <= b.maxZ + 0.01; z += step) {
+    pts.push(new THREE.Vector2(b.maxX + deckSkirts.east - peninsulaEdgeIndent(spec, 'east', z), -z));
+  }
+  for (let x = b.maxX - step; x >= b.minX - 0.01; x -= step) {
+    pts.push(new THREE.Vector2(x, -(b.maxZ + deckSkirts.south - peninsulaEdgeIndent(spec, 'south', x))));
+  }
+  for (let z = b.maxZ - step; z >= b.minZ + step - 0.01; z -= step) {
+    pts.push(new THREE.Vector2(b.minX - deckSkirts.west + peninsulaEdgeIndent(spec, 'west', z), -z));
+  }
+  const shape = new THREE.Shape(pts);
+  const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
+  geo.rotateX(-Math.PI * 0.5);
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.position.y = baseY - depth;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
 export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): CitySceneHandles {
   const root = new THREE.Group();
   const neonMaterials: THREE.MeshStandardMaterial[] = [];
@@ -1882,28 +1923,21 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   if (duneGrassInst.instanceColor) duneGrassInst.instanceColor.needsUpdate = true;
   root.add(duneGrassInst);
 
-  // 5. Key Sol Luxury Island with gently tapered sandy shoreline (no abrupt boxy ledge!)
+  // 5. Key Sol Luxury Island with gently tapered sandy shoreline following the
+  // wavy cove edge from cityData (flat inside, beach slope out to the sea)
   const keyW = KEY_SOL_BOUNDS.maxX - KEY_SOL_BOUNDS.minX;
   const keyD = KEY_SOL_BOUNDS.maxZ - KEY_SOL_BOUNDS.minZ;
   const keyCX = (KEY_SOL_BOUNDS.minX + KEY_SOL_BOUNDS.maxX) * 0.5;
   const keyCZ = (KEY_SOL_BOUNDS.minZ + KEY_SOL_BOUNDS.maxZ) * 0.5;
-  const keySolGeo = new THREE.BoxGeometry(keyW, 2.4, keyD);
-  const keySolMat = new THREE.MeshStandardMaterial({ color: 0x4f915c, roughness: 0.9 });
-  const keySolMesh = new THREE.Mesh(keySolGeo, keySolMat);
-  keySolMesh.position.set(keyCX, KEY_SOL_BOUNDS.baseY - 1.22, keyCZ);
-  keySolMesh.receiveShadow = true;
-  root.add(keySolMesh);
 
   const keySandGeo = new THREE.PlaneGeometry(keyW + 26, keyD + 26, 20, 20);
   keySandGeo.rotateX(-Math.PI * 0.5);
   const ksPos = keySandGeo.attributes.position;
   for (let i = 0; i < ksPos.count; i++) {
-    const lx = Math.abs(ksPos.getX(i));
-    const lz = Math.abs(ksPos.getZ(i));
-    const dxOut = Math.max(0, lx - keyW * 0.5);
-    const dzOut = Math.max(0, lz - keyD * 0.5);
-    const edgeDist = Math.hypot(dxOut, dzOut);
-    const y = KEY_SOL_BOUNDS.baseY - 0.06 - Math.min(1.85, edgeDist * 0.14);
+    const wx = ksPos.getX(i) + keyCX;
+    const wz = ksPos.getZ(i) + keyCZ;
+    const clearance = getIslandClearance('key-sol', wx, wz);
+    const y = KEY_SOL_BOUNDS.baseY - 0.06 - Math.min(1.85, Math.max(0, -clearance) * 0.14);
     ksPos.setY(i, y);
   }
   keySandGeo.computeVertexNormals();
@@ -1925,21 +1959,15 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   const skD = STARLIGHT_KEY_BOUNDS.maxZ - STARLIGHT_KEY_BOUNDS.minZ;
   const skCX = (STARLIGHT_KEY_BOUNDS.minX + STARLIGHT_KEY_BOUNDS.maxX) * 0.5;
   const skCZ = (STARLIGHT_KEY_BOUNDS.minZ + STARLIGHT_KEY_BOUNDS.maxZ) * 0.5;
-  const starKeyMesh = new THREE.Mesh(new THREE.BoxGeometry(skW, 2.4, skD), keySolMat);
-  starKeyMesh.position.set(skCX, STARLIGHT_KEY_BOUNDS.baseY - 1.22, skCZ);
-  starKeyMesh.receiveShadow = true;
-  root.add(starKeyMesh);
 
   const skSandGeo = new THREE.PlaneGeometry(skW + 28, skD + 28, 22, 22);
   skSandGeo.rotateX(-Math.PI * 0.5);
   const skPos = skSandGeo.attributes.position;
   for (let i = 0; i < skPos.count; i++) {
-    const lx = Math.abs(skPos.getX(i));
-    const lz = Math.abs(skPos.getZ(i));
-    const dxOut = Math.max(0, lx - skW * 0.5);
-    const dzOut = Math.max(0, lz - skD * 0.5);
-    const edgeDist = Math.hypot(dxOut, dzOut);
-    skPos.setY(i, STARLIGHT_KEY_BOUNDS.baseY - 0.06 - Math.min(1.85, edgeDist * 0.14));
+    const wx = skPos.getX(i) + skCX;
+    const wz = skPos.getZ(i) + skCZ;
+    const clearance = getIslandClearance('starlight-key', wx, wz);
+    skPos.setY(i, STARLIGHT_KEY_BOUNDS.baseY - 0.06 - Math.min(1.85, Math.max(0, -clearance) * 0.14));
   }
   skSandGeo.computeVertexNormals();
   const skSand = new THREE.Mesh(skSandGeo, keySandMat);
@@ -1969,16 +1997,13 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   root.add(heliPad, heliRing);
 
   // 5c. Port Sol Industrial Cargo Terminal Quay, Shipping Containers & Gantry Cranes!
-  const psW = PORT_SOL_BOUNDS.maxX - PORT_SOL_BOUNDS.minX;
-  const psD = PORT_SOL_BOUNDS.maxZ - PORT_SOL_BOUNDS.minZ;
-  const psCX = (PORT_SOL_BOUNDS.minX + PORT_SOL_BOUNDS.maxX) * 0.5;
-  const psCZ = (PORT_SOL_BOUNDS.minZ + PORT_SOL_BOUNDS.maxZ) * 0.5;
-  const portDeck = new THREE.Mesh(
-    new THREE.BoxGeometry(psW, 2.2, psD),
+  const portDeck = createShapedQuayDeck(
+    PORT_PENINSULA,
+    { west: 0, east: 0, north: 0, south: 0 },
+    PORT_SOL_BOUNDS.baseY,
+    2.2,
     new THREE.MeshStandardMaterial({ color: 0x4b535e, roughness: 0.88 }),
   );
-  portDeck.position.set(psCX, PORT_SOL_BOUNDS.baseY - 1.1, psCZ);
-  portDeck.receiveShadow = true;
   root.add(portDeck);
 
   // Corrugated ribbed shipping containers (stacked 2-high in realistic weathered maritime fleet tones)
@@ -2126,21 +2151,14 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   const emD = EMERALD_CAY_BOUNDS.maxZ - EMERALD_CAY_BOUNDS.minZ;
   const emCX = (EMERALD_CAY_BOUNDS.minX + EMERALD_CAY_BOUNDS.maxX) * 0.5;
   const emCZ = (EMERALD_CAY_BOUNDS.minZ + EMERALD_CAY_BOUNDS.maxZ) * 0.5;
-  const emMesh = new THREE.Mesh(new THREE.BoxGeometry(emW, 2.4, emD), keySolMat);
-  emMesh.position.set(emCX, EMERALD_CAY_BOUNDS.baseY - 1.22, emCZ);
-  emMesh.receiveShadow = true;
-  root.add(emMesh);
-
   const emSandGeo = new THREE.PlaneGeometry(emW + 28, emD + 28, 22, 22);
   emSandGeo.rotateX(-Math.PI * 0.5);
   const emPos = emSandGeo.attributes.position;
   for (let i = 0; i < emPos.count; i++) {
-    const lx = Math.abs(emPos.getX(i));
-    const lz = Math.abs(emPos.getZ(i));
-    const dxOut = Math.max(0, lx - emW * 0.5);
-    const dzOut = Math.max(0, lz - emD * 0.5);
-    const edgeDist = Math.hypot(dxOut, dzOut);
-    emPos.setY(i, EMERALD_CAY_BOUNDS.baseY - 0.06 - Math.min(1.85, edgeDist * 0.14));
+    const wx = emPos.getX(i) + emCX;
+    const wz = emPos.getZ(i) + emCZ;
+    const clearance = getIslandClearance('emerald-cay', wx, wz);
+    emPos.setY(i, EMERALD_CAY_BOUNDS.baseY - 0.06 - Math.min(1.85, Math.max(0, -clearance) * 0.14));
   }
   emSandGeo.computeVertexNormals();
   const emSand = new THREE.Mesh(emSandGeo, keySandMat);
@@ -2153,21 +2171,14 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   const pelD = PELICAN_CAY_BOUNDS.maxZ - PELICAN_CAY_BOUNDS.minZ;
   const pelCX = (PELICAN_CAY_BOUNDS.minX + PELICAN_CAY_BOUNDS.maxX) * 0.5;
   const pelCZ = (PELICAN_CAY_BOUNDS.minZ + PELICAN_CAY_BOUNDS.maxZ) * 0.5;
-  const pelMesh = new THREE.Mesh(new THREE.BoxGeometry(pelW, 2.4, pelD), keySolMat);
-  pelMesh.position.set(pelCX, PELICAN_CAY_BOUNDS.baseY - 1.22, pelCZ);
-  pelMesh.receiveShadow = true;
-  root.add(pelMesh);
-
   const pelSandGeo = new THREE.PlaneGeometry(pelW + 28, pelD + 28, 22, 22);
   pelSandGeo.rotateX(-Math.PI * 0.5);
   const pelPos = pelSandGeo.attributes.position;
   for (let i = 0; i < pelPos.count; i++) {
-    const lx = Math.abs(pelPos.getX(i));
-    const lz = Math.abs(pelPos.getZ(i));
-    const dxOut = Math.max(0, lx - pelW * 0.5);
-    const dzOut = Math.max(0, lz - pelD * 0.5);
-    const edgeDist = Math.hypot(dxOut, dzOut);
-    pelPos.setY(i, PELICAN_CAY_BOUNDS.baseY - 0.06 - Math.min(1.85, edgeDist * 0.14));
+    const wx = pelPos.getX(i) + pelCX;
+    const wz = pelPos.getZ(i) + pelCZ;
+    const clearance = getIslandClearance('pelican-cay', wx, wz);
+    pelPos.setY(i, PELICAN_CAY_BOUNDS.baseY - 0.06 - Math.min(1.85, Math.max(0, -clearance) * 0.14));
   }
   pelSandGeo.computeVertexNormals();
   const pelSand = new THREE.Mesh(pelSandGeo, keySandMat);
@@ -2176,16 +2187,13 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   root.add(pelSand);
 
   // 5e. Sol Coast Airfield Executive Tarmac, Runway Lights & Painted Threshold Stripes!
-  const afW = AIRFIELD_BOUNDS.maxX - AIRFIELD_BOUNDS.minX;
-  const afD = AIRFIELD_BOUNDS.maxZ - AIRFIELD_BOUNDS.minZ;
-  const afCX = (AIRFIELD_BOUNDS.minX + AIRFIELD_BOUNDS.maxX) * 0.5;
-  const afCZ = (AIRFIELD_BOUNDS.minZ + AIRFIELD_BOUNDS.maxZ) * 0.5;
-  const afDeck = new THREE.Mesh(
-    new THREE.BoxGeometry(afW + 4, 2.2, afD),
+  const afDeck = createShapedQuayDeck(
+    AIRFIELD_PENINSULA,
+    { west: 0, east: 4, north: 0, south: 0 },
+    AIRFIELD_BOUNDS.baseY,
+    2.2,
     new THREE.MeshStandardMaterial({ color: 0x3b424d, roughness: 0.88 }),
   );
-  afDeck.position.set(afCX + 2, AIRFIELD_BOUNDS.baseY - 1.1, afCZ);
-  afDeck.receiveShadow = true;
   root.add(afDeck);
 
   // Illuminated cyan/amber runway edge lights lining the 320m runway at x = -860
