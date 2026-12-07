@@ -289,6 +289,10 @@ body {
 .dot-target {
   background: var(--gold);
 }
+.dot-respray {
+  background: #ff8a3d;
+  border-radius: 2px;
+}
 
 /* Center Banners */
 .district-banner {

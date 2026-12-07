@@ -557,6 +557,16 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
     opacity: 0.65,
     side: THREE.DoubleSide,
   });
+  // Rooftop beacon pillar — visible over surrounding blocks from the road.
+  const bayBeaconGeo = new THREE.CylinderGeometry(0.55, 1.0, 26, 10, 1, true);
+  const bayBeaconMat = new THREE.MeshBasicMaterial({
+    color: 0xff8a3d,
+    transparent: true,
+    opacity: 0.32,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
   const W = RESPRAY_GARAGE_WIDTH;
   const D = RESPRAY_GARAGE_DEPTH;
   const H = RESPRAY_GARAGE_WALL_HEIGHT;
@@ -633,6 +643,11 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
     sign.position.set(0, 3.95, frontZ - 0.01);
     sign.rotation.y = Math.PI;
     g.add(sign);
+
+    // Beacon pillar rising above the roof so the bay reads from the street
+    const beacon = new THREE.Mesh(bayBeaconGeo, bayBeaconMat);
+    beacon.position.set(0, H + 13, 0);
+    g.add(beacon);
 
     // Interior equipment slots (clone GLB props in attachProps)
     const lift = new THREE.Group();
@@ -771,6 +786,7 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
       }
     },
     update(elapsed, manager, focusX, focusZ) {
+      bayBeaconMat.opacity = 0.28 + 0.12 * Math.sin(elapsed * 2.2);
       const cullSq = 240 * 240;
       for (const sh of stashHandles) {
         const collected = manager.collectedStashes.has(sh.id);

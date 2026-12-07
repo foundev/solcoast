@@ -470,13 +470,54 @@ export class MinimapRenderer {
       ctx.restore();
     }
 
-    // Drive-in Respray Garages (orange bordered squares at garage pad centers)
-    ctx.fillStyle = '#ff8a3d';
+    // Drive-in Respray Garages (orange squares at pad centers; nearest off-screen bay gets an edge arrow)
+    let nearestBay: (typeof RESPRAY_BAYS)[number] | null = null;
+    let nearestDistSq = Infinity;
+    for (const bay of RESPRAY_BAYS) {
+      const dSq = (bay.x - px0) ** 2 + (bay.z - pz0) ** 2;
+      if (dSq < nearestDistSq) {
+        nearestDistSq = dSq;
+        nearestBay = bay;
+      }
+    }
+    const resprayPulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.006);
     for (const bay of RESPRAY_BAYS) {
       const mx = half + (bay.x - px0) * scale;
       const my = half + (bay.z - pz0) * scale;
       if (mx < clipLo || mx > clipHi || my < clipLo || my > clipHi) continue;
-      ctx.fillRect(mx - 2.6, my - 2.6, 5.2, 5.2);
+      ctx.strokeStyle = `rgba(255, 255, 255, ${0.55 + resprayPulse * 0.35})`;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(mx - 4.5, my - 4.5, 9, 9);
+      ctx.fillStyle = '#ff8a3d';
+      ctx.fillRect(mx - 3.2, my - 3.2, 6.4, 6.4);
+      ctx.strokeStyle = `rgba(255, 138, 61, ${0.35 + resprayPulse * 0.4})`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(mx, my, 7 + resprayPulse * 2, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    if (nearestBay) {
+      const nmx = half + (nearestBay.x - px0) * scale;
+      const nmy = half + (nearestBay.z - pz0) * scale;
+      if (nmx < clipLo || nmx > clipHi || nmy < clipLo || nmy > clipHi) {
+        const ex = Math.max(10, Math.min(s - 10, nmx));
+        const ey = Math.max(10, Math.min(s - 10, nmy));
+        const ang = Math.atan2(nmy - half, nmx - half);
+        ctx.save();
+        ctx.translate(ex, ey);
+        ctx.rotate(ang);
+        ctx.fillStyle = '#ff8a3d';
+        ctx.strokeStyle = '#090e1c';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(6, 0);
+        ctx.lineTo(-4, -4.5);
+        ctx.lineTo(-4, 4.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
     // Uncollected Cash Stashes (small mint green pips)
