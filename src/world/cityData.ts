@@ -1858,10 +1858,14 @@ export function createCityBlueprint(): CityBlueprint {
     );
     const TR = TOWN.trailerRect;
     const fenceY = { minY: -0.5, maxY: 2.2 };
+    // North/south fences stop at the highway corridor (x -226..-174 stays open —
+    // the expressway itself must never be fenced across).
     colliders.push(
       { minX: TR.minX, maxX: TOWN.trailerGateX - 12, minZ: TR.minZ - 0.5, maxZ: TR.minZ + 0.5, ...fenceY },
-      { minX: TOWN.trailerGateX + 12, maxX: TR.maxX, minZ: TR.minZ - 0.5, maxZ: TR.minZ + 0.5, ...fenceY },
-      { minX: TR.minX, maxX: TR.maxX, minZ: TR.maxZ - 0.5, maxZ: TR.maxZ + 0.5, ...fenceY },
+      { minX: TOWN.trailerGateX + 12, maxX: -226.5, minZ: TR.minZ - 0.5, maxZ: TR.minZ + 0.5, ...fenceY },
+      { minX: -173.5, maxX: TR.maxX, minZ: TR.minZ - 0.5, maxZ: TR.minZ + 0.5, ...fenceY },
+      { minX: TR.minX, maxX: -226.5, minZ: TR.maxZ - 0.5, maxZ: TR.maxZ + 0.5, ...fenceY },
+      { minX: -173.5, maxX: TR.maxX, minZ: TR.maxZ - 0.5, maxZ: TR.maxZ + 0.5, ...fenceY },
       { minX: TR.minX - 0.5, maxX: TR.minX + 0.5, minZ: TR.minZ, maxZ: TR.maxZ, ...fenceY },
       { minX: TR.maxX - 0.5, maxX: TR.maxX + 0.5, minZ: TR.minZ, maxZ: TR.maxZ, ...fenceY },
     );

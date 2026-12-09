@@ -2903,8 +2903,10 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         }
       };
       runFence(TR.minX, TR.minZ, TOWN.trailerGateX - 12, TR.minZ);
-      runFence(TOWN.trailerGateX + 12, TR.minZ, TR.maxX, TR.minZ);
-      runFence(TR.minX, TR.maxZ, TR.maxX, TR.maxZ);
+      runFence(TOWN.trailerGateX + 12, TR.minZ, -226, TR.minZ);
+      runFence(-174, TR.minZ, TR.maxX, TR.minZ);
+      runFence(TR.minX, TR.maxZ, -226, TR.maxZ);
+      runFence(-174, TR.maxZ, TR.maxX, TR.maxZ);
       runFence(TR.minX, TR.minZ, TR.minX, TR.maxZ);
       runFence(TR.maxX, TR.minZ, TR.maxX, TR.maxZ);
       const hwyFenceSegs: Array<[number, number]> = [
@@ -2936,7 +2938,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       for (const [hingeX, dir] of [[TOWN.trailerGateX - 12, 1], [TOWN.trailerGateX + 12, -1]] as const) {
         const gatePanel = new THREE.Group();
         gatePanel.position.set(hingeX, 0, TR.minZ);
-        gatePanel.rotation.y = dir * 0.85; // swung inward into the park
+        gatePanel.rotation.y = -dir * 0.85; // swung inward into the park (south)
         const gpMesh = new THREE.Mesh(new THREE.BoxGeometry(11.5, 1.9, 0.05), panelMat);
         gpMesh.position.set(dir * 5.75, 1.15, 0);
         gatePanel.add(gpMesh);

@@ -277,6 +277,20 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     // across the highway corridor and into the park's east section is open.
     const medianGap = runInto(-212, -985, Math.PI / 2);
     expect(medianGap.x).toBeGreaterThan(-170);
+
+    // The expressway itself is never fenced across: walking/driving north on
+    // the west carriageway passes the trailer park's south (z=-928) and north
+    // (z=-1065) fence lines through the open highway corridor.
+    const hwyWalk = runInto(-205, -1040, 0, 300);
+    expect(hwyWalk.z).toBeLessThan(-1085);
+
+    const hwyDrive = createVehicleState(
+      createVehicleConfigForModel('probe-hwy', 'suv', -205, -880, 0),
+    );
+    for (let i = 0; i < 600; i++) {
+      stepVehiclePhysics(hwyDrive, { throttle: 1, steer: 0, handbrake: false }, 1 / 60, blueprint.colliders);
+    }
+    expect(hwyDrive.z).toBeLessThan(-1100); // through both fence lines + estates gate gap
   });
 
   it('prevents vehicles from driving off into deep ocean water', () => {
