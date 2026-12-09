@@ -280,20 +280,9 @@ export interface StuntRampSpec {
   rewardCash: number;
 }
 
+// Stunt ramps live ONLY in dedicated off-road venues (stunt plaza, pier deck, airfield apron) —
+// never on drivable roads, where their lift would bump traffic mid-street.
 export const STUNT_RAMPS: StuntRampSpec[] = [
-  {
-    id: 'ramp-ocean-south',
-    name: 'Ocean Drive Launch',
-    district: 'ocean-drive',
-    x: 140,
-    z: 96,
-    yaw: 0,
-    width: 5.6,
-    length: 11.0,
-    height: 2.15,
-    targetDistM: 28,
-    rewardCash: 800,
-  },
   {
     id: 'ramp-everglade-plaza',
     name: 'Everglade Stunt Yard',
@@ -306,71 +295,6 @@ export const STUNT_RAMPS: StuntRampSpec[] = [
     height: 2.35,
     targetDistM: 32,
     rewardCash: 950,
-  },
-  {
-    id: 'ramp-port-sol',
-    name: 'Port Sol Container Leap',
-    district: 'port-sol',
-    x: -470,
-    z: 258,
-    yaw: Math.PI * 0.5,
-    width: 5.6,
-    length: 11.0,
-    height: 2.2,
-    targetDistM: 30,
-    rewardCash: 900,
-  },
-  {
-    id: 'ramp-marina-boulevard',
-    name: 'Marina Boulevard Kick',
-    district: 'marina-cove',
-    x: -200,
-    z: 160,
-    yaw: Math.PI * 0.5,
-    width: 5.6,
-    length: 11.0,
-    height: 2.05,
-    targetDistM: 28,
-    rewardCash: 850,
-  },
-  {
-    id: 'ramp-starlight-strip',
-    name: 'Starlight Key Overpass',
-    district: 'starlight-key',
-    x: 326,
-    z: -440,
-    yaw: Math.PI * 0.5,
-    width: 5.6,
-    length: 11.0,
-    height: 2.25,
-    targetDistM: 30,
-    rewardCash: 1000,
-  },
-  {
-    id: 'ramp-bayview-crest',
-    name: 'Bayview Ridge Drop',
-    district: 'bayview-heights',
-    x: -290,
-    z: -650,
-    yaw: Math.PI * 0.5,
-    width: 5.6,
-    length: 11.0,
-    height: 2.25,
-    targetDistM: 34,
-    rewardCash: 1100,
-  },
-  {
-    id: 'ramp-sunset-ridge',
-    name: 'Sunset Ridge Express',
-    district: 'sunset-hills',
-    x: -560,
-    z: -425,
-    yaw: Math.PI,
-    width: 5.6,
-    length: 11.0,
-    height: 2.2,
-    targetDistM: 32,
-    rewardCash: 1000,
   },
   {
     id: 'ramp-south-pier',
@@ -397,58 +321,6 @@ export const STUNT_RAMPS: StuntRampSpec[] = [
     height: 2.45,
     targetDistM: 38,
     rewardCash: 1250,
-  },
-  {
-    id: 'ramp-emerald-cay',
-    name: 'Emerald Cay Casino Launch',
-    district: 'emerald-cay',
-    x: 596,
-    z: -200,
-    yaw: 0,
-    width: 5.6,
-    length: 11.0,
-    height: 2.25,
-    targetDistM: 32,
-    rewardCash: 1150,
-  },
-  {
-    id: 'ramp-palmetto-north',
-    name: 'Palmetto North Overpass',
-    district: 'everglade-edge',
-    x: -740,
-    z: -515,
-    yaw: 0,
-    width: 5.6,
-    length: 11.0,
-    height: 2.2,
-    targetDistM: 30,
-    rewardCash: 950,
-  },
-  {
-    id: 'ramp-civic-avenue',
-    name: 'Civic Plaza Leap',
-    district: 'midtown-medical',
-    x: -290,
-    z: -155,
-    yaw: 0,
-    width: 5.6,
-    length: 11.0,
-    height: 2.1,
-    targetDistM: 28,
-    rewardCash: 900,
-  },
-  {
-    id: 'ramp-pelican-reef',
-    name: 'Pelican Reef Lighthouse Launch',
-    district: 'pelican-cay',
-    x: 596,
-    z: -395,
-    yaw: Math.PI,
-    width: 7.4,
-    length: 13.0,
-    height: 2.3,
-    targetDistM: 34,
-    rewardCash: 1200,
   },
 ];
 
@@ -533,59 +405,193 @@ function resprayGarageLotRect(g: ResprayGarageSpec): { minX: number; maxX: numbe
 }
 
 /**
- * Continuous, deterministic real-world mainland terrain elevation (meters above sea level).
- * Stays level (0.0m) along Ocean Drive, Marina Cove, North Bay seawalls, and all enterable building pads,
- * while rising smoothly into rolling inland streets, Coconut Grove terraces, North Bay Highlands,
- * Bayview Heights, and Sunset Hills!
+ * Raw mainland terrain (hills + flat-pad leveling, WITHOUT road-corridor smoothing).
+ * Hill fronts are wide (220-270m) so off-road grades stay under ~4%; flat-pad transitions
+ * widen with local height so pad edges never cliff-drop beside streets.
  */
-export function getTerrainHeight(x: number, z: number): number {
-  if (x >= 104 || z >= 154 || x <= -772 || z <= -755) return 0;
+function getRawTerrain(x: number, z: number): { height: number; padFactor: number } {
+  if (x >= 104 || z >= 154 || x <= -772 || z <= -755) return { height: 0, padFactor: 1 };
 
-  // Smooth coastal & seawall edge falloff so shorelines and waterfront promenades stay cleanly at sea level
-  const eastMask = smoothstep(104, 48, x);
-  const southMask = smoothstep(154, 102, z);
-  const northRimMask = smoothstep(-755, -695, z);
-  const westRimMask = smoothstep(-772, -710, x);
-  let mask = eastMask * southMask * northRimMask * westRimMask;
-  if (mask <= 0.0005) return 0;
+  // Smooth coastal & seawall edge falloff so shorelines and waterfront promenades stay cleanly at sea level.
+  // West/north rims are wide (215-252m) so the full NW hill height never cliffs at the map edge.
+  const eastMask = smoothstep(104, 16, x);
+  const southMask = smoothstep(154, 64, z);
+  const northRimMask = smoothstep(-755, -540, z);
+  const westRimMask = smoothstep(-772, -520, x);
+  const mask = eastMask * southMask * northRimMask * westRimMask;
+  if (mask <= 0.0005) return { height: 0, padFactor: 1 };
 
-  // Smoothly level out around enterable venues & flat landmark parks (22m transition ramp!)
-  for (const pad of TERRAIN_FLAT_PADS) {
-    const dx = x < pad.minX ? pad.minX - x : x > pad.maxX ? x - pad.maxX : 0;
-    const dz = z < pad.minZ ? pad.minZ - z : z > pad.maxZ ? z - pad.maxZ : 0;
-    const d = Math.hypot(dx, dz);
-    if (d <= 0.001) return 0;
-    if (d < 22) {
-      mask *= smoothstep(0, 22, d);
-    }
-  }
-  if (mask <= 0.0005) return 0;
-
-  // 1. Subtle rolling urban road/sidewalk variance across Downtown, Midtown, Wynwood & Coral Heights (0.4..2.8m)
+  // 1. Subtle rolling urban variance across Downtown, Midtown, Wynwood & Coral Heights (0.4..2.8m)
   const urbanRoll =
     (Math.sin(x * 0.0082 + 0.55) * 0.5 + 0.5) * 1.45 +
     (Math.cos(z * 0.0088 - 0.35) * 0.5 + 0.5) * 1.2 +
     Math.sin(x * 0.0165 - z * 0.0135) * 0.55 +
     Math.cos(x * 0.022 + z * 0.018) * 0.28;
 
-  // 2. Sunset Hills dramatic Northwest Ridge (rises smoothly up to +7.8m overlooking the skyline & ocean!)
+  // 2. Sunset Hills Northwest Ridge — wide 270m front so street grades stay gentle (peak ~3%)
   const sunsetHill =
-    smoothstep(-310, -475, x) *
-    smoothstep(-165, -345, z) *
+    smoothstep(-270, -540, x) *
+    smoothstep(-130, -390, z) *
     (4.6 + Math.sin(x * 0.018 + z * 0.015) * 1.05);
 
   // 3. Coconut Grove rolling Southwest terraces (+2.0..4.5m)
   const groveHill =
-    smoothstep(-310, -470, x) *
-    smoothstep(-220, -60, z) *
+    smoothstep(-270, -520, x) *
+    smoothstep(-260, -40, z) *
     (2.1 + Math.cos(x * 0.02 - z * 0.017) * 0.6);
 
-  // 4. North Bay Highlands coastal bluff (+3.0..6.0m)
+  // 4. North Bay Highlands coastal bluff (+3.0..6.0m) — wide 240m front
   const northRidge =
-    smoothstep(-320, -455, z) *
-    (3.2 + Math.sin(x * 0.014 + 0.7) * 0.85);
+    smoothstep(-280, -520, z) *
+    (4.8 + Math.sin(x * 0.014 + 0.7) * 1.0);
 
-  return Math.max(0, (urbanRoll + sunsetHill + groveHill + northRidge) * mask);
+  const hPre = Math.max(0, (urbanRoll + sunsetHill + groveHill + northRidge) * mask);
+
+  // Level out around enterable venues & flat landmark parks. Transition width grows with
+  // local height (26m on flat ground -> ~110m in the hills) so pad edges grade gently
+  // instead of cliff-dropping beside streets. padFactor (0 inside a pad) is returned so
+  // the road-corridor blend can re-apply the same wide falloff instead of punching
+  // pad interiors back up toward smoothed road profiles. Computed unconditionally —
+  // skipping it where hPre~0 would discontinuity-jump beside pad corners.
+  const padWidth = Math.min(110, 26 + hPre * 10);
+  let padFactor = 1;
+  for (const pad of TERRAIN_FLAT_PADS) {
+    const dx = x < pad.minX ? pad.minX - x : x > pad.maxX ? x - pad.maxX : 0;
+    const dz = z < pad.minZ ? pad.minZ - z : z > pad.maxZ ? z - pad.maxZ : 0;
+    const d = Math.hypot(dx, dz);
+    if (d < padWidth) {
+      padFactor *= smoothstep(0, padWidth, d);
+    }
+  }
+  return { height: Math.max(0, hPre * padFactor), padFactor };
+}
+
+function getRawTerrainHeight(x: number, z: number): number {
+  return getRawTerrain(x, z).height;
+}
+
+// --- Road-corridor elevation profiles ---------------------------------------------------
+// Roads are engineered grades, not raw hillside: each avenue/street centreline elevation is
+// the raw terrain heavily smoothed along its length (320m box blur ×2), and terrain blends
+// to that profile within the road+sidewalk corridor. This caps drivable grades at a few
+// percent everywhere while hills keep their shape between streets.
+const ROAD_BLEND_FULL = 10; // fully on-profile at/inside this distance from a centreline
+const ROAD_BLEND_EDGE = 28; // raw terrain owns the ground beyond this distance
+const ROAD_PROFILE_STEP = 8;
+const ROAD_PROFILE_BLUR = 20; // samples each side (~320m window)
+
+interface RoadProfile {
+  from: number;
+  step: number;
+  values: number[];
+}
+
+function buildRoadProfile(sample: (along: number) => number, from: number, to: number): RoadProfile {
+  const count = Math.round((to - from) / ROAD_PROFILE_STEP) + 1;
+  let values = Array.from({ length: count }, (_, i) => sample(from + i * ROAD_PROFILE_STEP));
+  // Two box-blur passes: spreads pad-edge steps and urban-roll bumps over ~200m of street.
+  for (let pass = 0; pass < 2; pass++) {
+    const blurred = new Array<number>(count);
+    for (let i = 0; i < count; i++) {
+      let sum = 0;
+      let n = 0;
+      for (let k = -ROAD_PROFILE_BLUR; k <= ROAD_PROFILE_BLUR; k++) {
+        const j = Math.min(count - 1, Math.max(0, i + k));
+        sum += values[j];
+        n++;
+      }
+      blurred[i] = sum / n;
+    }
+    values = blurred;
+  }
+  return { from, step: ROAD_PROFILE_STEP, values };
+}
+
+let avenueProfiles: Map<number, RoadProfile> | null = null;
+let streetProfiles: Map<number, RoadProfile> | null = null;
+
+function ensureRoadProfiles(): void {
+  if (avenueProfiles) return;
+  avenueProfiles = new Map();
+  for (const ax of AVENUE_XS) {
+    // Sample past the road ends so the blur keeps full context at the termini.
+    avenueProfiles.set(ax, buildRoadProfile((z) => getRawTerrainHeight(ax, z), -820, 240));
+  }
+  streetProfiles = new Map();
+  for (const sz of STREET_ZS) {
+    streetProfiles.set(sz, buildRoadProfile((x) => getRawTerrainHeight(x, sz), -820, 220));
+  }
+}
+
+function profileAt(profile: RoadProfile, along: number): number {
+  const t = (along - profile.from) / profile.step;
+  const i = Math.min(profile.values.length - 2, Math.max(0, Math.floor(t)));
+  const f = Math.min(1, Math.max(0, t - i));
+  return profile.values[i] * (1 - f) + profile.values[i + 1] * f;
+}
+
+function nearestGridLine(lines: readonly number[], v: number): number {
+  let best = lines[0];
+  let bestD = Infinity;
+  for (const line of lines) {
+    const d = Math.abs(v - line);
+    if (d < bestD) {
+      bestD = d;
+      best = line;
+    }
+  }
+  return best;
+}
+
+/**
+ * Continuous, deterministic real-world mainland terrain elevation (meters above sea level).
+ * Stays level (0.0m) along Ocean Drive, Marina Cove, North Bay seawalls, and all enterable building pads,
+ * rises into rolling inland hills (Sunset Hills, North Bay Highlands, Coconut Grove) between streets,
+ * and follows smoothed road-corridor profiles on streets so drivable grades stay gentle everywhere.
+ */
+export function getTerrainHeight(x: number, z: number): number {
+  if (x >= 104 || z >= 154 || x <= -772 || z <= -755) return 0;
+  const { height: raw, padFactor } = getRawTerrain(x, z);
+  ensureRoadProfiles();
+
+  // Avenue corridor (vertical roads span z -740..160)
+  const ax = nearestGridLine(AVENUE_XS, x);
+  const clampedZ = Math.min(160, Math.max(-740, z));
+  const dA = Math.hypot(x - ax, z - clampedZ);
+  // Street corridor (horizontal roads span x -740..140)
+  const sz = nearestGridLine(STREET_ZS, z);
+  const clampedX = Math.min(140, Math.max(-740, x));
+  const dS = Math.hypot(z - sz, x - clampedX);
+
+  const inA = dA < ROAD_BLEND_EDGE;
+  const inS = dS < ROAD_BLEND_EDGE;
+  if (!inA && !inS) return raw;
+
+  const fA = inA ? 1 - smoothstep(ROAD_BLEND_FULL, ROAD_BLEND_EDGE, dA) : 0;
+  const fS = inS ? 1 - smoothstep(ROAD_BLEND_FULL, ROAD_BLEND_EDGE, dS) : 0;
+  let target: number;
+  if (inA && inS) {
+    const yA = profileAt(avenueProfiles!.get(ax)!, clampedZ);
+    const yS = profileAt(streetProfiles!.get(sz)!, clampedX);
+    const wA = ROAD_BLEND_EDGE - dA;
+    const wS = ROAD_BLEND_EDGE - dS;
+    target = (yA * wA + yS * wS) / (wA + wS);
+  } else if (inA) {
+    target = profileAt(avenueProfiles!.get(ax)!, clampedZ);
+  } else {
+    target = profileAt(streetProfiles!.get(sz)!, clampedX);
+  }
+  // Fade the corridor blend out at the outer map boundaries so smoothed profiles
+  // never cliff against the flat beyond-edge zones (raw already falls to 0 there).
+  const edgeF =
+    smoothstep(104, 16, x) *
+    smoothstep(154, 64, z) *
+    smoothstep(-755, -540, z) *
+    smoothstep(-772, -520, x);
+  const f = Math.max(fA, fS) * edgeF;
+  // Re-apply the pads' own wide falloff to the blended height: pad interiors stay at
+  // exactly 0 while roads passing pad corners descend on the same gentle grade as raw.
+  return Math.max(0, (raw * (1 - f) + target * f) * padFactor);
 }
 
 /**

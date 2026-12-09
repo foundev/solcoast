@@ -266,11 +266,34 @@ describe('Sol Coast World Blueprint', () => {
     expect(getGroundHeight(-860, -380)).toBeCloseTo(AIRFIELD_BOUNDS.baseY, 3);
     expect(getGroundHeight(-470, 240)).toBeCloseTo(PORT_SOL_BOUNDS.baseY, 3);
 
-    // Every stunt ramp provides smooth upward lift from entry to launch lip
-    expect(STUNT_RAMPS.length).toBeGreaterThanOrEqual(12);
+    // Stunt ramps live only in dedicated off-road venues — never on drivable roads.
+    // Every remaining ramp still provides smooth upward lift from entry to launch lip.
+    expect(STUNT_RAMPS.length).toBeGreaterThanOrEqual(3);
+    const roadBlueprint = createCityBlueprint();
     for (const r of STUNT_RAMPS) {
       expect(getStuntRampLift(r.x, r.z)).toBeGreaterThan(0.8);
+      expect(isPointOnRoad(r.x, r.z, roadBlueprint.roads), `stunt ramp ${r.id} must not sit on a road`).toBe(false);
     }
+    // No road surface anywhere is lifted by a stunt ramp or pitched like a cliff:
+    // sample every road segment and bound the grade between 4m-spaced points.
+    let maxRoadGrade = 0;
+    let maxRoadLift = 0;
+    for (const rd of roadBlueprint.roads) {
+      const len = Math.hypot(rd.x2 - rd.x1, rd.z2 - rd.z1);
+      const steps = Math.max(1, Math.round(len / 4));
+      let prevY: number | null = null;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const x = rd.x1 + (rd.x2 - rd.x1) * t;
+        const z = rd.z1 + (rd.z2 - rd.z1) * t;
+        const y = getTerrainHeight(x, z);
+        if (prevY !== null) maxRoadGrade = Math.max(maxRoadGrade, Math.abs(y - prevY) / (len / steps));
+        prevY = y;
+        maxRoadLift = Math.max(maxRoadLift, getStuntRampLift(x, z));
+      }
+    }
+    expect(maxRoadLift, 'no stunt-ramp lift anywhere on drivable roads').toBeLessThan(0.05);
+    expect(maxRoadGrade, 'max road grade stays a sane street grade, not a cliff').toBeLessThan(0.12);
   });
 
   it('maps all 21 coastal districts accurately', () => {
