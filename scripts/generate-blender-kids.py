@@ -130,7 +130,6 @@ def load_beardless_base(avatar_file="avatar_3.glb"):
                 "beard",
                 "teeth",
                 "icosphere",
-                "outfit_top",
                 "outfit_bottom",
                 "outfit_footwear",
             )
@@ -188,8 +187,8 @@ def apply_child_proportions(arm, head_scale=1.30, chubbiness=0.0):
         body.data.update()
 
 
-def copy_body_region(arm, name, keep_groups, mat, inflate=0.014, z_min=None, z_max=None):
-    body = find_mesh("Wolf3D_Body")
+def copy_body_region(arm, name, keep_groups, mat, inflate=0.014, z_min=None, z_max=None, src_name="Wolf3D_Body"):
+    body = find_mesh(src_name)
     if not body:
         return None
     obj = body.copy()
@@ -208,7 +207,7 @@ def copy_body_region(arm, name, keep_groups, mat, inflate=0.014, z_min=None, z_m
         if z_max is not None and wp.z > z_max:
             continue
         w = sum(g.weight for g in v.groups if gnames.get(g.group) in keep_groups)
-        if w >= 0.35:
+        if w >= 0.25:
             keep_v.add(v.index)
 
     bm = bmesh.new()
@@ -216,8 +215,28 @@ def copy_body_region(arm, name, keep_groups, mat, inflate=0.014, z_min=None, z_m
     bm.verts.ensure_lookup_table()
     bm.faces.ensure_lookup_table()
     bm.normal_update()
+    # BMVert objects are stable across deletions (raw .index gets renumbered!)
+    keep_bm = {bm.verts[i] for i in keep_v if i < len(bm.verts)}
 
-    del_faces = [f for f in bm.faces if not all(v.index in keep_v for v in f.verts)]
+    # Clean-cut the region boundaries first: delete verts outside the Z range so
+    # hems/collars end in a clean zigzag instead of spiky partial faces.
+    if z_min is not None or z_max is not None:
+        mw = obj.matrix_world
+        out_verts = [
+            v for v in bm.verts
+            if (z_min is not None and (mw @ v.co).z < z_min)
+            or (z_max is not None and (mw @ v.co).z > z_max)
+        ]
+        if out_verts:
+            bmesh.ops.delete(bm, geom=out_verts, context="VERTS")
+            bm.verts.ensure_lookup_table()
+            bm.faces.ensure_lookup_table()
+
+    # Majority-kept faces only: all-verts deletion erodes panels into holes.
+    del_faces = [
+        f for f in bm.faces
+        if sum(1 for v in f.verts if v in keep_bm) * 2 < len(f.verts)
+    ]
     bmesh.ops.delete(bm, geom=del_faces, context="FACES")
     orphan = [v for v in bm.verts if not v.link_faces]
     if orphan:
@@ -444,25 +463,26 @@ def build_outfit(arm, outfit, m_top, m_bot, m_acc, m_white):
     sp2 = arm.matrix_world @ arm.data.bones["Spine2"].head_local
     sp1 = arm.matrix_world @ arm.data.bones["Spine1"].head_local
 
-    upper_full = {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "LeftArm", "LeftForeArm", "RightArm", "RightForeArm"}
-    upper_short = {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "LeftArm", "RightArm"}
-    upper_sleeveless = {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder"}
-    torso_only = {"Spine", "Spine1", "Spine2"}
+    # Waist overlap groups (Hips in tops, Spine in bottoms) prevent bare-midriff gaps!
+    upper_full = {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "LeftArm", "LeftForeArm", "RightArm", "RightForeArm", "Hips"}
+    upper_short = {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "LeftArm", "RightArm", "Hips"}
+    upper_sleeveless = {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "Hips"}
+    torso_only = {"Spine", "Spine1", "Spine2", "Hips"}
     arms_only = {"LeftShoulder", "RightShoulder", "LeftArm", "LeftForeArm", "RightArm", "RightForeArm"}
-    legs_full = {"Hips", "LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg"}
-    legs_shorts = {"Hips", "LeftUpLeg", "RightUpLeg"}
+    legs_full = {"Hips", "LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg", "Spine"}
+    legs_shorts = {"Hips", "LeftUpLeg", "RightUpLeg", "Spine"}
 
     if outfit == "hoodie_shorts":
-        copy_body_region(arm, "KidHoodie", upper_full, m_top, inflate=0.022, z_min=hips_z - 0.02, z_max=neck_z - 0.01)
+        copy_body_region(arm, "KidHoodie", upper_full, m_top, inflate=0.022, z_min=hips_z - 0.10, z_max=neck_z - 0.01)
         add_rigid_sphere(arm, "Spine2", "KidHoodBack", 0.125, (sp2.x, sp2.y + 0.105, neck_z - 0.04), m_top, scale=(1.15, 0.78, 0.85))
-        copy_body_region(arm, "KidShorts", legs_shorts, m_bot, inflate=0.018, z_min=knee_z + 0.06, z_max=hips_z + 0.04)
+        copy_body_region(arm, "KidShorts", legs_shorts, m_bot, inflate=0.018, z_min=knee_z + 0.06, z_max=hips_z + 0.09)
     elif outfit == "sweater_skirt_leggings":
         copy_body_region(arm, "KidSweater", upper_full, m_top, inflate=0.020, z_min=hips_z + 0.01, z_max=neck_z - 0.01)
-        copy_body_region(arm, "KidLeggings", legs_full, m_acc, inflate=0.012, z_min=ankle_z + 0.03, z_max=hips_z + 0.03)
+        copy_body_region(arm, "KidLeggings", legs_full, m_acc, inflate=0.012, z_min=ankle_z + 0.03, z_max=hips_z + 0.09)
         add_rigid_cone(arm, "Hips", "KidSkirt", 0.245, 0.145, 0.30, (0, 0.01, hips_z - 0.11), m_bot)
     elif outfit == "overalls_tee":
         copy_body_region(arm, "KidTee", upper_short, m_top, inflate=0.016, z_min=hips_z + 0.02, z_max=neck_z - 0.01)
-        copy_body_region(arm, "KidOveralls", legs_full | {"Spine", "Spine1"}, m_bot, inflate=0.022, z_min=ankle_z + 0.04, z_max=hips_z + 0.26)
+        copy_body_region(arm, "KidOveralls", legs_full | {"Spine", "Spine1"}, m_bot, inflate=0.022, z_min=ankle_z + 0.04, z_max=hips_z + 0.09)
         for sx in (-0.075, 0.075):
             add_rigid_box(arm, "Spine2", f"KidBibStrap_{sx}", (0.036, 0.20, 0.026), (sp2.x + sx, sp2.y + 0.01, neck_z - 0.055), m_bot, bevel=0.008)
         add_rigid_box(arm, "Spine1", "KidBibPocket", (0.11, 0.035, 0.09), (sp1.x, sp1.y - 0.125, sp1.z + 0.04), m_acc, bevel=0.01)
@@ -473,36 +493,36 @@ def build_outfit(arm, outfit, m_top, m_bot, m_acc, m_white):
     elif outfit == "basketball_kit":
         copy_body_region(arm, "KidJersey", upper_sleeveless, m_top, inflate=0.020, z_min=hips_z - 0.03, z_max=neck_z - 0.02)
         add_rigid_box(arm, "Spine1", "KidJerseyStripe", (0.20, 0.028, 0.065), (sp1.x, sp1.y - 0.118, sp1.z + 0.05), m_acc, bevel=0.006)
-        copy_body_region(arm, "KidSportShorts", legs_shorts, m_bot, inflate=0.022, z_min=knee_z + 0.04, z_max=hips_z + 0.04)
+        copy_body_region(arm, "KidSportShorts", legs_shorts, m_bot, inflate=0.022, z_min=knee_z + 0.04, z_max=hips_z + 0.09)
     elif outfit == "soccer_kit":
         copy_body_region(arm, "KidSoccerTop", upper_short, m_top, inflate=0.018, z_min=hips_z - 0.01, z_max=neck_z - 0.01)
         add_rigid_box(arm, "Spine1", "KidSoccerStripe", (0.065, 0.028, 0.30), (sp1.x, sp1.y - 0.116, sp1.z + 0.04), m_acc, bevel=0.006)
-        copy_body_region(arm, "KidSoccerShorts", legs_shorts, m_bot, inflate=0.020, z_min=knee_z + 0.08, z_max=hips_z + 0.04)
+        copy_body_region(arm, "KidSoccerShorts", legs_shorts, m_bot, inflate=0.020, z_min=knee_z + 0.08, z_max=hips_z + 0.09)
     elif outfit == "varsity_jeans":
         copy_body_region(arm, "KidVarsityBody", torso_only, m_top, inflate=0.024, z_min=hips_z + 0.01, z_max=neck_z - 0.01)
         copy_body_region(arm, "KidVarsitySleeves", arms_only, m_white, inflate=0.021, z_min=hips_z + 0.04, z_max=neck_z - 0.01)
-        copy_body_region(arm, "KidJeans", legs_full, m_bot, inflate=0.018, z_min=ankle_z + 0.03, z_max=hips_z + 0.04)
+        copy_body_region(arm, "KidJeans", legs_full, m_bot, inflate=0.018, z_min=ankle_z + 0.03, z_max=hips_z + 0.09)
     elif outfit == "denim_jacket_pants":
         copy_body_region(arm, "KidJacket", upper_full, m_top, inflate=0.023, z_min=hips_z + 0.02, z_max=neck_z - 0.01)
         add_rigid_box(arm, "Spine1", "KidInnerTee", (0.105, 0.030, 0.30), (sp1.x, sp1.y - 0.116, sp1.z + 0.05), m_acc, bevel=0.008)
-        copy_body_region(arm, "KidPants", legs_full, m_bot, inflate=0.017, z_min=ankle_z + 0.03, z_max=hips_z + 0.04)
+        copy_body_region(arm, "KidPants", legs_full, m_bot, inflate=0.017, z_min=ankle_z + 0.03, z_max=hips_z + 0.09)
     elif outfit == "jumper_tights":
-        copy_body_region(arm, "KidJumperTop", upper_full | {"Hips"}, m_top, inflate=0.021, z_min=hips_z - 0.02, z_max=neck_z - 0.01)
-        copy_body_region(arm, "KidTights", legs_full, m_white, inflate=0.012, z_min=ankle_z + 0.03, z_max=hips_z + 0.02)
+        copy_body_region(arm, "KidJumperTop", upper_full | {"Hips"}, m_top, inflate=0.021, z_min=hips_z - 0.10, z_max=neck_z - 0.01)
+        copy_body_region(arm, "KidTights", legs_full, m_white, inflate=0.012, z_min=ankle_z + 0.03, z_max=hips_z + 0.09)
         add_rigid_cone(arm, "Hips", "KidJumperSkirt", 0.255, 0.145, 0.35, (0, 0.01, hips_z - 0.14), m_top)
     elif outfit == "tourist_hawaiian":
-        copy_body_region(arm, "KidResortShirt", upper_short, m_top, inflate=0.019, z_min=hips_z - 0.02, z_max=neck_z - 0.01)
+        copy_body_region(arm, "KidResortShirt", upper_short, m_top, inflate=0.019, z_min=hips_z - 0.10, z_max=neck_z - 0.01)
         add_rigid_box(arm, "Spine2", "KidResortCollar", (0.16, 0.14, 0.036), (sp2.x, sp2.y + 0.01, neck_z - 0.025), m_acc, bevel=0.008)
-        copy_body_region(arm, "KidSwimShorts", legs_shorts, m_bot, inflate=0.019, z_min=knee_z + 0.07, z_max=hips_z + 0.04)
+        copy_body_region(arm, "KidSwimShorts", legs_shorts, m_bot, inflate=0.019, z_min=knee_z + 0.07, z_max=hips_z + 0.09)
     elif outfit == "zip_hoodie_joggers":
         copy_body_region(arm, "KidTrackTop", upper_full, m_top, inflate=0.022, z_min=hips_z + 0.01, z_max=neck_z - 0.01)
         add_rigid_box(arm, "Spine1", "KidZipper", (0.022, 0.024, 0.34), (sp1.x, sp1.y - 0.120, sp1.z + 0.05), m_white, bevel=0.005)
-        copy_body_region(arm, "KidJoggers", legs_full, m_bot, inflate=0.018, z_min=ankle_z + 0.04, z_max=hips_z + 0.04)
+        copy_body_region(arm, "KidJoggers", legs_full, m_bot, inflate=0.018, z_min=ankle_z + 0.04, z_max=hips_z + 0.09)
     elif outfit == "raincoat_boots":
-        copy_body_region(arm, "KidRaincoat", upper_full | {"Hips"}, m_top, inflate=0.028, z_min=hips_z - 0.08, z_max=neck_z - 0.005)
+        copy_body_region(arm, "KidRaincoat", upper_full | {"Hips"}, m_top, inflate=0.028, z_min=hips_z - 0.10, z_max=neck_z - 0.005)
         add_rigid_cone(arm, "Hips", "KidRainFlare", 0.25, 0.16, 0.28, (0, 0.01, hips_z - 0.10), m_top)
         add_rigid_sphere(arm, "Spine2", "KidRainHood", 0.132, (sp2.x, sp2.y + 0.11, neck_z - 0.035), m_top, scale=(1.18, 0.82, 0.86))
-        copy_body_region(arm, "KidRainPants", legs_full, m_bot, inflate=0.016, z_min=ankle_z + 0.04, z_max=hips_z + 0.03)
+        copy_body_region(arm, "KidRainPants", legs_full, m_bot, inflate=0.016, z_min=ankle_z + 0.04, z_max=hips_z + 0.09)
 
 
 # 25 hand-curated distinct child archetypes!
@@ -565,6 +585,9 @@ def build_kid(spec):
 
     m_top = make_mat("KidTop", top_rgb, roughness=0.76)
     m_bot = make_mat("KidBot", bot_rgb, roughness=0.78)
+    # Double-sided garments: residual panel gaps render inside instead of see-through.
+    m_top.use_backface_culling = False
+    m_bot.use_backface_culling = False
     m_acc = make_mat("KidAcc", acc_rgb, roughness=0.62)
     m_shoe = make_mat("KidShoe", shoe_rgb, roughness=0.55)
     m_white = make_mat("KidWhite", (0.95, 0.95, 0.96), roughness=0.58)
@@ -575,6 +598,17 @@ def build_kid(spec):
     add_footwear(arm, shoe_style, m_shoe, m_white, m_white)
     add_hair_and_headwear(arm, hair_style, m_hair, m_acc, m_top, head_scale)
     add_accessory(arm, accessory, m_acc, m_top, m_strap, head_scale)
+
+    # Female RPM body has a vertex-free abdomen gap (~0.99-1.17m) that only
+    # Outfit_Top covers — bridge the waist so tops/bottoms always meet!
+    orig_top = find_mesh("Wolf3D_Outfit_Top")
+    if orig_top is not None:
+        hips_z = (arm.matrix_world @ arm.data.bones["Hips"].head_local).z
+        waist_groups = {"Spine", "Spine1", "Spine2", "Hips", "LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg"}
+        copy_body_region(arm, "KidTopBridge", waist_groups, m_top, inflate=0.004, z_min=hips_z - 0.24, z_max=hips_z + 0.30, src_name="Wolf3D_Outfit_Top")
+        if outfit not in ("sundress_bare", "jumper_tights"):
+            copy_body_region(arm, "KidBotBridge", waist_groups, m_bot, inflate=0.012, z_min=hips_z - 0.24, z_max=hips_z + 0.16, src_name="Wolf3D_Outfit_Top")
+        bpy.data.objects.remove(orig_top, do_unlink=True)
 
     optimize_and_tint_skin(skin)
     export_glb(filename)

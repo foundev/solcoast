@@ -169,7 +169,9 @@ def load_adult_base(avatar_file):
     bpy.ops.import_scene.gltf(filepath=path)
     arm = [o for o in bpy.context.scene.objects if o.type == "ARMATURE"][0]
 
-    # Keep the original Wolf3D_Outfit_Top temporarily if Body has a neck/chest gap (male bases avatar_2/avatar_4)
+    # Male RPM bodies (avatar_2/avatar_4) contain ONLY arms+shins: torso lives in
+    # Wolf3D_Outfit_Top and THIGHS live in Wolf3D_Outfit_Bottom. Keep both garment
+    # meshes as copy sources until the outfit is built (removed afterwards)!
     has_neck_gap = avatar_file in ("avatar_2.glb", "avatar_4.glb", "avatar_6.glb")
     for o in list(bpy.context.scene.objects):
         if o.type != "MESH":
@@ -183,13 +185,14 @@ def load_adult_base(avatar_file):
                 "beard",
                 "teeth",
                 "icosphere",
-                "outfit_bottom",
                 "outfit_footwear",
             )
         ):
             bpy.data.objects.remove(o, do_unlink=True)
-        elif "outfit_top" in low and not has_neck_gap:
+        elif "outfit_bottom" in low and not has_neck_gap:
             bpy.data.objects.remove(o, do_unlink=True)
+        # NOTE: Wolf3D_Outfit_Top is kept for ALL bases now — female bodies have a
+        # vertex-free abdomen gap (0.82-1.17m) that only Outfit_Top covers (bridges).
 
     # Bridge male avatar neck cleanly with a skin-matched neck cylinder so collarless tops never show gaps!
     if has_neck_gap:
@@ -258,7 +261,7 @@ def copy_skinned_region(arm, source_substr, name, keep_groups, mat, inflate=0.01
         if z_max is not None and wp.z > z_max:
             continue
         w = sum(g.weight for g in v.groups if gnames.get(g.group) in keep_groups)
-        if w >= 0.35:
+        if w >= 0.25:
             keep_v.add(v.index)
 
     bm = bmesh.new()
@@ -266,8 +269,29 @@ def copy_skinned_region(arm, source_substr, name, keep_groups, mat, inflate=0.01
     bm.verts.ensure_lookup_table()
     bm.faces.ensure_lookup_table()
     bm.normal_update()
+    # BMVert objects are stable across deletions (raw .index gets renumbered!)
+    keep_bm = {bm.verts[i] for i in keep_v if i < len(bm.verts)}
 
-    del_faces = [f for f in bm.faces if not all(v.index in keep_v for v in f.verts)]
+    # Clean-cut the region boundaries first: delete verts outside the Z range so
+    # hems/collars end in a clean zigzag instead of spiky partial faces.
+    if z_min is not None or z_max is not None:
+        mw = obj.matrix_world
+        out_verts = [
+            v for v in bm.verts
+            if (z_min is not None and (mw @ v.co).z < z_min)
+            or (z_max is not None and (mw @ v.co).z > z_max)
+        ]
+        if out_verts:
+            bmesh.ops.delete(bm, geom=out_verts, context="VERTS")
+            bm.verts.ensure_lookup_table()
+            bm.faces.ensure_lookup_table()
+
+    # Keep faces whose majority of verts are kept: deleting any face touching an
+    # excluded vert erodes garment panels (back holes, missing waistbands).
+    del_faces = [
+        f for f in bm.faces
+        if sum(1 for v in f.verts if v in keep_bm) * 2 < len(f.verts)
+    ]
     bmesh.ops.delete(bm, geom=del_faces, context="FACES")
     orphan = [v for v in bm.verts if not v.link_faces]
     if orphan:
@@ -283,7 +307,29 @@ def copy_skinned_region(arm, source_substr, name, keep_groups, mat, inflate=0.01
     return obj
 
 
-def build_adult_outfit(arm, is_male, outfit, m_top, m_bot, m_acc, m_white, m_dark):
+def add_limb_sleeve(arm, bone_name, next_bone, name, r_prox, r_dist, mat):
+    """Rigid tapered sleeve cone spanning from bone_name head to next_bone head."""
+    a = arm.matrix_world @ arm.data.bones[bone_name].head_local
+    b = arm.matrix_world @ arm.data.bones[next_bone].head_local
+    mid = (a + b) * 0.5
+    direction = (b - a)
+    length = direction.length + 0.07
+    if length < 0.05:
+        return
+    direction.normalize()
+    bpy.ops.mesh.primitive_cone_add(vertices=14, radius1=r_dist, radius2=r_prox, depth=length, location=mid)
+    obj = bpy.context.active_object
+    obj.name = name
+    obj.rotation_mode = "QUATERNION"
+    # Cone local +Z (radius2/proximal end after flip below) should point back toward proximal bone:
+    # map +Z onto -(direction) so radius2 end sits at the proximal joint.
+    obj.rotation_quaternion = Vector((0, 0, 1)).rotation_difference(-direction)
+    bpy.ops.object.transform_apply(rotation=True)
+    obj.data.materials.append(mat)
+    bind_rigid_to_bone(arm, obj, bone_name)
+
+
+def build_adult_outfit(arm, is_male, outfit, m_top, m_bot, m_acc, m_white, m_dark, base_avatar="avatar_3.glb"):
     hips_z = (arm.matrix_world @ arm.data.bones["Hips"].head_local).z
     knee_z = (arm.matrix_world @ arm.data.bones["LeftLeg"].head_local).z
     ankle_z = (arm.matrix_world @ arm.data.bones["LeftFoot"].head_local).z
@@ -296,36 +342,47 @@ def build_adult_outfit(arm, is_male, outfit, m_top, m_bot, m_acc, m_white, m_dar
     top_src = "Wolf3D_Outfit_Top" if (is_male and orig_top is not None) else "Wolf3D_Body"
     top_inf = 0.008 if top_src == "Wolf3D_Outfit_Top" else 0.019
 
-    upper_full = {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "LeftArm", "LeftForeArm", "RightArm", "RightForeArm"}
-    upper_short = {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "LeftArm", "RightArm"}
-    upper_sleeveless = {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder"}
-    torso_only = {"Spine", "Spine1", "Spine2"}
+    # CRITICAL: male Wolf3D_Body has NO thighs (0 UpLeg verts) — pants/shorts MUST be
+    # copied from Wolf3D_Outfit_Bottom for men. Female bodies include thighs+torso.
+    orig_bottom = find_mesh("Wolf3D_Outfit_Bottom")
+    if is_male and orig_bottom is not None:
+        pants_src, pants_inf = "Wolf3D_Outfit_Bottom", 0.007
+    else:
+        pants_src, pants_inf = "Wolf3D_Body", 0.018
+
+    # Waist overlap groups: abdomen verts are Hips-weighted and waistband verts are
+    # Spine-weighted, so tops must include Hips and bottoms must include Spine or
+    # the midsection band (0.82-1.17m) ends up in NEITHER garment (bare midriff gap)!
+    upper_full = {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "LeftArm", "LeftForeArm", "RightArm", "RightForeArm", "Hips"}
+    upper_short = {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "LeftArm", "RightArm", "Hips"}
+    upper_sleeveless = {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "Hips"}
+    torso_only = {"Spine", "Spine1", "Spine2", "Hips"}
     arms_only = {"LeftShoulder", "RightShoulder", "LeftArm", "LeftForeArm", "RightArm", "RightForeArm"}
-    legs_full = {"Hips", "LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg"}
-    legs_shorts = {"Hips", "LeftUpLeg", "RightUpLeg"}
+    legs_full = {"Hips", "LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg", "Spine"}
+    legs_shorts = {"Hips", "LeftUpLeg", "RightUpLeg", "Spine"}
 
     if outfit == "business_suit":
         copy_skinned_region(arm, top_src, "AdultSuitJacket", upper_full | {"Hips"}, m_top, inflate=top_inf + 0.006, z_min=hips_z - 0.12, z_max=neck_z - 0.01)
         # Shirt V-front + necktie + lapels
-        add_rigid_box(arm, "Spine2", "AdultDressShirt", (0.11, 0.04, 0.28), (sp2.x, sp2.y - 0.125, sp2.z - 0.02), m_white, bevel=0.008)
+        add_rigid_box(arm, "Spine2", "AdultDressShirt", (0.095, 0.028, 0.28), (sp2.x, sp2.y - 0.118, sp2.z - 0.02), m_white, bevel=0.008)
         add_rigid_box(arm, "Spine1", "AdultNecktie", (0.042, 0.026, 0.30), (sp1.x, sp1.y - 0.145, sp1.z + 0.07), m_acc, bevel=0.006)
         for sx in (-0.068, 0.068):
             add_rigid_box(arm, "Spine2", f"AdultLapel_{sx}", (0.045, 0.032, 0.25), (sp2.x + sx, sp2.y - 0.132, sp2.z - 0.02), m_top, rot=(0, 0, -sx * 2.2), bevel=0.007)
-        copy_skinned_region(arm, "Wolf3D_Body", "AdultSuitSlacks", legs_full, m_bot, inflate=0.018, z_min=ankle_z + 0.02, z_max=hips_z + 0.04)
+        copy_skinned_region(arm, pants_src, "AdultSuitSlacks", legs_full, m_bot, inflate=pants_inf, z_min=ankle_z + 0.02, z_max=hips_z + 0.10)
     elif outfit == "womens_blazer_skirt":
-        copy_skinned_region(arm, top_src, "AdultBlazer", upper_full, m_top, inflate=top_inf + 0.005, z_min=hips_z - 0.05, z_max=neck_z - 0.01)
-        add_rigid_box(arm, "Spine2", "AdultBlouseFront", (0.105, 0.036, 0.26), (sp2.x, sp2.y - 0.112, sp2.z - 0.01), m_acc, bevel=0.008)
+        copy_skinned_region(arm, top_src, "AdultBlazer", upper_full, m_top, inflate=top_inf + 0.005, z_min=hips_z - 0.12, z_max=neck_z - 0.01)
+        add_rigid_box(arm, "Spine2", "AdultBlouseFront", (0.088, 0.026, 0.26), (sp2.x, sp2.y - 0.108, sp2.z - 0.01), m_acc, bevel=0.008)
         add_rigid_cone(arm, "Hips", "AdultPencilSkirt", 0.185, 0.165, 0.44, (0, 0.01, hips_z - 0.18), m_bot)
     elif outfit == "trench_coat":
-        copy_skinned_region(arm, top_src, "AdultTrenchTop", upper_full | {"Hips"}, m_top, inflate=top_inf + 0.010, z_min=hips_z - 0.10, z_max=neck_z - 0.01)
+        copy_skinned_region(arm, top_src, "AdultTrenchTop", upper_full | {"Hips"}, m_top, inflate=top_inf + 0.010, z_min=hips_z - 0.12, z_max=neck_z - 0.01)
         add_rigid_cone(arm, "Hips", "AdultTrenchSkirt", 0.285, 0.185, 0.56, (0, 0.01, hips_z - 0.26), m_top)
         add_rigid_cyl(arm, "Spine", "AdultTrenchBelt", 0.182, 0.044, (0, 0.005, hips_z + 0.08), m_acc)
-        copy_skinned_region(arm, "Wolf3D_Body", "AdultTrenchPants", legs_full, m_bot, inflate=0.016, z_min=ankle_z + 0.03, z_max=hips_z + 0.03)
+        copy_skinned_region(arm, pants_src, "AdultTrenchPants", legs_full, m_bot, inflate=pants_inf, z_min=ankle_z + 0.03, z_max=hips_z + 0.10)
     elif outfit == "miami_resort_shirt":
-        copy_skinned_region(arm, top_src, "AdultResortShirt", upper_short, m_top, inflate=top_inf + 0.004, z_min=hips_z - 0.06, z_max=neck_z - 0.01)
+        copy_skinned_region(arm, top_src, "AdultResortShirt", upper_short, m_top, inflate=top_inf + 0.004, z_min=hips_z - 0.08, z_max=neck_z - 0.01)
         add_rigid_box(arm, "Spine2", "AdultResortCollar", (0.17, 0.145, 0.038), (sp2.x, sp2.y + 0.005, neck_z - 0.025), m_acc, bevel=0.008)
         add_rigid_box(arm, "Spine1", "AdultResortPlacket", (0.042, 0.028, 0.34), (sp1.x, sp1.y - 0.125, sp1.z + 0.06), m_acc, bevel=0.005)
-        copy_skinned_region(arm, "Wolf3D_Body", "AdultChinoShorts", legs_shorts, m_bot, inflate=0.019, z_min=knee_z + 0.06, z_max=hips_z + 0.04)
+        copy_skinned_region(arm, pants_src, "AdultChinoShorts", legs_full, m_bot, inflate=pants_inf, z_min=(ankle_z + 0.12 if is_male else knee_z - 0.09), z_max=hips_z + 0.10)
     elif outfit == "summer_sundress":
         copy_skinned_region(arm, "Wolf3D_Body", "AdultSundressTop", upper_sleeveless | {"Hips"}, m_top, inflate=0.019, z_min=hips_z - 0.03, z_max=neck_z - 0.03)
         add_rigid_cone(arm, "Hips", "AdultSundressSkirt", 0.30, 0.165, 0.48, (0, 0.01, hips_z - 0.20), m_top)
@@ -335,43 +392,69 @@ def build_adult_outfit(arm, is_male, outfit, m_top, m_bot, m_acc, m_white, m_dar
         add_rigid_cone(arm, "Hips", "AdultMaxiSkirt", 0.34, 0.165, 0.80, (0, 0.01, hips_z - 0.38), m_top)
         add_rigid_cyl(arm, "Spine", "AdultMaxiSash", 0.165, 0.055, (0, 0.005, hips_z + 0.06), m_acc)
     elif outfit == "hoodie_jeans":
-        copy_skinned_region(arm, top_src, "AdultHoodie", upper_full, m_top, inflate=top_inf + 0.008, z_min=hips_z - 0.06, z_max=neck_z - 0.01)
+        copy_skinned_region(arm, top_src, "AdultHoodie", upper_full, m_top, inflate=top_inf + 0.008, z_min=hips_z - 0.12, z_max=neck_z - 0.01)
         add_rigid_sphere(arm, "Spine2", "AdultHoodBack", 0.135, (sp2.x, sp2.y + 0.115, neck_z - 0.04), m_top, scale=(1.18, 0.78, 0.86))
-        copy_skinned_region(arm, "Wolf3D_Body", "AdultJeans", legs_full, m_bot, inflate=0.018, z_min=ankle_z + 0.02, z_max=hips_z + 0.04)
+        copy_skinned_region(arm, pants_src, "AdultJeans", legs_full, m_bot, inflate=pants_inf, z_min=ankle_z + 0.02, z_max=hips_z + 0.10)
     elif outfit == "denim_jacket_tee":
-        copy_skinned_region(arm, top_src, "AdultDenimJacket", upper_full, m_top, inflate=top_inf + 0.008, z_min=hips_z - 0.03, z_max=neck_z - 0.01)
+        copy_skinned_region(arm, top_src, "AdultDenimJacket", upper_full, m_top, inflate=top_inf + 0.008, z_min=hips_z - 0.12, z_max=neck_z - 0.01)
         add_rigid_box(arm, "Spine1", "AdultInnerTee", (0.125, 0.035, 0.34), (sp1.x, sp1.y - 0.122, sp1.z + 0.06), m_acc, bevel=0.008)
-        copy_skinned_region(arm, "Wolf3D_Body", "AdultDenimPants", legs_full, m_bot, inflate=0.018, z_min=ankle_z + 0.02, z_max=hips_z + 0.04)
+        copy_skinned_region(arm, pants_src, "AdultDenimPants", legs_full, m_bot, inflate=pants_inf, z_min=ankle_z + 0.02, z_max=hips_z + 0.10)
     elif outfit == "leather_jacket":
         m_leather = make_mat("AdultLeather", m_top.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value[:3], roughness=0.36, metallic=0.08)
-        copy_skinned_region(arm, top_src, "AdultLeatherJacket", upper_full, m_leather, inflate=top_inf + 0.009, z_min=hips_z - 0.04, z_max=neck_z - 0.01)
+        copy_skinned_region(arm, top_src, "AdultLeatherJacket", upper_full, m_leather, inflate=top_inf + 0.009, z_min=hips_z - 0.12, z_max=neck_z - 0.01)
         add_rigid_box(arm, "Spine2", "AdultLeatherCollar", (0.19, 0.15, 0.045), (sp2.x, sp2.y + 0.005, neck_z - 0.025), m_leather, bevel=0.01)
         add_rigid_box(arm, "Spine1", "AdultMotoTee", (0.105, 0.032, 0.32), (sp1.x, sp1.y - 0.125, sp1.z + 0.06), m_white, bevel=0.007)
-        copy_skinned_region(arm, "Wolf3D_Body", "AdultMotoJeans", legs_full, m_bot, inflate=0.017, z_min=ankle_z + 0.02, z_max=hips_z + 0.04)
+        copy_skinned_region(arm, pants_src, "AdultMotoJeans", legs_full, m_bot, inflate=pants_inf, z_min=ankle_z + 0.02, z_max=hips_z + 0.10)
     elif outfit == "cardigan_slacks":
-        copy_skinned_region(arm, top_src, "AdultCardigan", upper_full | {"Hips"}, m_top, inflate=top_inf + 0.008, z_min=hips_z - 0.09, z_max=neck_z - 0.01)
+        copy_skinned_region(arm, top_src, "AdultCardigan", upper_full | {"Hips"}, m_top, inflate=top_inf + 0.008, z_min=hips_z - 0.12, z_max=neck_z - 0.01)
         add_rigid_box(arm, "Spine1", "AdultCardiganShirt", (0.12, 0.036, 0.36), (sp1.x, sp1.y - 0.122, sp1.z + 0.06), m_white, bevel=0.008)
-        copy_skinned_region(arm, "Wolf3D_Body", "AdultCardiganSlacks", legs_full, m_bot, inflate=0.019, z_min=ankle_z + 0.02, z_max=hips_z + 0.04)
+        copy_skinned_region(arm, pants_src, "AdultCardiganSlacks", legs_full, m_bot, inflate=pants_inf, z_min=ankle_z + 0.02, z_max=hips_z + 0.10)
     elif outfit == "polo_chinos":
-        copy_skinned_region(arm, top_src, "AdultPolo", upper_short, m_top, inflate=top_inf + 0.004, z_min=hips_z - 0.04, z_max=neck_z - 0.01)
+        copy_skinned_region(arm, top_src, "AdultPolo", upper_short, m_top, inflate=top_inf + 0.004, z_min=hips_z - 0.08, z_max=neck_z - 0.01)
         add_rigid_cyl(arm, "Spine2", "AdultPoloCollar", 0.088, 0.042, (sp2.x, sp2.y + 0.006, neck_z - 0.022), m_acc)
-        copy_skinned_region(arm, "Wolf3D_Body", "AdultChinos", legs_full, m_bot, inflate=0.018, z_min=ankle_z + 0.02, z_max=hips_z + 0.04)
+        copy_skinned_region(arm, pants_src, "AdultChinos", legs_full, m_bot, inflate=pants_inf, z_min=ankle_z + 0.02, z_max=hips_z + 0.10)
     elif outfit == "athleisure_track":
-        copy_skinned_region(arm, top_src, "AdultTrackTop", upper_full, m_top, inflate=top_inf + 0.005, z_min=hips_z - 0.02, z_max=neck_z - 0.01)
+        copy_skinned_region(arm, top_src, "AdultTrackTop", upper_full, m_top, inflate=top_inf + 0.005, z_min=hips_z - 0.08, z_max=neck_z - 0.01)
         add_rigid_box(arm, "Spine1", "AdultTrackStripe", (0.28, 0.032, 0.065), (sp1.x, sp1.y - 0.118, sp1.z + 0.10), m_acc, bevel=0.006)
-        copy_skinned_region(arm, "Wolf3D_Body", "AdultJoggers", legs_full, m_bot, inflate=0.015, z_min=ankle_z + 0.03, z_max=hips_z + 0.04)
+        copy_skinned_region(arm, pants_src, "AdultJoggers", legs_full, m_bot, inflate=pants_inf, z_min=ankle_z + 0.03, z_max=hips_z + 0.10)
     elif outfit == "puffer_vest_shirt":
-        copy_skinned_region(arm, top_src, "AdultBaseLongSleeve", upper_full, m_acc, inflate=top_inf + 0.003, z_min=hips_z - 0.03, z_max=neck_z - 0.01)
-        copy_skinned_region(arm, top_src, "AdultPufferVest", torso_only, m_top, inflate=top_inf + 0.019, z_min=hips_z - 0.02, z_max=neck_z - 0.015)
-        copy_skinned_region(arm, "Wolf3D_Body", "AdultVestJeans", legs_full, m_bot, inflate=0.018, z_min=ankle_z + 0.02, z_max=hips_z + 0.04)
+        copy_skinned_region(arm, top_src, "AdultBaseLongSleeve", upper_full, m_acc, inflate=top_inf + 0.003, z_min=hips_z - 0.08, z_max=neck_z - 0.01)
+        copy_skinned_region(arm, top_src, "AdultPufferVest", torso_only, m_top, inflate=top_inf + 0.019, z_min=hips_z - 0.12, z_max=neck_z - 0.015)
+        copy_skinned_region(arm, pants_src, "AdultVestJeans", legs_full, m_bot, inflate=pants_inf, z_min=ankle_z + 0.02, z_max=hips_z + 0.10)
     elif outfit == "sweater_jeans":
-        copy_skinned_region(arm, top_src, "AdultSweater", upper_full, m_top, inflate=top_inf + 0.008, z_min=hips_z - 0.05, z_max=neck_z - 0.005)
+        copy_skinned_region(arm, top_src, "AdultSweater", upper_full, m_top, inflate=top_inf + 0.008, z_min=hips_z - 0.12, z_max=neck_z - 0.005)
         add_rigid_cyl(arm, "Neck", "AdultTurtleneck", 0.078, 0.065, (sp2.x, sp2.y + 0.004, neck_z + 0.01), m_top)
-        copy_skinned_region(arm, "Wolf3D_Body", "AdultSweaterJeans", legs_full, m_bot, inflate=0.018, z_min=ankle_z + 0.02, z_max=hips_z + 0.04)
+        copy_skinned_region(arm, pants_src, "AdultSweaterJeans", legs_full, m_bot, inflate=pants_inf, z_min=ankle_z + 0.02, z_max=hips_z + 0.10)
 
-    # Remove temporary source Wolf3D_Outfit_Top on male bases so original shirt doesn't double-render!
+    # Female RPM bodies have NO abdomen verts (gap ~0.82-1.17m; that band lives in
+    # Outfit_Top). Bridge it with waist copies from Outfit_Top so tops/bottoms meet!
+    if not is_male and orig_top is not None:
+        waist_groups = {"Spine", "Spine1", "Spine2", "Hips", "LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg"}
+        copy_skinned_region(arm, "Wolf3D_Outfit_Top", "AdultTopBridge", waist_groups, m_top,
+                            inflate=0.004, z_min=hips_z - 0.24, z_max=hips_z + 0.30)
+        if outfit not in ("womens_blazer_skirt", "summer_sundress", "maxi_dress"):
+            copy_skinned_region(arm, "Wolf3D_Outfit_Top", "AdultBotBridge", waist_groups, m_bot,
+                                inflate=0.012, z_min=hips_z - 0.24, z_max=hips_z + 0.16)
+
+    # Avatar_4's Outfit_Top is a short-sleeve tee: add tapered rigid sleeve cones so
+    # long-sleeve outfits (suit, trench, hoodie, sweater...) actually reach the wrists!
+    long_sleeve_outfits = {
+        "business_suit", "trench_coat", "hoodie_jeans", "denim_jacket_tee",
+        "leather_jacket", "cardigan_slacks", "sweater_jeans", "athleisure_track",
+    }
+    if is_male and base_avatar == "avatar_4.glb" and outfit in long_sleeve_outfits:
+        sleeve_mat = m_leather if outfit == "leather_jacket" else m_top
+        for side in ("Left", "Right"):
+            add_limb_sleeve(arm, f"{side}Arm", f"{side}ForeArm", f"AdultSleeveUpper_{side}", 0.080, 0.066, sleeve_mat)
+            add_limb_sleeve(arm, f"{side}ForeArm", f"{side}Hand", f"AdultSleeveFore_{side}", 0.066, 0.052, sleeve_mat)
+            add_rigid_sphere(arm, f"{side}ForeArm", f"AdultSleeveElbow_{side}", 0.068,
+                             tuple(arm.matrix_world @ arm.data.bones[f"{side}ForeArm"].head_local), sleeve_mat)
+
+    # Remove temporary source garment meshes on male bases so originals don't double-render!
     if orig_top is not None:
         bpy.data.objects.remove(orig_top, do_unlink=True)
+    if orig_bottom is not None:
+        bpy.data.objects.remove(orig_bottom, do_unlink=True)
 
 
 def add_adult_footwear(arm, style, shoe_mat, sole_mat):
@@ -602,7 +685,10 @@ def build_adult(spec):
     m_dark = make_mat("AdultDark", (0.14, 0.15, 0.18), roughness=0.55)
     m_hair = make_mat("AdultHair", hair_rgb, roughness=0.64)
 
-    build_adult_outfit(arm, is_male, outfit, m_top, m_bot, m_acc, m_white, m_dark)
+    # Double-sided garments: any residual panel gap renders the far inside instead of seeing through!
+    m_top.use_backface_culling = False
+    m_bot.use_backface_culling = False
+    build_adult_outfit(arm, is_male, outfit, m_top, m_bot, m_acc, m_white, m_dark, base_avatar)
     add_adult_footwear(arm, shoe_style, m_shoe, m_white if shoe_style == "sneakers" else m_dark)
     add_adult_hair_and_beard(arm, hair_style, beard_style, m_hair, m_acc, m_top)
     add_adult_accessory(arm, accessory, m_acc, m_dark)

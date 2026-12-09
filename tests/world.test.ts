@@ -923,11 +923,31 @@ describe('Sol Coast World Blueprint', () => {
       const gltfJson = JSON.parse(new TextDecoder().decode(mRaw.subarray(20, 20 + jsonLen))) as {
         skins?: unknown[];
         nodes?: { name?: string }[];
+        materials?: { name?: string }[];
+        meshes?: { name?: string; primitives?: { material?: number; attributes?: { POSITION?: number } }[] }[];
+        accessors?: { min?: number[]; max?: number[] }[];
       };
       expect(gltfJson.skins?.length ?? 0, `${modelFile} is skinned`).toBeGreaterThan(0);
       const nodeNames = new Set((gltfJson.nodes ?? []).map((n) => n.name));
       for (const bone of ['Hips', 'Head', 'LeftArm', 'RightArm', 'LeftLeg', 'RightLeg']) {
         expect(nodeNames.has(bone), `${modelFile} has ${bone} bone`).toBe(true);
+      }
+      // Complete-body coverage: garment meshes (not the bare body/head) must span both
+      // the waist band and the thigh band — catches legless men (thighs only in
+      // Outfit_Bottom) and bare-midriff gaps (abdomen only in Outfit_Top).
+      if (modelFile !== 'staff_ramp_worker_m.glb') {
+        const garmentBands: [number, number][] = [];
+        for (const mesh of gltfJson.meshes ?? []) {
+          if (['Wolf3D_Body', 'Wolf3D_Head', 'EyeLeft', 'EyeRight', 'Wolf3D_Teeth'].includes(mesh.name ?? '')) continue;
+          const prim = mesh.primitives?.[0];
+          const matName = prim?.material !== undefined ? gltfJson.materials?.[prim.material]?.name : undefined;
+          if (matName === 'Wolf3D_Eye' || matName === 'Wolf3D_Skin' || matName === 'Wolf3D_Teeth') continue;
+          const acc = prim?.attributes?.POSITION !== undefined ? gltfJson.accessors?.[prim.attributes.POSITION] : undefined;
+          if (acc?.min && acc?.max) garmentBands.push([acc.min[1], acc.max[1]]);
+        }
+        const hitsBand = (lo: number, hi: number) => garmentBands.some(([a, b]) => a <= hi && b >= lo);
+        expect(hitsBand(0.85, 1.05), `${modelFile} garments cover the waist band`).toBe(true);
+        expect(hitsBand(0.6, 0.8), `${modelFile} garments cover the thigh band`).toBe(true);
       }
     }
     expect(kidFiles.length).toBe(25);
