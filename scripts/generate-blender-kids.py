@@ -254,6 +254,9 @@ def copy_body_region(arm, name, keep_groups, mat, inflate=0.014, z_min=None, z_m
     if orphan:
         bmesh.ops.delete(bm, geom=orphan, context="VERTS")
     bm.normal_update()
+    # Weld split seam verts so inflate cannot open slit lines along seams.
+    bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=0.0008)
+    bm.normal_update()
     if flare and z_min is not None and z_max is not None and z_max > z_min:
         # Skinned skirt flare widening toward the hem (bends with striding legs).
         for v in bm.verts:
@@ -337,6 +340,58 @@ def add_rigid_cone(arm, bone_name, name, r1, r2, depth, loc, mat, rot=(0, 0, 0),
     return obj
 
 
+
+def add_skinned_skirt(arm, name, mat, top_z, hem_z, r_top, r_hem, segs=28, rings=6):
+    """Open tube skirt skinned to Hips + thighs/shins: front/back panels follow
+    the corresponding leg through the stride, side panels stay with the pelvis,
+    so legs can never poke through the hem (rigid Hips cones did at extremes)."""
+    hips_p = arm.matrix_world @ arm.data.bones["Hips"].head_local
+    cx, cy = hips_p.x, hips_p.y + 0.005
+    verts = []
+    for ri in range(rings + 1):
+        t = ri / rings
+        z = top_z + (hem_z - top_z) * t
+        rx = r_top[0] + (r_hem[0] - r_top[0]) * t
+        ry = r_top[1] + (r_hem[1] - r_top[1]) * t
+        for si in range(segs):
+            a = 2 * math.pi * si / segs
+            verts.append((cx + rx * math.sin(a), cy - ry * math.cos(a), z))
+    faces = []
+    for ri in range(rings):
+        for si in range(segs):
+            a0 = ri * segs + si
+            a1 = ri * segs + (si + 1) % segs
+            b0 = (ri + 1) * segs + si
+            b1 = (ri + 1) * segs + (si + 1) % segs
+            faces.append((a0, b0, b1, a1))
+    mesh = bpy.data.meshes.new(name + "Mesh")
+    mesh.from_pydata(verts, [], faces)
+    mesh.materials.append(mat)
+    if hasattr(mat, "use_backface_culling"):
+        mat.use_backface_culling = False
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.collection.objects.link(obj)
+    for p in mesh.polygons:
+        p.use_smooth = True
+    mesh.update()
+    groups = {g: obj.vertex_groups.new(name=g) for g in ("Hips", "LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg")}
+    span = max(1e-5, top_z - hem_z)
+    for vi, (x, y, z) in enumerate(verts):
+        t = (top_z - z) / span
+        a = math.atan2(x - cx, -(y - cy))  # 0 at front, +-pi at back
+        leg = "LeftUpLeg" if x >= cx else "RightUpLeg"
+        knee = "LeftLeg" if x >= cx else "RightLeg"
+        w_leg = t * (0.30 + 0.70 * abs(math.cos(a)) ** 1.5)
+        knee_blend = max(0.0, min(1.0, (t - 0.55) / 0.45)) * 0.55
+        for gname, wgt in (("Hips", 1.0 - w_leg), (leg, w_leg * (1 - knee_blend)), (knee, w_leg * knee_blend)):
+            if wgt > 0.001:
+                groups[gname].add([vi], wgt, "REPLACE")
+    obj.parent = arm
+    mod = obj.modifiers.new("Armature", "ARMATURE")
+    mod.object = arm
+    return obj
+
+
 def add_footwear(arm, style, shoe_mat, sole_mat, sock_mat):
     for side, foot_bone, leg_bone in (("L", "LeftFoot", "LeftLeg"), ("R", "RightFoot", "RightLeg")):
         fb = arm.data.bones.get(foot_bone)
@@ -384,31 +439,63 @@ def add_accessory(arm, kind, acc_mat, trim_mat, strap_mat, head_scale):
 
 
 def add_kid_hair_shell(arm, name, centre, r, scale_vec, mat, front_clip=-0.10, bottom_drop=0.40, front_z=0.50):
-    """Clipped hair shell (see adult generator): skull-hugging hair, face always clear."""
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=20, ring_count=14, radius=r, location=centre)
-    obj = bpy.context.active_object
+    """Hair shell copied from the head mesh itself: verts clipped by hairline /
+    bottom planes (interpolated front-to-back) and inflated along normals, so
+    the shell hugs the skull at every angle. (Scaled-sphere shells used to hover
+    off the sides/back of the head like halos.)"""
+    hp = arm.matrix_world @ arm.data.bones["Head"].head_local
+    head = find_mesh("Wolf3D_Head")
+    if head is None:
+        return None
+    obj = head.copy()
+    obj.data = head.data.copy()
     obj.name = name
-    obj.scale = scale_vec
-    bpy.ops.object.transform_apply(scale=True)
-    bm = bmesh.new()
-    bm.from_mesh(obj.data)
-    del_verts = []
-    for v in bm.verts:
-        # NOTE: sphere verts are baked at world offset, so compare relative to shell centre.
-        rel_y = v.co.y - centre[1]
-        rel_z = v.co.z - centre[2]
-        if front_clip is not None and rel_y < front_clip * r and rel_z < front_z * r:
-            del_verts.append(v)
-        elif bottom_drop is not None and rel_z < -bottom_drop * r:
-            del_verts.append(v)
-    if del_verts:
-        bmesh.ops.delete(bm, geom=del_verts, context="VERTS")
-    bm.normal_update()
-    bm.to_mesh(obj.data)
-    bm.free()
+    bpy.context.collection.objects.link(obj)
+    obj.data.materials.clear()
     obj.data.materials.append(mat)
     if hasattr(mat, "use_backface_culling"):
         mat.use_backface_culling = False  # open shell: visible from below/front too
+    centre_dz = centre[2] - hp.z
+    hairline_dz = centre_dz + front_z * r
+    bottom_dz = centre_dz - bottom_drop * r * scale_vec[2]
+    if front_clip is None:
+        hairline_dz = bottom_dz
+    inflate = max(0.010, min(0.035, 0.014 + (r - 0.124) * 1.5))
+    mw = obj.matrix_world
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.normal_update()
+    keep = set()
+    for v in bm.verts:
+        w = mw @ v.co
+        rel_y, rel_z = w.y - hp.y, w.z - hp.z
+        f = max(-1.0, min(1.0, -rel_y / 0.10))
+        t = max(0.0, min(1.0, (f + 0.2) / 0.7))
+        t = t * t * (3 - 2 * t)
+        if rel_z > bottom_dz + t * (hairline_dz - bottom_dz):
+            keep.add(v)
+    del_faces = [fc for fc in bm.faces if sum(1 for v in fc.verts if v in keep) * 2 < len(fc.verts)]
+    bmesh.ops.delete(bm, geom=del_faces, context="FACES")
+    orphan = [v for v in bm.verts if not v.link_faces]
+    if orphan:
+        bmesh.ops.delete(bm, geom=orphan, context="VERTS")
+    if "Afro" in name:
+        # Afro volume: scale the clipped head copy out from the head centre.
+        inv_mw = mw.inverted()
+        for v in bm.verts:
+            w = mw @ v.co
+            v.co = inv_mw @ (hp + (w - hp) * 1.30)
+    # Weld duplicated seam verts so inflating cannot split the crown open.
+    bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=0.0008)
+    for v in bm.verts:
+        v.co += v.normal * inflate
+    bm.normal_update()
+    bm.to_mesh(obj.data)
+    bm.free()
+    for p in obj.data.polygons:
+        p.use_smooth = True
+    obj.data.update()
+    obj.vertex_groups.clear()
     bind_rigid_to_bone(arm, obj, "Head")
     return obj
 
@@ -517,7 +604,7 @@ def build_outfit(arm, outfit, m_top, m_bot, m_acc, m_white):
     elif outfit == "sweater_skirt_leggings":
         copy_body_region(arm, "KidSweater", upper_full, m_top, inflate=0.020, z_min=hips_z + 0.01, z_max=neck_z - 0.01)
         copy_body_region(arm, "KidLeggings", legs_full, m_acc, inflate=0.012, z_min=ankle_z + 0.03, z_max=hips_z + 0.09)
-        add_rigid_cone(arm, "Hips", "KidSkirt", 0.245, 0.145, 0.30, (0, 0.01, hips_z - 0.11), m_bot)
+        add_skinned_skirt(arm, "KidSkirt", m_bot, hips_z + 0.03, knee_z + 0.06, (0.155, 0.120), (0.235, 0.195))
     elif outfit == "overalls_tee":
         copy_body_region(arm, "KidTee", upper_short, m_top, inflate=0.016, z_min=hips_z + 0.02, z_max=neck_z - 0.01)
         copy_body_region(arm, "KidOveralls", legs_full | {"Spine", "Spine1"}, m_bot, inflate=0.022, z_min=ankle_z + 0.04, z_max=hips_z + 0.09)
@@ -526,7 +613,7 @@ def build_outfit(arm, outfit, m_top, m_bot, m_acc, m_white):
         add_rigid_box(arm, "Spine1", "KidBibPocket", (0.11, 0.028, 0.09), (sp1.x, sp1.y - 0.148, sp1.z + 0.04), m_acc, bevel=0.01)
     elif outfit == "sundress_bare":
         copy_body_region(arm, "KidSundressTop", upper_sleeveless | {"Hips"}, m_top, inflate=0.020, z_min=hips_z - 0.03, z_max=neck_z - 0.02)
-        add_rigid_cone(arm, "Hips", "KidSundressSkirt", 0.275, 0.150, 0.40, (0, 0.01, hips_z - 0.16), m_top)
+        add_skinned_skirt(arm, "KidSundressSkirt", m_top, hips_z + 0.03, knee_z + 0.03, (0.155, 0.120), (0.265, 0.220))
     elif outfit == "basketball_kit":
         copy_body_region(arm, "KidJersey", upper_sleeveless, m_top, inflate=0.020, z_min=hips_z - 0.03, z_max=neck_z - 0.02)
         copy_body_region(arm, "KidSportShorts", legs_shorts, m_bot, inflate=0.022, z_min=knee_z + 0.04, z_max=hips_z + 0.09)
@@ -543,7 +630,7 @@ def build_outfit(arm, outfit, m_top, m_bot, m_acc, m_white):
     elif outfit == "jumper_tights":
         copy_body_region(arm, "KidJumperTop", upper_full | {"Hips"}, m_top, inflate=0.021, z_min=hips_z - 0.10, z_max=neck_z - 0.01)
         copy_body_region(arm, "KidTights", legs_full, m_white, inflate=0.012, z_min=ankle_z + 0.03, z_max=hips_z + 0.09)
-        add_rigid_cone(arm, "Hips", "KidJumperSkirt", 0.255, 0.145, 0.35, (0, 0.01, hips_z - 0.14), m_top)
+        add_skinned_skirt(arm, "KidJumperSkirt", m_top, hips_z + 0.03, knee_z + 0.05, (0.155, 0.120), (0.245, 0.205))
     elif outfit == "tourist_hawaiian":
         copy_body_region(arm, "KidResortShirt", upper_short, m_top, inflate=0.019, z_min=hips_z - 0.10, z_max=neck_z - 0.01)
         add_rigid_box(arm, "Spine2", "KidResortCollar", (0.16, 0.14, 0.036), (sp2.x, sp2.y + 0.01, neck_z - 0.025), m_acc, bevel=0.008)
@@ -557,6 +644,12 @@ def build_outfit(arm, outfit, m_top, m_bot, m_acc, m_white):
         add_rigid_cone(arm, "Hips", "KidRainFlare", 0.25, 0.16, 0.28, (0, 0.01, hips_z - 0.10), m_top)
         add_rigid_sphere(arm, "Spine2", "KidRainHood", 0.112, (sp2.x, sp2.y + 0.088, neck_z - 0.045), m_top, scale=(1.15, 0.75, 0.80))
         copy_body_region(arm, "KidRainPants", legs_full, m_bot, inflate=0.016, z_min=ankle_z + 0.04, z_max=hips_z + 0.09)
+
+    # Shoulder band closes deltoid/armhole skin wedges (all-groups body slice).
+    if outfit not in ("sundress_bare", "basketball_kit"):
+        shoulder_z = (arm.matrix_world @ arm.data.bones["LeftShoulder"].head_local).z
+        copy_body_region(arm, "KidShoulderCaps", {b.name for b in arm.data.bones}, m_top,
+                         inflate=0.028, z_min=shoulder_z - 0.16, z_max=neck_z + 0.02)
 
 
 

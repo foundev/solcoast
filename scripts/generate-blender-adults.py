@@ -25,6 +25,7 @@ import os
 import sys
 import bpy
 import bmesh
+import numpy as np
 from mathutils import Vector
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -166,11 +167,115 @@ def add_rigid_cone(arm, bone_name, name, r1, r2, depth, loc, mat, rot=(0, 0, 0),
     return obj
 
 
+
+def clean_face_paint():
+    """Inpaint saturated pink face paint baked into the avatar_1 head texture
+    (hot-pink flame eye makeup, blush and lips) by neighbour diffusion, so the
+    face reads as skin instead of clown paint. No-op on clean textures."""
+    head = bpy.data.objects.get("Wolf3D_Head")
+    if head is None:
+        return
+    done = set()
+    for mat in head.data.materials:
+        if not mat or not mat.use_nodes:
+            continue
+        for node in mat.node_tree.nodes:
+            if node.type != "TEX_IMAGE" or not node.image or node.image.name in done:
+                continue
+            done.add(node.image.name)
+            img = node.image
+            w, h = img.size
+            if w == 0 or h == 0:
+                continue
+            arr = np.empty(w * h * 4, dtype=np.float32)
+            img.pixels.foreach_get(arr)
+            a = arr.reshape(h, w, 4)
+            rgb = a[:, :, :3].astype(np.float32)
+            r, g, b = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]
+            flag = (r > 0.35) & ((r - g) > 0.10) & ((b - g) > 0.04)
+            if int(flag.sum()) < 50:
+                continue
+            work = rgb.copy()
+            known = ~flag
+            for _ in range(90):
+                acc = np.zeros_like(work)
+                cnt = np.zeros((h, w, 1), dtype=np.float32)
+                for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    acc += np.roll(work, (dy, dx), axis=(0, 1)) * np.roll(known, (dy, dx), axis=(0, 1))[:, :, None]
+                    cnt += np.roll(known, (dy, dx), axis=(0, 1))[:, :, None]
+                upd = flag & (cnt[:, :, 0] > 0)
+                if not upd.any():
+                    break
+                work[upd] = acc[upd] / cnt[upd]
+                known |= upd
+                if known.all():
+                    break
+            a[:, :, :3] = work
+            flat = a.ravel()
+            try:
+                img.pixels.foreach_set(flat)
+            except TypeError:
+                img.pixels.foreach_set(flat.tolist())
+            img.update()
+
+
+def add_skinned_skirt(arm, name, mat, top_z, hem_z, r_top, r_hem, segs=28, rings=6):
+    """Open tube skirt skinned to Hips + thighs/shins: front/back panels follow
+    the corresponding leg through the stride, side panels stay with the pelvis,
+    so legs can never poke through the hem (rigid Hips cones did at extremes)."""
+    hips_p = arm.matrix_world @ arm.data.bones["Hips"].head_local
+    cx, cy = hips_p.x, hips_p.y + 0.005
+    verts = []
+    for ri in range(rings + 1):
+        t = ri / rings
+        z = top_z + (hem_z - top_z) * t
+        rx = r_top[0] + (r_hem[0] - r_top[0]) * t
+        ry = r_top[1] + (r_hem[1] - r_top[1]) * t
+        for si in range(segs):
+            a = 2 * math.pi * si / segs
+            verts.append((cx + rx * math.sin(a), cy - ry * math.cos(a), z))
+    faces = []
+    for ri in range(rings):
+        for si in range(segs):
+            a0 = ri * segs + si
+            a1 = ri * segs + (si + 1) % segs
+            b0 = (ri + 1) * segs + si
+            b1 = (ri + 1) * segs + (si + 1) % segs
+            faces.append((a0, b0, b1, a1))
+    mesh = bpy.data.meshes.new(name + "Mesh")
+    mesh.from_pydata(verts, [], faces)
+    mesh.materials.append(mat)
+    if hasattr(mat, "use_backface_culling"):
+        mat.use_backface_culling = False
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.collection.objects.link(obj)
+    for p in mesh.polygons:
+        p.use_smooth = True
+    mesh.update()
+    groups = {g: obj.vertex_groups.new(name=g) for g in ("Hips", "LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg")}
+    span = max(1e-5, top_z - hem_z)
+    for vi, (x, y, z) in enumerate(verts):
+        t = (top_z - z) / span
+        a = math.atan2(x - cx, -(y - cy))  # 0 at front, +-pi at back
+        leg = "LeftUpLeg" if x >= cx else "RightUpLeg"
+        knee = "LeftLeg" if x >= cx else "RightLeg"
+        w_leg = t * (0.30 + 0.70 * abs(math.cos(a)) ** 1.5)
+        knee_blend = max(0.0, min(1.0, (t - 0.55) / 0.45)) * 0.55
+        for gname, wgt in (("Hips", 1.0 - w_leg), (leg, w_leg * (1 - knee_blend)), (knee, w_leg * knee_blend)):
+            if wgt > 0.001:
+                groups[gname].add([vi], wgt, "REPLACE")
+    obj.parent = arm
+    mod = obj.modifiers.new("Armature", "ARMATURE")
+    mod.object = arm
+    return obj
+
+
 def load_adult_base(avatar_file):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     path = os.path.join(MODELS_DIR, avatar_file)
     bpy.ops.import_scene.gltf(filepath=path)
     arm = [o for o in bpy.context.scene.objects if o.type == "ARMATURE"][0]
+    clean_face_paint()
 
     # Male RPM bodies (avatar_2/avatar_4) contain ONLY arms+shins: torso lives in
     # Wolf3D_Outfit_Top and THIGHS live in Wolf3D_Outfit_Bottom. Keep both garment
@@ -315,6 +420,9 @@ def copy_skinned_region(arm, source_substr, name, keep_groups, mat, inflate=0.01
     if orphan:
         bmesh.ops.delete(bm, geom=orphan, context="VERTS")
     bm.normal_update()
+    # Weld split seam verts so inflate cannot open slit lines along seams.
+    bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=0.0008)
+    bm.normal_update()
     if flare and z_min is not None and z_max is not None and z_max > z_min:
         # Skinned skirt flare: widen radially toward the hem so the garment flows
         # around striding legs instead of a rigid cone they poke through.
@@ -406,10 +514,10 @@ def build_adult_outfit(arm, is_male, outfit, m_top, m_bot, m_acc, m_white, m_dar
         copy_skinned_region(arm, pants_src, "AdultSuitSlacks", legs_full, m_bot, inflate=pants_inf, z_min=ankle_z + 0.02, z_max=hips_z + 0.10)
     elif outfit == "womens_blazer_skirt":
         copy_skinned_region(arm, top_src, "AdultBlazer", upper_full, m_top, inflate=top_inf + 0.005, z_min=hips_z - 0.05, z_max=neck_z - 0.01)
-        add_rigid_cone(arm, "Hips", "AdultPencilSkirt", 0.228, 0.200, 0.40, (0, 0.01, hips_z - 0.16), m_bot)
+        add_skinned_skirt(arm, "AdultPencilSkirt", m_bot, hips_z + 0.06, knee_z + 0.10, (0.190, 0.145), (0.240, 0.200))
     elif outfit == "trench_coat":
         copy_skinned_region(arm, top_src, "AdultTrenchTop", upper_full | {"Hips"}, m_top, inflate=top_inf + 0.010, z_min=hips_z - 0.12, z_max=neck_z - 0.01)
-        add_rigid_cone(arm, "Hips", "AdultTrenchSkirt", 0.285, 0.185, 0.56, (0, 0.01, hips_z - 0.26), m_top)
+        add_skinned_skirt(arm, "AdultTrenchSkirt", m_top, hips_z + 0.08, knee_z - 0.16, (0.190, 0.145), (0.275, 0.235))
         add_rigid_cyl(arm, "Spine", "AdultTrenchBelt", 0.182, 0.044, (0, 0.005, hips_z + 0.08), m_acc)
         copy_skinned_region(arm, pants_src, "AdultTrenchPants", legs_full, m_bot, inflate=pants_inf, z_min=ankle_z + 0.03, z_max=hips_z + 0.10)
     elif outfit == "miami_resort_shirt":
@@ -417,10 +525,10 @@ def build_adult_outfit(arm, is_male, outfit, m_top, m_bot, m_acc, m_white, m_dar
         copy_skinned_region(arm, pants_src, "AdultChinoShorts", legs_full, m_bot, inflate=pants_inf, z_min=(ankle_z + 0.12 if is_male else knee_z - 0.09), z_max=hips_z + 0.10)
     elif outfit == "summer_sundress":
         copy_skinned_region(arm, "Wolf3D_Body", "AdultSundressTop", upper_sleeveless | {"Hips"}, m_top, inflate=0.019, z_min=hips_z - 0.03, z_max=neck_z - 0.03)
-        add_rigid_cone(arm, "Hips", "AdultSundressSkirt", 0.30, 0.165, 0.48, (0, 0.01, hips_z - 0.20), m_top)
+        add_skinned_skirt(arm, "AdultSundressSkirt", m_top, hips_z + 0.04, knee_z + 0.05, (0.185, 0.140), (0.270, 0.230))
     elif outfit == "maxi_dress":
         copy_skinned_region(arm, "Wolf3D_Body", "AdultMaxiTop", upper_short | {"Hips"}, m_top, inflate=0.018, z_min=hips_z - 0.04, z_max=neck_z - 0.02)
-        add_rigid_cone(arm, "Hips", "AdultMaxiSkirt", 0.34, 0.165, 0.80, (0, 0.01, hips_z - 0.38), m_top)
+        add_skinned_skirt(arm, "AdultMaxiSkirt", m_top, hips_z + 0.06, ankle_z + 0.12, (0.185, 0.140), (0.300, 0.260))
     elif outfit == "hoodie_jeans":
         copy_skinned_region(arm, top_src, "AdultHoodie", upper_full, m_top, inflate=top_inf + 0.008, z_min=hips_z - 0.12, z_max=neck_z - 0.01)
         add_rigid_sphere(arm, "Spine2", "AdultHoodBack", 0.112, (sp2.x, sp2.y + 0.088, neck_z - 0.05), m_top, scale=(1.15, 0.72, 0.80))
@@ -465,6 +573,13 @@ def build_adult_outfit(arm, is_male, outfit, m_top, m_bot, m_acc, m_white, m_dar
         )
         copy_skinned_region(arm, top_src, "AdultTopOverlay", overlay_groups, m_top,
                             inflate=0.034, z_min=hips_z + 0.18, z_max=neck_z + 0.05)
+        # Shoulder caps close the deltoid skin wedges the torso copies leave at the
+        # shoulder tops (majority-rule face deletion at the torso/arm boundary).
+        if outfit != "summer_sundress":
+            shoulder_z = (arm.matrix_world @ arm.data.bones["LeftShoulder"].head_local).z
+            copy_skinned_region(arm, "Wolf3D_Body", "AdultShoulderCaps",
+                                {b.name for b in arm.data.bones},
+                                m_top, inflate=0.030, z_min=shoulder_z - 0.20, z_max=neck_z + 0.02)
     if not is_male and orig_top is not None:
         waist_groups = {"Spine", "Spine1", "Spine2", "Hips", "LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg"}
         # Skirt outfits: end the bridge at the waist — extending it to mid-thigh pokes
@@ -490,6 +605,20 @@ def build_adult_outfit(arm, is_male, outfit, m_top, m_bot, m_acc, m_white, m_dar
         copy_skinned_region(arm, "Wolf3D_Body", "AdultSleeves",
                             {"LeftShoulder", "RightShoulder", "LeftArm", "LeftForeArm", "RightArm", "RightForeArm"},
                             sleeve_mat, inflate=0.022, z_min=hand_z, z_max=neck_z - 0.02)
+        # Shoulder cap: bridges the armpit-front blend zone (Spine2-weighted verts the
+        # sleeve copy drops) so deltoids never show bare skin beside the torso copy.
+        shoulder_z = (arm.matrix_world @ arm.data.bones["LeftShoulder"].head_local).z
+        copy_skinned_region(arm, "Wolf3D_Body", "AdultShoulderCaps",
+                            {b.name for b in arm.data.bones},
+                            sleeve_mat, inflate=0.034, z_min=shoulder_z - 0.22, z_max=neck_z + 0.02)
+
+    # Male bases (avatar_2/4/6) have a vertex-free neck gap bridged by a thin skin
+    # cylinder; low garment necklines leave it exposed as a long bare neck. A short
+    # collar cylinder in the top garment colour covers the lower neck (the sweater
+    # turtleneck already does this, so skip it there).
+    if is_male and outfit != "sweater_jeans":
+        neck_p = arm.matrix_world @ arm.data.bones["Neck"].head_local
+        add_rigid_cyl(arm, "Neck", "AdultCollar", 0.098, 0.100, (neck_p.x, neck_p.y + 0.004, neck_z + 0.030), m_top)
 
     # Remove temporary source garment meshes on male bases so originals don't double-render!
     if orig_top is not None:
@@ -523,32 +652,63 @@ def add_adult_footwear(arm, style, shoe_mat, sole_mat):
 
 
 def add_hair_shell(arm, name, centre, r, scale_vec, mat, front_clip=-0.10, bottom_drop=0.40, front_z=0.50):
-    """Hair shell: scaled sphere with the face quadrant and below-hairline verts deleted,
-    so hair hugs the skull without ever covering the face (no solid ball over the head!)."""
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=20, ring_count=14, radius=r, location=centre)
-    obj = bpy.context.active_object
+    """Hair shell copied from the head mesh itself: verts clipped by hairline /
+    bottom planes (interpolated front-to-back) and inflated along normals, so
+    the shell hugs the skull at every angle. (Scaled-sphere shells used to hover
+    off the sides/back of the head like halos.)"""
+    hp = arm.matrix_world @ arm.data.bones["Head"].head_local
+    head = find_mesh("Wolf3D_Head")
+    if head is None:
+        return None
+    obj = head.copy()
+    obj.data = head.data.copy()
     obj.name = name
-    obj.scale = scale_vec
-    bpy.ops.object.transform_apply(scale=True)
-    bm = bmesh.new()
-    bm.from_mesh(obj.data)
-    del_verts = []
-    for v in bm.verts:
-        # NOTE: sphere verts are baked at world offset, so compare relative to shell centre.
-        rel_y = v.co.y - centre[1]
-        rel_z = v.co.z - centre[2]
-        if front_clip is not None and rel_y < front_clip * r and rel_z < front_z * r:
-            del_verts.append(v)
-        elif bottom_drop is not None and rel_z < -bottom_drop * r:
-            del_verts.append(v)
-    if del_verts:
-        bmesh.ops.delete(bm, geom=del_verts, context="VERTS")
-    bm.normal_update()
-    bm.to_mesh(obj.data)
-    bm.free()
+    bpy.context.collection.objects.link(obj)
+    obj.data.materials.clear()
     obj.data.materials.append(mat)
     if hasattr(mat, "use_backface_culling"):
         mat.use_backface_culling = False  # open shell: visible from below/front too
+    centre_dz = centre[2] - hp.z
+    hairline_dz = centre_dz + front_z * r
+    bottom_dz = centre_dz - bottom_drop * r * scale_vec[2]
+    if front_clip is None:
+        hairline_dz = bottom_dz
+    inflate = max(0.010, min(0.035, 0.014 + (r - 0.124) * 1.5))
+    mw = obj.matrix_world
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.normal_update()
+    keep = set()
+    for v in bm.verts:
+        w = mw @ v.co
+        rel_y, rel_z = w.y - hp.y, w.z - hp.z
+        f = max(-1.0, min(1.0, -rel_y / 0.10))
+        t = max(0.0, min(1.0, (f + 0.2) / 0.7))
+        t = t * t * (3 - 2 * t)
+        if rel_z > bottom_dz + t * (hairline_dz - bottom_dz):
+            keep.add(v)
+    del_faces = [fc for fc in bm.faces if sum(1 for v in fc.verts if v in keep) * 2 < len(fc.verts)]
+    bmesh.ops.delete(bm, geom=del_faces, context="FACES")
+    orphan = [v for v in bm.verts if not v.link_faces]
+    if orphan:
+        bmesh.ops.delete(bm, geom=orphan, context="VERTS")
+    if "Afro" in name:
+        # Afro volume: scale the clipped head copy out from the head centre.
+        inv_mw = mw.inverted()
+        for v in bm.verts:
+            w = mw @ v.co
+            v.co = inv_mw @ (hp + (w - hp) * 1.30)
+    # Weld duplicated seam verts so inflating cannot split the crown open.
+    bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=0.0008)
+    for v in bm.verts:
+        v.co += v.normal * inflate
+    bm.normal_update()
+    bm.to_mesh(obj.data)
+    bm.free()
+    for p in obj.data.polygons:
+        p.use_smooth = True
+    obj.data.update()
+    obj.vertex_groups.clear()
     bind_rigid_to_bone(arm, obj, "Head")
     return obj
 
@@ -557,27 +717,26 @@ def add_adult_hair_and_beard(arm, hair_style, beard_style, hair_mat, hat_mat, ha
     hp = arm.matrix_world @ arm.data.bones["Head"].head_local
 
     if hair_style == "long_wavy":
-        add_hair_shell(arm, "AdultHairCrown", (hp.x, hp.y + 0.016, hp.z + 0.104), 0.127, (1.03, 1.07, 1.02), hair_mat, bottom_drop=0.35)
+        add_hair_shell(arm, "AdultHairCrown", (hp.x, hp.y + 0.016, hp.z + 0.104), 0.127, (1.03, 1.07, 1.02), hair_mat, front_clip=-0.20, bottom_drop=0.35, front_z=0.36)
         add_rigid_sphere(arm, "Head", "AdultHairBackLong", 0.105, (hp.x, hp.y + 0.068, hp.z - 0.030), hair_mat, scale=(1.12, 0.62, 1.85))
         for sx in (-1.0, 1.0):
             add_rigid_sphere(arm, "Head", f"AdultHairSideL_{sx}", 0.050, (hp.x + sx * 0.100, hp.y + 0.015, hp.z - 0.030), hair_mat, scale=(0.60, 0.90, 2.0))
     elif hair_style == "chin_bob":
-        add_hair_shell(arm, "AdultBobCrown", (hp.x, hp.y + 0.004, hp.z + 0.118), 0.134, (1.06, 1.14, 1.16), hair_mat, front_clip=0.10, bottom_drop=0.55, front_z=0.60)
+        add_hair_shell(arm, "AdultBobCrown", (hp.x, hp.y + 0.004, hp.z + 0.118), 0.134, (1.06, 1.14, 1.16), hair_mat, front_clip=-0.15, bottom_drop=0.55, front_z=0.24)
         add_rigid_sphere(arm, "Head", "AdultBobBack", 0.100, (hp.x, hp.y + 0.058, hp.z + 0.010), hair_mat, scale=(1.10, 0.66, 1.25))
     elif hair_style == "high_bun":
-        add_hair_shell(arm, "AdultBunCrown", (hp.x, hp.y + 0.014, hp.z + 0.102), 0.124, (1.02, 1.05, 1.00), hair_mat, bottom_drop=0.40)
+        add_hair_shell(arm, "AdultBunCrown", (hp.x, hp.y + 0.014, hp.z + 0.102), 0.124, (1.02, 1.05, 1.00), hair_mat, front_clip=-0.20, bottom_drop=0.40, front_z=0.39)
         add_rigid_sphere(arm, "Head", "AdultTopBun", 0.058, (hp.x, hp.y + 0.032, hp.z + 0.198), hair_mat)
     elif hair_style == "sleek_ponytail":
-        add_hair_shell(arm, "AdultPonyCrown", (hp.x, hp.y + 0.014, hp.z + 0.102), 0.124, (1.02, 1.05, 1.00), hair_mat, bottom_drop=0.40)
+        add_hair_shell(arm, "AdultPonyCrown", (hp.x, hp.y + 0.014, hp.z + 0.102), 0.124, (1.02, 1.05, 1.00), hair_mat, front_clip=-0.20, bottom_drop=0.40, front_z=0.39)
         add_rigid_sphere(arm, "Head", "AdultPonyBand", 0.026, (hp.x, hp.y + 0.102, hp.z + 0.132), hat_mat)
         add_rigid_sphere(arm, "Head", "AdultPonyTail", 0.055, (hp.x, hp.y + 0.122, hp.z + 0.055), hair_mat, scale=(0.78, 0.80, 1.70), rot=(math.radians(-12), 0, 0))
         add_rigid_sphere(arm, "Head", "AdultPonyTip", 0.040, (hp.x, hp.y + 0.142, hp.z - 0.055), hair_mat, scale=(0.70, 0.75, 1.50), rot=(math.radians(-12), 0, 0))
     elif hair_style == "afro_natural":
         # Halo shell with the whole face quadrant cut away — afro silhouette, visible face.
-        add_hair_shell(arm, "AdultAfro", (hp.x, hp.y + 0.034, hp.z + 0.122), 0.138, (1.05, 1.05, 1.02), hair_mat, front_clip=0.35, bottom_drop=0.22, front_z=0.45)
+        add_hair_shell(arm, "AdultAfro", (hp.x, hp.y + 0.034, hp.z + 0.122), 0.138, (1.05, 1.05, 1.02), hair_mat, front_clip=0.10, bottom_drop=0.22, front_z=0.28)
     elif hair_style == "pixie_short":
-        add_hair_shell(arm, "AdultPixie", (hp.x, hp.y + 0.010, hp.z + 0.124), 0.130, (1.04, 1.08, 1.13), hair_mat, front_clip=0.05, bottom_drop=0.32, front_z=0.46)
-        add_rigid_sphere(arm, "Head", "AdultPixieBangs", 0.070, (hp.x + 0.018, hp.y - 0.052, hp.z + 0.128), hair_mat, scale=(1.25, 0.55, 0.42), rot=(0, 0, math.radians(-12)))
+        add_hair_shell(arm, "AdultPixie", (hp.x, hp.y + 0.010, hp.z + 0.124), 0.130, (1.04, 1.08, 1.13), hair_mat, front_clip=-0.20, bottom_drop=0.32, front_z=0.20)
     elif hair_style == "sun_hat_resort":
         add_hair_shell(arm, "AdultSunHair", (hp.x, hp.y + 0.024, hp.z + 0.072), 0.116, (1.04, 1.06, 0.90), hair_mat, bottom_drop=0.55)
         add_rigid_sphere(arm, "Head", "AdultSunHairBack", 0.096, (hp.x, hp.y + 0.062, hp.z - 0.030), hair_mat, scale=(1.08, 0.62, 1.55))
@@ -585,16 +744,16 @@ def add_adult_hair_and_beard(arm, hair_style, beard_style, hair_mat, hat_mat, ha
         add_rigid_cyl(arm, "Head", "AdultSunCrown", 0.112, 0.085, (hp.x, hp.y + 0.008, hp.z + 0.168), hat_mat, rot=(math.radians(6), 0, 0), segs=18)
         add_rigid_cyl(arm, "Head", "AdultSunRibbon", 0.116, 0.022, (hp.x, hp.y + 0.008, hp.z + 0.138), hat2_mat, rot=(math.radians(6), 0, 0), segs=18)
     elif hair_style == "short_sidepart":
-        add_hair_shell(arm, "AdultMaleHair", (hp.x, hp.y + 0.004, hp.z + 0.124), 0.130, (1.04, 1.08, 1.15), hair_mat, front_clip=0.10, bottom_drop=0.30, front_z=0.44)
+        add_hair_shell(arm, "AdultMaleHair", (hp.x, hp.y - 0.006, hp.z + 0.124), 0.130, (1.04, 1.08, 1.15), hair_mat, front_clip=-0.25, bottom_drop=0.30, front_z=0.24)
     elif hair_style == "fade_buzz":
         # Very short shell ending high on the skull (clean fade hairline).
-        add_hair_shell(arm, "AdultFade", (hp.x, hp.y + 0.010, hp.z + 0.124), 0.126, (1.02, 1.06, 1.11), hair_mat, front_clip=0.0, bottom_drop=0.02, front_z=0.44)
+        add_hair_shell(arm, "AdultFade", (hp.x, hp.y + 0.010, hp.z + 0.124), 0.126, (1.02, 1.06, 1.11), hair_mat, front_clip=-0.25, bottom_drop=0.02, front_z=0.26)
     elif hair_style == "curly_top":
-        add_hair_shell(arm, "AdultCurlBase", (hp.x, hp.y + 0.010, hp.z + 0.122), 0.128, (1.04, 1.08, 1.13), hair_mat, front_clip=0.0, bottom_drop=0.35, front_z=0.46)
+        add_hair_shell(arm, "AdultCurlBase", (hp.x, hp.y + 0.010, hp.z + 0.122), 0.128, (1.04, 1.08, 1.13), hair_mat, front_clip=-0.25, bottom_drop=0.35, front_z=0.26)
         for cx, cy, cz, r in ((-0.052, -0.040, 0.160, 0.044), (0.0, -0.052, 0.170, 0.048), (0.052, -0.040, 0.160, 0.044), (-0.068, 0.022, 0.150, 0.046), (0.068, 0.022, 0.150, 0.046)):
             add_rigid_sphere(arm, "Head", f"AdultCurl_{cx}_{cy}", r, (hp.x + cx, hp.y + cy, hp.z + cz), hair_mat, segs=10)
     elif hair_style == "swept_back":
-        add_hair_shell(arm, "AdultSwept", (hp.x, hp.y + 0.016, hp.z + 0.124), 0.130, (1.04, 1.10, 1.15), hair_mat, front_clip=0.30, bottom_drop=0.32, front_z=0.48)
+        add_hair_shell(arm, "AdultSwept", (hp.x, hp.y + 0.016, hp.z + 0.124), 0.130, (1.04, 1.10, 1.15), hair_mat, front_clip=-0.10, bottom_drop=0.32, front_z=0.24)
         add_rigid_sphere(arm, "Head", "AdultSweptRidge", 0.086, (hp.x, hp.y + 0.042, hp.z + 0.152), hair_mat, scale=(1.05, 0.95, 0.46))
     elif hair_style == "fedora_hat":
         add_hair_shell(arm, "AdultFedHair", (hp.x, hp.y + 0.018, hp.z + 0.082), 0.111, (1.02, 1.05, 0.78), hair_mat, bottom_drop=0.45)
@@ -613,10 +772,10 @@ def add_adult_hair_and_beard(arm, hair_style, beard_style, hair_mat, hat_mat, ha
 
     # Facial hair deeply embedded so only a natural jaw/chin shell emerges from the skin.
     if beard_style == "full_beard":
-        add_rigid_sphere(arm, "Head", "AdultBeardJaw", 0.070, (hp.x, hp.y - 0.050, hp.z - 0.015), hair_mat, scale=(1.06, 0.85, 0.92))
+        add_rigid_sphere(arm, "Head", "AdultBeardJaw", 0.070, (hp.x, hp.y - 0.038, hp.z + 0.004), hair_mat, scale=(1.02, 0.80, 0.88))
         add_rigid_box(arm, "Head", "AdultBeardStache", (0.052, 0.020, 0.015), (hp.x, hp.y - 0.104, hp.z + 0.014), hair_mat, bevel=0.005)
     elif beard_style == "goatee":
-        add_rigid_sphere(arm, "Head", "AdultGoatee", 0.036, (hp.x, hp.y - 0.072, hp.z - 0.032), hair_mat, scale=(0.95, 0.80, 1.05))
+        add_rigid_sphere(arm, "Head", "AdultGoatee", 0.033, (hp.x, hp.y - 0.060, hp.z - 0.024), hair_mat, scale=(0.92, 0.75, 0.98))
         add_rigid_box(arm, "Head", "AdultGoateeStache", (0.048, 0.018, 0.013), (hp.x, hp.y - 0.104, hp.z + 0.014), hair_mat, bevel=0.004)
     elif beard_style == "mustache":
         add_rigid_box(arm, "Head", "AdultMustache", (0.050, 0.016, 0.012), (hp.x, hp.y - 0.098, hp.z + 0.014), hair_mat, bevel=0.004)
