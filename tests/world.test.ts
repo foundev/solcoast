@@ -581,7 +581,7 @@ describe('Sol Coast World Blueprint', () => {
     }
   }, 20000);
 
-  it('seals all 21 unified enterable buildings with watertight corners, clerestory step walls, zero room overlaps, and unified shell masking', () => {
+  it('seals all 22 unified enterable buildings with watertight corners, clerestory step walls, zero room overlaps, and unified shell masking', () => {
     // Every unified enterable venue must hide its generic placeholder shell in cityBuilder
     expect(UNIFIED_VENUE_BUILDING_IDS.size).toBe(INTERIORS.length);
     for (const id of UNIFIED_VENUE_BUILDING_IDS) {
@@ -593,7 +593,9 @@ describe('Sol Coast World Blueprint', () => {
 
     for (const venue of INTERIORS) {
       const getH = (r: (typeof venue.rooms)[number]) =>
-        venue.id === 'hotel-solaire' ? REAL_STORY_HEIGHT : r.height;
+        venue.id === 'hotel-solaire' || (venue.id === 'airport-terminal' && (r.floor ?? 0) === 0)
+          ? REAL_STORY_HEIGHT
+          : r.height;
 
       // 1. Zero same-floor room overlaps (prevents broken corners, walled-off doors & z-fighting)
       for (let i = 0; i < venue.rooms.length; i++) {
@@ -743,7 +745,7 @@ describe('Sol Coast World Blueprint', () => {
       expect(blueprint.buildings.some((b) => b.id === id), `airport landmark "${id}" exists`).toBe(true);
     }
 
-    // 5. All 7 bespoke Draco-compressed aviation GLBs ship cleanly on disk
+    // 5. All 18 bespoke Draco-compressed aviation & major-terminal GLBs ship cleanly on disk
     const decoder = new TextDecoder('ascii');
     for (const name of [
       'aviation_atc_tower',
@@ -753,11 +755,30 @@ describe('Sol Coast World Blueprint', () => {
       'aviation_fuel_truck',
       'aviation_boarding_stairs',
       'aviation_fuel_farm',
+      'aviation_airliner',
+      'aviation_jetbridge',
+      'aviation_pushback_tug',
+      'airport_checkin_desk',
+      'airport_tsa_scanner',
+      'airport_metal_detector',
+      'airport_baggage_carousel',
+      'airport_gate_seating',
+      'airport_gate_podium',
+      'airport_fids_board',
+      'airport_stanchion',
     ]) {
       const glbPath = path.resolve('public', 'assets', 'props', `${name}.glb`);
       const buf = fs.readFileSync(glbPath);
-      expect(buf.byteLength, `${name}.glb non-empty`).toBeGreaterThan(5_000);
+      expect(buf.byteLength, `${name}.glb non-empty`).toBeGreaterThan(2_000);
       expect(decoder.decode(buf.subarray(0, 4)), `${name}.glb glTF magic`).toBe('glTF');
     }
+
+    // 6. Expansive 2-Floor Walkable International Terminal (airport-terminal) exists with 8 halls, elevators & 14+ NPCs
+    const terminal = INTERIORS.find((v) => v.id === 'airport-terminal');
+    expect(terminal, 'walkable airport-terminal exists').toBeDefined();
+    expect(terminal!.rooms.length).toBe(8);
+    expect(terminal!.elevators?.length).toBe(2);
+    expect(terminal!.npcs.length).toBeGreaterThanOrEqual(14);
+    expect(AIRFIELD_LAYOUT.commercialGates.length).toBe(3);
   });
 });

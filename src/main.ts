@@ -3558,7 +3558,17 @@ async function bootstrap(): Promise<void> {
     const w = window as unknown as Record<string, unknown>;
     w.__solcoastReady = true;
     w.__solcoastInspect = {
-      setView(cx: number, cy: number, cz: number, tx: number, ty: number, tz: number, todHours = 16.6) {
+      setView(
+        cx: number,
+        cy: number,
+        cz: number,
+        tx: number,
+        ty: number,
+        tz: number,
+        todHours = 16.6,
+        interiorId: InteriorDef['id'] | null = null,
+        interiorFloor = 0,
+      ) {
         paused = true;
         timeOfDayHours = todHours;
         inspectOverride = { cx, cy, cz, tx, ty, tz };
@@ -3566,7 +3576,14 @@ async function bootstrap(): Promise<void> {
         const s = sky.update(timeOfDayHours, 0, focusVec);
         cityHandles.updateAnimation(0, s.nightFactor, s.sunDirection, s.sunColor, s.fogColor, cx, cz);
         streetProps.update(0, s.nightFactor, cx, cz);
-        interiorSystem.update(0, 0.016, null, cx, cz);
+        interiorSystem.update(
+          0,
+          0.016,
+          interiorId,
+          interiorId ? 0 : cx,
+          interiorId ? 0 : cz,
+          INTERIOR_ORIGIN_Y + interiorFloor * FLOOR_STRIDE_Y,
+        );
         camera.position.set(cx, cy, cz);
         camera.lookAt(tx, ty, tz);
         camera.updateMatrixWorld(true);

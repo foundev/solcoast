@@ -90,28 +90,46 @@ const SHOTS = [
   },
   {
     name: '11_airport_overview.png',
-    label: 'Sol Coast Executive Airport (KSLC) — Full Aerial Overview (Runway 18/36, Taxiway A, Apron & ATC)',
-    view: [-945, 72.0, -155, -835, 4.0, -405, 16.0],
+    label: 'Sol Coast International Airport (KSLC) — Full Major Airport Aerial Overview',
+    view: [-1060, 88.0, -140, -885, 6.0, -455, 16.0],
   },
   {
-    name: '12_airport_runway36_approach.png',
-    label: 'Sol Coast Airport — Runway 36 Threshold, Piano Keys, PAPIs, Approach Pier & Hold-Short Bars',
-    view: [-900, 12.5, -148, -900, 2.0, -340, 16.2],
+    name: '12_airport_airliners_jetbridges.png',
+    label: 'Sol Coast International — 3 Commercial Airliners Docked at Glass Jetbridges & Grand Terminal',
+    view: [-948, 22.0, -395, -845, 7.5, -495, 16.0],
   },
   {
-    name: '13_airport_apron_jets_hangars.png',
-    label: 'Sol Coast Airport — Executive Apron, Parked Business Jets, Turboprop, Hangars & Boarding Stairs',
-    view: [-872, 13.5, -342, -810, 4.5, -422, 15.8],
+    name: '13_airport_landside_terminal.png',
+    label: 'Sol Coast International — Landside Departures Canopy, Terminal Blvd & Grand Entrance',
+    view: [-752, 11.5, -425, -794, 6.0, -486, 15.8],
   },
   {
-    name: '14_airport_atc_tower_landside.png',
-    label: 'Sol Coast Airport — Landside Terminal Canopy, Security Fence, Flight-Line Gate & 30m ATC Tower',
-    view: [-750, 14.5, -430, -805, 12.0, -505, 16.0],
+    name: '14_terminal_1f_ticketing.png',
+    label: 'INSIDE Terminal 1F — Grand Ticketing & Check-In Hall, FIDS Boards & Elevators',
+    view: [-788.5, 2.7, -504.0, -802.0, 2.0, -476.0, 15.8],
+    interiorId: 'airport-terminal',
+    interiorFloor: 0,
   },
   {
-    name: '15_airport_night_lighting.png',
-    label: 'Sol Coast Airport — Night FAA Runway/Taxiway/PAPI Lighting, Apron Floods & ATC Beacon',
-    view: [-930, 32.0, -195, -855, 3.0, -430, 22.4],
+    name: '15_terminal_1f_baggage_claim.png',
+    label: 'INSIDE Terminal 1F — North Baggage Claim Hall & Dual Oval Suitcase Carousels',
+    view: [-811.5, 2.8, -492.0, -818.5, 1.3, -514.0, 15.8],
+    interiorId: 'airport-terminal',
+    interiorFloor: 0,
+  },
+  {
+    name: '16_terminal_2f_gates_airliner_view.png',
+    label: 'INSIDE Terminal 2F — North Gate Concourse (Gates A1–A2) Overlooking Docked Wide-Body 787!',
+    view: [-831.0, 7.6, -492.0, -868.0, 6.2, -522.0, 15.8],
+    interiorId: 'airport-terminal',
+    interiorFloor: 1,
+  },
+  {
+    name: '17_terminal_2f_tsa_concourse.png',
+    label: 'INSIDE Terminal 2F — TSA Security X-Ray Lanes & 104m Grand Duty-Free Concourse',
+    view: [-790.5, 7.8, -460.0, -802.0, 6.4, -490.0, 15.8],
+    interiorId: 'airport-terminal',
+    interiorFloor: 1,
   },
 ];
 
@@ -164,8 +182,19 @@ try {
 
   for (const shot of activeShots) {
     const stats = await page.evaluate(
-      (v) => window.__solcoastInspect.setView(v[0], v[1], v[2], v[3], v[4], v[5], v[6]),
-      shot.view,
+      (s) =>
+        window.__solcoastInspect.setView(
+          s.view[0],
+          s.view[1],
+          s.view[2],
+          s.view[3],
+          s.view[4],
+          s.view[5],
+          s.view[6],
+          s.interiorId ?? null,
+          s.interiorFloor ?? 0,
+        ),
+      shot,
     );
     await new Promise((r) => setTimeout(r, 120));
     const dest = path.join(outDir, shot.name);
@@ -183,5 +212,6 @@ try {
   }
 } finally {
   if (browser) await browser.close();
-  server.kill('SIGTERM');
+  server.kill('SIGKILL');
+  process.exit(process.exitCode ?? 0);
 }

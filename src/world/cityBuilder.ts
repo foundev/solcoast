@@ -1565,6 +1565,7 @@ export const UNIFIED_VENUE_BUILDING_IDS = new Set([
   'b-grove-conservatory',
   'b-highlands-motorsport',
   'b-pelican-lighthouse',
+  'b-airport-terminal',
 ]);
 
 /**
@@ -2257,11 +2258,11 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
               : surfaceKind === 'pelican'
                 ? PELICAN_CAY_BOUNDS.baseY
                 : surfaceKind === 'airfield'
-                  ? wx < AIRFIELD_BOUNDS.maxX - 2
+                  ? wx < AIRFIELD_BOUNDS.maxX + 2
                     ? AIRFIELD_BOUNDS.baseY
-                    : wx > AIRFIELD_BOUNDS.maxX + 6
+                    : wx > AIRFIELD_BOUNDS.maxX + 8
                       ? getTerrainHeight(wx, wz)
-                      : ((AIRFIELD_BOUNDS.maxX + 6 - wx) / 8) * AIRFIELD_BOUNDS.baseY
+                      : ((AIRFIELD_BOUNDS.maxX + 8 - wx) / 6) * AIRFIELD_BOUNDS.baseY
                   : surfaceKind === 'port'
                     ? wz > PORT_SOL_BOUNDS.minZ + 6
                       ? PORT_SOL_BOUNDS.baseY

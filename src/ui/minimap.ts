@@ -35,7 +35,7 @@ import type {
 } from '../systems/pursuit';
 import { CASH_STASHES, RESPRAY_BAYS } from '../systems/worldActivities';
 
-const WORLD_MIN_X = -980;
+const WORLD_MIN_X = -1140;
 const WORLD_MAX_X = 650;
 const WORLD_MIN_Z = -800;
 const WORLD_MAX_Z = 340;
@@ -89,7 +89,7 @@ export class MinimapRenderer {
       (PORT_SOL_BOUNDS.maxZ - PORT_SOL_BOUNDS.minZ) * CACHE_SCALE,
     );
 
-    // Sol Coast Executive Airport (KSLC) — Coastal Turf, Apron, Parallel Taxiway Alpha, Connectors & Runway 18/36
+    // Sol Coast International Airport (KSLC) — Coastal Turf, Apron, Parallel Taxiway Alpha, 5 Connectors, Runway 18R/36L & Commercial Gates
     ctx.fillStyle = '#254234';
     ctx.fillRect(
       px(AIRFIELD_BOUNDS.minX),
@@ -106,6 +106,7 @@ export class MinimapRenderer {
       (ap.maxZ - ap.minZ) * CACHE_SCALE,
     );
     const tw = AIRFIELD_LAYOUT.taxiwayAlpha;
+    const rw = AIRFIELD_LAYOUT.runway;
     ctx.fillStyle = '#333b48';
     ctx.fillRect(
       px(tw.centerX - tw.width * 0.5),
@@ -113,10 +114,10 @@ export class MinimapRenderer {
       tw.width * CACHE_SCALE,
       (tw.endZ - tw.startZ) * CACHE_SCALE,
     );
+    const connMinX = rw.centerX + rw.width * 0.5;
     for (const cz of AIRFIELD_LAYOUT.connectorZs) {
-      ctx.fillRect(px(-886), pz(cz - 7.5), 36 * CACHE_SCALE, 15 * CACHE_SCALE);
+      ctx.fillRect(px(connMinX), pz(cz - 8.5), (ap.minX - connMinX + 4) * CACHE_SCALE, 17 * CACHE_SCALE);
     }
-    const rw = AIRFIELD_LAYOUT.runway;
     ctx.fillStyle = '#1c212b';
     ctx.fillRect(
       px(rw.centerX - rw.width * 0.5),
@@ -124,15 +125,33 @@ export class MinimapRenderer {
       rw.width * CACHE_SCALE,
       (rw.endZ - rw.startZ + rw.blastPadLen * 2) * CACHE_SCALE,
     );
+    // Highlight Grand International Terminal footprint on minimap
+    const term = AIRFIELD_LAYOUT.terminal;
+    ctx.fillStyle = 'rgba(195, 220, 245, 0.52)';
+    ctx.fillRect(
+      px(term.minX),
+      pz(term.minZ),
+      (term.maxX - term.minX) * CACHE_SCALE,
+      (term.maxZ - term.minZ) * CACHE_SCALE,
+    );
     ctx.save();
     ctx.strokeStyle = 'rgba(235, 240, 248, 0.85)';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.6;
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
     ctx.moveTo(px(rw.centerX), pz(rw.startZ + 12));
     ctx.lineTo(px(rw.centerX), pz(rw.endZ - 12));
     ctx.stroke();
     ctx.setLineDash([]);
+    // Commercial jetbridge indicators
+    ctx.strokeStyle = '#72efdd';
+    ctx.lineWidth = 2;
+    for (const g of AIRFIELD_LAYOUT.commercialGates) {
+      ctx.beginPath();
+      ctx.moveTo(px(g.jetbridgeX), pz(g.jetbridgeZ));
+      ctx.lineTo(px(g.jetbridgeX - 22), pz(g.jetbridgeZ));
+      ctx.stroke();
+    }
     ctx.strokeStyle = '#f2c138';
     ctx.lineWidth = 1.2;
     ctx.beginPath();

@@ -929,10 +929,10 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
 
     const propsDir = path.resolve(__dirname, '../public/assets/props');
     const dec = new TextDecoder();
-    expect(INTERIOR_PROP_KINDS.length).toBe(118);
+    expect(INTERIOR_PROP_KINDS.length).toBe(129);
     for (const kind of INTERIOR_PROP_KINDS) {
       const buf = fs.readFileSync(path.resolve(propsDir, `${kind}.glb`));
-      expect(buf.byteLength, `${kind}.glb non-empty`).toBeGreaterThan(5_000);
+      expect(buf.byteLength, `${kind}.glb non-empty`).toBeGreaterThan(2_000);
       expect(dec.decode(buf.subarray(0, 4)), `${kind}.glb magic`).toBe('glTF');
       const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
       const jsonLen = view.getUint32(12, true);

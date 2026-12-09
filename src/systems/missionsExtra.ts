@@ -878,7 +878,7 @@ export const EXTRA_MISSIONS: MissionDef[] = [
       },
       {
         label: 'Hit 135+ MPH down Sol Airfield Executive Runway under pursuit',
-        x: -900,
+        x: -1022,
         z: -410,
         radius: 19,
         requireInCar: true,
@@ -1160,8 +1160,8 @@ export const EXTRA_MISSIONS: MissionDef[] = [
       replayGreeting: 'Lasers are armed if you want to shatter the runway record again for $7,000!',
     },
     steps: [
-      { label: 'Blast north down the runway at 125+ MPH', x: -900, z: -470, radius: 18, requireInCar: true, minSpeedMph: 125 },
-      { label: 'Loop the north apron & rocket south at 135+ MPH', x: -900, z: -260, radius: 18, requireInCar: true, minSpeedMph: 135 },
+      { label: 'Blast north down the runway at 125+ MPH', x: -1022, z: -470, radius: 18, requireInCar: true, minSpeedMph: 125 },
+      { label: 'Loop the north apron & rocket south at 135+ MPH', x: -1022, z: -260, radius: 18, requireInCar: true, minSpeedMph: 135 },
       { label: 'Exit onto Palmetto Expressway & finish at Everglade', x: -740, z: -20, radius: 17, requireInCar: true },
     ],
   },
@@ -1329,7 +1329,7 @@ export const EXTRA_MISSIONS: MissionDef[] = [
       { label: 'Pick up Fare 1 outside Hotel Solaire', x: 140, z: -62, radius: 16, requireVehicleId: 'ocean-taxi' },
       { label: 'Drop off at Downtown Biscayne Plaza', x: -110, z: -110, radius: 16, requireVehicleId: 'ocean-taxi' },
       { label: 'Pick up Wynwood Gallery fare', x: -200, z: -290, radius: 16, requireVehicleId: 'ocean-taxi' },
-      { label: 'Drop final VIP fare at Sol Coast Airfield Terminal', x: -772, z: -380, radius: 18, requireVehicleId: 'ocean-taxi' },
+      { label: 'Drop final VIP fare at Sol Coast Airfield Terminal', x: -772, z: -480, radius: 18, requireVehicleId: 'ocean-taxi' },
     ],
   },
   {
@@ -1609,7 +1609,7 @@ export const EXTRA_MISSIONS: MissionDef[] = [
       { label: 'Sweep west across Northline Parkway', x: -560, z: -740, radius: 18, requireInCar: true },
       {
         label: 'Blast south down Sol Airfield Runway at 125+ MPH (Wanted ★★)',
-        x: -900,
+        x: -1022,
         z: -320,
         radius: 19,
         requireInCar: true,

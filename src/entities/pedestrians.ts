@@ -481,12 +481,10 @@ export const STROLL_ROUTES: { x: number; z: number }[][] = [
     { x: 480, z: -264 },
     { x: 588, z: -264 },
   ],
-  // 52. Sol Coast Executive Airport — FBO Apron & Landside Terminal Arrivals Walk
+  // 52. Sol Coast International Airport — Landside Terminal Arrivals Curb Promenade
   [
-    { x: -822, z: -455 },
-    { x: -822, z: -352 },
-    { x: -777, z: -352 },
-    { x: -777, z: -455 },
+    { x: -781, z: -524 },
+    { x: -781, z: -432 },
   ],
 ];
 

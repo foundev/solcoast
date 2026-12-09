@@ -1074,7 +1074,7 @@ const CORE_MISSIONS: MissionDef[] = [
       },
       {
         label: 'Hit 125+ MPH down Sol Coast Airfield Executive Runway',
-        x: -900,
+        x: -1022,
         z: -410,
         radius: 18,
         requireInCar: true,
@@ -1154,7 +1154,7 @@ const CORE_MISSIONS: MissionDef[] = [
       },
       {
         label: 'Blast north down the Executive Runway at 130+ MPH',
-        x: -900,
+        x: -1022,
         z: -470,
         radius: 16,
         requireInCar: true,

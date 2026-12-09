@@ -20,6 +20,7 @@ import {
   createHumanRigController,
   type HumanRigController,
 } from '../entities/humanRig';
+import { AIRPORT_TERMINAL_CONFIG } from './airportTerminalInterior';
 import type { FootMoveInput, PlayerState } from '../entities/player';
 import type {
   ClonedPerson,
@@ -53,7 +54,8 @@ export type InteriorId =
   | 'sunset-observatory'
   | 'grove-conservatory'
   | 'highlands-motorsport'
-  | 'pelican-lighthouse';
+  | 'pelican-lighthouse'
+  | 'airport-terminal';
 
 export type CeilingStyle =
   | 'coffered'
@@ -253,7 +255,8 @@ export interface StorefrontDef {
     | 'observatory'
     | 'botanical-conservatory'
     | 'motorsport-club'
-    | 'lighthouse-lounge';
+    | 'lighthouse-lounge'
+    | 'international-terminal';
 }
 
 export interface InteriorPropObb extends OBB2D {
@@ -881,6 +884,14 @@ const PROP_FOOTPRINTS: Partial<Record<InteriorPropKind, [number, number]>> = {
   hypercar_turntable: [5.40, 5.40],
   nautical_radar_station: [2.10, 0.96],
   lighthouse_fresnel_beacon: [1.36, 1.36],
+  airport_checkin_desk: [4.55, 1.30],
+  airport_tsa_scanner: [1.18, 4.35],
+  airport_metal_detector: [1.14, 0.72],
+  airport_baggage_carousel: [10.30, 3.95],
+  airport_gate_seating: [3.32, 0.72],
+  airport_gate_podium: [2.28, 0.92],
+  airport_fids_board: [4.45, 0.56],
+  airport_stanchion: [2.08, 0.34],
 };
 
 function buildPropColliders(props: InteriorPropPlacement[]): InteriorPropObb[] {
@@ -6007,6 +6018,9 @@ export const INTERIORS: InteriorDef[] = [
       },
     ],
   }),
+
+  // ─── 22. SOL COAST INTERNATIONAL AIRPORT TERMINAL (2-FLOOR, 8-HALL ~9,000 m² WALKABLE MAJOR TERMINAL!) ──
+  makeVenue(AIRPORT_TERMINAL_CONFIG),
 ];
 
 /** Returns the specific room the point (x, z) is inside on the given floor (or closest room on that floor). */
@@ -6375,7 +6389,10 @@ function buildArchitecturalStorefront(def: InteriorDef, index: number): OutdoorS
           ? '#1a202b'
           : sf.style === 'reserve-bank' || sf.style === 'grand-casino' || sf.style === 'botanical-conservatory'
             ? '#0c2620'
-            : sf.style === 'yacht-club' || sf.style === 'metro-precinct' || sf.style === 'lighthouse-lounge'
+            : sf.style === 'yacht-club' ||
+                sf.style === 'metro-precinct' ||
+                sf.style === 'lighthouse-lounge' ||
+                sf.style === 'international-terminal'
               ? '#0e2438'
               : sf.style === 'observatory'
                 ? '#1b172c'
@@ -6873,12 +6890,14 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
 
   const EXT_Z = -0.26;
   const getStoryExtH = (r: InteriorRoomDef): number =>
-    def.id === 'hotel-solaire' ? REAL_STORY_HEIGHT : r.height;
+    def.id === 'hotel-solaire' || (def.id === 'airport-terminal' && (r.floor ?? 0) === 0)
+      ? REAL_STORY_HEIGHT
+      : r.height;
 
   const getRoomExteriorConfig = (
     r: InteriorRoomDef,
   ): { pbr: InteriorTextureKey; tint: number; trimHex: number; plinthHex: number } => {
-    if (def.id === 'hotel-solaire') {
+  if (def.id === 'hotel-solaire') {
       return { pbr: 'plaster', tint: 0xe6ddd0, trimHex: 0x9b8976, plinthHex: 0x5c4f42 };
     }
     if (def.id === 'club-neon') {
@@ -6922,6 +6941,9 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     }
     if (def.id === 'port-hangar') {
       return { pbr: 'plaster', tint: 0xd8dfe6, trimHex: 0x162d4a, plinthHex: 0x5c646e };
+    }
+    if (def.id === 'airport-terminal') {
+      return { pbr: 'plaster', tint: 0xe8edf4, trimHex: 0x162d4c, plinthHex: 0x454f5c };
     }
     if (def.id === 'port-exchange') {
       return { pbr: 'concrete', tint: 0x384048, trimHex: 0x527370, plinthHex: 0x232930 };
@@ -7715,7 +7737,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     winSlotGroup.add(midBar);
 
     // Venue-specific exterior window architectural treatments on the outside face (z < -0.26)
-    if (def.id === 'hotel-solaire') {
+  if (def.id === 'hotel-solaire') {
       const coralEyebrowMat = getStdMat(0xf6b8be, 0.65);
       const eyebrow = new THREE.Mesh(new THREE.BoxGeometry(span + 0.85, 0.22, 0.78), coralEyebrowMat);
       eyebrow.position.set(0, win.topY + 0.18, EXT_Z - 0.36);
@@ -8107,6 +8129,108 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
   const darkWoodMat = getStdMat(0x422619, 0.42, 0.12);
   const marbleMat = getStdMat(0xf4eee6, 0.22, 0.08);
 
+  if (def.id === 'airport-terminal') {
+    const f1Y = getVisualFloorBaseY(1);
+    const poleMat = getStdMat(0x7c8794, 0.32, 0.78);
+    const addHangingAirportSign = (
+      floorY: number,
+      ceilH: number,
+      x: number,
+      z: number,
+      w: number,
+      h: number,
+      title: string,
+      sub: string,
+      bg = '#0d2038',
+      fg = '#ffffff',
+      accent = '#f2c138',
+      rotY = 0,
+    ) => {
+      const signY = floorY + ceilH - 1.15;
+      const rodH = ceilH - (signY - floorY) - h * 0.5;
+      const tex = createSignTexture(title, sub, bg, fg, accent);
+      const boxMat = getStdMat(0x16202c, 0.4, 0.65);
+      const grp = new THREE.Group();
+      grp.position.set(x, signY, z);
+      grp.rotation.y = rotY;
+      const cabinet = new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, h + 0.12, 0.18), boxMat);
+      const faceF = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex }));
+      faceF.position.z = 0.1;
+      const faceB = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex }));
+      faceB.rotation.y = Math.PI;
+      faceB.position.z = -0.1;
+      grp.add(cabinet, faceF, faceB);
+      if (rodH > 0.05) {
+        for (const rx of [-w * 0.36, w * 0.36]) {
+          const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, rodH, 6), poleMat);
+          rod.position.set(rx, h * 0.5 + rodH * 0.5, 0);
+          grp.add(rod);
+        }
+      }
+      staticArch.add(grp);
+    };
+
+    // Floor 0 — Overhead International Terminal Wayfinding Signage (Ticketing, Elevators, Baggage & Customs)
+    addHangingAirportSign(0, 4.55, 0, 9.5, 6.2, 1.05, 'SOL COAST INTERNATIONAL', 'TICKETING · CHECK-IN · ELEVATORS TO 2F GATES ↑', '#0c1f36', '#ffffff', '#f2c138');
+    addHangingAirportSign(0, 4.55, 0, -3.5, 4.6, 0.9, 'ELEVATORS TO LEVEL 2', 'TSA SECURITY · DUTY-FREE · GATES A1–B1', '#0c2638', '#ffffff', '#2cf3ff');
+    addHangingAirportSign(0, 4.55, 19.0, -5.0, 5.2, 0.9, 'BAGGAGE CLAIM →', 'CAROUSELS 1 & 2 · INTERNATIONAL ARRIVALS', '#0d2038', '#ffffff', '#2cf3ff');
+    addHangingAirportSign(0, 4.55, -19.0, -5.0, 5.4, 0.9, '← CUSTOMS & IMMIGRATION', 'PASSPORT CONTROL · BORDER CLEARANCE', '#0d2038', '#ffffff', '#f2c138');
+    addHangingAirportSign(0, 4.55, 30.5, -16.0, 5.2, 0.95, 'BAGGAGE CLAIM 1–2', 'LONDON · MADRID · NEW YORK · TOKYO', '#0c1f36', '#ffffff', '#f2c138');
+    addHangingAirportSign(0, 4.55, -23.0, -15.5, 5.8, 0.95, 'PASSPORT CONTROL', 'ALL PASSPORTS · SOL COAST CITIZENS · VISITORS', '#12243b', '#ffffff', '#f2c138');
+
+    // Floor 1 — Overhead Departures Concourse, TSA, Duty-Free, Gates A1/A2/B1 & Sky Club Signage!
+    addHangingAirportSign(f1Y, 6.2, 0, 9.5, 6.4, 1.15, 'TSA SECURITY CHECKPOINT', 'LANES 1–4 · BOARDING PASS & ID REQUIRED', '#0c2038', '#ffffff', '#2cf3ff');
+    addHangingAirportSign(f1Y, 6.2, 0, -11.5, 7.2, 1.2, '← GATE B1 · SKY CLUB  |  GATES A1–A2 →', 'GRAND DUTY-FREE CONCOURSE · TARMAC BAR', '#0c1f36', '#ffffff', '#f2c138');
+    addHangingAirportSign(f1Y, 6.2, 23.0, -10.5, 5.4, 1.0, 'SOL COAST DUTY-FREE', 'LUXURY WATCHES · FRAGRANCE · TAX-FREE', '#1a1526', '#ffe8b8', '#f2c138');
+    addHangingAirportSign(f1Y, 6.2, -24.0, -13.5, 5.2, 1.0, 'TARMAC SUNSET BAR', 'CRAFT COCKTAILS · ESPRESSO · RUNWAY VIEWS', '#1d1824', '#ffffff', '#ff8a3d');
+    addHangingAirportSign(f1Y, 6.2, 44.0, -37.0, 5.2, 1.1, 'GATE A1 · BOARDING', 'FLIGHT SC-101 · LONDON HEATHROW (787)', '#0b223a', '#ffffff', '#2cf3ff');
+    addHangingAirportSign(f1Y, 6.2, 9.0, -37.0, 5.2, 1.1, 'GATE A2 · ON TIME', 'FLIGHT SC-204 · NEW YORK JFK (A321)', '#0b223a', '#ffffff', '#2cf3ff');
+    addHangingAirportSign(f1Y, 6.2, -10.0, -37.0, 5.2, 1.1, 'GATE B1 · FINAL CALL', 'FLIGHT SC-408 · PARIS CDG (787)', '#0b223a', '#ffffff', '#f2c138');
+    addHangingAirportSign(f1Y, 6.2, -39.0, -34.0, 5.8, 1.1, 'SOL COAST SKY CLUB', 'FIRST CLASS & VIP EXECUTIVE LOUNGE', '#161b2a', '#ffe6a8', '#f2c138');
+
+    // Luminous Linear LED Architectural Ceiling Strips (authentic international airport concourse lighting!)
+    const ledCeilingMat = getBasicMat(0xf4f9ff);
+    for (const [lx, ly, lz, lw, ld] of [
+      // Floor 0 Ticketing, Baggage & Customs linear LED troughs
+      [0, 4.49, 10.5, 64, 0.42],
+      [0, 4.49, 0.5, 64, 0.42],
+      [30, 4.49, -11.0, 38, 0.42],
+      [30, 4.49, -21.0, 38, 0.42],
+      [-22, 4.49, -11.0, 52, 0.42],
+      [-22, 4.49, -21.0, 52, 0.42],
+      // Floor 1 TSA, 104m Duty-Free Atrium & North/South Gate Piers linear LED troughs
+      [0, f1Y + 6.13, 10.5, 64, 0.55],
+      [0, f1Y + 6.13, 0.5, 64, 0.55],
+      [0, f1Y + 6.13, -11.5, 96, 0.55],
+      [0, f1Y + 6.13, -20.5, 96, 0.55],
+      [26, f1Y + 6.13, -31.0, 46, 0.52],
+      [26, f1Y + 6.13, -39.0, 46, 0.52],
+      [-26, f1Y + 6.13, -31.0, 46, 0.52],
+      [-26, f1Y + 6.13, -39.0, 46, 0.52],
+    ] as const) {
+      const strip = new THREE.Mesh(new THREE.PlaneGeometry(lw, ld), ledCeilingMat);
+      strip.rotation.x = Math.PI * 0.5;
+      strip.position.set(lx, ly, lz);
+      staticArch.add(strip);
+    }
+
+    // Architectural brushed-steel airport concourse columns on Floor 0 & Floor 1 (cleanly away from walkways)
+    for (const [cx, cz] of [
+      [-16, 12], [16, 12], [-30, -16], [14, -16],
+    ]) {
+      const col0 = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 4.5, 12), poleMat);
+      col0.position.set(cx, 2.25, cz);
+      staticArch.add(col0);
+    }
+    for (const [cx, cz] of [
+      [-32, -20], [-12, -20], [12, -20], [32, -20],
+    ]) {
+      const col1 = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.36, 6.1, 12), poleMat);
+      col1.position.set(cx, f1Y + 3.05, cz);
+      staticArch.add(col1);
+    }
+  }
+
   if (def.id === 'hotel-solaire') {
     const f1Y = getVisualFloorBaseY(1);
     const f2Y = getVisualFloorBaseY(2);
@@ -8454,7 +8578,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
       art.position.set(10.8 + i * 4.0, 2.4, -1.84);
       staticArch.add(frame, art);
     }
-  } else {
+  } else if (def.id === 'wynwood-gallery') {
     // Wynwood Art Gallery — Main Atrium Dual Sculpture Pedestal
     const plinth = new THREE.Mesh(
       new THREE.BoxGeometry(4.6, 1.15, 3.2),
@@ -8826,9 +8950,14 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
         const edz = pWorldZ - venue.def.entranceZ;
         const distSq = edx * edx + edz * edz;
 
-        // Keep architectural exterior shells visible up to scaled building range, while gating dense
-        // indoor GLB props, rigged staff NPCs, and animated fountains by windowPeek setting!
-        const showShell = isActive || distSq < 460 * 460 * gfxBuildingScaleSq;
+        // Keep architectural exterior shells visible up to scaled building range (with an expanded floor for
+        // the 104m Sol Coast International Terminal so it stays solid across the entire airfield & runway!),
+        // while gating dense indoor GLB props, rigged staff NPCs, and animated fountains by windowPeek setting!
+        const shellDistSq =
+          vid === 'airport-terminal'
+            ? Math.max(620 * 620, 460 * 460 * gfxBuildingScaleSq)
+            : 460 * 460 * gfxBuildingScaleSq;
+        const showShell = isActive || distSq < shellDistSq;
         const outdoorPeekDistSq = gfxWindowPeek === 'full' ? 75 * 75 : gfxWindowPeek === 'nearby' ? 42 * 42 : 0;
         const showInside = isActive || (outdoorPeekDistSq > 0 && distSq < outdoorPeekDistSq);
         const outdoorGroundFloorOnly = !isActive && gfxWindowPeek === 'nearby';
