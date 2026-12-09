@@ -2615,7 +2615,8 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     // ── Expressway median barrier, sound walls & landscaped lots (in-city stretch) ──
     {
       const medianSegs: Array<[number, number]> = [
-        [-369, -301], [-459, -391], [-549, -481], [-639, -571], [-1069, -661],
+        [-369, -301], [-459, -391], [-549, -481], [-639, -571], [-978, -661],
+        [-1023, -992], [-1069, -1037], // gaps where trailer-park streets cross the highway
       ];
       const concreteGeos: THREE.BufferGeometry[] = [];
       const capGeos: THREE.BufferGeometry[] = [];
@@ -2680,7 +2681,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         new THREE.BoxGeometry(ER.maxX - ER.minX + 6, 0.08, ER.maxZ - ER.minZ + 6),
         std(0x6fa355, 1.0, 0),
       );
-      estatesGreen.position.set((ER.minX + ER.maxX) / 2, 0.02, (ER.minZ + ER.maxZ) / 2);
+      estatesGreen.position.set((ER.minX + ER.maxX) / 2, -0.05, (ER.minZ + ER.maxZ) / 2);
       estatesGreen.receiveShadow = true;
       town.add(estatesGreen);
       runWall(ER.minX, ER.maxZ, TOWN.estatesGateX - 14, ER.maxZ);
@@ -2878,7 +2879,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         new THREE.BoxGeometry(TR.maxX - TR.minX + 4, 0.08, TR.maxZ - TR.minZ + 4),
         std(0xb3a284, 1.0, 0),
       );
-      gravel.position.set((TR.minX + TR.maxX) / 2, 0.01, (TR.minZ + TR.maxZ) / 2);
+      gravel.position.set((TR.minX + TR.maxX) / 2, -0.05, (TR.minZ + TR.maxZ) / 2);
       gravel.receiveShadow = true;
       town.add(gravel);
 
@@ -2893,6 +2894,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         const mz = (z1 + z2) / 2;
         boxInto(panelGeos, horiz ? len : 0.05, 1.9, horiz ? 0.05 : len, mx, 1.15, mz);
         boxInto(railGeos, horiz ? len : 0.09, 0.09, horiz ? 0.09 : len, mx, 2.12, mz);
+        boxInto(railGeos, horiz ? len : 0.07, 0.07, horiz ? 0.07 : len, mx, 1.12, mz);
         const steps = Math.max(1, Math.round(len / 6));
         for (let i = 0; i <= steps; i++) {
           const px = x1 + ((x2 - x1) * i) / steps;
@@ -2906,7 +2908,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       runFence(TR.minX, TR.minZ, TR.minX, TR.maxZ);
       runFence(TR.maxX, TR.minZ, TR.maxX, TR.maxZ);
       const hwyFenceSegs: Array<[number, number]> = [
-        [TR.minZ, -991], [-979, -1036], [-1024, TR.maxZ],
+        [TR.minZ, -1036], [-1024, -991], [-979, TR.maxZ],
       ];
       for (const [fz1, fz2] of hwyFenceSegs) {
         runFence(-226, fz1, -226, fz2);
@@ -2916,20 +2918,42 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       addMergedGroup(town, railGeos, std(0x9aa4ae, 0.4, 0.8), false, false);
       const panelMat = new THREE.MeshStandardMaterial({
         color: 0xaeb8c0, roughness: 0.35, metalness: 0.75,
-        transparent: true, opacity: 0.34, side: THREE.DoubleSide, depthWrite: false,
+        transparent: true, opacity: 0.48, side: THREE.DoubleSide, depthWrite: false,
       });
       addMergedGroup(town, panelGeos, panelMat, false, false);
 
-      // Entrance sign
+      // Entrance sign (raised clear above vehicle roofs) + swung-open gate doors
       const tSign = makeSign(['SUNSET VILLAGE', 'TRAILER PARK'], 11, 2.4, '#7a5c38', '#fdf6e3');
-      tSign.position.set(TOWN.trailerGateX, 2.9, TR.minZ - 0.7);
+      tSign.position.set(TOWN.trailerGateX, 3.6, TR.minZ - 0.7);
       tSign.rotation.y = Math.PI;
       town.add(tSign);
+      for (const gx of [TOWN.trailerGateX - 13, TOWN.trailerGateX + 13]) {
+        const gp = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 2.5, 8), std(0x8a939c, 0.45, 0.8));
+        gp.position.set(gx, 1.25, TR.minZ);
+        gp.castShadow = true;
+        town.add(gp);
+      }
+      for (const [hingeX, dir] of [[TOWN.trailerGateX - 12, 1], [TOWN.trailerGateX + 12, -1]] as const) {
+        const gatePanel = new THREE.Group();
+        gatePanel.position.set(hingeX, 0, TR.minZ);
+        gatePanel.rotation.y = dir * 0.85; // swung inward into the park
+        const gpMesh = new THREE.Mesh(new THREE.BoxGeometry(11.5, 1.9, 0.05), panelMat);
+        gpMesh.position.set(dir * 5.75, 1.15, 0);
+        gatePanel.add(gpMesh);
+        const gRail = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.09, 0.09), std(0x9aa4ae, 0.4, 0.8));
+        gRail.position.set(dir * 5.75, 2.12, 0);
+        gatePanel.add(gRail);
+        town.add(gatePanel);
+      }
 
       const skirtMat = std(0x565a5e, 0.9, 0.1);
       const roofMat = std(0xd9dcda, 0.55, 0.55);
       const tireMat = std(0x17181a, 0.95, 0);
       const padGeos: THREE.BufferGeometry[] = [];
+      const stripePalette = [0x9c4a38, 0x3f6d8f, 0x5d8a4a, 0xb98a2e];
+      const stripeGeosByColor = new Map<number, THREE.BufferGeometry[]>();
+      const yardGrassGeos: THREE.BufferGeometry[] = [];
+      const yardDirtGeos: THREE.BufferGeometry[] = [];
 
       for (const lot of TRAILER_LOTS) {
         const L = lot.doubleWide ? 15 : 11;
@@ -2943,9 +2967,31 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         const darkGeos: THREE.BufferGeometry[] = [];
         // Skirt + body + flat metal roof with crown strip
         boxInto(darkGeos, L - 0.4, 0.55, W - 0.4, 0, 0.28, 0);
+        boxInto(darkGeos, 0.9, 0.3, 0.06, -L / 4, 0.3, W / 2 - 0.17); // skirt vents
+        boxInto(darkGeos, 0.9, 0.3, 0.06, L / 4, 0.3, W / 2 - 0.17);
         boxInto(bodyGeos, L, 2.05, W, 0, 1.57, 0);
         boxInto(roofGeos, L + 0.25, 0.32, W + 0.35, 0, 2.75, 0);
         boxInto(roofGeos, L - 1.2, 0.22, W * 0.45, 0, 2.98, 0);
+        if (lot.seed % 3 === 0) {
+          // Roof vent + rooftop AC unit
+          cylInto(roofGeos, 0.17, 0.2, 0.42, 10, -L / 4, 3.25, 0);
+          boxInto(roofGeos, 1.3, 0.45, 1.0, L / 4, 3.15, 0);
+        }
+        // Classic side stripes (world-space merged per color)
+        {
+          const stripeColor = stripePalette[lot.seed % stripePalette.length];
+          const list = stripeGeosByColor.get(stripeColor) ?? [];
+          stripeGeosByColor.set(stripeColor, list);
+          for (const sideSign of [1, -1]) {
+            const wz = lot.z + lot.facing * sideSign * (W / 2 + 0.03);
+            boxInto(list, L - 0.8, 0.45, 0.06, lot.x, 1.95, wz);
+            boxInto(list, L - 0.8, 0.18, 0.06, lot.x, 1.55, wz);
+          }
+          // Front-yard ground treatment varies by lot: grass patch or worn dirt
+          const pz = lot.z + lot.facing * (W / 2 + 2.6);
+          if (lot.seed % 3 === 0) boxInto(yardGrassGeos, L * 0.8, 0.07, 3.6, lot.x, 0.035, pz);
+          else if (lot.seed % 3 === 1) boxInto(yardDirtGeos, L * 0.8, 0.07, 3.6, lot.x, 0.035, pz);
+        }
         // Windows + door on the street-facing side (+Z local)
         const winGeos: THREE.BufferGeometry[] = [];
         boxInto(winGeos, 1.5, 0.95, 0.1, -L / 2 + 2.2, 1.85, W / 2 + 0.04);
@@ -2963,6 +3009,30 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         boxInto(porchGeos, 1.4, 0.12, 0.7, L / 2 - 3.6, 0.32, W / 2 + 1.9);
         cylInto(porchGeos, 0.05, 0.05, 2.0, 6, L / 2 - 4.7, 1.6, W / 2 + 1.55);
         cylInto(porchGeos, 0.05, 0.05, 2.0, 6, L / 2 - 2.5, 1.6, W / 2 + 1.55);
+        if (lot.seed % 2 === 0) {
+          // Two porch chairs + side table on the slab
+          for (const cx of [-0.8, 0.7]) {
+            boxInto(porchGeos, 0.52, 0.07, 0.5, L / 2 - 3.6 + cx, 1.05, W / 2 + 0.8);
+            boxInto(porchGeos, 0.52, 0.62, 0.07, L / 2 - 3.6 + cx, 1.36, W / 2 + 0.58);
+            for (const [lx, lz] of [[-0.2, -0.18], [0.2, -0.18], [-0.2, 0.18], [0.2, 0.18]] as const) {
+              boxInto(porchGeos, 0.06, 0.36, 0.06, L / 2 - 3.6 + cx + lx, 0.86, W / 2 + 0.8 + lz);
+            }
+          }
+          cylInto(porchGeos, 0.05, 0.05, 0.55, 8, L / 2 - 3.65, 0.95, W / 2 + 0.85);
+          cylInto(porchGeos, 0.34, 0.34, 0.05, 12, L / 2 - 3.65, 1.24, W / 2 + 0.85);
+        }
+        if (lot.seed % 4 === 0) {
+          // Clothesline with sagging lines behind the unit
+          const lineGeos: THREE.BufferGeometry[] = [];
+          for (const lx of [-3.4, 3.4]) {
+            cylInto(lineGeos, 0.045, 0.045, 1.9, 6, lx, 0.95, -W / 2 - 3.2);
+            boxInto(lineGeos, 0.9, 0.07, 0.07, lx, 1.86, -W / 2 - 3.2);
+          }
+          for (const dy of [0, -0.12, -0.24]) {
+            boxInto(lineGeos, 6.8, 0.03, 0.03, 0, 1.84 + dy, -W / 2 - 3.2 + dy * 0.4);
+          }
+          addMergedGroup(g, lineGeos, std(0x4a4d50, 0.8, 0.3), false, false);
+        }
         if (lot.seed % 2 === 0) {
           // Awning over the door (pitched slab)
           const awn = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.08, 1.9), std(0x9c6b4a, 0.85, 0.05));
@@ -2984,6 +3054,10 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         cylInto(wheelGeos, 0.34, 0.34, 0.22, 12, 1.2, 0.34, W / 2 - 0.18, Math.PI / 2, 0, 0);
         cylInto(wheelGeos, 0.34, 0.34, 0.22, 12, -1.2, 0.34, -W / 2 + 0.18, Math.PI / 2, 0, 0);
         cylInto(wheelGeos, 0.34, 0.34, 0.22, 12, 1.2, 0.34, -W / 2 + 0.18, Math.PI / 2, 0, 0);
+        if (lot.seed % 2 === 1) {
+          // Trash bin beside the porch
+          cylInto(wheelGeos, 0.32, 0.28, 0.85, 10, L / 2 - 5.3, 0.43, W / 2 + 1.1);
+        }
         addMergedGroup(g, wheelGeos, tireMat, false, false);
         // AC unit on the side wall + propane tank for some lots
         const ac = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.9, 0.5), std(0xb9bdc0, 0.6, 0.4));
@@ -3004,6 +3078,92 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         town.add(g);
       }
       addMergedGroup(town, padGeos, std(0xcac4b4, 1.0, 0), false, true);
+      for (const [color, geos] of stripeGeosByColor) {
+        addMergedGroup(town, geos, std(color, 0.45, 0.35), false, false);
+      }
+      addMergedGroup(town, yardGrassGeos, std(0x6d9a4b, 1.0, 0), false, true);
+      addMergedGroup(town, yardDirtGeos, std(0x9a8468, 1.0, 0), false, true);
+
+      // Utility poles with crossarms + sagging wires along the park streets
+      {
+        const poleGeos: THREE.BufferGeometry[] = [];
+        const wireGeos: THREE.BufferGeometry[] = [];
+        const wireSeg = (x1: number, y1: number, z1: number, x2: number, y2: number, z2: number): void => {
+          const len = Math.hypot(x2 - x1, y2 - y1, z2 - z1);
+          const g = new THREE.BoxGeometry(len, 0.035, 0.035);
+          g.rotateZ(Math.atan2(y2 - y1, x2 - x1));
+          g.translate((x1 + x2) / 2, (y1 + y2) / 2, (z1 + z2) / 2);
+          wireGeos.push(g);
+        };
+        const runPoles = (streetZ: number, poleZ: number, step: number): void => {
+          const tops: Array<[number, number]> = [];
+          for (let x = -505; x <= 105; x += step) {
+            if (Math.abs(x + 200) < 24) continue; // highway corridor
+            if ([-450, -310, 10, 70].some((sx) => Math.abs(x - sx) < 7)) continue;
+            cylInto(poleGeos, 0.09, 0.13, 6.4, 8, x, 3.2, poleZ);
+            boxInto(poleGeos, 0.14, 0.16, 2.1, x, 5.9, poleZ);
+            tops.push([x, poleZ]);
+            void streetZ;
+          }
+          for (let i = 0; i + 1 < tops.length; i++) {
+            const [x1, z1] = tops[i];
+            const [x2, z2] = tops[i + 1];
+            if (x2 - x1 > step * 1.8) continue; // don't span the highway gap
+            for (const dz of [-0.85, 0.85]) {
+              const mx = (x1 + x2) / 2;
+              wireSeg(x1, 5.95, z1 + dz, mx, 5.45, z1 + dz);
+              wireSeg(mx, 5.45, z1 + dz, x2, 5.95, z2 + dz);
+            }
+          }
+        };
+        runPoles(-985, -979.5, 42);
+        runPoles(-1030, -1036.5, 56);
+        addMergedGroup(town, poleGeos, std(0x5d4a36, 0.95, 0), true, false);
+        addMergedGroup(town, wireGeos, std(0x24262a, 0.7, 0.3), false, false);
+      }
+
+      // Boxy parked pickup trucks beside a few homes (+ one by the office)
+      {
+        const buildPickup = (x: number, z: number, ry: number, color: number): void => {
+          const pg = new THREE.Group();
+          pg.position.set(x, 0, z);
+          pg.rotation.y = ry;
+          const bodyGeos: THREE.BufferGeometry[] = [];
+          const glassGeos: THREE.BufferGeometry[] = [];
+          const darkGeos: THREE.BufferGeometry[] = [];
+          boxInto(bodyGeos, 1.6, 0.72, 1.85, 2.25, 0.78, 0); // hood
+          boxInto(bodyGeos, 1.7, 1.45, 1.82, 0.55, 1.28, 0); // cab
+          boxInto(bodyGeos, 3.3, 0.55, 1.85, -1.95, 0.88, 0); // bed floor
+          boxInto(bodyGeos, 3.3, 0.62, 0.1, -1.95, 1.35, 0.88); // bed sides
+          boxInto(bodyGeos, 3.3, 0.62, 0.1, -1.95, 1.35, -0.88);
+          boxInto(bodyGeos, 0.1, 0.62, 1.85, -3.55, 1.35, 0); // tailgate
+          boxInto(bodyGeos, 0.12, 0.3, 1.9, -3.62, 0.62, 0); // rear bumper step
+          boxInto(glassGeos, 0.1, 0.62, 1.6, 1.42, 1.62, 0); // windshield
+          boxInto(glassGeos, 1.3, 0.55, 0.08, 0.55, 1.66, 0.93);
+          boxInto(glassGeos, 1.3, 0.55, 0.08, 0.55, 1.66, -0.93);
+          for (const [wx, wz] of [[2.3, 0.95], [2.3, -0.95], [-2.3, 0.95], [-2.3, -0.95]] as const) {
+            cylInto(darkGeos, 0.42, 0.42, 0.28, 12, wx, 0.42, wz, Math.PI / 2, 0, 0);
+          }
+          boxInto(darkGeos, 0.18, 0.32, 1.9, 3.12, 0.55, 0); // front bumper
+          addMergedGroup(pg, bodyGeos, std(color, 0.35, 0.55), true, true);
+          addMergedGroup(pg, glassGeos, glassMat, false, false);
+          addMergedGroup(pg, darkGeos, tireMat, true, false);
+          town.add(pg);
+        };
+        buildPickup(-272, -1046, Math.PI / 2, 0x7a3b2e);
+        const spots = [3, 12, 20];
+        const colors = [0x4a5d7a, 0x8a7a4a, 0x5d6d5a];
+        spots.forEach((idx, i) => {
+          const lot = TRAILER_LOTS[idx];
+          if (!lot) return;
+          buildPickup(
+            lot.x - (lot.doubleWide ? 9.5 : 7.5),
+            lot.z + lot.facing * 4.6,
+            lot.facing > 0 ? 0 : Math.PI,
+            colors[i],
+          );
+        });
+      }
 
       // Park office + playground corner
       {

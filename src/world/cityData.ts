@@ -183,7 +183,7 @@ export interface TrailerLot {
   seed: number;
 }
 
-const TRAILER_COLORS = [0xe8e4da, 0xdfe6e2, 0xe6d9c4, 0xd8e2ea, 0xe9ded2, 0xdde3d5];
+const TRAILER_COLORS = [0xe8e2d2, 0xcfd8c8, 0xdcc7a0, 0xb9cdd6, 0xe3d5c2, 0xc4d2bb];
 
 export const TRAILER_LOTS: TrailerLot[] = (() => {
   const lots: TrailerLot[] = [];
@@ -1835,7 +1835,8 @@ export function createCityBlueprint(): CityBlueprint {
   // guardhouse, mansions, trailers, trailer-park office.
   {
     const medianSegs: Array<[number, number]> = [
-      [-369, -301], [-459, -391], [-549, -481], [-639, -571], [-1069, -661],
+      [-369, -301], [-459, -391], [-549, -481], [-639, -571], [-978, -661],
+      [-1023, -992], [-1069, -1037], // gaps where trailer-park streets cross the highway
     ];
     for (const [mz1, mz2] of medianSegs) {
       colliders.push({ minX: -201, maxX: -199, minZ: mz1, maxZ: mz2, minY: -0.5, maxY: 1.1 });
@@ -1867,7 +1868,7 @@ export function createCityBlueprint(): CityBlueprint {
     // Chain-link fences separating the park sections from the highway corridor
     // (gaps where the park's E-W streets cross to the frontage).
     const hwyFenceSegs: Array<[number, number]> = [
-      [TR.minZ, -991], [-979, -1036], [-1024, TR.maxZ],
+      [TR.minZ, -1036], [-1024, -991], [-979, TR.maxZ],
     ];
     for (const [fz1, fz2] of hwyFenceSegs) {
       colliders.push({ minX: -226.5, maxX: -225.5, minZ: fz1, maxZ: fz2, ...fenceY });

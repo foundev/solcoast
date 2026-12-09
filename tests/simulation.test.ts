@@ -272,6 +272,11 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     const medianHit = runInto(-212, -900, Math.PI / 2); // walk east (+X) into median
     expect(medianHit.x).toBeGreaterThan(-201.6);
     expect(medianHit.x).toBeLessThan(-200.6);
+
+    // The median gaps at trailer-park street crossings (z=-985): eastbound
+    // across the highway corridor and into the park's east section is open.
+    const medianGap = runInto(-212, -985, Math.PI / 2);
+    expect(medianGap.x).toBeGreaterThan(-170);
   });
 
   it('prevents vehicles from driving off into deep ocean water', () => {
