@@ -138,6 +138,23 @@ const SHOTS = [
     interiorId: 'airport-terminal',
     interiorFloor: 1,
   },
+  {
+    name: '19_baggage_feeder_junction.png',
+    label: 'CLOSE-UP 1F Baggage Claim — Seamless Carousel 1 Feeder-to-Oval Junction & Wall Vinyl Curtains',
+    view: [-821.2, 2.35, -501.4, -826.5, 0.72, -506.4, 15.8],
+    interiorId: 'airport-terminal',
+    interiorFloor: 0,
+  },
+  {
+    name: '20_tarmac_belt_loader_cargo.png',
+    label: 'OUTDOOR TARMAC — Gate A1 787 Aft Belly, Mobile Belt-Loader Truck & Covered Baggage Cart Unloading!',
+    view: [-878.0, 4.6, -505.5, -894.0, 1.8, -521.0, 15.8],
+  },
+  {
+    name: '21_baggage_handling_bay.png',
+    label: 'OUTDOOR AIRSIDE — Baggage Handling Bay 1 with Docked Covered Baggage Cart, Worker & Sortation Belt',
+    view: [-849.5, 2.8, -500.0, -835.5, 1.3, -506.5, 15.8],
+  },
 ];
 
 async function waitForServer(url, timeoutMs = 15000) {

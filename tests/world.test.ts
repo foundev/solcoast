@@ -17,6 +17,12 @@ import {
 import { MISSIONS } from '../src/systems/missions';
 import { RESPRAY_BAYS } from '../src/systems/worldActivities';
 import {
+  BAGS_PER_FLIGHT,
+  evaluateAirportSimulation,
+  GATE_SCHEDULES,
+  type FlightBagStage,
+} from '../src/world/airportSimulation';
+import {
   AIRFIELD_BOUNDS,
   AIRFIELD_LAYOUT,
   AVENUE_XS,
@@ -793,5 +799,81 @@ describe('Sol Coast World Blueprint', () => {
     expect(staff.length).toBeGreaterThanOrEqual(15);
     expect(staff.every((n) => !n.hideNameplate)).toBe(true);
     expect(AIRFIELD_LAYOUT.commercialGates.length).toBe(3);
+  });
+
+  it('runs a staggered event-driven airport simulation with active vs. standby carousel periods and end-to-end bag flow', () => {
+    // 1. At t=0: Carousel 1 (Gate A2) is actively delivering bags while Carousel 2 (Gate A1) is STOPPED/STANDBY!
+    const s0 = evaluateAirportSimulation(0);
+    expect(s0.gates.length).toBe(3);
+    expect(GATE_SCHEDULES[0].cycleDurationSec).not.toBe(GATE_SCHEDULES[1].cycleDurationSec);
+    expect(GATE_SCHEDULES[1].cycleDurationSec).not.toBe(GATE_SCHEDULES[2].cycleDurationSec);
+
+    const c1At0 = s0.carousels[0];
+    const c2At0 = s0.carousels[1];
+    expect(c1At0.phase).toBe('CAROUSEL_DELIVERY');
+    expect(c1At0.carouselRunning).toBe(true);
+    expect(c1At0.beaconActive).toBe(true);
+    expect(c1At0.beltSpeed).toBeGreaterThan(0.5);
+
+    expect(c2At0.phase).toBe('ARRIVAL_DEPLANING');
+    expect(c2At0.carouselRunning).toBe(false);
+    expect(c2At0.beaconActive).toBe(false);
+    expect(c2At0.beltSpeed).toBe(0);
+    expect(c2At0.beltLoaderMode).toBe('UNLOADING');
+    expect(c2At0.jetbridgeFlow).toBe('DEPLANING');
+    expect(s0.gates[2].phase).toBe('DEPARTURE_BOARDING');
+    expect(s0.gates[2].jetbridgeFlow).toBe('BOARDING');
+
+    // 2. Over a full 260s window sampled every 1s:
+    //    - Both carousels experience BOTH genuine quiet/stopped periods AND active delivery periods
+    //    - Belt cumulative distance is strictly non-decreasing and completely frozen whenever beltSpeed === 0
+    //    - Every bag on Carousel 1 passes cleanly through the full end-to-end aircraft -> carousel -> exit lifecycle!
+    let c1SawIdle = false;
+    let c1SawActive = false;
+    let c2SawIdle = false;
+    let c2SawActive = false;
+    let prevDist1 = c1At0.beltDistanceM;
+    let prevDist2 = c2At0.beltDistanceM;
+    const bag0Stages = new Set<FlightBagStage>();
+
+    for (let t = 1; t <= 260; t += 1) {
+      const snap = evaluateAirportSimulation(t);
+      const [g1, g2] = snap.carousels;
+      expect(Number.isFinite(g1.beltDistanceM)).toBe(true);
+      expect(Number.isFinite(g2.beltDistanceM)).toBe(true);
+      expect(g1.beltDistanceM).toBeGreaterThanOrEqual(prevDist1 - 1e-6);
+      expect(g2.beltDistanceM).toBeGreaterThanOrEqual(prevDist2 - 1e-6);
+      if (!g1.carouselRunning) expect(g1.beltSpeed).toBe(0);
+      if (!g2.carouselRunning) expect(g2.beltSpeed).toBe(0);
+      prevDist1 = g1.beltDistanceM;
+      prevDist2 = g2.beltDistanceM;
+
+      if (g1.carouselRunning) c1SawActive = true;
+      else c1SawIdle = true;
+      if (g2.carouselRunning) c2SawActive = true;
+      else c2SawIdle = true;
+
+      expect(g1.bags.length).toBe(BAGS_PER_FLIGHT);
+      bag0Stages.add(g1.bags[0].stage);
+    }
+
+    expect(c1SawIdle).toBe(true);
+    expect(c1SawActive).toBe(true);
+    expect(c2SawIdle).toBe(true);
+    expect(c2SawActive).toBe(true);
+    for (const reqStage of [
+      'IN_AIRCRAFT',
+      'ON_BELT_LOADER',
+      'ON_CART',
+      'HANDLER_LIFTING',
+      'BACK_BELT',
+      'FEEDER_BELT',
+      'OVAL_BELT',
+      'PASSENGER_CLAIMING',
+      'PASSENGER_EXITING',
+      'EXITED',
+    ] as const) {
+      expect(bag0Stages.has(reqStage), `bag reached ${reqStage}`).toBe(true);
+    }
   });
 });

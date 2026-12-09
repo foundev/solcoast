@@ -136,6 +136,8 @@ export type InteriorPropKind =
   | 'aviation_airliner'
   | 'aviation_jetbridge'
   | 'aviation_pushback_tug'
+  | 'aviation_belt_loader'
+  | 'aviation_baggage_cart'
   | 'airport_checkin_desk'
   | 'airport_tsa_scanner'
   | 'airport_metal_detector'
@@ -344,6 +346,8 @@ export const INTERIOR_PROP_KINDS: InteriorPropKind[] = [
   'aviation_airliner',
   'aviation_jetbridge',
   'aviation_pushback_tug',
+  'aviation_belt_loader',
+  'aviation_baggage_cart',
   'airport_checkin_desk',
   'airport_tsa_scanner',
   'airport_metal_detector',

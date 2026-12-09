@@ -8,6 +8,10 @@ import {
   type HumanRigController,
 } from '../entities/humanRig';
 import { AIRFIELD_BOUNDS, AIRFIELD_LAYOUT } from './cityData';
+import {
+  BAGS_PER_FLIGHT,
+  evaluateAirportSimulation,
+} from './airportSimulation';
 import { createVariedLuggageMesh } from './luggageVariety';
 
 export const AIRPORT_LANDMARK_BUILDING_IDS = new Set([
@@ -1079,6 +1083,7 @@ export function buildAirportScene(
     avatarRoot: THREE.Object3D;
     bag: THREE.Group | null;
     rig: HumanRigController;
+    gateIdx: number;
     gateX: number;
     gateZ: number;
     phaseOffset: number;
@@ -1096,29 +1101,35 @@ export function buildAirportScene(
     speed: number;
   }
   interface BaggageHandlerUnit {
+    carouselIdx: 0 | 1;
     workerRoot: THREE.Group;
     workerAvatar: THREE.Object3D;
     workerRig: HumanRigController;
     bayZ: number;
-    movingBags: THREE.Group[];
-    carriedBag: THREE.Group | null;
-    phaseOffset: number;
+    /** Exact 8 flight suitcases matching `baggageClaimSystem.ts` seeds for seamless handoff! */
+    flightBags: THREE.Group[];
   }
-  interface TarmacBaggageTrain {
-    trainRoot: THREE.Group;
-    dollyBags: THREE.Group[];
+  interface GateCargoUnit {
+    gateIdx: number;
+    beltLoaderRoot: THREE.Group | null;
+    beltLoaderX: number;
+    beltLoaderZ: number;
+    /** 8 tracked arrival bags (exact same seeds as carousel) + 3 outbound departure bags on boom! */
+    boomBags: THREE.Group[];
+    outboundBoomBags: THREE.Group[];
+    trainRoot: THREE.Group | null;
+    cartBags: THREE.Group[];
     planeX: number;
     planeZ: number;
     bayX: number;
     bayZ: number;
-    phaseOffset: number;
   }
 
   const curbDropoffs: CurbDropoffUnit[] = [];
   const jetbridgeBoarders: JetbridgeBoarder[] = [];
   const curbWalkers: CurbWalker[] = [];
   const baggageHandlers: BaggageHandlerUnit[] = [];
-  const tarmacTrains: TarmacBaggageTrain[] = [];
+  const gateCargoUnits: GateCargoUnit[] = [];
   let lastAnimElapsed = -1;
 
   const attachProps = (propsMap: Map<InteriorPropKind, THREE.Group>) => {
@@ -1242,17 +1253,11 @@ export function buildAirportScene(
         gltfRoot.add(bol);
       }
 
-      // Stationary staging dolly deck next to the sortation belt where ramp handlers lift bags onto the belt!
-      const cartDeck = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.42, 1.55), bagSteelMat);
-      cartDeck.position.set(-836.6, Y + 0.34, bz + 2.45);
-      gltfRoot.add(cartDeck);
-      for (let li = 0; li < 4; li++) {
-        const bag = createVariedLuggageMesh(propsMap, `tarmac-stage-${bi}-${li}`, false);
-        if (!bag) continue;
-        bag.position.set(-837.5 + (li % 2) * 0.95, Y + 0.56, bz + 2.15 + Math.floor(li / 2) * 0.62);
-        bag.rotation.y = li * 0.45 - 0.3;
-        gltfRoot.add(bag);
-      }
+      // Yellow floor docking box marking where the arriving tarmac baggage cart parks beside the belt!
+      const dockStripe = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 2.2), bagHazardMat);
+      dockStripe.rotation.x = -Math.PI * 0.5;
+      dockStripe.position.set(-837.8, Y + 0.03, bz + 2.25);
+      gltfRoot.add(dockStripe);
 
       // Exterior Bay Header Sign above each Airside Baggage Handling Garage Bay (-842.26)
       const infeedTex = createAirfieldSignTexture(`BAGGAGE HANDLING BAY ${bi}`, '#141c28', '#ffffff', '#f2c138', `SORTATION ROOM · CAROUSEL ${bi}`, 512, 96);
@@ -1451,7 +1456,7 @@ export function buildAirportScene(
       });
     }
 
-    // D. 12 Live Boarding Passengers Walking Down the 3 Translucent Glass Jetbridges pulling tilted rolling suitcases!
+    // D. 12 Live Jetbridge Passengers (Deplaning EAST on arrivals, Boarding WEST on departures, QUIET between flights!)
     for (let gi = 0; gi < AIRFIELD_LAYOUT.commercialGates.length; gi++) {
       const gate = AIRFIELD_LAYOUT.commercialGates[gi];
       for (let bi = 0; bi < 4; bi++) {
@@ -1469,106 +1474,177 @@ export function buildAirportScene(
           avatarRoot: clonedPed.scene,
           bag,
           rig,
+          gateIdx: gi,
           gateX: gate.jetbridgeX,
           gateZ: gate.jetbridgeZ,
           phaseOffset: bi * 0.25 + gi * 0.08,
-          speed: 0.045,
+          speed: 0.048,
         });
       }
     }
 
-    // E. 2 LIVE RAMP BAGGAGE HANDLERS inside Baggage Handling Bays 1 & 2 lifting suitcases onto the moving
-    //    back-of-house sortation belts (feeding straight through the wall into Carousels 1 & 2!)
-    //    + 2 LIVE TARMAC BAGGAGE TRACTOR & LOADED DOLLY TRAINS hauling bags from the docked 787 cargo holds!
-    const tugSrc = loadedPropsMap?.get('aviation_pushback_tug') ?? null;
-    const dollySteelMat = new THREE.MeshStandardMaterial({ color: 0x5c6672, roughness: 0.45, metalness: 0.7 });
-    const bayDefs: { bi: number; bayZ: number; planeX: number; planeZ: number; phase: number }[] = [
-      { bi: 1, bayZ: -506.36, planeX: -878.0, planeZ: -492.0, phase: 0.08 },
-      { bi: 2, bayZ: -526.36, planeX: -882.0, planeZ: -535.0, phase: 0.54 },
+    // E. 2 LIVE RAMP BAGGAGE HANDLERS inside Baggage Handling Bays 1 & 2 lifting the exact 8 flight suitcases
+    //    from the docked covered baggage cart onto the back-of-house belt (synced 1:1 with `airportSimulation.ts`!)
+    const bayHandlerDefs: { carouselIdx: 0 | 1; cid: string; bayZ: number; pedVariant: number }[] = [
+      { carouselIdx: 0, cid: 'c1', bayZ: -506.36, pedVariant: 2 },
+      { carouselIdx: 1, cid: 'c2', bayZ: -526.36, pedVariant: 3 },
     ];
-    for (const bd of bayDefs) {
-      // 1. Live Ramp Baggage Handler standing between staging cart and back-of-house sortation conveyor!
-      const clonedWorker = clonePedestrian(bd.bi + 1, 'bellhop');
-      if (clonedWorker) {
-        const wRoot = new THREE.Group();
-        wRoot.add(clonedWorker.scene);
-        const wRig = createHumanRigController(clonedWorker.scene, clonedWorker.animations);
-        wRig.update(0.016, 0, false, true, bd.bi * 1.1);
-        activityRoot.add(wRoot);
+    for (const bd of bayHandlerDefs) {
+      const clonedWorker = clonePedestrian(bd.pedVariant, 'bellhop');
+      if (!clonedWorker) continue;
+      const wRoot = new THREE.Group();
+      wRoot.add(clonedWorker.scene);
+      const wRig = createHumanRigController(clonedWorker.scene, clonedWorker.animations);
+      wRig.update(0.016, 0, false, true, bd.carouselIdx * 1.1);
+      activityRoot.add(wRoot);
 
-        const movingBags: THREE.Group[] = [];
-        if (loadedPropsMap) {
-          for (let mi = 0; mi < 4; mi++) {
-            const mb = createVariedLuggageMesh(loadedPropsMap, `handler-belt-${bd.bi}-${mi}`, false);
-            if (!mb) continue;
-            activityRoot.add(mb);
-            movingBags.push(mb);
-          }
+      const flightBags: THREE.Group[] = [];
+      if (loadedPropsMap) {
+        for (let bi = 0; bi < BAGS_PER_FLIGHT; bi++) {
+          // Exact same seed key as `baggageClaimSystem.ts` so the SAME suitcase travels from plane -> bay -> carousel!
+          const fb = createVariedLuggageMesh(loadedPropsMap, `flight-carousel-${bd.cid}-bag-${bi}`, false);
+          if (!fb) continue;
+          fb.visible = false;
+          activityRoot.add(fb);
+          flightBags.push(fb);
         }
-        const carriedBag = loadedPropsMap
-          ? createVariedLuggageMesh(loadedPropsMap, `handler-carry-${bd.bi}`, false)
-          : null;
-        if (carriedBag) activityRoot.add(carriedBag);
+      }
+      baggageHandlers.push({
+        carouselIdx: bd.carouselIdx,
+        workerRoot: wRoot,
+        workerAvatar: clonedWorker.scene,
+        workerRig: wRig,
+        bayZ: bd.bayZ,
+        flightBags,
+      });
+    }
 
-        baggageHandlers.push({
-          workerRoot: wRoot,
-          workerAvatar: clonedWorker.scene,
-          workerRig: wRig,
-          bayZ: bd.bayZ,
-          movingBags,
-          carriedBag,
-          phaseOffset: bd.phase,
+    // F. 3 MOBILE BELT-LOADER TRUCKS + 3 COVERED BAGGAGE CART TRAINS servicing Gates A1, A2 & B1!
+    //    Unloads actual suitcases DOWN the inclined belt loader from each 787's aft cargo hold onto the
+    //    covered baggage cart -> tractor hauls the full cart straight into Baggage Handling Bay 1 or 2!
+    const tugSrc = loadedPropsMap?.get('aviation_pushback_tug') ?? null;
+    const beltLoaderSrc = loadedPropsMap?.get('aviation_belt_loader') ?? null;
+    const bagCartSrc = loadedPropsMap?.get('aviation_baggage_cart') ?? null;
+
+    const gateRouteTargets: { bayX: number; bayZ: number; seedPrefix: string }[] = [
+      { bayX: -841.8, bayZ: -526.36 + 2.25, seedPrefix: 'flight-carousel-c2' }, // Gate A1 -> Bay 2 (Carousel 2)
+      { bayX: -841.8, bayZ: -506.36 + 2.25, seedPrefix: 'flight-carousel-c1' }, // Gate A2 -> Bay 1 (Carousel 1)
+      { bayX: -846.0, bayZ: -449.5,         seedPrefix: 'flight-gate-b1' },     // Gate B1 -> South Cargo Bay
+    ];
+
+    for (let gi = 0; gi < AIRFIELD_LAYOUT.commercialGates.length; gi++) {
+      const gate = AIRFIELD_LAYOUT.commercialGates[gi];
+      const target = gateRouteTargets[gi];
+      // Park Belt-Loader Truck cleanly behind the wing trailing edge, kissing the 787 starboard aft belly cargo door!
+      const blX = gate.airlinerX - 11.2 * gate.scale;
+      const blZ = gate.airlinerZ + 2.35 * gate.scale + 3.65;
+      let beltLoaderRoot: THREE.Group | null = null;
+      if (beltLoaderSrc) {
+        beltLoaderRoot = beltLoaderSrc.clone(true);
+        beltLoaderRoot.position.set(blX, Y + 0.02, blZ);
+        beltLoaderRoot.rotation.y = 0; // -Z nose (elevated conveyor tip) kisses the 787 aft belly cargo door!
+        beltLoaderRoot.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.castShadow = true;
+            obj.receiveShadow = true;
+          }
         });
+        activityRoot.add(beltLoaderRoot);
       }
 
-      // 2. Live Tarmac Baggage Tractor + Loaded Luggage Dolly hauling bags from the docked 787 belly -> Handling Bay!
-      if (tugSrc) {
-        const trainRoot = new THREE.Group();
-        const tug = tugSrc.clone(true);
-        tug.scale.setScalar(0.76);
-        trainRoot.add(tug);
-        // Towed baggage dolly trailer trailing behind the tug (-Z is forward, so trailer sits at +Z = +3.6m!)
-        const trailer = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.42, 2.7), dollySteelMat);
-        trailer.position.set(0, 0.34, 3.6);
-        const hitch = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.10, 1.1), dollySteelMat);
-        hitch.position.set(0, 0.28, 1.9);
-        trainRoot.add(trailer, hitch);
+      // Tracked arrival suitcases riding DOWN the belt loader boom + outbound suitcases riding UP during boarding!
+      const boomBags: THREE.Group[] = [];
+      const outboundBoomBags: THREE.Group[] = [];
+      if (loadedPropsMap) {
+        for (let bi = 0; bi < BAGS_PER_FLIGHT; bi++) {
+          const bb = createVariedLuggageMesh(loadedPropsMap, `${target.seedPrefix}-bag-${bi}`, false);
+          if (!bb) continue;
+          bb.visible = false;
+          activityRoot.add(bb);
+          boomBags.push(bb);
+        }
+        for (let oi = 0; oi < 3; oi++) {
+          const ob = createVariedLuggageMesh(loadedPropsMap, `outbound-${gate.gateLabel}-${oi}`, false);
+          if (!ob) continue;
+          ob.visible = false;
+          activityRoot.add(ob);
+          outboundBoomBags.push(ob);
+        }
+      }
 
-        const dollyBags: THREE.Group[] = [];
+      // Live Tarmac Baggage Tractor + Covered Airport Baggage Cart (`aviation_baggage_cart.glb`)!
+      let trainRoot: THREE.Group | null = null;
+      const cartBags: THREE.Group[] = [];
+      if (tugSrc) {
+        trainRoot = new THREE.Group();
+        const tug = tugSrc.clone(true);
+        tug.scale.setScalar(0.74);
+        trainRoot.add(tug);
+
+        const cartZ = 5.65;
+        if (bagCartSrc) {
+          const cart = bagCartSrc.clone(true);
+          // Positioned cleanly behind the tug (+Z = +5.65m) so its A-frame towbar eye hitches right to the rear pintle!
+          cart.position.set(0, 0, cartZ);
+          cart.traverse((obj) => {
+            if (obj instanceof THREE.Mesh) {
+              obj.castShadow = true;
+              obj.receiveShadow = true;
+            }
+          });
+          trainRoot.add(cart);
+        }
+
         if (loadedPropsMap) {
-          for (let di = 0; di < 6; di++) {
-            const db = createVariedLuggageMesh(loadedPropsMap, `train-${bd.bi}-bag-${di}`, false);
-            if (!db) continue;
-            db.position.set(-0.34 + (di % 2) * 0.68, 0.56, 2.65 + Math.floor(di / 2) * 0.88);
-            db.rotation.y = di * 0.35 - 0.2;
-            trainRoot.add(db);
-            dollyBags.push(db);
+          // Stack the exact 8 flight suitcases neatly in 2 rows × 2 tiers strictly INSIDE the open-sided covered cart!
+          for (let bi = 0; bi < BAGS_PER_FLIGHT; bi++) {
+            const cb = createVariedLuggageMesh(loadedPropsMap, `${target.seedPrefix}-bag-${bi}`, false);
+            if (!cb) continue;
+            const col = bi % 2;
+            const row = Math.floor(bi / 2);
+            const tierY = row >= 2 ? 0.94 : 0.52;
+            const zRow = cartZ - 0.58 + (row % 2) * 1.16;
+            cb.position.set(-0.32 + col * 0.64, tierY, zRow);
+            cb.rotation.y = (bi % 3 - 1) * 0.16;
+            cb.visible = false;
+            trainRoot.add(cb);
+            cartBags.push(cb);
           }
         }
         activityRoot.add(trainRoot);
-        tarmacTrains.push({
-          trainRoot,
-          dollyBags,
-          planeX: bd.planeX,
-          planeZ: bd.planeZ,
-          bayX: -844.5,
-          bayZ: bd.bayZ + 1.4,
-          phaseOffset: bd.phase,
-        });
       }
+
+      gateCargoUnits.push({
+        gateIdx: gi,
+        beltLoaderRoot,
+        beltLoaderX: blX,
+        beltLoaderZ: blZ,
+        boomBags,
+        outboundBoomBags,
+        trainRoot,
+        cartBags,
+        planeX: blX + 6.4,
+        planeZ: blZ + 4.35,
+        bayX: target.bayX,
+        bayZ: target.bayZ,
+      });
     }
 
-    // Immediately position every dynamic airport entity at elapsed=0 so initial screenshots show full activity!
+    // Immediately position every dynamic airport entity at elapsed=0 so initial screenshots reflect exact sim state!
     updateDynamicActivity(0, 0.016);
   };
 
   const updateDynamicActivity = (elapsed: number, dt: number) => {
     const safeDt = Math.min(0.05, Math.max(0.004, dt));
+    const sim = evaluateAirportSimulation(elapsed);
 
-    // 1. Update 6 Curbside Drop-Off / Pick-Up Taxis & Disembarking/Boarding Passengers
-    const cycleSec = 36.0;
+    // 1. Update 6 Curbside Drop-Off / Pick-Up Taxis & Friends' Cars on staggered non-synced periods!
+    //    Each curb bay runs on its own distinct period (37s..59s) so cars never form an artificial synced loop,
+    //    and arrival pickup waves stay busiest when flights are actively discharging bags!
+    const curbPeriods = [39.0, 47.0, 43.0, 53.0, 41.0, 57.0];
     for (let i = 0; i < curbDropoffs.length; i++) {
       const u = curbDropoffs[i];
+      const cycleSec = curbPeriods[i % curbPeriods.length];
       const t = ((elapsed / cycleSec) + u.phaseOffset) % 1.0;
       const startZ = -325.0;
       const endZ = -562.0;
@@ -1755,101 +1831,157 @@ export function buildAirportScene(
       }
     }
 
-    // 3. Update 12 Live Boarding Passengers walking WEST down the 3 Translucent Glass Jetbridges!
+    // 3. Update 12 Live Jetbridge Passengers driven by real Gate Turnaround state:
+    //    - DEPLANING: Arriving travelers walk EAST (plane -> terminal)
+    //    - BOARDING: Departing travelers walk WEST (terminal -> plane)
+    //    - NONE: Jetbridge is genuinely quiet/empty between flights!
     for (let i = 0; i < jetbridgeBoarders.length; i++) {
       const b = jetbridgeBoarders[i];
+      const gateSim = sim.gates[b.gateIdx];
+      if (!gateSim || gateSim.jetbridgeFlow === 'NONE') {
+        b.root.visible = false;
+        continue;
+      }
+      b.root.visible = true;
       const p = (elapsed * b.speed + b.phaseOffset) % 1.0;
-      const bx = b.gateX - 2.6 - p * 17.2; // Walks from Terminal Rotunda (-2.6) -> Aircraft L1 Door (-19.8)!
-      b.root.position.set(bx, Y + 5.34, b.gateZ);
-      b.root.rotation.y = Math.PI * 0.5; // Facing West (-X) straight into the wide-body 787!
+      if (gateSim.jetbridgeFlow === 'DEPLANING') {
+        // Walk EAST (+X) from Aircraft L1 Door (-19.8) -> Terminal Rotunda (-2.6)!
+        const bx = b.gateX - 19.8 + p * 17.2;
+        b.root.position.set(bx, Y + 5.34, b.gateZ);
+        b.root.rotation.y = -Math.PI * 0.5; // -Z forward points +X (East into terminal!)
+      } else {
+        // Walk WEST (-X) from Terminal Rotunda (-2.6) -> Aircraft L1 Door (-19.8)!
+        const bx = b.gateX - 2.6 - p * 17.2;
+        b.root.position.set(bx, Y + 5.34, b.gateZ);
+        b.root.rotation.y = Math.PI * 0.5; // -Z forward points -X (West into 787!)
+      }
       b.rig.update(safeDt, 2.1, false, true, elapsed + i * 0.8);
       if (b.bag) {
         applyLuggagePullPose(b.avatarRoot, b.bag, true, elapsed + i * 0.8, false);
       }
     }
 
-    // 4. Update 2 Live Ramp Baggage Handlers lifting suitcases from the dolly onto the moving back-of-house belt!
-    const feedSpeed = 0.92;
+    // 4. Update 2 Live Ramp Baggage Handlers inside Baggage Handling Bays 1 & 2 (synced 1:1 with Carousel 1 & 2!)
+    //    Each bag lifted off the docked covered cart moves seamlessly onto the back-of-house belt (-837.4 -> -830.0)
+    //    and hands off at exact wall-entry timing directly into `baggageClaimSystem.ts`!
     const backBeltLen = 7.4; // -837.4 -> -830.0 (straight through the wall into Baggage Claim!)
     for (let i = 0; i < baggageHandlers.length; i++) {
       const h = baggageHandlers[i];
-      // Move the 4 back-of-house bags smoothly eastward into the Baggage Claim wall portal!
-      for (let bi = 0; bi < h.movingBags.length; bi++) {
-        const mb = h.movingBags[bi];
-        const bp = ((elapsed * feedSpeed) / backBeltLen + bi / h.movingBags.length + h.phaseOffset) % 1.0;
-        mb.position.set(-837.4 + bp * backBeltLen, Y + 0.66, h.bayZ);
-        mb.rotation.set(Math.PI * 0.5, 0.1 * (bi - 1), 0, 'YXZ');
-      }
-      // Worker cycles between staging cart (z = bayZ + 1.55) -> turning -> placing suitcase onto belt (z = bayZ + 0.85)!
-      const cycle = ((elapsed / 4.2) + h.phaseOffset) % 1.0;
-      const wx = -836.6;
-      if (cycle < 0.45) {
-        const p = cycle / 0.45;
-        const wz = h.bayZ + 1.48 - p * 0.52;
-        h.workerRoot.position.set(wx, Y, wz);
-        h.workerRoot.rotation.y = p < 0.25 ? Math.PI : 0; // Face cart (+Z), then turn toward belt (-Z)
-        h.workerRig.update(safeDt, 1.4, false, true, elapsed + i);
-        applyLuggageLiftPose(h.workerAvatar, Math.sin(p * Math.PI) * 0.92);
-        if (h.carriedBag) {
-          h.carriedBag.visible = true;
-          const arcY = Y + 0.68 + Math.sin(p * Math.PI) * 0.32;
-          h.carriedBag.position.set(wx, arcY, h.bayZ + 1.95 - p * 1.95);
-          h.carriedBag.rotation.set(Math.PI * 0.5 * p, 0, 0, 'YXZ');
+      const gateSim = sim.carousels[h.carouselIdx];
+      const wx = -836.3;
+
+      // Position any of the 8 flight bags currently in HANDLER_LIFTING or BACK_BELT stage!
+      for (let bi = 0; bi < h.flightBags.length; bi++) {
+        const fb = h.flightBags[bi];
+        const bs = gateSim.bags[bi];
+        if (!bs) {
+          fb.visible = false;
+          continue;
         }
-      } else {
-        const p = (cycle - 0.45) / 0.55;
-        const wz = h.bayZ + 0.96 + p * 0.52;
+        if (bs.stage === 'HANDLER_LIFTING') {
+          const p = bs.stageProgress;
+          fb.visible = true;
+          const arcY = Y + 0.66 + Math.sin(p * Math.PI) * 0.34;
+          fb.position.set(wx, arcY, h.bayZ + 2.15 - p * 2.15);
+          fb.rotation.set(Math.PI * 0.5 * p, 0, 0, 'YXZ');
+        } else if (bs.stage === 'BACK_BELT') {
+          fb.visible = true;
+          fb.position.set(-837.4 + bs.stageProgress * backBeltLen, Y + 0.66, h.bayZ);
+          fb.rotation.set(Math.PI * 0.5, (((bi * 37) % 11) - 5) * 0.05, 0, 'YXZ');
+        } else {
+          fb.visible = false;
+        }
+      }
+
+      // Animate Bay Ramp Worker: actively lifting off docked cart vs. standing calmly on standby!
+      if (gateSim.handlerActiveBagIdx >= 0) {
+        const p = gateSim.handlerLiftProgress;
+        const wz = h.bayZ + 1.50 - p * 0.56;
         h.workerRoot.position.set(wx, Y, wz);
-        h.workerRoot.rotation.y = Math.PI; // Walk +Z back to staging dolly
-        h.workerRig.update(safeDt, 1.3, false, true, elapsed + i);
-        if (h.carriedBag) h.carriedBag.visible = false;
+        h.workerRoot.rotation.y = p < 0.25 ? Math.PI : 0; // Face docked cart (+Z), turn to belt (-Z)
+        h.workerRig.update(safeDt, 1.5, false, true, elapsed + i);
+        applyLuggageLiftPose(h.workerAvatar, Math.sin(p * Math.PI) * 0.92);
+      } else if (gateSim.tugState === 'UNLOADING_AT_BAY') {
+        // Walking back toward the docked covered baggage cart for the next suitcase!
+        h.workerRoot.position.set(wx, Y, h.bayZ + 1.48);
+        h.workerRoot.rotation.y = Math.PI;
+        h.workerRig.update(safeDt, 0.9, false, true, elapsed + i);
+      } else {
+        // Calm standby posture beside the stopped sortation belt between flights
+        h.workerRoot.position.set(wx - 0.8, Y, h.bayZ + 1.35);
+        h.workerRoot.rotation.y = -Math.PI * 0.35 + Math.sin(elapsed * 0.7 + i) * 0.15;
+        h.workerRig.update(safeDt, 0, false, true, elapsed + i);
       }
     }
 
-    // 5. Update 2 Live Tarmac Baggage Tractor Trains hauling loaded luggage dollies from the 787 belly -> Handling Bays!
-    const trainCycle = 28.0;
-    for (let i = 0; i < tarmacTrains.length; i++) {
-      const tr = tarmacTrains[i];
-      const t = ((elapsed / trainCycle) + tr.phaseOffset) % 1.0;
-      let tx = tr.planeX;
-      let tz = tr.planeZ;
-      let tyaw = -Math.PI * 0.5;
-      let bagsLoaded = true;
+    // 5. Update 3 Mobile Belt-Loader Trucks & Covered Baggage Cart Trains across Gates A1, A2 & B1!
+    const boomPitchRad = Math.atan2(2.68 - 0.82, 3.55 - (-3.30)); // ~15.2 deg matching aviation_belt_loader.glb
+    for (let i = 0; i < gateCargoUnits.length; i++) {
+      const cu = gateCargoUnits[i];
+      const gateSim = sim.gates[cu.gateIdx];
+      if (!gateSim) continue;
 
-      if (t < 0.16) {
-        // Parked alongside docked 787 cargo belly loading luggage
-        tx = tr.planeX;
-        tz = tr.planeZ;
-        tyaw = -Math.PI * 0.5;
-        bagsLoaded = t > 0.05;
-      } else if (t < 0.48) {
-        // Driving East from the 787 across the apron straight into Baggage Handling Bay!
-        const p = (t - 0.16) / 0.32;
-        const ease = p * p * (3 - 2 * p);
-        tx = tr.planeX + (tr.bayX - tr.planeX) * ease;
-        tz = tr.planeZ + (tr.bayZ - tr.planeZ) * ease;
-        tyaw = Math.atan2(-(tr.bayX - tr.planeX), -(tr.bayZ - tr.planeZ));
-        bagsLoaded = true;
-      } else if (t < 0.68) {
-        // Stopped at Baggage Handling Bay unloading suitcases for the ramp handlers!
-        tx = tr.bayX;
-        tz = tr.bayZ;
-        tyaw = -Math.PI * 0.5;
-        bagsLoaded = t < 0.60;
-      } else {
-        // Returning empty back to the wide-body 787 cargo hold for the next load!
-        const p = (t - 0.68) / 0.32;
-        const ease = p * p * (3 - 2 * p);
-        tx = tr.bayX + (tr.planeX - tr.bayX) * ease;
-        tz = tr.bayZ + (tr.planeZ - tr.bayZ) * ease;
-        tyaw = Math.atan2(-(tr.planeX - tr.bayX), -(tr.planeZ - tr.bayZ));
-        bagsLoaded = false;
+      // A. Animate suitcases sliding DOWN the inclined belt loader (on Arrivals) or UP (on Departures)!
+      for (let bi = 0; bi < cu.boomBags.length; bi++) {
+        const bb = cu.boomBags[bi];
+        const bs = gateSim.bags[bi];
+        if (gateSim.beltLoaderMode === 'UNLOADING' && bs && bs.stage === 'ON_BELT_LOADER') {
+          const p = bs.stageProgress; // 0 = upper 787 cargo door, 1 = lower rear end beside baggage cart!
+          const localZ = -3.45 + p * 6.65; // -Z is up-ramp aircraft nose, +Z is lower cart loading tail
+          const localY = 2.74 - p * (2.68 - 0.82);
+          bb.visible = true;
+          bb.position.set(cu.beltLoaderX - 0.34, Y + localY, cu.beltLoaderZ + localZ);
+          bb.rotation.set(Math.PI * 0.5 + boomPitchRad, 0, 0, 'YXZ');
+        } else {
+          bb.visible = false;
+        }
+      }
+      for (let oi = 0; oi < cu.outboundBoomBags.length; oi++) {
+        const ob = cu.outboundBoomBags[oi];
+        if (gateSim.beltLoaderMode === 'LOADING') {
+          // Outbound checked suitcases riding UP from baggage cart into the 787 aft belly!
+          const p = ((elapsed * 0.28) + oi / cu.outboundBoomBags.length) % 1.0;
+          const localZ = 3.20 - p * 6.65;
+          const localY = 0.88 + p * (2.68 - 0.82);
+          ob.visible = true;
+          ob.position.set(cu.beltLoaderX - 0.34, Y + localY, cu.beltLoaderZ + localZ);
+          ob.rotation.set(Math.PI * 0.5 + boomPitchRad, 0, 0, 'YXZ');
+        } else {
+          ob.visible = false;
+        }
       }
 
-      tr.trainRoot.position.set(tx, Y + 0.03, tz);
-      tr.trainRoot.rotation.y = tyaw;
-      for (let di = 0; di < tr.dollyBags.length; di++) {
-        tr.dollyBags[di].visible = bagsLoaded;
+      // B. Position Tarmac Baggage Tractor + Covered Baggage Cart along exact aircraft <-> Handling Bay route!
+      if (cu.trainRoot) {
+        const p = gateSim.tugRouteProgress;
+        const ease = p * p * (3 - 2 * p);
+        const tx = cu.planeX + (cu.bayX - cu.planeX) * ease;
+        const tz = cu.planeZ + (cu.bayZ - cu.planeZ) * ease;
+        let tyaw = -Math.PI * 0.5; // Default nose-East (+X)
+        if (gateSim.tugState === 'DRIVING_TO_BAY') {
+          tyaw = Math.atan2(-(cu.bayX - cu.planeX), -(cu.bayZ - cu.planeZ));
+        } else if (gateSim.tugState === 'RETURNING_EMPTY' || gateSim.tugState === 'HAULING_OUTBOUND') {
+          tyaw = Math.atan2(-(cu.planeX - cu.bayX), -(cu.planeZ - cu.bayZ));
+        } else if (gateSim.tugState === 'UNLOADING_AT_BAY') {
+          // Backed cleanly into Handling Bay (nose West toward apron, covered cart parked right beside Bay worker!)
+          tyaw = Math.PI * 0.5;
+        } else {
+          tyaw = -Math.PI * 0.5; // Parked alongside belt loader rear loading tail!
+        }
+
+        cu.trainRoot.position.set(tx, Y + 0.03, tz);
+        cu.trainRoot.rotation.y = tyaw;
+
+        // Show exact individual suitcases currently on the covered baggage cart!
+        for (let bi = 0; bi < cu.cartBags.length; bi++) {
+          const cb = cu.cartBags[bi];
+          if (gateSim.phase === 'DEPARTURE_BOARDING') {
+            cb.visible = bi < gateSim.bagsOnCart;
+          } else {
+            const bs = gateSim.bags[bi];
+            cb.visible = Boolean(bs && bs.stage === 'ON_CART');
+          }
+        }
       }
     }
   };

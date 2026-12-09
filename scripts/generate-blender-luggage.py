@@ -26,6 +26,7 @@ Then Draco-compress:
 import math
 import os
 import bpy
+import bmesh
 
 OUT_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "public", "assets", "props")
@@ -317,136 +318,274 @@ def build_12_compact_dome():
     ground_and_export("luggage_compact_dome.glb")
 
 
-# 13. Photorealistic Modern International Airport Inclined-Pallet Baggage Claim Carousel
-#     - ZERO baked static bags (all bags are live, individually varied 3D suitcases animated at runtime!)
-#     - Sleek brushed-stainless oval chassis, LED under-lip strip, sloped black ribbed pallet track,
-#       low streamlined center island, slender dual-post overhead flight status display, amber safety beacon,
-#       AND full enclosed airside Baggage Feed Tunnel + Split Rubber Strip Curtains + Sloped Slide Chute
-#       extending cleanly to local +X = +10.45m (bolting flush into the Baggage Claim West Airside Wall!).
+def add_prism_2d(name, pts_2d, z0, z1, mat, bevel=0.0):
+    """Creates a clean, manifold, non-overlapping extruded 3D prism from a CCW 2D polygon."""
+    bm = bmesh.new()
+    bot_verts = [bm.verts.new((x, y, z0)) for (x, y) in pts_2d]
+    top_verts = [bm.verts.new((x, y, z1)) for (x, y) in pts_2d]
+    n = len(pts_2d)
+    bm.faces.new(list(reversed(bot_verts)))
+    bm.faces.new(top_verts)
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new([bot_verts[i], bot_verts[j], top_verts[j], top_verts[i]])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.collection.objects.link(obj)
+    obj.data.materials.append(mat)
+    if bevel > 0:
+        mod = obj.modifiers.new(name="Bevel", type="BEVEL")
+        mod.width = bevel
+        mod.segments = 2
+        mod.limit_method = "ANGLE"
+        mod.angle_limit = math.radians(32)
+    for p in obj.data.polygons:
+        p.use_smooth = True
+    return obj
+
+
+def make_carousel_with_feeder_outline(R, y_inner, x_wall=10.44, x_straight=3.20, segs_arc=24):
+    """
+    Returns ONE single continuous CCW 2D polygon combining:
+      - The full oval carousel (straight X = -x_straight..+x_straight, radius R)
+      - The flush tangential floor-level feeder belt along Y in [-R, y_inner] up to x_wall
+    Because the west curved arc terminates cleanly at the exact intersection point
+    (x_cut = x_straight + sqrt(R^2 - y_inner^2), y_inner) and the outer flank runs
+    straight along Y = -R from -x_straight to +x_wall, there is ZERO overlap or clipping!
+    """
+    pts = []
+    # 1. Outer south/east straight edge all the way to the airside wall portal
+    pts.append((-x_straight, -R))
+    pts.append((x_wall, -R))
+    # 2. Airside wall end of feeder & inner flank stopping cleanly at exact rim intersection
+    pts.append((x_wall, y_inner))
+    ang_cut = math.asin(max(-0.999, min(0.999, y_inner / R)))
+    # 3. West semicircular arc from ang_cut -> +PI/2 (smoothly wrapping around the nose!)
+    west_steps = max(12, int(segs_arc * ((math.pi * 0.5 - ang_cut) / math.pi)))
+    for i in range(west_steps + 1):
+        a = ang_cut + (math.pi * 0.5 - ang_cut) * (i / west_steps)
+        pts.append((x_straight + math.cos(a) * R, math.sin(a) * R))
+    # 4. North straight edge back to east end & full east semicircle (+PI/2 -> +3*PI/2)
+    for i in range(segs_arc):
+        a = math.pi * 0.5 + math.pi * (i / segs_arc)
+        pts.append((-x_straight + math.cos(a) * R, math.sin(a) * R))
+    return pts
+
+
+# 13. Photorealistic Modern International Airport Flat-Plate Baggage Claim Carousel
+#     - Unified bmesh footprint joining the oval carousel + floor-level tangential feeder seamlessly
+#       with ZERO overlapping skirts, guardrails, or track penetration!
+#     - ZERO static baked bags or frozen cleats (driven live by airportSimulation + baggageClaimSystem!)
 def build_upgraded_baggage_carousel():
     clear_scene()
     steel = make_mat("Carousel_Steel", (0.78, 0.82, 0.86), roughness=0.24, metallic=0.86)
-    steel_dark = make_mat("Carousel_SteelDark", (0.28, 0.32, 0.38), roughness=0.34, metallic=0.78)
+    steel_dark = make_mat("Carousel_SteelDark", (0.24, 0.28, 0.34), roughness=0.38, metallic=0.76)
     rubber_slat = make_mat("Carousel_Slat", (0.10, 0.11, 0.13), roughness=0.80, metallic=0.14)
     curtain_mat = make_mat("Carousel_Curtain", (0.06, 0.07, 0.09), roughness=0.68, metallic=0.05)
     navy_anod = make_mat("Carousel_AnodNavy", (0.09, 0.15, 0.24), roughness=0.32, metallic=0.55)
     chrome = make_mat("Carousel_Chrome", (0.88, 0.90, 0.94), roughness=0.14, metallic=0.95)
-    led_cyan = make_mat("Carousel_LED", (0.18, 0.86, 0.98), roughness=0.2, emission=(0.18, 0.86, 0.98), emission_strength=1.35)
-    screen_glow = make_mat("Carousel_Screen", (0.12, 0.24, 0.42), roughness=0.2, emission=(0.24, 0.62, 0.95), emission_strength=1.15)
-    beacon_amber = make_mat("Carousel_Beacon", (0.98, 0.68, 0.10), roughness=0.2, emission=(0.98, 0.68, 0.10), emission_strength=1.8)
+    led_cyan = make_mat("Carousel_LED", (0.18, 0.86, 0.98), roughness=0.2, emission=(0.18, 0.86, 0.98), emission_strength=1.2)
+    screen_dark = make_mat("Carousel_Screen", (0.06, 0.10, 0.16), roughness=0.22, metallic=0.15)
+    beacon_glass = make_mat("Carousel_BeaconOff", (0.28, 0.19, 0.05), roughness=0.18, metallic=0.12)
     hazard_yel = make_mat("Carousel_Hazard", (0.94, 0.74, 0.12), roughness=0.40, metallic=0.10)
 
-    # ── A. OVAL BASE PLINTH, RECESSED LED STRIP & BRUSHED STAINLESS BUMPER RAIL ──
-    # Straight span X = -3.2..+3.2 (6.4m), End radius R = 1.92m -> total 10.24m × 3.84m
-    # Recessed dark toe-kick plinth
-    add_box("KickStraight", (0, 0, 0.08), (6.4, 3.52, 0.16), steel_dark, bevel=0.015)
-    for sx in (-3.2, 3.2):
-        add_cyl(f"KickEnd_{sx}", (sx, 0, 0.08), 1.76, 0.16, steel_dark, verts=28)
+    # ── A. UNIFIED SEAMLESS OVAL + TANGENTIAL FLOOR FEEDER CHASSIS (ZERO CLIPPING!) ──
+    # 1. Recessed dark toe-kick plinth (Z = 0.00..0.16)
+    kick_pts = make_carousel_with_feeder_outline(R=1.76, y_inner=-0.88, x_wall=10.44)
+    add_prism_2d("CarouselKickUnified", kick_pts, 0.00, 0.16, steel_dark, bevel=0.012)
 
-    # Glowing subtle cyan LED under-glow accent band around toe-kick
-    add_box("LedStraight", (0, 0, 0.175), (6.4, 3.60, 0.03), led_cyan, bevel=0.005)
-    for sx in (-3.2, 3.2):
-        add_cyl(f"LedEnd_{sx}", (sx, 0, 0.175), 1.80, 0.03, led_cyan, verts=28)
+    # 2. Continuous subtle cyan LED accent band wrapping oval & feeder cleanly (Z = 0.16..0.19)
+    led_pts = make_carousel_with_feeder_outline(R=1.80, y_inner=-0.86, x_wall=10.44)
+    add_prism_2d("CarouselLedUnified", led_pts, 0.16, 0.19, led_cyan, bevel=0.004)
 
-    # Brushed stainless-steel sloped outer skirt + chrome baggage bumper lip (y: 0.19..0.46)
-    add_box("SkirtStraight", (0, 0, 0.32), (6.4, 3.80, 0.26), steel, bevel=0.035)
-    for sx in (-3.2, 3.2):
-        add_cyl(f"SkirtEnd_{sx}", (sx, 0, 0.32), 1.90, 0.26, steel, verts=32)
+    # 3. Brushed stainless-steel sloped outer skirt wrapping cleanly around oval & feeder (Z = 0.19..0.46)
+    skirt_pts = make_carousel_with_feeder_outline(R=1.90, y_inner=-0.82, x_wall=10.44)
+    add_prism_2d("CarouselSkirtUnified", skirt_pts, 0.19, 0.46, steel, bevel=0.024)
 
-    # Polished chrome rub-rail guarding the outer lip
-    for sy in (-1.92, 1.92):
-        add_cyl(f"BumperRail_{sy}", (0, sy, 0.43), 0.036, 6.4, chrome, rot=(0, math.pi * 0.5, 0), verts=10)
+    # 4. Flush flat black rubber conveyor track bed across BOTH oval & feeder (Z = 0.46..0.55)
+    track_pts = make_carousel_with_feeder_outline(R=1.83, y_inner=-0.89, x_wall=10.44)
+    add_prism_2d("CarouselTrackUnified", track_pts, 0.46, 0.55, rubber_slat, bevel=0.012)
 
-    # ── B. INCLINED BLACK SLATTED CONVEYOR TRACK BED (y: 0.45..0.56) ──────────
-    add_box("TrackStraight", (0, 0, 0.50), (6.4, 3.66, 0.10), rubber_slat, bevel=0.02)
-    for sx in (-3.2, 3.2):
-        add_cyl(f"TrackEnd_{sx}", (sx, 0, 0.50), 1.83, 0.10, rubber_slat, verts=32)
+    # 5. Polished chrome bumper rub-rails (stop cleanly at exact non-overlapping tangent points!)
+    add_cyl("BumperRail_Pos", (0.0, 1.92, 0.43), 0.034, 6.4, chrome, rot=(0, math.pi * 0.5, 0), verts=10)
+    add_cyl("BumperRail_Neg", (3.425, -1.92, 0.43), 0.034, 13.25, chrome, rot=(0, math.pi * 0.5, 0), verts=10)
 
-    # Sculpted raised ribbed conveyor pallet divider cleats all the way around the oval!
-    for ix in range(-10, 11):
-        cx = ix * 0.30
-        for sy in (-1.36, 1.36):
-            add_box(f"SlatS_{ix}_{sy}", (cx, sy, 0.56), (0.045, 0.94, 0.024), steel_dark, bevel=0.004)
-    for side_x in (-3.2, 3.2):
-        for step in range(9):
-            ang = (-math.pi * 0.5 + (step + 0.5) * (math.pi / 9.0)) if side_x > 0 else (math.pi * 0.5 + (step + 0.5) * (math.pi / 9.0))
-            rx = side_x + math.cos(ang) * 1.36
-            ry = math.sin(ang) * 1.36
-            add_box(f"SlatC_{side_x}_{step}", (rx, ry, 0.56), (0.92, 0.045, 0.024), steel_dark, rot=(0, 0, ang), bevel=0.004)
+    # 6. Feeder low stainless bumper guardrails — strictly OUTSIDE the oval carousel radius!
+    # Outer feeder guardrail (Y = -1.87, X = +3.60..+9.95, smoothly aligned with outer skirt)
+    add_box("FeedGuard_Outer", (6.78, -1.87, 0.59), (6.35, 0.065, 0.16), steel, bevel=0.01)
+    add_cyl("FeedRail_Outer", (6.78, -1.87, 0.68), 0.022, 6.35, chrome, rot=(0, math.pi * 0.5, 0), verts=8)
+    add_cyl("FeedPost_OuterEnd", (3.60, -1.87, 0.59), 0.036, 0.19, chrome, verts=10)
+    # Inner feeder guardrail (Y = -0.84, X = +4.96..+9.95 — ends cleanly OUTSIDE R=1.90 at X=+4.96!)
+    add_box("FeedGuard_Inner", (7.45, -0.84, 0.59), (4.98, 0.065, 0.16), steel, bevel=0.01)
+    add_cyl("FeedRail_Inner", (7.45, -0.84, 0.68), 0.022, 4.98, chrome, rot=(0, math.pi * 0.5, 0), verts=8)
+    add_cyl("FeedPost_InnerEnd", (4.96, -0.84, 0.59), 0.036, 0.19, chrome, verts=10)
 
-    # ── C. SLEEK LOW STREAMLINED STAINLESS CENTER ISLAND & INNER SHROUD ──────
-    # Low brushed-stainless sloped dome shroud (smooth modern airport look — NO clunky giant blue box!)
+    # ── B. SLEEK LOW STREAMLINED STAINLESS CENTER ISLAND & INNER SHROUD ──────
     add_box("InnerShroudS", (0, 0, 0.65), (6.1, 1.66, 0.24), steel, bevel=0.05)
     for sx in (-3.05, 3.05):
         add_cyl(f"InnerShroudE_{sx}", (sx, 0, 0.65), 0.83, 0.24, steel, verts=24)
-    # Dark slate recessed center cap deck with brushed chrome trim ring
     add_box("InnerDeckS", (0, 0, 0.78), (5.8, 1.36, 0.04), steel_dark, bevel=0.015)
     for sx in (-2.9, 2.9):
         add_cyl(f"InnerDeckE_{sx}", (sx, 0, 0.78), 0.68, 0.04, steel_dark, verts=20)
-    # Slim stainless safety guard rail along center island
     for sx in (-2.6, 0.0, 2.6):
         add_cyl(f"CenterPost_{sx}", (sx, 0, 0.96), 0.032, 0.34, chrome, verts=10)
     add_cyl("CenterRailTop", (0, 0, 1.12), 0.026, 5.4, chrome, rot=(0, math.pi * 0.5, 0), verts=10)
 
-    # ── D. SLENDER DUAL-POST OVERHEAD FLIGHT DISPLAY & AMBER WARNING BEACON ──
+    # ── C. SLENDER DUAL-POST OVERHEAD FLIGHT DISPLAY HOUSING & BEACON MAST ───
     for px in (-1.15, 1.15):
         add_cyl(f"DispMast_{px}", (px, 0, 1.82), 0.052, 2.08, chrome, verts=12)
         add_cyl(f"DispFoot_{px}", (px, 0, 0.82), 0.11, 0.06, steel_dark, verts=12)
-    # Ultra-slim anodized dual-sided flight status display monitor housing
     add_box("DispFrame", (0, 0, 2.86), (2.78, 0.18, 0.66), navy_anod, bevel=0.02)
-    add_box("DispScreenF", (0, -0.095, 2.86), (2.56, 0.018, 0.50), screen_glow, bevel=0.004)
-    add_box("DispScreenB", (0,  0.095, 2.86), (2.56, 0.018, 0.50), screen_glow, bevel=0.004)
-    # Amber carousel startup/running safety beacon perched atop north-west mast
+    add_box("DispScreenF", (0, -0.092, 2.86), (2.56, 0.012, 0.50), screen_dark, bevel=0.003)
+    add_box("DispScreenB", (0,  0.092, 2.86), (2.56, 0.012, 0.50), screen_dark, bevel=0.003)
     add_cyl("BeaconBase", (1.15, 0, 3.22), 0.075, 0.08, steel_dark, verts=12)
-    add_cyl("BeaconLens", (1.15, 0, 3.33), 0.068, 0.15, beacon_amber, verts=14)
+    add_cyl("BeaconLens", (1.15, 0, 3.31), 0.062, 0.12, beacon_glass, verts=14)
 
-    # ── E. CLASSIC FLOOR-LEVEL TANGENTIAL BAGGAGE INFEED CONVEYOR & WALL PORTAL ──
-    # Runs along the floor at exact belt height (Z = 0.55m) along Y = -1.36m (tangential to the carousel's
-    # east straight lane!) from the West Airside Wall (X = +10.45m) seamlessly into the oval belt (X = +3.20m)!
-    # Zero overhead obstruction — bags glide flat out through the wall strip curtains directly onto the racetrack!
+    # ── D. FLOOR-STANDING AIRSIDE BAGGAGE WALL PORTAL HOOD & VINYL STRIP CURTAINS ──
     fy = -1.36
-    feeder_x_mid = 6.82  # spans X = +3.20 .. +10.44 (length 7.24m)
-    feeder_len = 7.24
+    add_box("PortalWallL", (10.18, fy - 0.82, 1.02), (0.64, 0.18, 2.04), steel_dark, bevel=0.02)
+    add_box("PortalWallR", (10.18, fy + 0.82, 1.02), (0.64, 0.18, 2.04), steel_dark, bevel=0.02)
+    add_box("PortalHeader", (10.18, fy, 1.92), (0.68, 1.84, 0.28), steel, bevel=0.025)
+    add_box("PortalHazard", (9.83, fy, 1.88), (0.04, 1.68, 0.12), hazard_yel, bevel=0.008)
+    add_box("PortalBackDark", (10.42, fy, 1.18), (0.10, 1.48, 1.26), curtain_mat, bevel=0.01)
 
-    # 1. Floor-mounted brushed-stainless feeder chassis, recessed toe-kick & matching cyan LED accent strip
-    add_box("FeedKick", (feeder_x_mid, fy, 0.08), (feeder_len, 1.18, 0.16), steel_dark, bevel=0.015)
-    add_box("FeedLed", (feeder_x_mid, fy, 0.175), (feeder_len, 1.24, 0.03), led_cyan, bevel=0.005)
-    add_box("FeedSkirt", (feeder_x_mid, fy, 0.32), (feeder_len, 1.42, 0.26), steel, bevel=0.03)
-    # Flat black conveyor belt bed flush with the oval carousel track (Z = 0.50m, top at 0.55m!)
-    add_box("FeedBelt", (feeder_x_mid, fy, 0.50), (feeder_len, 1.22, 0.10), rubber_slat, bevel=0.015)
-    # Brushed-stainless low side bumper guardrails guiding bags cleanly onto the oval belt
-    for dy in (-0.67, 0.67):
-        add_box(f"FeedGuard_{dy}", (feeder_x_mid + 0.35, fy + dy, 0.58), (feeder_len - 0.70, 0.08, 0.18), steel, bevel=0.012)
-        add_cyl(f"FeedRail_{dy}", (feeder_x_mid + 0.35, fy + dy, 0.68), 0.024, feeder_len - 0.70, chrome, rot=(0, math.pi * 0.5, 0), verts=8)
-
-    # 2. Classic Floor-Standing Airside Baggage Wall Portal Hood at X = +10.32m (flush against West Airside Wall!)
-    # Clear 1.18m vertical opening above the belt (Z = 0.56..1.74m) so even tall trunks & stacked bags clear easily!
-    add_box("PortalWallL", (10.20, fy - 0.96, 1.02), (0.68, 0.20, 2.04), steel_dark, bevel=0.02)
-    add_box("PortalWallR", (10.20, fy + 0.96, 1.02), (0.68, 0.20, 2.04), steel_dark, bevel=0.02)
-    add_box("PortalHeader", (10.20, fy, 1.92), (0.72, 2.12, 0.28), steel, bevel=0.025)
-    add_box("PortalHazard", (9.84, fy, 1.88), (0.04, 1.96, 0.12), hazard_yel, bevel=0.008)
-    add_box("PortalBackDark", (10.42, fy, 1.18), (0.12, 1.72, 1.26), curtain_mat, bevel=0.01)
-
-    # 3. 7 Hanging Split Heavy-Duty Black Vinyl Strip Curtains across the wall portal mouth (X = +9.90m)!
     for si in range(7):
-        cy = fy - 0.66 + si * 0.22
-        add_box(f"CurtainStrip_{si}", (9.90, cy, 1.20), (0.028, 0.19, 1.14), curtain_mat, bevel=0.004)
+        cy = fy - 0.54 + si * 0.18
+        add_box(f"CurtainStrip_{si}", (9.90, cy, 1.19), (0.026, 0.155, 1.16), curtain_mat, bevel=0.004)
 
     ground_and_export("airport_baggage_carousel.glb")
 
 
+# 14. Self-Propelled Mobile Airport Cargo Belt-Loader Truck (`aviation_belt_loader.glb`)
+def build_aviation_belt_loader():
+    clear_scene()
+    gse_yel = make_mat("GSE_Yellow", (0.94, 0.72, 0.10), roughness=0.36, metallic=0.14)
+    gse_wht = make_mat("GSE_White", (0.90, 0.92, 0.95), roughness=0.34, metallic=0.10)
+    steel = make_mat("GSE_Steel", (0.72, 0.76, 0.80), roughness=0.30, metallic=0.82)
+    dark_metal = make_mat("GSE_DarkMetal", (0.16, 0.19, 0.23), roughness=0.52, metallic=0.68)
+    rubber = make_mat("GSE_Rubber", (0.09, 0.10, 0.12), roughness=0.84, metallic=0.08)
+    glass = make_mat("GSE_Glass", (0.14, 0.24, 0.34), roughness=0.12, metallic=0.30)
+    beacon = make_mat("GSE_Beacon", (0.98, 0.62, 0.08), roughness=0.2, emission=(0.98, 0.62, 0.08), emission_strength=1.8)
+    headlight = make_mat("GSE_Headlight", (1.0, 0.97, 0.88), roughness=0.15, emission=(1.0, 0.97, 0.88), emission_strength=1.4)
+
+    add_box("ChassisFrame", (0.0, 0.10, 0.56), (1.96, 4.55, 0.42), dark_metal, bevel=0.02)
+    add_box("BodyMain", (0.0, 0.12, 0.86), (2.02, 4.45, 0.48), gse_wht, bevel=0.03)
+    add_box("BodyStripe", (0.0, 0.12, 0.78), (2.05, 4.48, 0.16), gse_yel, bevel=0.01)
+    add_box("FrontBumper", (0.0, 2.38, 0.66), (2.06, 0.16, 0.28), rubber, bevel=0.02)
+    add_box("RearBumper", (0.0, -2.18, 0.66), (2.06, 0.16, 0.28), gse_yel, bevel=0.02)
+
+    for wx in (-0.98, 0.98):
+        for wy in (-1.38, 1.42):
+            add_cyl(f"Tire_{wx}_{wy}", (wx, wy, 0.34), 0.34, 0.26, rubber, rot=(0, math.pi * 0.5, 0), verts=16)
+            add_cyl(f"Rim_{wx}_{wy}", (wx * 1.03, wy, 0.34), 0.18, 0.22, steel, rot=(0, math.pi * 0.5, 0), verts=12)
+
+    for hx in (-0.72, 0.72):
+        add_box(f"Headlight_{hx}", (hx, 2.38, 0.92), (0.24, 0.06, 0.14), headlight, bevel=0.008)
+
+    add_box("CabFloor", (0.58, 1.10, 1.12), (0.82, 1.55, 0.08), dark_metal, bevel=0.01)
+    add_box("CabDash", (0.58, 1.72, 1.38), (0.78, 0.32, 0.46), dark_metal, bevel=0.02)
+    add_box("CabSeatBase", (0.58, 0.74, 1.28), (0.46, 0.44, 0.24), rubber, bevel=0.02)
+    add_box("CabSeatBack", (0.58, 0.54, 1.58), (0.46, 0.12, 0.48), rubber, bevel=0.02)
+    add_cyl("SteerCol", (0.58, 1.48, 1.48), 0.03, 0.46, dark_metal, rot=(math.radians(32), 0, 0), verts=8)
+    add_cyl("SteerWheel", (0.58, 1.36, 1.66), 0.17, 0.03, rubber, rot=(math.radians(58), 0, 0), verts=14)
+    add_box("Windshield", (0.58, 1.84, 1.76), (0.76, 0.04, 0.56), glass, bevel=0.006)
+    for px in (0.22, 0.94):
+        for py in (0.42, 1.84):
+            add_cyl(f"CabPost_{px}_{py}", (px, py, 1.62), 0.028, 1.02, dark_metal, verts=8)
+    add_box("CabRoof", (0.58, 1.13, 2.14), (0.82, 1.52, 0.06), gse_yel, bevel=0.015)
+    add_cyl("CabBeacon", (0.58, 1.13, 2.25), 0.075, 0.14, beacon, verts=12)
+
+    boom_pitch = math.atan2(2.68 - 0.82, 3.55 - (-3.30))
+    boom_len = math.hypot(3.55 - (-3.30), 2.68 - 0.82)
+    boom_mid_y = (-3.30 + 3.55) * 0.5
+    boom_mid_z = (0.82 + 2.68) * 0.5
+    bx = -0.34
+
+    add_box("BoomChassis", (bx, boom_mid_y, boom_mid_z - 0.08), (1.02, boom_len, 0.20), steel, rot=(boom_pitch, 0, 0), bevel=0.018)
+    add_box("BoomBelt", (bx, boom_mid_y, boom_mid_z + 0.04), (0.84, boom_len - 0.10, 0.06), rubber, rot=(boom_pitch, 0, 0), bevel=0.008)
+    for sdx in (-0.48, 0.48):
+        add_box(f"BoomRail_{sdx}", (bx + sdx, boom_mid_y, boom_mid_z + 0.11), (0.07, boom_len - 0.06, 0.18), gse_yel, rot=(boom_pitch, 0, 0), bevel=0.01)
+    add_box("BoomNosePad", (bx, 3.58, 2.68), (1.06, 0.18, 0.26), rubber, rot=(boom_pitch, 0, 0), bevel=0.025)
+    for ki in range(14):
+        f = -0.46 + (ki / 13.0) * 0.92
+        ly = boom_mid_y + f * boom_len * math.cos(boom_pitch)
+        lz = boom_mid_z + f * boom_len * math.sin(boom_pitch) + 0.08
+        add_box(f"BoomCleat_{ki}", (bx, ly, lz), (0.78, 0.04, 0.025), dark_metal, rot=(boom_pitch, 0, 0), bevel=0.004)
+
+    add_box("BoomRearPivot", (bx, -1.65, 1.04), (0.92, 0.28, 0.40), dark_metal, bevel=0.015)
+    for sdx in (-0.34, 0.34):
+        add_cyl(f"HydCyl_{sdx}", (bx + sdx, 1.25, 1.48), 0.065, 1.15, dark_metal, rot=(math.radians(-18), 0, 0), verts=10)
+        add_cyl(f"HydRod_{sdx}", (bx + sdx, 1.42, 1.88), 0.042, 0.72, steel, rot=(math.radians(-18), 0, 0), verts=10)
+
+    ground_and_export("aviation_belt_loader.glb")
+
+
+# 15. Authentic Covered Airport Baggage Dolly Cart (`aviation_baggage_cart.glb`)
+def build_aviation_baggage_cart():
+    clear_scene()
+    galv = make_mat("Cart_Galv", (0.74, 0.78, 0.82), roughness=0.34, metallic=0.80)
+    steel_dark = make_mat("Cart_Dark", (0.18, 0.21, 0.26), roughness=0.52, metallic=0.68)
+    hazard = make_mat("Cart_Hazard", (0.94, 0.74, 0.10), roughness=0.38, metallic=0.14)
+    rubber = make_mat("Cart_Rubber", (0.09, 0.10, 0.12), roughness=0.85, metallic=0.06)
+    curtain = make_mat("Cart_Curtain", (0.88, 0.90, 0.93), roughness=0.55, metallic=0.04)
+
+    add_box("CartChassis", (0, 0, 0.36), (1.46, 2.74, 0.16), steel_dark, bevel=0.015)
+    add_box("CartDeck", (0, 0, 0.46), (1.56, 2.86, 0.08), galv, bevel=0.015)
+    add_box("CartBumperF", (0, 1.45, 0.44), (1.60, 0.08, 0.12), hazard, bevel=0.012)
+    add_box("CartBumperB", (0, -1.45, 0.44), (1.60, 0.08, 0.12), hazard, bevel=0.012)
+    for sx in (-0.79, 0.79):
+        add_box(f"CartLip_{sx}", (sx, 0, 0.52), (0.05, 2.86, 0.08), hazard, bevel=0.008)
+
+    for wx in (-0.68, 0.68):
+        for wy in (-0.98, 0.98):
+            add_cyl(f"CartTire_{wx}_{wy}", (wx, wy, 0.21), 0.21, 0.18, rubber, rot=(0, math.pi * 0.5, 0), verts=14)
+            add_cyl(f"CartHub_{wx}_{wy}", (wx * 1.02, wy, 0.21), 0.10, 0.19, galv, rot=(0, math.pi * 0.5, 0), verts=10)
+    for wy in (-0.98, 0.98):
+        add_cyl(f"CartAxle_{wy}", (0, wy, 0.21), 0.045, 1.38, steel_dark, rot=(0, math.pi * 0.5, 0), verts=8)
+
+    for sx in (-0.74, 0.74):
+        for sy in (-1.38, 0.0, 1.38):
+            r = 0.032 if sy != 0 else 0.022
+            add_cyl(f"CartPost_{sx}_{sy}", (sx, sy, 1.24), r, 1.50, galv, verts=8)
+        add_cyl(f"CartCurtainRoll_{sx}", (sx * 0.98, 0, 1.90), 0.068, 2.80, curtain, rot=(math.pi * 0.5, 0, 0), verts=10)
+        add_cyl(f"CartSideBar_{sx}", (sx, 0, 0.78), 0.020, 2.76, hazard, rot=(math.pi * 0.5, 0, 0), verts=8)
+    for sy in (-1.38, 1.38):
+        add_box(f"CartEndWall_{sy}", (0, sy, 1.24), (1.48, 0.045, 1.44), galv, bevel=0.01)
+
+    add_box("CartRoofL", (-0.39, 0, 2.02), (0.82, 2.92, 0.045), galv, rot=(0, math.radians(-6), 0), bevel=0.008)
+    add_box("CartRoofR", (0.39, 0, 2.02), (0.82, 2.92, 0.045), galv, rot=(0, math.radians(6), 0), bevel=0.008)
+
+    for sx in (-0.28, 0.28):
+        ang = math.atan2(sx, 0.86)
+        add_cyl(f"TowArm_{sx}", (sx * 0.5, 1.86, 0.34), 0.030, 0.92, hazard, rot=(math.pi * 0.5, 0, ang), verts=8)
+    add_cyl("TowEye", (0, 2.34, 0.34), 0.065, 0.045, steel_dark, verts=12)
+    add_box("RearHitch", (0, -1.56, 0.34), (0.14, 0.18, 0.10), steel_dark, bevel=0.01)
+
+    ground_and_export("aviation_baggage_cart.glb")
+
+
 if __name__ == "__main__":
-    build_1_hardshell_ribbed()
-    build_2_hardshell_checked()
-    build_3_softside_carryon()
-    build_4_softside_checked()
-    build_5_duffel_wheeled()
-    build_6_weekender_duffel()
-    build_7_trunk_vintage()
-    build_8_pilot_case()
-    build_9_backpack_roller()
-    build_10_garment_roller()
-    build_11_stacked_set()
-    build_12_compact_dome()
-    build_upgraded_baggage_carousel()
-    print("All 12 distinct luggage models + upgraded baggage carousel generated!")
+    import sys
+    only = set(sys.argv[sys.argv.index("--") + 1 :]) if "--" in sys.argv else set()
+    if not only or "luggage" in only:
+        build_1_hardshell_ribbed()
+        build_2_hardshell_checked()
+        build_3_softside_carryon()
+        build_4_softside_checked()
+        build_5_duffel_wheeled()
+        build_6_weekender_duffel()
+        build_7_trunk_vintage()
+        build_8_pilot_case()
+        build_9_backpack_roller()
+        build_10_garment_roller()
+        build_11_stacked_set()
+        build_12_compact_dome()
+    if not only or "carousel" in only:
+        build_upgraded_baggage_carousel()
+    if not only or "gse" in only:
+        build_aviation_belt_loader()
+        build_aviation_baggage_cart()
+    print("Luggage / Carousel / Airport GSE models generated!")
