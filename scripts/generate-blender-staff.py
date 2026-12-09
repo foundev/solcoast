@@ -26,6 +26,7 @@ MODELS_DIR = os.path.normpath(os.path.join(SCRIPT_DIR, "..", "public", "assets",
 
 def make_mat(name, base_color, roughness=0.68, metallic=0.0, coat=0.0):
     mat = bpy.data.materials.new(name=name)
+    mat.use_nodes = True
     bsdf = mat.node_tree.nodes.get("Principled BSDF")
     bsdf.inputs["Base Color"].default_value = (*base_color, 1.0)
     bsdf.inputs["Roughness"].default_value = roughness
@@ -900,11 +901,136 @@ def build_staff_maid_f():
     export_staff("staff_maid_f.glb")
 
 
+# ─── 7. AIRPORT RAMP & BAGGAGE HANDLER (HI-VIS SAFETY VEST, REFLECTIVE STRIPES & EAR DEFENDERS) ───
+def build_staff_ramp_worker_m():
+    arm = load_base("avatar_4")
+    navy_shirt = make_mat("RampNavyShirt", (0.06, 0.11, 0.21), roughness=0.72)
+    work_pants = make_mat("RampCargoPants", (0.10, 0.12, 0.16), roughness=0.78)
+    boots = make_mat("RampWorkBoots", (0.04, 0.04, 0.05), roughness=0.45)
+    hivis_lime = make_mat("RampHiVisVest", (0.76, 0.96, 0.08), roughness=0.48)
+    reflect_silver = make_mat("RampReflectiveTape", (0.92, 0.95, 0.99), roughness=0.18, metallic=0.42)
+    vest_trim = make_mat("RampVestTrim", (0.06, 0.07, 0.09), roughness=0.62)
+    muff_yellow = make_mat("RampEarMuffYellow", (0.96, 0.74, 0.06), roughness=0.32, coat=0.35)
+    badge_cyan = make_mat("RampIdBadge", (0.14, 0.76, 0.96), roughness=0.25)
+
+    top = find_mesh("Wolf3D_Outfit_Top")
+    bot = find_mesh("Wolf3D_Outfit_Bottom")
+    shoe = find_mesh("Wolf3D_Outfit_Footwear")
+    if top:
+        set_mesh_mat(top, navy_shirt)
+    if bot:
+        set_mesh_mat(bot, work_pants)
+    if shoe:
+        set_mesh_mat(shoe, boots)
+
+    # Short navy ground-crew sleeves skinned cleanly from upper arms (stopping above elbow!)
+    l_arm = arm.matrix_world @ arm.data.bones["LeftArm"].head_local
+    r_arm = arm.matrix_world @ arm.data.bones["RightArm"].head_local
+    body_region_garment(
+        arm, "RampPoloSleeves",
+        keep_fn=lambda c, w: (
+            (w.get("LeftArm", 0) + w.get("RightArm", 0)) >= 0.45
+            and ((c - l_arm).length < 0.22 or (c - r_arm).length < 0.22)
+        ),
+        mat=navy_shirt, inflate=0.011,
+    )
+
+    # Smooth contour-projected ANSI Class-2 High-Visibility Safety Vest wrapping 360° around torso ONLY!
+    # Cast rays strictly against Wolf3D_Outfit_Top (never Wolf3D_Body arms!) and clamp z to waist..collar
+    # so zero vest vertices ever snag onto arm bones during skeletal IK bending!
+    torso_bvh = world_bvh([top]) if top is not None else world_bvh([find_mesh("Wolf3D_Body")])
+    sp1 = arm.matrix_world @ arm.data.bones["Spine1"].head_local
+    tx, ty = sp1.x, sp1.y
+
+    def vest_ray(u, v):
+        ang = u * 2.0 * math.pi
+        z = 1.45 - 0.40 * v  # spans collar-line (1.45m) -> hip waist (1.05m)
+        d = Vector((math.sin(ang), -math.cos(ang), 0.0))
+        return (tx + d.x * 0.42, ty + d.y * 0.42, z), (-d.x, -d.y, 0.0)
+
+    vest = projected_sheet(
+        "HiVisSafetyVest", 44, 18, vest_ray, torso_bvh, hivis_lime,
+        offset=0.0085, thickness=0.004, closed_u=True,
+    )
+    # Clamp any stray ray misses cleanly to torso cylinder envelope (radius <= 0.21m around spine)
+    for v_vert in vest.data.vertices:
+        dx = v_vert.co.x - tx
+        dy = v_vert.co.y - ty
+        r = math.hypot(dx, dy)
+        if r > 0.205:
+            scale_r = 0.205 / r
+            v_vert.co.x = tx + dx * scale_r
+            v_vert.co.y = ty + dy * scale_r
+    vest.data.update()
+    # Assign silver-white retro-reflective horizontal & vertical safety stripes + dark front zipper seam!
+    vest.data.materials.append(reflect_silver)  # slot 1
+    vest.data.materials.append(vest_trim)       # slot 2
+    mw_v = vest.matrix_world
+    for poly in vest.data.polygons:
+        c = mw_v @ poly.center
+        # Central front black zipper seam
+        if c.y < ty - 0.06 and abs(c.x - tx) < 0.014:
+            poly.material_index = 2
+        # Two crisp 360° horizontal reflective bands (waist & mid-chest)
+        elif (1.10 <= c.z <= 1.155) or (1.235 <= c.z <= 1.29):
+            poly.material_index = 1
+        # Vertical shoulder-to-chest reflective stripes on both front and back!
+        elif c.z >= 1.28 and (0.062 <= abs(c.x - tx) <= 0.105):
+            poly.material_index = 1
+        else:
+            poly.material_index = 0
+    bind_like(vest, arm, weight_src=top)
+
+    # Airline Ground-Crew Security ID Badge clipped to left chest of safety vest
+    def id_ray(u, v):
+        x = tx + 0.088 + (u - 0.5) * 0.048
+        z = 1.38 - 0.062 * v
+        return (x, ty - 0.50, z), (0, 1, 0)
+
+    id_badge = projected_sheet("RampIdBadgeMesh", 4, 4, id_ray, torso_bvh, badge_cyan, offset=0.0145, thickness=0.003)
+    bind_like(id_badge, arm, weight_src=top)
+
+    # Belt two-way ramp radio clipped to right hip
+    add_bone_part(arm, "Hips", "RampRadioBody", "box", (0.042, 0.032, 0.115), (-0.175, -0.01, 0.04), vest_trim, bevel=0.004)
+    add_bone_part(arm, "Hips", "RampRadioAnt", "cyl", (0.0045, 0.10), (-0.178, -0.01, 0.145), vest_trim)
+
+    # Iconic Airport Tarmac Ear-Defender Hearing-Protection Headset (over-ear yellow cups + arched headband!)
+    # Arched black padded headband wrapping over top of Head
+    for si in range(9):
+        ang = math.radians(-78 + si * (156.0 / 8.0))
+        hx = math.sin(ang) * 0.102
+        hz = 0.085 + math.cos(ang) * 0.108
+        add_bone_part(
+            arm, "Head", f"HeadbandSeg_{si}", "box",
+            (0.030, 0.024, 0.014), (hx, 0.008, hz), vest_trim,
+            rot=(0, ang, 0), bevel=0.003,
+        )
+    # Left & Right over-ear acoustic safety cups (black foam cushion + bright safety-yellow outer shell!)
+    for side in (-1, 1):
+        add_bone_part(
+            arm, "Head", f"EarCushion_{side}", "cyl",
+            (0.044, 0.018, 1.22), (side * 0.094, 0.008, 0.072), vest_trim,
+            rot=(0, math.pi * 0.5, 0),
+        )
+        add_bone_part(
+            arm, "Head", f"EarCupShell_{side}", "cyl",
+            (0.040, 0.026, 1.18), (side * 0.112, 0.008, 0.072), muff_yellow,
+            rot=(0, math.pi * 0.5, 0),
+        )
+
+    export_staff("staff_ramp_worker_m.glb")
+
+
 if __name__ == "__main__":
-    build_staff_concierge_f()
-    build_staff_security_m()
-    build_staff_bartender_m()
-    build_staff_waiter_m()
-    build_staff_bellhop_m()
-    build_staff_maid_f()
-    print("All 6 bespoke rigged 5-star hotel staff GLBs exported cleanly!")
+    import sys
+    only = set(sys.argv[sys.argv.index("--") + 1 :]) if "--" in sys.argv else set()
+    if not only or "hotel" in only:
+        build_staff_concierge_f()
+        build_staff_security_m()
+        build_staff_bartender_m()
+        build_staff_waiter_m()
+        build_staff_bellhop_m()
+        build_staff_maid_f()
+    if not only or "ramp" in only:
+        build_staff_ramp_worker_m()
+    print("Bespoke rigged staff GLBs exported cleanly!")

@@ -899,5 +899,25 @@ describe('Sol Coast World Blueprint', () => {
     for (const bp of ['ZONES_1_2', 'MAIN_CABIN', 'FINAL_CALL', 'GATE_CLOSED']) {
       expect(b1BoardingPhases.has(bp), `Gate B1 reached ${bp}`).toBe(true);
     }
+
+    // 4. Solid baggage conveyor belt colliders (both indoors & outdoors) + bespoke airport ramp worker uniform GLB!
+    const rampGlb = fs.readFileSync(path.resolve(__dirname, '../public/assets/models/staff_ramp_worker_m.glb'));
+    expect(rampGlb.byteLength).toBeGreaterThan(100_000);
+    expect(new TextDecoder().decode(rampGlb.subarray(0, 4))).toBe('glTF');
+
+    const terminal = INTERIORS.find((v) => v.id === 'airport-terminal')!;
+    // Indoor Carousel 1 & Carousel 2 floor-level feeder conveyors block walking through!
+    for (const [fx, fz] of [[26.36, -25.0], [46.36, -25.0]] as const) {
+      const blocked = terminal.colliders.some(
+        (c) => (c.floor ?? 0) === 0 && resolveCircleAABB(fx, fz, 0.42, c).hit,
+      );
+      expect(blocked, `indoor feeder (${fx}, ${fz}) is solid`).toBe(true);
+    }
+    // Outdoor Bay 1 & Bay 2 back-of-house sortation conveyor belts block walking through!
+    const bpWorld = createCityBlueprint();
+    for (const [bx, bz] of [[-834.0, -506.36], [-834.0, -526.36]] as const) {
+      const blocked = bpWorld.colliders.some((c) => resolveCircleAABB(bx, bz, 0.42, c).hit);
+      expect(blocked, `outdoor sortation belt (${bx}, ${bz}) is solid`).toBe(true);
+    }
   });
 });

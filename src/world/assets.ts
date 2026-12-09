@@ -175,7 +175,8 @@ export type NpcUniformKind =
   | 'bartender'
   | 'waiter'
   | 'security'
-  | 'police';
+  | 'police'
+  | 'ramp';
 
 export type PoliceVehicleModelKind = 'suv' | 'interceptor';
 
@@ -928,6 +929,7 @@ function styleUniformedStaff(
     waiter: { top: 0xf2f3f5, bottom: 0x14161e, shoe: 0x111216 },
     security: { top: 0x13161e, bottom: 0x10131a, shoe: 0x0f1014 },
     police: { top: 0x101f3d, bottom: 0x0c162c, shoe: 0x0f1014 },
+    ramp: { top: 0x101c34, bottom: 0x1a1e26, shoe: 0x0d0e11 },
   };
   const pal = palette[uniform];
   const hairTints = [0x231b16, 0x5c3a24, 0x9c7244, 0x1c1c22, 0x6b3522, 0x3b281c];
@@ -1336,6 +1338,7 @@ export async function loadGameAssets(
     staffBellhop,
     staffMaid,
     staffPolice,
+    staffRamp,
     animIdle,
     animWalk,
     animWalk2,
@@ -1394,6 +1397,7 @@ export async function loadGameAssets(
     loadGltfSafe('/assets/models/staff_bellhop_m.glb', 'Tailoring hotel staff uniforms…'),
     loadGltfSafe('/assets/models/staff_maid_f.glb', 'Tailoring hotel staff uniforms…'),
     loadGltfSafe('/assets/models/staff_police_m.glb', 'Outfitting Sol Coast Metro Police…'),
+    loadGltfSafe('/assets/models/staff_ramp_worker_m.glb', 'Outfitting KSLC airport ramp crew…'),
     loadGltfSafe('/assets/animations/anim_idle.glb', 'Loading motion-capture animations…'),
     loadGltfSafe('/assets/animations/anim_walk.glb', 'Loading motion-capture animations…'),
     loadGltfSafe('/assets/animations/anim_walk2.glb', 'Loading motion-capture animations…'),
@@ -1452,6 +1456,7 @@ export async function loadGameAssets(
   if (staffBellhop) staffGltfs.bellhop = staffBellhop;
   if (staffMaid) staffGltfs.maid = staffMaid;
   if (staffPolice) staffGltfs.police = staffPolice;
+  if (staffRamp) staffGltfs.ramp = staffRamp;
 
   const mocapClips: THREE.AnimationClip[] = [];
   const pushClip = (gltf: GLTF | null, canonicalName: string) => {

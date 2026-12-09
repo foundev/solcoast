@@ -1,4 +1,5 @@
 import type {
+  InteriorAABB,
   InteriorDoorwayDef,
   InteriorElevatorDef,
   InteriorNpcDef,
@@ -36,7 +37,7 @@ export interface AirportTerminalConfig {
   rooms: InteriorRoomDef[];
   doorways: InteriorDoorwayDef[];
   windows: InteriorWindowDef[];
-  colliders: [];
+  colliders: InteriorAABB[];
   props: InteriorPropPlacement[];
   npcs: InteriorNpcDef[];
 }
@@ -356,7 +357,14 @@ export const AIRPORT_TERMINAL_CONFIG: AirportTerminalConfig = {
     { floor: 1, axis: 'x', coord: 62, min: -27, max: -9, sillY: 0.5, topY: 5.5, frameColor: 0x152538, cols: 4 },
     { floor: 1, axis: 'x', coord: -62, min: -27, max: -9, sillY: 0.5, topY: 5.5, frameColor: 0x152538, cols: 4 },
   ],
-  colliders: [],
+  colliders: [
+    // Solid colliders for Carousel 1 & Carousel 2 floor-level tangential baggage feeder conveyors + wall portals
+    // (The oval bodies are covered by `propColliders`; these ensure the player can never walk through the feeders!)
+    { minX: 25.78, maxX: 26.96, minZ: -28.0, maxZ: -21.8, minY: 0, maxY: 1.0, floor: 0 },
+    { minX: 25.44, maxX: 27.30, minZ: -28.0, maxZ: -27.2, minY: 0, maxY: 2.1, floor: 0 },
+    { minX: 45.78, maxX: 46.96, minZ: -28.0, maxZ: -21.8, minY: 0, maxY: 1.0, floor: 0 },
+    { minX: 45.44, maxX: 47.30, minZ: -28.0, maxZ: -27.2, minY: 0, maxY: 2.1, floor: 0 },
+  ],
   props: [
     // ── FLOOR 0: 1F GRAND TICKETING & CHECK-IN HALL ───────────────────────────
     { kind: 'hotel_elevator_doors', x: 0, z: -5.85, rotY: 0, scale: 1.15, floor: 0 },

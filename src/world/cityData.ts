@@ -2590,10 +2590,63 @@ export function createCityBlueprint(): CityBlueprint {
     });
   }
 
-  // Tight 2D OBB colliders for Wide-Body Airliners, Pushback Tugs, Executive Jets, Turboprops, GSE & Windsock
+  // Solid outdoor colliders for Airside Baggage Handling Bays 1 & 2 (walls, center pier & sortation conveyor belts!)
+  colliders.push(
+    {
+      minX: -842.2,
+      maxX: -830.0,
+      minZ: -534.25,
+      maxZ: -533.75,
+      minY: AIRFIELD_BOUNDS.baseY,
+      maxY: AIRFIELD_BOUNDS.baseY + 4.5,
+    },
+    {
+      minX: -842.2,
+      maxX: -830.0,
+      minZ: -498.25,
+      maxZ: -497.75,
+      minY: AIRFIELD_BOUNDS.baseY,
+      maxY: AIRFIELD_BOUNDS.baseY + 4.5,
+    },
+    {
+      minX: -842.28,
+      maxX: -841.72,
+      minZ: -518.6,
+      maxZ: -513.4,
+      minY: AIRFIELD_BOUNDS.baseY,
+      maxY: AIRFIELD_BOUNDS.baseY + 3.5,
+    },
+    // Bay 1 back-of-house sortation conveyor belt (feeds Carousel 1)
+    {
+      minX: -837.85,
+      maxX: -830.0,
+      minZ: -507.08,
+      maxZ: -505.64,
+      minY: AIRFIELD_BOUNDS.baseY,
+      maxY: AIRFIELD_BOUNDS.baseY + 0.95,
+    },
+    // Bay 2 back-of-house sortation conveyor belt (feeds Carousel 2)
+    {
+      minX: -837.85,
+      maxX: -830.0,
+      minZ: -527.08,
+      maxZ: -525.64,
+      minY: AIRFIELD_BOUNDS.baseY,
+      maxY: AIRFIELD_BOUNDS.baseY + 0.95,
+    },
+  );
+
+  // Tight 2D OBB colliders for Wide-Body Airliners, Pushback Tugs, Mobile Belt-Loaders, Executive Jets, Turboprops, GSE & Windsock
   for (const gate of AIRFIELD_LAYOUT.commercialGates) {
     propObbs.push({ cx: gate.airlinerX, cz: gate.airlinerZ, halfW: gate.halfW, halfD: gate.halfD, rotY: 0 });
     propObbs.push({ cx: gate.tugX, cz: gate.tugZ, halfW: 1.4, halfD: 4.6, rotY: 0 });
+    propObbs.push({
+      cx: gate.airlinerX - 11.2 * gate.scale,
+      cz: gate.airlinerZ + 2.35 * gate.scale + 3.65,
+      halfW: 1.05,
+      halfD: 3.55,
+      rotY: 0,
+    });
   }
   for (const ac of AIRFIELD_LAYOUT.parkedAircraft) {
     propObbs.push({ cx: ac.x, cz: ac.z, halfW: ac.halfW, halfD: ac.halfD, rotY: 0 });

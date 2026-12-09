@@ -1278,10 +1278,10 @@ export function buildAirportScene(
         gltfRoot.add(bol);
       }
 
-      // Yellow floor docking box marking where the arriving tarmac baggage cart parks beside the belt!
-      const dockStripe = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 2.2), bagHazardMat);
+      // Yellow floor docking box marking the painted baggage-cart vehicle lane (Z = bz + 2.85 ± 0.85, 100% clear of worker aisle!)
+      const dockStripe = new THREE.Mesh(new THREE.PlaneGeometry(5.8, 1.95), bagHazardMat);
       dockStripe.rotation.x = -Math.PI * 0.5;
-      dockStripe.position.set(-836.4, Y + 0.03, bz + 2.65);
+      dockStripe.position.set(-837.2, Y + 0.03, bz + 2.85);
       gltfRoot.add(dockStripe);
 
       // Exterior Bay Header Sign above each Airside Baggage Handling Garage Bay (-842.26)
@@ -1453,8 +1453,8 @@ export function buildAirportScene(
       { x: -781.2, zMin: -516, zMax: -474, phase: 0.12, speed: 1.35, variant: 2 },
       { x: -782.4, zMin: -498, zMax: -454, phase: 0.45, speed: 1.25, variant: 4 },
       { x: -781.6, zMin: -482, zMax: -440, phase: 0.78, speed: 1.4, variant: 1 },
-      { x: -783.2, zMin: -512, zMax: -468, phase: 0.30, speed: 1.15, variant: 0, uniform: 'bellhop' },
-      { x: -782.8, zMin: -490, zMax: -446, phase: 0.64, speed: 1.2, variant: 5, uniform: 'bellhop' },
+      { x: -783.2, zMin: -512, zMax: -468, phase: 0.30, speed: 1.15, variant: 0, uniform: 'ramp' },
+      { x: -782.8, zMin: -490, zMax: -446, phase: 0.64, speed: 1.2, variant: 5, uniform: 'ramp' },
       { x: -780.8, zMin: -522, zMax: -480, phase: 0.88, speed: 1.3, variant: 3 },
     ];
     for (let i = 0; i < walkerSpecs.length; i++) {
@@ -1520,7 +1520,8 @@ export function buildAirportScene(
       { carouselIdx: 1, cid: 'c2', bayZ: -526.36, pedVariant: 3 },
     ];
     for (const bd of bayHandlerDefs) {
-      const clonedWorker = clonePedestrian(bd.pedVariant, 'bellhop');
+      // Proper KSLC Airport Ramp Crew Uniform (hi-vis lime safety vest, reflective stripes & ear defenders!)
+      const clonedWorker = clonePedestrian(bd.pedVariant, 'ramp');
       if (!clonedWorker) continue;
       const wRoot = new THREE.Group();
       wRoot.add(clonedWorker.scene);
@@ -1557,8 +1558,8 @@ export function buildAirportScene(
     const bagCartSrc = loadedPropsMap?.get('aviation_baggage_cart') ?? null;
 
     const gateRouteTargets: { bayX: number; bayZ: number; seedPrefix: string }[] = [
-      { bayX: -841.8, bayZ: -526.36 + 2.65, seedPrefix: 'flight-carousel-c2' }, // Gate A1 -> Bay 2 (Carousel 2)
-      { bayX: -841.8, bayZ: -506.36 + 2.65, seedPrefix: 'flight-carousel-c1' }, // Gate A2 -> Bay 1 (Carousel 1)
+      { bayX: -841.8, bayZ: -526.36 + 2.85, seedPrefix: 'flight-carousel-c2' }, // Gate A1 -> Bay 2 (Carousel 2)
+      { bayX: -841.8, bayZ: -506.36 + 2.85, seedPrefix: 'flight-carousel-c1' }, // Gate A2 -> Bay 1 (Carousel 1)
       { bayX: -846.0, bayZ: -449.5,         seedPrefix: 'flight-gate-b1' },     // Gate B1 -> South Cargo Bay
     ];
 
@@ -1949,14 +1950,14 @@ export function buildAirportScene(
         const turnEase = turnU * turnU * (3 - 2 * turnU);
         const isStepping = p > 0.34 && p < 0.64;
 
-        const wz = h.bayZ + 1.48 - turnEase * 0.64;
+        const wz = h.bayZ + 1.50 - turnEase * 0.66;
         const wyaw = Math.PI * (1 - turnEase); // Smooth 180° turn (zero snap!)
         h.workerRoot.position.set(wx, Y, wz);
         h.workerRoot.rotation.y = wyaw;
         h.workerRig.update(safeDt, isStepping ? 1.35 : 0, false, true, elapsed + i);
 
-        _xferFrom.set(wx, Y + 0.54, h.bayZ + 2.08); // 0.60m forward inside docked covered cart deck!
-        _xferTo.set(wx, Y + 0.64, h.bayZ + 0.12);   // 0.72m forward flat on back-of-house sortation belt!
+        _xferFrom.set(wx, Y + 0.54, h.bayZ + 2.18); // Resting cleanly inside docked covered cart (lane Z = bayZ+2.85!)
+        _xferTo.set(wx, Y + 0.64, h.bayZ + 0.12);   // Flat landing spot on back-of-house sortation belt!
         const bagYaw = (((gateSim.handlerActiveBagIdx * 37) % 11) - 5) * 0.05;
         applyLuggageTransferPose(h.workerAvatar, activeBag, {
           progress: p,
@@ -1971,7 +1972,7 @@ export function buildAirportScene(
           liftClearance: 0.10,
         });
       } else if (gateSim.tugState === 'UNLOADING_AT_BAY') {
-        // Smooth 180° turn & walk back from belt edge (bayZ+0.84) -> cart (bayZ+1.48) ready for the next suitcase!
+        // Smooth 180° turn & walk back from belt edge (bayZ+0.84) -> cart aisle (bayZ+1.50) ready for next suitcase!
         const sinceFirst = gateSim.tInCycle - BAG_TIMING.LIFT_START_OFFSET;
         const gapDur = Math.max(0.2, BAG_TIMING.LIFT_INTERVAL - BAG_TIMING.HANDLER_LIFT_DUR);
         const modT = sinceFirst >= 0 ? sinceFirst % BAG_TIMING.LIFT_INTERVAL : -1;
@@ -1980,13 +1981,13 @@ export function buildAirportScene(
             ? Math.max(0, Math.min(1, (modT - BAG_TIMING.HANDLER_LIFT_DUR) / gapDur))
             : 1;
         const rEase = returnU * returnU * (3 - 2 * returnU);
-        h.workerRoot.position.set(wx, Y, h.bayZ + 0.84 + rEase * 0.64);
+        h.workerRoot.position.set(wx, Y, h.bayZ + 0.84 + rEase * 0.66);
         h.workerRoot.rotation.y = Math.PI * rEase;
         h.workerRig.update(safeDt, returnU < 0.96 ? 1.35 : 0, false, true, elapsed + i);
       } else {
-        // Calm standby posture beside the stopped sortation belt between flights
-        h.workerRoot.position.set(wx - 0.8, Y, h.bayZ + 1.35);
-        h.workerRoot.rotation.y = -Math.PI * 0.35 + Math.sin(elapsed * 0.7 + i) * 0.15;
+        // Safe belt-side standby position (Z = bayZ+1.02, >= 1.0m CLEAR of the painted vehicle lane while tug enters/exits!)
+        h.workerRoot.position.set(-834.8, Y, h.bayZ + 1.02);
+        h.workerRoot.rotation.y = Math.PI * 0.48 + Math.sin(elapsed * 0.65 + i) * 0.14; // Facing West watching bay lane!
         h.workerRig.update(safeDt, 0, false, true, elapsed + i);
       }
     }
@@ -2028,22 +2029,53 @@ export function buildAirportScene(
         }
       }
 
-      // B. Position Tarmac Baggage Tractor + Covered Baggage Cart along exact aircraft <-> Handling Bay route!
+      // B. Collision-Free 3-Stage Straight-Lane Bay Docking Path (NEVER whips 180° inside the bay or hits workers!):
+      //    - p in [0.00, 0.52]: Drive across open West Apron between 787 (planeX, planeZ) and staging point (-858, bayZ)
+      //    - p in [0.52, 0.68]: Smoothly align nose-WEST (+PI/2) out on the open apron (16m clear of Bay!)
+      //    - p in [0.68, 1.00]: Straight East-West back-in / pull-out strictly along vehicle lane Z = bayZ!
       if (cu.trainRoot) {
         const p = gateSim.tugRouteProgress;
-        const ease = p * p * (3 - 2 * p);
-        const tx = cu.planeX + (cu.bayX - cu.planeX) * ease;
-        const tz = cu.planeZ + (cu.bayZ - cu.planeZ) * ease;
-        let tyaw = -Math.PI * 0.5; // Default nose-East (+X)
-        if (gateSim.tugState === 'DRIVING_TO_BAY') {
-          tyaw = Math.atan2(-(cu.bayX - cu.planeX), -(cu.bayZ - cu.planeZ));
-        } else if (gateSim.tugState === 'RETURNING_EMPTY' || gateSim.tugState === 'HAULING_OUTBOUND') {
-          tyaw = Math.atan2(-(cu.planeX - cu.bayX), -(cu.planeZ - cu.bayZ));
-        } else if (gateSim.tugState === 'UNLOADING_AT_BAY') {
-          // Backed cleanly into Handling Bay (nose West toward apron, covered cart parked right beside Bay worker!)
-          tyaw = Math.PI * 0.5;
+        const apronX = -858.0;
+        let tx: number;
+        let tz: number;
+        let tyaw: number;
+
+        if (p >= 0.68) {
+          // Straight-line back-in (driving to bay) or straight pull-out (leaving bay) strictly along Z = cu.bayZ!
+          const u = (p - 0.68) / 0.32;
+          const ease = u * u * (3 - 2 * u);
+          tx = apronX + (cu.bayX - apronX) * ease;
+          tz = cu.bayZ;
+          tyaw = Math.PI * 0.5; // Nose steadily faces West (+PI/2) -> zero swinging carts inside bay!
+        } else if (p >= 0.52) {
+          // Smooth turn out on the open apron staging zone (-858, bayZ) completely outside the Bay walls!
+          const u = (p - 0.52) / 0.16;
+          const ease = u * u * (3 - 2 * u);
+          const toBayYaw = Math.atan2(-(apronX - cu.planeX), -(cu.bayZ - cu.planeZ));
+          const toPlaneYaw = Math.atan2(-(cu.planeX - apronX), -(cu.planeZ - cu.bayZ));
+          const legYaw =
+            gateSim.tugState === 'RETURNING_EMPTY' || gateSim.tugState === 'HAULING_OUTBOUND'
+              ? toPlaneYaw
+              : toBayYaw;
+          let dYaw = Math.PI * 0.5 - legYaw;
+          while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+          while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+          tx = apronX;
+          tz = cu.bayZ;
+          tyaw = legYaw + dYaw * ease;
         } else {
-          tyaw = -Math.PI * 0.5; // Parked alongside belt loader rear loading tail!
+          // Open-apron transit between 787 cargo belt loader and open apron staging point (-858, bayZ)
+          const u = p / 0.52;
+          const ease = u * u * (3 - 2 * u);
+          tx = cu.planeX + (apronX - cu.planeX) * ease;
+          tz = cu.planeZ + (cu.bayZ - cu.planeZ) * ease;
+          if (p <= 0.01) {
+            tyaw = -Math.PI * 0.5; // Parked cleanly alongside belt loader tail
+          } else if (gateSim.tugState === 'RETURNING_EMPTY' || gateSim.tugState === 'HAULING_OUTBOUND') {
+            tyaw = Math.atan2(-(cu.planeX - apronX), -(cu.planeZ - cu.bayZ));
+          } else {
+            tyaw = Math.atan2(-(apronX - cu.planeX), -(cu.bayZ - cu.planeZ));
+          }
         }
 
         cu.trainRoot.position.set(tx, Y + 0.03, tz);
