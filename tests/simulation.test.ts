@@ -21,7 +21,7 @@ import {
 } from '../src/world/trafficSignals';
 import { createCoastalBoatFleet, stepBoats } from '../src/entities/boats';
 import { createSculptedCarBodyGeometry, createSculptedCabinGeometry } from '../src/entities/carGeometry';
-import { createHumanRigController } from '../src/entities/humanRig';
+import { applyLuggageTransferPose, captureAvatarRestPose, createHumanRigController } from '../src/entities/humanRig';
 import {
   PED_RENDER_DIST,
   STROLL_ROUTES,
@@ -2190,5 +2190,99 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
       expect(Number.isFinite(p.yaw)).toBe(true);
       expect(isDeepWater(p.x, p.z)).toBe(false);
     }
+  });
+
+  it('drives two-hand suitcase pick-up, core carry, and grounded set-down with analytical arm IK and hip squat', () => {
+    const parent = new THREE.Group();
+    const personRoot = new THREE.Group();
+    const avatarRoot = new THREE.Group();
+    avatarRoot.rotation.y = Math.PI; // Same -Z forward convention as loaded human GLBs
+    personRoot.add(avatarRoot);
+    parent.add(personRoot);
+
+    const makeBone = (name: string, x: number, y: number, z: number, p: THREE.Object3D) => {
+      const b = new THREE.Object3D();
+      b.name = name;
+      b.position.set(x, y, z);
+      p.add(b);
+      return b;
+    };
+
+    const hips = makeBone('Hips', 0, 0.96, 0, avatarRoot);
+    const spine = makeBone('Spine', 0, 0.14, 0, hips);
+    const spine1 = makeBone('Spine1', 0, 0.16, 0, spine);
+    const spine2 = makeBone('Spine2', 0, 0.16, 0, spine1);
+    const neck = makeBone('Neck', 0, 0.14, 0, spine2);
+    makeBone('Head', 0, 0.14, 0, neck);
+
+    const lArm = makeBone('LeftArm', 0.18, 0.10, 0, spine2);
+    const lFore = makeBone('LeftForeArm', 0, -0.28, 0, lArm);
+    const lHand = makeBone('LeftHand', 0, -0.26, 0, lFore);
+
+    const rArm = makeBone('RightArm', -0.18, 0.10, 0, spine2);
+    const rFore = makeBone('RightForeArm', 0, -0.28, 0, rArm);
+    const rHand = makeBone('RightHand', 0, -0.26, 0, rFore);
+
+    const lUpLeg = makeBone('LeftUpLeg', 0.10, -0.04, 0, hips);
+    const lLeg = makeBone('LeftLeg', 0, -0.44, 0, lUpLeg);
+    makeBone('LeftFoot', 0, -0.44, 0, lLeg);
+
+    const rUpLeg = makeBone('RightUpLeg', -0.10, -0.04, 0, hips);
+    const rLeg = makeBone('RightLeg', 0, -0.44, 0, rUpLeg);
+    makeBone('RightFoot', 0, -0.44, 0, rLeg);
+
+    const rest = captureAvatarRestPose(avatarRoot);
+    const bag = new THREE.Group();
+    parent.add(bag);
+
+    const fromPos = new THREE.Vector3(0, 0.0, -0.42); // Floor pickup in front of person
+    const toPos = new THREE.Vector3(0, 0.66, -0.46); // Waist-high conveyor belt set-down
+
+    // 1. Reach & Grip phase (p = 0.18): bag stays firmly planted on floor while hips squat downward!
+    hips.position.copy(rest.hipsPos);
+    applyLuggageTransferPose(avatarRoot, bag, {
+      progress: 0.18,
+      fromPos,
+      toPos,
+      fromPitch: 0,
+      toPitch: Math.PI * 0.5,
+      fromYaw: 0,
+      toYaw: 0,
+    });
+    expect(hips.position.y).toBeLessThan(rest.hipsPos.y - 0.08);
+    expect(bag.position.distanceTo(fromPos)).toBeLessThan(1e-4);
+
+    // 2. Carry phase (p = 0.52): bag is physically held right between LeftHand and RightHand palms!
+    hips.position.copy(rest.hipsPos);
+    applyLuggageTransferPose(avatarRoot, bag, {
+      progress: 0.52,
+      fromPos,
+      toPos,
+      fromPitch: 0,
+      toPitch: Math.PI * 0.5,
+      fromYaw: 0,
+      toYaw: 0,
+    });
+    parent.updateMatrixWorld(true);
+    const handMid = lHand
+      .getWorldPosition(new THREE.Vector3())
+      .add(rHand.getWorldPosition(new THREE.Vector3()))
+      .multiplyScalar(0.5);
+    expect(bag.position.distanceTo(handMid)).toBeLessThan(0.24);
+    expect(bag.position.y).toBeGreaterThan(0.5);
+
+    // 3. Release phase (p = 0.90): bag rests solidly on destination belt at exact toPos & toPitch!
+    hips.position.copy(rest.hipsPos);
+    applyLuggageTransferPose(avatarRoot, bag, {
+      progress: 0.90,
+      fromPos,
+      toPos,
+      fromPitch: 0,
+      toPitch: Math.PI * 0.5,
+      fromYaw: 0,
+      toYaw: 0,
+    });
+    expect(bag.position.distanceTo(toPos)).toBeLessThan(1e-4);
+    expect(bag.rotation.x).toBeCloseTo(Math.PI * 0.5, 4);
   });
 });

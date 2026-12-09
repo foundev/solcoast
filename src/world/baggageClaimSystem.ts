@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import type { ClonedPerson, InteriorPropKind, NpcUniformKind } from './assets';
 import {
-  applyLuggageLiftPose,
   applyLuggagePullPose,
+  applyLuggageTransferPose,
   createHumanRigController,
   type HumanRigController,
 } from '../entities/humanRig';
@@ -333,6 +333,8 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
   };
 
   const faceDir = (dx: number, dz: number) => Math.atan2(-dx, -dz);
+  const _claimFrom = new THREE.Vector3();
+  const _claimTo = new THREE.Vector3();
 
   const update = (elapsed: number, dt: number, visible: boolean) => {
     group.visible = visible;
@@ -402,22 +404,8 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
         slot.mesh.position.set(pt.x, BELT_Y + (slot.layFlat ? 0.12 : 0.0), pt.z);
         slot.mesh.rotation.set(slot.layFlat ? Math.PI * 0.5 : 0, pt.yaw + slot.yawJitter, 0, 'YXZ');
       } else if (bagState.stage === 'PASSENGER_CLAIMING') {
-        const gp = bagState.stageProgress;
-        const ease = gp * gp * (3 - 2 * gp);
-        const floorX = waitX + sideSign * 0.34;
-        const floorZ = waitZ + 0.14;
-        const bx = pickupPt.x + (floorX - pickupPt.x) * ease;
-        const bz = pickupPt.z + (floorZ - pickupPt.z) * ease;
-        const liftArc = Math.sin(gp * Math.PI) * 0.34;
-        const by = (BELT_Y + 0.12) * (1 - ease) + liftArc;
+        // Driven directly by the traveler's two-hand biomechanical transfer IK below (zero floating!)
         slot.mesh.visible = true;
-        slot.mesh.position.set(bx, by, bz);
-        slot.mesh.rotation.set(
-          slot.layFlat ? Math.PI * 0.5 * (1 - ease) : 0,
-          pickupPt.yaw * (1 - ease),
-          0,
-          'YXZ',
-        );
       } else if (bagState.stage === 'PASSENGER_EXITING') {
         // Positioned cleanly via biomechanical `applyLuggagePullPose` below!
         slot.mesh.visible = true;
@@ -435,12 +423,34 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
         trav.root.visible = false;
       } else if (bagState.stage === 'PASSENGER_CLAIMING') {
         const gp = bagState.stageProgress;
-        const ease = gp * gp * (3 - 2 * gp);
+        // Step back smoothly ONLY during the carry/turn window (0.34..0.64) while feet stay planted during reach & set-down!
+        const stepU = Math.max(0, Math.min(1, (gp - 0.34) / 0.30));
+        const stepEase = stepU * stepU * (3 - 2 * stepU);
+        const stepActive = gp > 0.34 && gp < 0.64;
+        const standX = (waitX - sideSign * 0.12) + sideSign * (stepEase * 0.36);
+        // Subtle 22° body pivot toward the floor set-down side as they lower the suitcase upright onto its wheels
+        const bodyYaw = lookBeltYaw + sideSign * (-0.34 * stepEase);
+
         trav.root.visible = true;
-        trav.root.position.set(waitX + sideSign * (ease * 0.22), 0, waitZ);
-        trav.root.rotation.y = lookBeltYaw;
-        trav.rig.update(safeDt, 0.75, false, true, elapsed + seed);
-        applyLuggageLiftPose(trav.avatarRoot, Math.sin(gp * Math.PI) * 0.95);
+        trav.root.position.set(standX, 0, waitZ);
+        trav.root.rotation.y = bodyYaw;
+        trav.rig.update(safeDt, stepActive ? 1.1 : 0, false, true, elapsed + seed);
+
+        _claimFrom.set(pickupPt.x, BELT_Y + (slot.layFlat ? 0.12 : 0.0), pickupPt.z);
+        // Plant wheels solidly on marble floor (y = 0) right beside the traveler ready to grab handle & roll!
+        _claimTo.set(waitX + sideSign * 0.24 - sideSign * 0.34, 0.0, waitZ + 0.18);
+        applyLuggageTransferPose(trav.avatarRoot, slot.mesh, {
+          progress: gp,
+          fromPos: _claimFrom,
+          toPos: _claimTo,
+          fromPitch: slot.layFlat ? Math.PI * 0.5 : 0,
+          toPitch: 0,
+          fromYaw: pickupPt.yaw + slot.yawJitter,
+          toYaw: faceDir(0, -10.2 - waitZ),
+          carryHeight: 0.82,
+          carryForward: 0.36,
+          liftClearance: 0.09,
+        });
       } else if (bagState.stage === 'PASSENGER_EXITING') {
         // Traveler grips handle & walks FORWARD all the way out through the north Arrivals Exit doorway!
         const lp = bagState.stageProgress;

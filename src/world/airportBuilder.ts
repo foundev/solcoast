@@ -2,13 +2,14 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CarModelKind, ClonedPerson, InteriorPropKind, NpcUniformKind } from './assets';
 import {
-  applyLuggageLiftPose,
   applyLuggagePullPose,
+  applyLuggageTransferPose,
   createHumanRigController,
   type HumanRigController,
 } from '../entities/humanRig';
 import { AIRFIELD_BOUNDS, AIRFIELD_LAYOUT } from './cityData';
 import {
+  BAG_TIMING,
   BAGS_PER_FLIGHT,
   evaluateAirportSimulation,
 } from './airportSimulation';
@@ -1131,6 +1132,8 @@ export function buildAirportScene(
   const baggageHandlers: BaggageHandlerUnit[] = [];
   const gateCargoUnits: GateCargoUnit[] = [];
   let lastAnimElapsed = -1;
+  const _xferFrom = new THREE.Vector3();
+  const _xferTo = new THREE.Vector3();
 
   const attachProps = (propsMap: Map<InteriorPropKind, THREE.Group>) => {
     loadedPropsMap = propsMap;
@@ -1256,7 +1259,7 @@ export function buildAirportScene(
       // Yellow floor docking box marking where the arriving tarmac baggage cart parks beside the belt!
       const dockStripe = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 2.2), bagHazardMat);
       dockStripe.rotation.x = -Math.PI * 0.5;
-      dockStripe.position.set(-837.8, Y + 0.03, bz + 2.25);
+      dockStripe.position.set(-836.4, Y + 0.03, bz + 2.65);
       gltfRoot.add(dockStripe);
 
       // Exterior Bay Header Sign above each Airside Baggage Handling Garage Bay (-842.26)
@@ -1527,8 +1530,8 @@ export function buildAirportScene(
     const bagCartSrc = loadedPropsMap?.get('aviation_baggage_cart') ?? null;
 
     const gateRouteTargets: { bayX: number; bayZ: number; seedPrefix: string }[] = [
-      { bayX: -841.8, bayZ: -526.36 + 2.25, seedPrefix: 'flight-carousel-c2' }, // Gate A1 -> Bay 2 (Carousel 2)
-      { bayX: -841.8, bayZ: -506.36 + 2.25, seedPrefix: 'flight-carousel-c1' }, // Gate A2 -> Bay 1 (Carousel 1)
+      { bayX: -841.8, bayZ: -526.36 + 2.65, seedPrefix: 'flight-carousel-c2' }, // Gate A1 -> Bay 2 (Carousel 2)
+      { bayX: -841.8, bayZ: -506.36 + 2.65, seedPrefix: 'flight-carousel-c1' }, // Gate A2 -> Bay 1 (Carousel 1)
       { bayX: -846.0, bayZ: -449.5,         seedPrefix: 'flight-gate-b1' },     // Gate B1 -> South Cargo Bay
     ];
 
@@ -1596,16 +1599,16 @@ export function buildAirportScene(
         }
 
         if (loadedPropsMap) {
-          // Stack the exact 8 flight suitcases neatly in 2 rows × 2 tiers strictly INSIDE the open-sided covered cart!
+          // Place all 8 flight suitcases solidly ON the galvanized steel cart deck (y = 0.50m, zero floating!)
+          // arranged in 2 rows × 4 columns strictly inside the open-sided canopy cage!
           for (let bi = 0; bi < BAGS_PER_FLIGHT; bi++) {
             const cb = createVariedLuggageMesh(loadedPropsMap, `${target.seedPrefix}-bag-${bi}`, false);
             if (!cb) continue;
             const col = bi % 2;
-            const row = Math.floor(bi / 2);
-            const tierY = row >= 2 ? 0.94 : 0.52;
-            const zRow = cartZ - 0.58 + (row % 2) * 1.16;
-            cb.position.set(-0.32 + col * 0.64, tierY, zRow);
-            cb.rotation.y = (bi % 3 - 1) * 0.16;
+            const row = Math.floor(bi / 2); // 0..3 along cart length (-0.96 .. +0.96)
+            const zRow = cartZ - 0.96 + row * 0.64;
+            cb.position.set(-0.34 + col * 0.68, 0.50, zRow);
+            cb.rotation.y = (bi % 3 - 1) * 0.14;
             cb.visible = false;
             trainRoot.add(cb);
             cartBags.push(cb);
@@ -1724,24 +1727,27 @@ export function buildAirportScene(
                 applyLuggagePullPose(u.passengerAvatar, u.passengerBag, true, elapsed + i, true);
               }
             } else if (stopP < 0.68) {
-              // Loading suitcase UP and INTO the car's rear trunk!
+              // Biomechanical two-hand squat-grip -> heave -> lean & set suitcase neatly INTO rear trunk!
               const lp = (stopP - 0.48) / 0.20;
-              const ease = lp * lp * (3 - 2 * lp);
               u.passenger.visible = true;
               u.passenger.position.set(curbX + 0.55, Y, trunkZ);
               u.passenger.rotation.y = 0; // Face -Z straight into the car's open rear trunk!
-              u.passengerRig.update(safeDt, 0.6, false, true, elapsed + i);
-              applyLuggageLiftPose(u.passengerAvatar, Math.sin(lp * Math.PI) * 0.95);
-              if (u.passengerBag) {
-                u.passengerBag.visible = lp < 0.88;
-                const arcY = Y + 0.12 + ease * 0.68 + Math.sin(lp * Math.PI) * 0.28;
-                u.passengerBag.position.set(
-                  curbX + 0.55 + (trunkX - (curbX + 0.55)) * ease,
-                  arcY,
-                  trunkZ - ease * 0.85,
-                );
-                u.passengerBag.rotation.set(Math.PI * 0.45 * ease, 0, 0, 'YXZ');
-              }
+              u.passengerRig.update(safeDt, 0, false, true, elapsed + i);
+              _xferFrom.set(curbX + 0.50, Y, trunkZ - 0.34);
+              _xferTo.set(trunkX, Y + 0.78, trunkZ - 0.80);
+              applyLuggageTransferPose(u.passengerAvatar, u.passengerBag, {
+                progress: lp,
+                fromPos: _xferFrom,
+                toPos: _xferTo,
+                fromPitch: 0,
+                toPitch: Math.PI * 0.45,
+                fromYaw: 0,
+                toYaw: 0,
+                carryHeight: 0.94,
+                carryForward: 0.36,
+                liftClearance: 0.12,
+                hideAfterRelease: true,
+              });
             } else if (stopP < 0.88) {
               // Walk forward along curb to passenger door & get inside the taxi / friend's car!
               const gp = (stopP - 0.68) / 0.20;
@@ -1775,23 +1781,27 @@ export function buildAirportScene(
               u.passengerRig.update(safeDt, 2.0, false, true, elapsed + i);
               if (u.passengerBag) u.passengerBag.visible = false;
             } else if (stopP < 0.44) {
+              // Biomechanical reach into rear trunk -> heave out -> squat & plant wheels cleanly onto curb!
               const up = (stopP - 0.24) / 0.20;
-              const ease = up * up * (3 - 2 * up);
               u.passenger.visible = true;
               u.passenger.position.set(curbX + 0.45, Y, trunkZ);
               u.passenger.rotation.y = 0; // Face -Z into the rear trunk!
-              u.passengerRig.update(safeDt, 0.6, false, true, elapsed + i);
-              applyLuggageLiftPose(u.passengerAvatar, Math.sin(up * Math.PI) * 0.95);
-              if (u.passengerBag) {
-                u.passengerBag.visible = up > 0.12;
-                const arcY = Y + (1 - ease) * 0.72 + Math.sin(up * Math.PI) * 0.24;
-                u.passengerBag.position.set(
-                  trunkX + (curbX - trunkX) * ease,
-                  arcY,
-                  trunkZ - (1 - ease) * 0.85,
-                );
-                u.passengerBag.rotation.set(Math.PI * 0.45 * (1 - ease), 0, 0, 'YXZ');
-              }
+              u.passengerRig.update(safeDt, 0, false, true, elapsed + i);
+              _xferFrom.set(trunkX, Y + 0.78, trunkZ - 0.80);
+              _xferTo.set(curbX + 0.42, Y, trunkZ - 0.34);
+              applyLuggageTransferPose(u.passengerAvatar, u.passengerBag, {
+                progress: up,
+                fromPos: _xferFrom,
+                toPos: _xferTo,
+                fromPitch: Math.PI * 0.45,
+                toPitch: 0,
+                fromYaw: 0,
+                toYaw: 0,
+                carryHeight: 0.92,
+                carryForward: 0.36,
+                liftClearance: 0.10,
+                hideBeforeGrip: true,
+              });
             } else {
               const wp = (stopP - 0.44) / 0.52;
               const px = curbX + (terminalX - curbX) * wp;
@@ -1862,15 +1872,16 @@ export function buildAirportScene(
     }
 
     // 4. Update 2 Live Ramp Baggage Handlers inside Baggage Handling Bays 1 & 2 (synced 1:1 with Carousel 1 & 2!)
-    //    Each bag lifted off the docked covered cart moves seamlessly onto the back-of-house belt (-837.4 -> -830.0)
-    //    and hands off at exact wall-entry timing directly into `baggageClaimSystem.ts`!
-    const backBeltLen = 7.4; // -837.4 -> -830.0 (straight through the wall into Baggage Claim!)
+    //    Full biomechanical pick-up off docked covered cart -> heave to waist -> smooth 180° pivot & step ->
+    //    bend & set suitcase flat onto the moving back-of-house belt (-836.6 -> -830.0) -> release & walk back!
+    const beltStartX = -836.6;
+    const backBeltLen = 6.6; // -836.6 -> -830.0 (straight through the wall into Baggage Claim!)
     for (let i = 0; i < baggageHandlers.length; i++) {
       const h = baggageHandlers[i];
       const gateSim = sim.carousels[h.carouselIdx];
-      const wx = -836.3;
+      const wx = beltStartX;
 
-      // Position any of the 8 flight bags currently in HANDLER_LIFTING or BACK_BELT stage!
+      // Position any of the 8 flight bags currently riding the back-of-house belt (HANDLER_LIFTING is driven by IK!)
       for (let bi = 0; bi < h.flightBags.length; bi++) {
         const fb = h.flightBags[bi];
         const bs = gateSim.bags[bi];
@@ -1878,34 +1889,60 @@ export function buildAirportScene(
           fb.visible = false;
           continue;
         }
-        if (bs.stage === 'HANDLER_LIFTING') {
-          const p = bs.stageProgress;
+        if (bs.stage === 'BACK_BELT') {
           fb.visible = true;
-          const arcY = Y + 0.66 + Math.sin(p * Math.PI) * 0.34;
-          fb.position.set(wx, arcY, h.bayZ + 2.15 - p * 2.15);
-          fb.rotation.set(Math.PI * 0.5 * p, 0, 0, 'YXZ');
-        } else if (bs.stage === 'BACK_BELT') {
-          fb.visible = true;
-          fb.position.set(-837.4 + bs.stageProgress * backBeltLen, Y + 0.66, h.bayZ);
+          fb.position.set(beltStartX + bs.stageProgress * backBeltLen, Y + 0.64, h.bayZ + 0.12);
           fb.rotation.set(Math.PI * 0.5, (((bi * 37) % 11) - 5) * 0.05, 0, 'YXZ');
-        } else {
+        } else if (bs.stage !== 'HANDLER_LIFTING') {
           fb.visible = false;
         }
       }
 
-      // Animate Bay Ramp Worker: actively lifting off docked cart vs. standing calmly on standby!
+      // Animate Bay Ramp Worker: smooth biomechanical pick-up, 180° pivot, set-down & return walk!
       if (gateSim.handlerActiveBagIdx >= 0) {
         const p = gateSim.handlerLiftProgress;
-        const wz = h.bayZ + 1.50 - p * 0.56;
+        const activeBag = h.flightBags[gateSim.handlerActiveBagIdx] ?? null;
+        // 0.00..0.34: Planted facing cart (+Z, rotY=PI) reaching & lifting suitcase off cart deck
+        // 0.34..0.64: Smooth 180° pivot (PI -> 0) while stepping from cart (bayZ+1.48) -> belt edge (bayZ+0.84)!
+        // 0.64..1.00: Planted facing belt (-Z, rotY=0) leaning forward to set suitcase flat onto moving belt & release!
+        const turnU = Math.max(0, Math.min(1, (p - 0.34) / 0.30));
+        const turnEase = turnU * turnU * (3 - 2 * turnU);
+        const isStepping = p > 0.34 && p < 0.64;
+
+        const wz = h.bayZ + 1.48 - turnEase * 0.64;
+        const wyaw = Math.PI * (1 - turnEase); // Smooth 180° turn (zero snap!)
         h.workerRoot.position.set(wx, Y, wz);
-        h.workerRoot.rotation.y = p < 0.25 ? Math.PI : 0; // Face docked cart (+Z), turn to belt (-Z)
-        h.workerRig.update(safeDt, 1.5, false, true, elapsed + i);
-        applyLuggageLiftPose(h.workerAvatar, Math.sin(p * Math.PI) * 0.92);
+        h.workerRoot.rotation.y = wyaw;
+        h.workerRig.update(safeDt, isStepping ? 1.35 : 0, false, true, elapsed + i);
+
+        _xferFrom.set(wx, Y + 0.54, h.bayZ + 2.08); // 0.60m forward inside docked covered cart deck!
+        _xferTo.set(wx, Y + 0.64, h.bayZ + 0.12);   // 0.72m forward flat on back-of-house sortation belt!
+        const bagYaw = (((gateSim.handlerActiveBagIdx * 37) % 11) - 5) * 0.05;
+        applyLuggageTransferPose(h.workerAvatar, activeBag, {
+          progress: p,
+          fromPos: _xferFrom,
+          toPos: _xferTo,
+          fromPitch: 0,
+          toPitch: Math.PI * 0.5,
+          fromYaw: Math.PI,
+          toYaw: bagYaw,
+          carryHeight: 0.82,
+          carryForward: 0.36,
+          liftClearance: 0.10,
+        });
       } else if (gateSim.tugState === 'UNLOADING_AT_BAY') {
-        // Walking back toward the docked covered baggage cart for the next suitcase!
-        h.workerRoot.position.set(wx, Y, h.bayZ + 1.48);
-        h.workerRoot.rotation.y = Math.PI;
-        h.workerRig.update(safeDt, 0.9, false, true, elapsed + i);
+        // Smooth 180° turn & walk back from belt edge (bayZ+0.84) -> cart (bayZ+1.48) ready for the next suitcase!
+        const sinceFirst = gateSim.tInCycle - BAG_TIMING.LIFT_START_OFFSET;
+        const gapDur = Math.max(0.2, BAG_TIMING.LIFT_INTERVAL - BAG_TIMING.HANDLER_LIFT_DUR);
+        const modT = sinceFirst >= 0 ? sinceFirst % BAG_TIMING.LIFT_INTERVAL : -1;
+        const returnU =
+          modT >= BAG_TIMING.HANDLER_LIFT_DUR
+            ? Math.max(0, Math.min(1, (modT - BAG_TIMING.HANDLER_LIFT_DUR) / gapDur))
+            : 1;
+        const rEase = returnU * returnU * (3 - 2 * returnU);
+        h.workerRoot.position.set(wx, Y, h.bayZ + 0.84 + rEase * 0.64);
+        h.workerRoot.rotation.y = Math.PI * rEase;
+        h.workerRig.update(safeDt, returnU < 0.96 ? 1.35 : 0, false, true, elapsed + i);
       } else {
         // Calm standby posture beside the stopped sortation belt between flights
         h.workerRoot.position.set(wx - 0.8, Y, h.bayZ + 1.35);

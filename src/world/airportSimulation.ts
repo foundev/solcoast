@@ -98,7 +98,7 @@ export const GATE_SCHEDULES: readonly GateScheduleConfig[] = [
     gateLabel: 'A2',
     carouselIdx: 0,
     cycleDurationSec: 192.0,
-    initialOffsetSec: 106.0,
+    initialOffsetSec: 107.6,
     maxBeltSpeed: 0.92,
     bagBatchCount: BAGS_PER_FLIGHT,
     roster: [
@@ -145,10 +145,10 @@ export const BAG_TIMING = {
   BELT_LOADER_TRAVEL: 2.8,     // Time for 1 bag to ride the 7.1m inclined belt loader
   LIFT_START_OFFSET: 84.5,     // Bay worker lifts first bag off docked cart at t=84.5s
   LIFT_INTERVAL: 4.1,          // Bay worker loads 1 suitcase onto back-of-house belt every 4.1s
-  HANDLER_LIFT_DUR: 1.8,       // Time worker carries suitcase from cart onto back belt
-  BACK_BELT_DUR: 7.8,          // Time on back-of-house sortation belt (-837.4 -> -830.0)
+  HANDLER_LIFT_DUR: 3.1,       // Realistic 3.1s squat-grip -> heave -> 180° turn -> set-down onto belt!
+  BACK_BELT_DUR: 7.2,          // Time on back-of-house sortation belt (-837.0 -> -830.0)
   FEEDER_BELT_DUR: 6.2,        // Time through wall curtains & floor-level feeder onto oval belt
-  PASSENGER_LIFT_DUR: 2.4,     // Time traveler lifts suitcase off oval belt onto marble floor
+  PASSENGER_LIFT_DUR: 3.0,     // Realistic 3.0s reach -> heave -> rotate upright -> set wheels on marble floor!
   PASSENGER_EXIT_DUR: 14.5,    // Time traveler walks forward pulling tilted bag out Arrivals exit
 } as const;
 

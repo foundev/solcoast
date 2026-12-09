@@ -152,8 +152,8 @@ const SHOTS = [
   },
   {
     name: '21_baggage_handling_bay.png',
-    label: 'OUTDOOR AIRSIDE — Baggage Handling Bay 1 with Docked Covered Baggage Cart, Worker & Sortation Belt',
-    view: [-849.5, 2.8, -500.0, -835.5, 1.3, -506.5, 15.8],
+    label: 'OUTDOOR AIRSIDE — Baggage Handling Bay 1 Close-Up: Ramp Worker Lifting Bag off Docked Cart onto Belt!',
+    view: [-840.2, 2.0, -509.2, -836.6, 1.0, -505.4, 15.8],
   },
 ];
 

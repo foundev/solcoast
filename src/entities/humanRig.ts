@@ -308,6 +308,8 @@ export const AVATAR_POSE_BONES = [
 export interface AvatarBoneCache {
   all: { name: string; bone: THREE.Object3D }[];
   hips?: THREE.Object3D;
+  spine?: THREE.Object3D;
+  spine1?: THREE.Object3D;
   spine2?: THREE.Object3D;
   neck?: THREE.Object3D;
   head?: THREE.Object3D;
@@ -338,6 +340,8 @@ export function getAvatarBoneCache(avatarRoot: THREE.Object3D): AvatarBoneCache 
   cache = {
     all,
     hips: avatarRoot.getObjectByName('Hips') ?? undefined,
+    spine: avatarRoot.getObjectByName('Spine') ?? undefined,
+    spine1: avatarRoot.getObjectByName('Spine1') ?? undefined,
     spine2: avatarRoot.getObjectByName('Spine2') ?? undefined,
     neck: avatarRoot.getObjectByName('Neck') ?? undefined,
     head: avatarRoot.getObjectByName('Head') ?? undefined,
@@ -947,8 +951,406 @@ export function applyLuggagePullPose(
   }
 }
 
+const _ikS = new THREE.Vector3();
+const _ikF = new THREE.Vector3();
+const _ikH = new THREE.Vector3();
+const _ikV = new THREE.Vector3();
+const _ikDir = new THREE.Vector3();
+const _ikPole = new THREE.Vector3();
+const _ikElbow = new THREE.Vector3();
+const _ikAimUpper = new THREE.Vector3();
+const _ikAimFore = new THREE.Vector3();
+const _ikLeftTgt = new THREE.Vector3();
+const _ikRightTgt = new THREE.Vector3();
+const _ikHandL = new THREE.Vector3();
+const _ikHandR = new THREE.Vector3();
+const _ikMidLocal = new THREE.Vector3();
+const _ikBagLocal = new THREE.Vector3();
+const _ikBagWorld = new THREE.Vector3();
+const _ikFromLocal = new THREE.Vector3();
+const _ikToLocal = new THREE.Vector3();
+const _ikParentMat = new THREE.Matrix4();
+const _ikParentInv = new THREE.Matrix4();
+
 /**
- * Two-handed reach/lift pose for loading a suitcase into a car trunk or lifting a bag off a baggage carousel!
+ * Exact 2-bone analytical Law-of-Cosines arm IK solver in `personRoot` local space
+ * (`-Z` forward, `+Y` up, `+X` right). Places the wrist/hand cleanly onto `targetLocal`
+ * while bending the elbow naturally along `poleLocal` (outward, downward, slightly back).
+ */
+function solveTwoBoneArmIK(
+  personRoot: THREE.Object3D,
+  refWorldQuat: THREE.Quaternion,
+  invPersonMat: THREE.Matrix4,
+  arm: THREE.Object3D,
+  fore: THREE.Object3D,
+  hand: THREE.Object3D,
+  targetLocal: THREE.Vector3,
+  poleLocal: THREE.Vector3,
+  weight: number,
+): void {
+  if (weight <= 0.005) return;
+  personRoot.updateMatrixWorld(true);
+  arm.getWorldPosition(_ikS).applyMatrix4(invPersonMat);
+  fore.getWorldPosition(_ikF).applyMatrix4(invPersonMat);
+  hand.getWorldPosition(_ikH).applyMatrix4(invPersonMat);
+
+  const l1 = Math.max(0.16, _ikS.distanceTo(_ikF));
+  const l2 = Math.max(0.16, _ikF.distanceTo(_ikH));
+
+  _ikV.subVectors(targetLocal, _ikS);
+  const rawDist = _ikV.length();
+  if (rawDist < 1e-4) return;
+  _ikDir.copy(_ikV).multiplyScalar(1 / rawDist);
+
+  const minD = Math.abs(l1 - l2) + 0.03;
+  const maxD = l1 + l2 - 0.012;
+  const d = clamp(rawDist, minD, maxD);
+
+  const cosAlpha = clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1);
+  const sinAlpha = Math.sqrt(Math.max(0, 1 - cosAlpha * cosAlpha));
+
+  // Orthogonalize pole hint against shoulder->target axis so elbow never flips
+  _ikPole.copy(poleLocal).addScaledVector(_ikDir, -poleLocal.dot(_ikDir));
+  if (_ikPole.lengthSq() < 1e-5) {
+    _ikPole.set(poleLocal.x >= 0 ? 1 : -1, -1, 0.3).addScaledVector(_ikDir, -0.1);
+  }
+  _ikPole.normalize();
+
+  _ikElbow
+    .copy(_ikS)
+    .addScaledVector(_ikDir, l1 * cosAlpha)
+    .addScaledVector(_ikPole, l1 * sinAlpha);
+
+  _ikAimUpper.subVectors(_ikElbow, _ikS).normalize();
+  aimBoneInAvatarSpace(refWorldQuat, arm, fore, _ikAimUpper, weight);
+
+  // Re-evaluate forearm direction directly from updated elbow -> target for crisp palm contact!
+  fore.getWorldPosition(_ikF).applyMatrix4(invPersonMat);
+  _ikAimFore.subVectors(targetLocal, _ikF);
+  if (_ikAimFore.lengthSq() > 1e-6) {
+    _ikAimFore.normalize();
+    aimBoneInAvatarSpace(refWorldQuat, fore, hand, _ikAimFore, weight);
+  }
+}
+
+export interface LuggageTransferOptions {
+  /** Normalized progress across the full pick-up -> carry -> set-down -> release cycle (0..1). */
+  progress: number;
+  /** World/parent-space coordinates where the suitcase starts resting (e.g. cart deck, belt, curb). */
+  fromPos: THREE.Vector3;
+  /** World/parent-space coordinates where the suitcase is set down (e.g. conveyor belt, marble floor, car trunk). */
+  toPos: THREE.Vector3;
+  /** Starting X-pitch of suitcase (e.g. Math.PI * 0.5 if lying flat on belt/cart, 0 if upright on curb). */
+  fromPitch: number;
+  /** Ending X-pitch of suitcase (e.g. Math.PI * 0.5 when placed flat on belt/trunk, 0 when planted upright on floor). */
+  toPitch: number;
+  /** Starting yaw of suitcase in shared parent space. */
+  fromYaw: number;
+  /** Ending yaw of suitcase in shared parent space. */
+  toYaw: number;
+  /** Half-width between left & right hand grips on the suitcase (default 0.22m). */
+  gripHalfWidth?: number;
+  /** Vertical carry height of the suitcase center above the person's feet while held close to core (default 0.80m). */
+  carryHeight?: number;
+  /** Forward distance from person centerline while carrying the suitcase close to the body (default 0.34m). */
+  carryForward?: number;
+  /** Optional vertical lift clearance boost during transfer (default 0.08m). */
+  liftClearance?: number;
+  /** If true, hides suitcase right after release (e.g. stowed inside car trunk). */
+  hideAfterRelease?: boolean;
+  /** If true, hides suitcase before grip (e.g. pulling out of car trunk). */
+  hideBeforeGrip?: boolean;
+}
+
+/**
+ * Full-body biomechanical two-handed suitcase Pick-Up, Carry & Set-Down controller:
+ *   - 0.00..0.24 (REACH & GRIP): Knees bend, hips drop, spine hinges smoothly forward, head looks down,
+ *     and 2-bone analytical IK drives BOTH hands onto the left/right edges of the resting suitcase!
+ *   - 0.24..0.44 (HEAVE TO CORE): Legs straighten, elbows tuck the heavy suitcase close to waist/core!
+ *   - 0.44..0.62 (CARRY / PIVOT): Both hands physically support the suitcase in front of the torso while
+ *     the person steps or smoothly rotates toward the drop surface (zero snapping, zero torso clipping!).
+ *   - 0.62..0.80 (LOWER & SET DOWN): Knees & spine bend again as both hands lower the suitcase flush onto
+ *     the destination surface (belt, floor, or car trunk)!
+ *   - 0.80..1.00 (RELEASE & RECOVER): Suitcase rests solidly on the destination while hands pull back and
+ *     the person stands back up cleanly!
+ */
+export function applyLuggageTransferPose(
+  avatarRoot: THREE.Object3D,
+  bagRoot: THREE.Object3D | null | undefined,
+  opts: LuggageTransferOptions,
+): void {
+  const personRoot = avatarRoot.parent ?? avatarRoot;
+  const bones = getAvatarBoneCache(avatarRoot);
+  const rest = getAvatarRestPose(avatarRoot);
+  const p = clamp(opts.progress, 0, 1);
+
+  const T_GRIP = 0.24;
+  const T_HEAVE = 0.44;
+  const T_CARRY_END = 0.62;
+  const T_SET = 0.80;
+
+  personRoot.updateMatrixWorld(true);
+  personRoot.getWorldQuaternion(_lugRefQ);
+  _ikParentMat.copy(personRoot.matrixWorld);
+  _ikParentInv.copy(_ikParentMat).invert();
+
+  // Convert start & end bag positions from shared parent space -> personRoot local space!
+  const sharedParent = personRoot.parent;
+  if (sharedParent) {
+    sharedParent.updateMatrixWorld(true);
+    _ikFromLocal.copy(opts.fromPos).applyMatrix4(sharedParent.matrixWorld).applyMatrix4(_ikParentInv);
+    _ikToLocal.copy(opts.toPos).applyMatrix4(sharedParent.matrixWorld).applyMatrix4(_ikParentInv);
+  } else {
+    _ikFromLocal.copy(opts.fromPos).applyMatrix4(_ikParentInv);
+    _ikToLocal.copy(opts.toPos).applyMatrix4(_ikParentInv);
+  }
+
+  const gripHalfW = opts.gripHalfWidth ?? 0.22;
+  const carryY = opts.carryHeight ?? 0.86;
+  const carryFwd = opts.carryForward ?? 0.36;
+  const liftClear = opts.liftClearance ?? 0.08;
+
+  // Every luggage GLB's origin is at its bottom wheels (y = 0):
+  //  - Upright (pitch = 0): body/handle grip center sits ~0.34m above bag.position.y
+  //  - Laid flat (pitch = PI/2): suitcase thickness center sits ~0.12m above bag.position.y
+  const fromGripOffY = lerp(0.34, 0.12, Math.sin(Math.min(Math.PI * 0.5, Math.abs(opts.fromPitch))));
+  const toGripOffY = lerp(0.34, 0.12, Math.sin(Math.min(Math.PI * 0.5, Math.abs(opts.toPitch))));
+
+  // Height-dependent squat & spine-hinge depths: floor (y~0) requires deep knee bend, belt/cart (y~0.6) medium hinge!
+  const pickHeight = Math.max(0, opts.fromPos.y - personRoot.position.y);
+  const dropHeight = Math.max(0, opts.toPos.y - personRoot.position.y);
+  const pickSquatMax = clamp(0.88 - pickHeight * 0.72, 0.26, 0.88);
+  const dropSquatMax = clamp(0.88 - dropHeight * 0.72, 0.26, 0.88);
+  const pickLeanMax = clamp(0.95 - pickHeight * 0.42, 0.45, 0.95);
+  const dropLeanMax = clamp(0.95 - dropHeight * 0.42, 0.45, 0.95);
+
+  let armWeight = 0;
+  let squat = 0;
+  let lean = 0;
+  let lookDown = 0;
+  let bagGripped = false;
+  let gripBlend = 0; // 0 = locked to surface, 1 = driven directly by post-IK hand midpoint!
+
+  // Compute desired palm-grip height in personRoot local space (`_ikBagLocal`) + body posture weights
+  if (p < T_GRIP) {
+    // 1. REACH & GRIP: person crouches/leans toward resting suitcase at `fromPos`
+    const u = smoothstep01(p / T_GRIP);
+    armWeight = u;
+    squat = u * pickSquatMax;
+    lean = u * pickLeanMax;
+    lookDown = u * 0.88;
+    _ikBagLocal.copy(_ikFromLocal);
+    _ikBagLocal.y = Math.max(0.28, _ikFromLocal.y + fromGripOffY);
+    _ikBagLocal.z = clamp(_ikFromLocal.z, -0.72, -0.24);
+  } else if (p < T_HEAVE) {
+    // 2. HEAVE TO CORE: lift suitcase off surface A and tuck close to body!
+    const u = smoothstep01((p - T_GRIP) / (T_HEAVE - T_GRIP));
+    armWeight = 1.0;
+    squat = lerp(pickSquatMax, 0.10, u);
+    lean = lerp(pickLeanMax, 0.16, u);
+    lookDown = lerp(0.88, 0.35, u);
+    bagGripped = true;
+    gripBlend = smoothstep01((p - T_GRIP) / 0.06);
+    _ikBagLocal.set(
+      lerp(_ikFromLocal.x, 0, u),
+      lerp(Math.max(0.28, _ikFromLocal.y + fromGripOffY), carryY, u) + Math.sin(u * Math.PI) * liftClear,
+      lerp(clamp(_ikFromLocal.z, -0.72, -0.24), -carryFwd, u),
+    );
+  } else if (p < T_CARRY_END) {
+    // 3. CARRY / PIVOT: steady load-bearing posture carrying suitcase close to core!
+    const u = smoothstep01((p - T_HEAVE) / (T_CARRY_END - T_HEAVE));
+    armWeight = 1.0;
+    squat = 0.10 + Math.sin(u * Math.PI) * 0.04;
+    lean = 0.16;
+    lookDown = 0.32;
+    bagGripped = true;
+    gripBlend = 1.0;
+    _ikBagLocal.set(0, carryY + Math.sin(u * Math.PI) * 0.03, -carryFwd);
+  } else if (p < T_SET) {
+    // 4. LOWER & SET DOWN: bend knees/spine and lower suitcase smoothly onto surface B!
+    const u = smoothstep01((p - T_CARRY_END) / (T_SET - T_CARRY_END));
+    armWeight = 1.0;
+    squat = lerp(0.10, dropSquatMax, u);
+    lean = lerp(0.16, dropLeanMax, u);
+    lookDown = lerp(0.32, 0.88, u);
+    bagGripped = true;
+    gripBlend = 1.0 - smoothstep01((p - (T_SET - 0.06)) / 0.06);
+    _ikBagLocal.set(
+      lerp(0, _ikToLocal.x, u),
+      lerp(carryY, Math.max(0.28, _ikToLocal.y + toGripOffY), u) + Math.sin(u * Math.PI) * (liftClear * 0.6),
+      lerp(-carryFwd, clamp(_ikToLocal.z, -0.72, -0.24), u),
+    );
+  } else {
+    // 5. RELEASE & RECOVER: suitcase stays planted on surface B while hands retract & person stands upright!
+    const u = smoothstep01((p - T_SET) / (1 - T_SET));
+    armWeight = 1.0 - u;
+    squat = lerp(dropSquatMax, 0, u);
+    lean = lerp(dropLeanMax, 0, u);
+    lookDown = lerp(0.88, 0, u);
+    _ikBagLocal.copy(_ikToLocal);
+    _ikBagLocal.y = Math.max(0.28, _ikToLocal.y + toGripOffY);
+    _ikBagLocal.z = clamp(_ikToLocal.z, -0.72, -0.24);
+  }
+
+  // ── A. FULL-BODY BIOMECHANICS: HIPS SQUAT + KNEE FLEX + MULTI-BONE SPINE HINGE + HEAD TRACKING ──
+  const { hips, spine, spine1, spine2, neck, head, lUpLeg, lLeg, lFoot, rUpLeg, rLeg, rFoot, lArm, lFore, lHand, rArm, rFore, rHand } = bones;
+
+  if (hips && squat > 0.005) {
+    // Scale-invariant vertical hip drop (works in both meter and centimeter glTF rigs!)
+    const baseHipY = Math.abs(rest.hipsPos.y) > 0.05 ? rest.hipsPos.y : 1.0;
+    hips.position.y -= baseHipY * (squat * 0.22);
+    hips.updateMatrixWorld(true);
+  }
+
+  if (squat > 0.01) {
+    const legW = clamp(squat * 0.95, 0, 0.92);
+    if (lUpLeg && lLeg) {
+      aimBoneInAvatarSpace(
+        _lugRefQ,
+        lUpLeg,
+        lLeg,
+        _lugDir.set(-0.08, -0.94 + squat * 0.34, -0.08 - squat * 0.56),
+        legW,
+      );
+    }
+    if (lLeg && lFoot) {
+      aimBoneInAvatarSpace(
+        _lugRefQ,
+        lLeg,
+        lFoot,
+        _lugDir.set(-0.03, -0.98, 0.12 + squat * 0.32),
+        legW,
+      );
+    }
+    if (rUpLeg && rLeg) {
+      aimBoneInAvatarSpace(
+        _lugRefQ,
+        rUpLeg,
+        rLeg,
+        _lugDir.set(0.08, -0.94 + squat * 0.34, -0.08 - squat * 0.56),
+        legW,
+      );
+    }
+    if (rLeg && rFoot) {
+      aimBoneInAvatarSpace(
+        _lugRefQ,
+        rLeg,
+        rFoot,
+        _lugDir.set(0.03, -0.98, 0.12 + squat * 0.32),
+        legW,
+      );
+    }
+  }
+
+  // Distribute torso forward bend organically across Spine -> Spine1 -> Spine2 -> Neck -> Head!
+  if (lean > 0.01) {
+    if (spine && spine1) {
+      aimBoneInAvatarSpace(_lugRefQ, spine, spine1, _lugDir.set(0, 0.94 - lean * 0.18, -lean * 0.42), lean * 0.72);
+    }
+    if (spine1 && spine2) {
+      aimBoneInAvatarSpace(_lugRefQ, spine1, spine2, _lugDir.set(0, 0.90 - lean * 0.24, -lean * 0.56), lean * 0.78);
+    }
+    if (spine2 && neck) {
+      aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(0, 0.86 - lean * 0.28, -lean * 0.66), lean * 0.82);
+    }
+  }
+  if (neck && head && lookDown > 0.01) {
+    aimBoneInAvatarSpace(_lugRefQ, neck, head, _lugDir.set(0, 0.82 - lookDown * 0.34, -0.35 - lookDown * 0.45), lookDown * 0.82);
+  }
+
+  // ── B. 2-BONE ANALYTICAL ARM IK FOR BOTH HANDS ONTO SUITCASE LEFT & RIGHT HANDHOLDS ──
+  _ikLeftTgt.set(_ikBagLocal.x - gripHalfW, _ikBagLocal.y, _ikBagLocal.z);
+  _ikRightTgt.set(_ikBagLocal.x + gripHalfW, _ikBagLocal.y, _ikBagLocal.z);
+
+  if (lArm && lFore && lHand) {
+    solveTwoBoneArmIK(
+      personRoot,
+      _lugRefQ,
+      _ikParentInv,
+      lArm,
+      lFore,
+      lHand,
+      _ikLeftTgt,
+      _lugDir.set(-0.68, -0.52, 0.42),
+      armWeight,
+    );
+  }
+  if (rArm && rFore && rHand) {
+    solveTwoBoneArmIK(
+      personRoot,
+      _lugRefQ,
+      _ikParentInv,
+      rArm,
+      rFore,
+      rHand,
+      _ikRightTgt,
+      _lugDir.set(0.68, -0.52, 0.42),
+      armWeight,
+    );
+  }
+
+  // ── C. DRIVE THE PHYSICAL SUITCASE DIRECTLY FROM THE TWO PALMS WHILE GRIPPED (ZERO FLOATING!) ──
+  if (!bagRoot) return;
+
+  if (opts.hideBeforeGrip && p < T_GRIP * 0.65) {
+    bagRoot.visible = false;
+    return;
+  }
+  if (opts.hideAfterRelease && p > T_SET + 0.06) {
+    bagRoot.visible = false;
+    return;
+  }
+  bagRoot.visible = true;
+
+  if (!bagGripped) {
+    // Suitcase sits 100% motionless & grounded on its origin or destination surface before grip / after release!
+    const restPos = p < T_GRIP ? opts.fromPos : opts.toPos;
+    const restPitch = p < T_GRIP ? opts.fromPitch : opts.toPitch;
+    const restYaw = p < T_GRIP ? opts.fromYaw : opts.toYaw;
+    bagRoot.position.copy(restPos);
+    bagRoot.rotation.set(restPitch, restYaw, 0, 'YXZ');
+    return;
+  }
+
+  // Smoothly rotate suitcase pitch & yaw from origin orientation -> body-aligned carry -> destination orientation!
+  const carryU = smoothstep01((p - T_GRIP) / (T_SET - T_GRIP));
+  const pitch = lerp(opts.fromPitch, opts.toPitch, carryU);
+  const activeGripOffY = lerp(0.34, 0.12, Math.sin(Math.min(Math.PI * 0.5, Math.abs(pitch))));
+
+  // Compute exact 3D midpoint of LeftHand + RightHand palms in shared parent space!
+  personRoot.updateMatrixWorld(true);
+  if (lHand && rHand) {
+    lHand.getWorldPosition(_ikHandL).applyMatrix4(_ikParentInv);
+    rHand.getWorldPosition(_ikHandR).applyMatrix4(_ikParentInv);
+    _ikMidLocal.addVectors(_ikHandL, _ikHandR).multiplyScalar(0.5);
+    // Subtract suitcase wheel-origin -> hand-grip height so the two palms stay locked squarely on the bag's sides!
+    _ikMidLocal.y -= activeGripOffY;
+  } else {
+    _ikMidLocal.copy(_ikBagLocal);
+    _ikMidLocal.y -= activeGripOffY;
+  }
+
+  // Convert hand-driven midpoint back into shared parent space
+  _ikBagWorld.copy(_ikMidLocal).applyMatrix4(_ikParentMat);
+  if (sharedParent) {
+    _ikParentInv.copy(sharedParent.matrixWorld).invert();
+    _ikBagWorld.applyMatrix4(_ikParentInv);
+  }
+
+  // Smoothly blend at the exact surface contact frames (t = T_GRIP and t = T_SET) so there is zero pop!
+  const surfaceAnchor = p < 0.5 ? opts.fromPos : opts.toPos;
+  bagRoot.position.lerpVectors(surfaceAnchor, _ikBagWorld, gripBlend);
+
+  // Short-angle yaw interpolation
+  let dYaw = opts.toYaw - opts.fromYaw;
+  while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+  while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+  const yaw = opts.fromYaw + dYaw * carryU;
+  bagRoot.rotation.set(pitch, yaw, 0, 'YXZ');
+}
+
+/**
+ * Backwards-compatible two-handed reach/lift pose helper (for callers without an explicit transfer target).
  */
 export function applyLuggageLiftPose(avatarRoot: THREE.Object3D, weight = 0.9): void {
   if (weight <= 0.01) return;
@@ -957,16 +1359,19 @@ export function applyLuggageLiftPose(avatarRoot: THREE.Object3D, weight = 0.9): 
   personRoot.updateMatrixWorld(true);
   personRoot.getWorldQuaternion(_lugRefQ);
 
-  const { spine2, lArm, lFore, lHand, rArm, rFore, rHand } = bones;
-  if (spine2 && bones.neck) {
-    aimBoneInAvatarSpace(_lugRefQ, spine2, bones.neck, _lugDir.set(0, 0.90, -0.42), weight * 0.55);
+  const { spine1, spine2, neck, lArm, lFore, lHand, rArm, rFore, rHand } = bones;
+  if (spine1 && spine2) {
+    aimBoneInAvatarSpace(_lugRefQ, spine1, spine2, _lugDir.set(0, 0.92, -0.38), weight * 0.55);
+  }
+  if (spine2 && neck) {
+    aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(0, 0.88, -0.46), weight * 0.65);
   }
   if (lArm && lFore && lHand) {
-    aimBoneInAvatarSpace(_lugRefQ, lArm, lFore, _lugDir.set(-0.14, -0.45, -0.88), weight);
-    aimBoneInAvatarSpace(_lugRefQ, lFore, lHand, _lugDir.set(0.12, -0.22, -0.96), weight);
+    aimBoneInAvatarSpace(_lugRefQ, lArm, lFore, _lugDir.set(-0.22, -0.58, -0.78), weight);
+    aimBoneInAvatarSpace(_lugRefQ, lFore, lHand, _lugDir.set(0.18, -0.18, -0.96), weight);
   }
   if (rArm && rFore && rHand) {
-    aimBoneInAvatarSpace(_lugRefQ, rArm, rFore, _lugDir.set(0.14, -0.45, -0.88), weight);
-    aimBoneInAvatarSpace(_lugRefQ, rFore, rHand, _lugDir.set(-0.12, -0.22, -0.96), weight);
+    aimBoneInAvatarSpace(_lugRefQ, rArm, rFore, _lugDir.set(0.22, -0.58, -0.78), weight);
+    aimBoneInAvatarSpace(_lugRefQ, rFore, rHand, _lugDir.set(-0.18, -0.18, -0.96), weight);
   }
 }
