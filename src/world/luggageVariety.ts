@@ -124,9 +124,14 @@ export function applyLuggagePalette(meshRoot: THREE.Object3D, paletteIndex: numb
   });
 }
 
+const _lugMeasureBox = new THREE.Box3();
+const _lugMeasureSize = new THREE.Vector3();
+
 /**
  * Clones a realistic varied luggage piece (choosing from 11 rolling or 12 total silhouettes × 24 real-world palettes)
  * deterministically from `seed`. Falls back to `airport_rolling_suitcase` if needed.
+ * Stores exact unrotated handle height (`handleH`) and half-depth (`wheelHalfD`) in `userData` for
+ * exact hand-to-handle biomechanical pulling with zero floating or floor clipping!
  */
 export function createVariedLuggageMesh(
   propsMap: Map<InteriorPropKind, THREE.Group>,
@@ -146,5 +151,13 @@ export function createVariedLuggageMesh(
   // Subtle realistic size variation (0.91..1.07) so silhouettes vary even further
   const scaleVar = 0.91 + ((h >>> 4) % 9) * 0.02;
   inst.scale.setScalar(scaleVar);
+
+  // Compute exact unrotated bounding box once so the kinematic luggage-pull solver locks the handle
+  // straight into the avatar's RightHand bone while keeping the rolling wheels planted at y = 0!
+  inst.updateMatrixWorld(true);
+  _lugMeasureBox.setFromObject(inst);
+  _lugMeasureBox.getSize(_lugMeasureSize);
+  inst.userData.handleH = Math.max(0.75, _lugMeasureBox.max.y);
+  inst.userData.wheelHalfD = Math.max(0.06, Math.min(0.14, _lugMeasureSize.z * 0.34));
   return inst;
 }

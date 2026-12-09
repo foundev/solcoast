@@ -17,6 +17,7 @@ import {
 } from '../core/math';
 import {
   applyCombatPoseOverlay,
+  applyLuggagePullPose,
   createHumanRigController,
   type HumanRigController,
 } from '../entities/humanRig';
@@ -6557,6 +6558,7 @@ interface BuiltNpcHandle {
   def: InteriorNpcDef;
   root: THREE.Group;
   avatarRoot: THREE.Object3D | null;
+  luggageRoot?: THREE.Group;
   rig: HumanRigController | null;
   prevX: number;
   prevZ: number;
@@ -8957,9 +8959,11 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
           if (!handle.def.carryLuggage) continue;
           const bag = createVariedLuggageMesh(propsMap, `${handle.def.id}:${ni}`, true);
           if (!bag) continue;
-          bag.position.set(0.40, 0, -0.22);
-          bag.rotation.y = Math.PI * 0.5;
+          handle.luggageRoot = bag;
           handle.root.add(bag);
+          if (handle.avatarRoot) {
+            applyLuggagePullPose(handle.avatarRoot, bag, false, ni * 0.7);
+          }
         }
         venue.baggageClaim?.attachProps(propsMap);
       }
@@ -9242,6 +9246,9 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
             handle.rig.update(dt, animSpeed, Boolean(handle.def.hostile && speedMps > 2.0), true, elapsed + i);
           }
           if (handle.avatarRoot && !handle.def.knockedOut) {
+            if (handle.luggageRoot && !handle.def.hostile) {
+              applyLuggagePullPose(handle.avatarRoot, handle.luggageRoot, speedMps > 0.15, elapsed + i);
+            }
             applyCombatPoseOverlay(handle.avatarRoot, {
               attackKind: handle.def.attackKind ?? 'none',
               attackTimer: handle.def.attackTimer ?? 0,

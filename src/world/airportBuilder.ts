@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CarModelKind, ClonedPerson, InteriorPropKind, NpcUniformKind } from './assets';
-import { createHumanRigController, type HumanRigController } from '../entities/humanRig';
+import {
+  applyLuggageLiftPose,
+  applyLuggagePullPose,
+  createHumanRigController,
+  type HumanRigController,
+} from '../entities/humanRig';
 import { AIRFIELD_BOUNDS, AIRFIELD_LAYOUT } from './cityData';
 import { createVariedLuggageMesh } from './luggageVariety';
 
@@ -1058,13 +1063,21 @@ export function buildAirportScene(
     hazardGlow: THREE.Mesh;
     hazardMat: THREE.MeshBasicMaterial;
     passenger: THREE.Group | null;
+    passengerAvatar: THREE.Object3D | null;
     passengerRig: HumanRigController | null;
+    passengerBag: THREE.Group | null;
+    friend: THREE.Group | null;
+    friendAvatar: THREE.Object3D | null;
+    friendRig: HumanRigController | null;
     bayZ: number;
     phaseOffset: number;
     isPickup: boolean;
+    isFriendCar: boolean;
   }
   interface JetbridgeBoarder {
     root: THREE.Group;
+    avatarRoot: THREE.Object3D;
+    bag: THREE.Group | null;
     rig: HumanRigController;
     gateX: number;
     gateZ: number;
@@ -1073,6 +1086,8 @@ export function buildAirportScene(
   }
   interface CurbWalker {
     root: THREE.Group;
+    avatarRoot: THREE.Object3D;
+    bag: THREE.Group | null;
     rig: HumanRigController;
     x: number;
     zMin: number;
@@ -1082,6 +1097,7 @@ export function buildAirportScene(
   }
   interface BaggageHandlerUnit {
     workerRoot: THREE.Group;
+    workerAvatar: THREE.Object3D;
     workerRig: HumanRigController;
     bayZ: number;
     movingBags: THREE.Group[];
@@ -1288,30 +1304,30 @@ export function buildAirportScene(
     clonePedestrian: (variantIndex?: number, uniform?: NpcUniformKind) => ClonedPerson | null,
   ) => {
     let luggageSeq = 1;
-    const addSuitcaseToPerson = (personRoot: THREE.Group, seedKey: string) => {
-      if (!loadedPropsMap) return;
-      const bag = createVariedLuggageMesh(loadedPropsMap, `${seedKey}:${luggageSeq++}`, true);
-      if (!bag) return;
-      bag.position.set(0.40, 0, -0.22);
-      bag.rotation.y = Math.PI * 0.5;
-      personRoot.add(bag);
+    const makeRollingBag = (seedKey: string): THREE.Group | null => {
+      if (!loadedPropsMap) return null;
+      return createVariedLuggageMesh(loadedPropsMap, `${seedKey}:${luggageSeq++}`, true);
     };
 
-    // A. 6 Live Airport Curbside Taxis & Rideshare Cars continuously pulling up, stopping with hazard lights,
-    //    and letting passengers step out with rolling suitcases (or pick up arriving travelers)!
+    // A. 6 Live Airport Curbside Taxis & Friends' Cars continuously pulling up, stopping with hazard lights:
+    //    - Arrivals Pick-Ups (Taxi + Friends' SUV/EV): Traveler walks out of terminal pulling tilted suitcase ->
+    //      greets friend (for friend's car) -> walks to rear trunk & lifts suitcase inside -> gets into car -> drives off!
+    //    - Departures Drop-Offs (Taxi + Friend's Coupe): Passenger steps out -> unloads suitcase from rear trunk ->
+    //      pulls tilted rolling suitcase straight through the glass Departures doors -> car drives off!
     const curbSpecs: {
       kind: CarModelKind;
       bayZ: number;
       phaseOffset: number;
       isPickup: boolean;
       pedVariant: number;
+      friendVariant?: number;
     }[] = [
-      { kind: 'taxi', bayZ: -454.0, phaseOffset: 0.40, isPickup: false, pedVariant: 0 },
-      { kind: 'suv', bayZ: -478.0, phaseOffset: 0.54, isPickup: false, pedVariant: 1 },
-      { kind: 'taxi', bayZ: -502.0, phaseOffset: 0.62, isPickup: true, pedVariant: 3 },
-      { kind: 'ev', bayZ: -464.0, phaseOffset: 0.14, isPickup: false, pedVariant: 2 },
-      { kind: 'taxi', bayZ: -488.0, phaseOffset: 0.80, isPickup: true, pedVariant: 4 },
-      { kind: 'coupe', bayZ: -512.0, phaseOffset: 0.94, isPickup: false, pedVariant: 5 },
+      { kind: 'taxi',  bayZ: -454.0, phaseOffset: 0.42, isPickup: true,  pedVariant: 0 },
+      { kind: 'suv',   bayZ: -478.0, phaseOffset: 0.50, isPickup: true,  pedVariant: 1, friendVariant: 5 },
+      { kind: 'taxi',  bayZ: -502.0, phaseOffset: 0.58, isPickup: false, pedVariant: 3 },
+      { kind: 'ev',    bayZ: -466.0, phaseOffset: 0.14, isPickup: true,  pedVariant: 2, friendVariant: 4 },
+      { kind: 'taxi',  bayZ: -490.0, phaseOffset: 0.78, isPickup: false, pedVariant: 4 },
+      { kind: 'coupe', bayZ: -512.0, phaseOffset: 0.92, isPickup: false, pedVariant: 5 },
     ];
     const hazardGeo = new THREE.BoxGeometry(1.75, 0.16, 0.12);
 
@@ -1334,14 +1350,37 @@ export function buildAirportScene(
 
       const clonedPed = clonePedestrian(spec.pedVariant);
       let passenger: THREE.Group | null = null;
+      let passengerAvatar: THREE.Object3D | null = null;
       let passengerRig: HumanRigController | null = null;
+      let passengerBag: THREE.Group | null = null;
       if (clonedPed) {
         passenger = new THREE.Group();
         passenger.add(clonedPed.scene);
-        addSuitcaseToPerson(passenger, `curb-dropoff-${i}`);
+        passengerAvatar = clonedPed.scene;
         passengerRig = createHumanRigController(clonedPed.scene, clonedPed.animations);
         passengerRig.update(0.016, 2.2, false, true, i * 0.7);
         activityRoot.add(passenger);
+
+        // Keep bag as sibling in activityRoot so it can smoothly transition between trunk loading & hand-pulled rolling!
+        passengerBag = makeRollingBag(`curb-dropoff-${i}`);
+        if (passengerBag) activityRoot.add(passengerBag);
+      }
+
+      // Friend / Driver greeting arriving traveler beside their car for friend pickups!
+      let friend: THREE.Group | null = null;
+      let friendAvatar: THREE.Object3D | null = null;
+      let friendRig: HumanRigController | null = null;
+      if (spec.isPickup && spec.friendVariant !== undefined) {
+        const clonedFriend = clonePedestrian(spec.friendVariant);
+        if (clonedFriend) {
+          friend = new THREE.Group();
+          friend.add(clonedFriend.scene);
+          friendAvatar = clonedFriend.scene;
+          friendRig = createHumanRigController(clonedFriend.scene, clonedFriend.animations);
+          friendRig.update(0.016, 0, false, true, i * 1.3);
+          friend.visible = false;
+          activityRoot.add(friend);
+        }
       }
 
       curbDropoffs.push({
@@ -1349,10 +1388,16 @@ export function buildAirportScene(
         hazardGlow,
         hazardMat,
         passenger,
+        passengerAvatar,
         passengerRig,
+        passengerBag,
+        friend,
+        friendAvatar,
+        friendRig,
         bayZ: spec.bayZ,
         phaseOffset: spec.phaseOffset,
         isPickup: spec.isPickup,
+        isFriendCar: spec.kind !== 'taxi',
       });
     }
 
@@ -1388,12 +1433,15 @@ export function buildAirportScene(
       if (!clonedPed) continue;
       const pRoot = new THREE.Group();
       pRoot.add(clonedPed.scene);
-      if (!wsSpec.uniform) addSuitcaseToPerson(pRoot, `curb-walker-${i}`);
+      const bag = !wsSpec.uniform ? makeRollingBag(`curb-walker-${i}`) : null;
+      if (bag) pRoot.add(bag);
       const rig = createHumanRigController(clonedPed.scene, clonedPed.animations);
       rig.update(0.016, 2.2, false, true, i * 0.9);
       activityRoot.add(pRoot);
       curbWalkers.push({
         root: pRoot,
+        avatarRoot: clonedPed.scene,
+        bag,
         rig,
         x: wsSpec.x,
         zMin: wsSpec.zMin,
@@ -1403,7 +1451,7 @@ export function buildAirportScene(
       });
     }
 
-    // D. 12 Live Boarding Passengers Walking Down the 3 Translucent Glass Jetbridges into the Wide-Body Airliners!
+    // D. 12 Live Boarding Passengers Walking Down the 3 Translucent Glass Jetbridges pulling tilted rolling suitcases!
     for (let gi = 0; gi < AIRFIELD_LAYOUT.commercialGates.length; gi++) {
       const gate = AIRFIELD_LAYOUT.commercialGates[gi];
       for (let bi = 0; bi < 4; bi++) {
@@ -1411,12 +1459,15 @@ export function buildAirportScene(
         if (!clonedPed) continue;
         const pRoot = new THREE.Group();
         pRoot.add(clonedPed.scene);
-        addSuitcaseToPerson(pRoot, `jetbridge-${gate.gateLabel}-${bi}`);
+        const bag = makeRollingBag(`jetbridge-${gate.gateLabel}-${bi}`);
+        if (bag) pRoot.add(bag);
         const rig = createHumanRigController(clonedPed.scene, clonedPed.animations);
         rig.update(0.016, 2.1, false, true, (gi * 4 + bi) * 0.65);
         activityRoot.add(pRoot);
         jetbridgeBoarders.push({
           root: pRoot,
+          avatarRoot: clonedPed.scene,
+          bag,
           rig,
           gateX: gate.jetbridgeX,
           gateZ: gate.jetbridgeZ,
@@ -1461,6 +1512,7 @@ export function buildAirportScene(
 
         baggageHandlers.push({
           workerRoot: wRoot,
+          workerAvatar: clonedWorker.scene,
           workerRig: wRig,
           bayZ: bd.bayZ,
           movingBags,
@@ -1555,26 +1607,134 @@ export function buildAirportScene(
       u.car.rotation.y = yaw;
       u.hazardGlow.visible = stopped && Math.floor(elapsed * 2.6 + i) % 2 === 0;
 
-      if (u.passenger && u.passengerRig) {
+      if (u.passenger && u.passengerAvatar && u.passengerRig) {
+        const faceDir = (dx: number, dz: number) => Math.atan2(-dx, -dz);
         if (stopped) {
-          const stopP = (t - 0.34) / 0.34; // 0..1 while car is halted at curb
-          const doorX = -779.5;
-          const terminalX = -785.5;
-          const walkT = u.isPickup ? Math.min(1, stopP / 0.85) : Math.min(1, Math.max(0, (stopP - 0.08) / 0.82));
-          const px = u.isPickup
-            ? terminalX + (doorX - terminalX) * walkT
-            : doorX + (terminalX - doorX) * walkT;
-          // Slight natural curve toward the main glass entrance doors at Z = -480!
-          const pz = u.bayZ + (-480.0 - u.bayZ) * (u.isPickup ? (1 - walkT) * 0.25 : walkT * 0.25);
-          u.passenger.visible = u.isPickup ? stopP < 0.88 : stopP > 0.06 && stopP < 0.95;
-          u.passenger.position.set(px, Y, pz);
-          // Yaw: facing West (-X) into terminal = +PI/2; facing East (+X) to taxi = -PI/2
-          u.passenger.rotation.y = u.isPickup ? -Math.PI * 0.5 : Math.PI * 0.5;
-          if (u.passenger.visible) {
-            u.passengerRig.update(safeDt, 2.3, false, true, elapsed + i);
+          const stopP = (t - 0.34) / 0.34; // 0..1 while car is halted at the airport curb
+          const terminalX = -785.6;
+          const curbX = -779.6;
+          const trunkX = -778.1;
+          const trunkZ = u.bayZ + 2.55; // Behind rear bumper of car facing -Z
+          const doorX = -779.15;
+          const doorZ = u.bayZ + 0.25;
+
+          if (u.isPickup) {
+            // ── ARRIVALS PICK-UP (TAXI OR FRIEND'S CAR!) ──
+            // 0.00..0.48: Arriving traveler walks OUT of terminal pulling tilted rolling suitcase to rear trunk!
+            // 0.48..0.68: Traveler lifts suitcase UP & INTO the rear trunk!
+            // 0.68..0.88: Traveler walks forward to passenger door & gets inside!
+            if (u.friend && u.friendAvatar && u.friendRig) {
+              // Friend stands beside their car waving/greeting until both get inside!
+              u.friend.visible = stopP > 0.05 && stopP < 0.88;
+              if (u.friend.visible) {
+                const friendZ = stopP < 0.68 ? u.bayZ + 1.45 : u.bayZ + 1.45 - ((stopP - 0.68) / 0.20) * 1.45;
+                u.friend.position.set(-779.25, Y, friendZ);
+                u.friend.rotation.y = stopP < 0.68 ? Math.PI * 0.5 : 0; // Face West toward terminal, then walk to driver/curb door
+                u.friendRig.update(safeDt, stopP < 0.68 ? 0 : 1.8, false, true, elapsed + i * 2.1);
+              }
+            }
+
+            if (stopP < 0.48) {
+              const p = stopP / 0.48;
+              const px = terminalX + (curbX - terminalX) * p;
+              const startZ = u.bayZ + (-480.0 - u.bayZ) * 0.25;
+              const pz = startZ + (trunkZ - startZ) * p;
+              u.passenger.visible = true;
+              u.passenger.position.set(px, Y, pz);
+              u.passenger.rotation.y = faceDir(curbX - terminalX, trunkZ - startZ);
+              u.passengerRig.update(safeDt, 2.2, false, true, elapsed + i);
+              if (u.passengerBag) {
+                u.passengerBag.visible = true;
+                applyLuggagePullPose(u.passengerAvatar, u.passengerBag, true, elapsed + i, true);
+              }
+            } else if (stopP < 0.68) {
+              // Loading suitcase UP and INTO the car's rear trunk!
+              const lp = (stopP - 0.48) / 0.20;
+              const ease = lp * lp * (3 - 2 * lp);
+              u.passenger.visible = true;
+              u.passenger.position.set(curbX + 0.55, Y, trunkZ);
+              u.passenger.rotation.y = 0; // Face -Z straight into the car's open rear trunk!
+              u.passengerRig.update(safeDt, 0.6, false, true, elapsed + i);
+              applyLuggageLiftPose(u.passengerAvatar, Math.sin(lp * Math.PI) * 0.95);
+              if (u.passengerBag) {
+                u.passengerBag.visible = lp < 0.88;
+                const arcY = Y + 0.12 + ease * 0.68 + Math.sin(lp * Math.PI) * 0.28;
+                u.passengerBag.position.set(
+                  curbX + 0.55 + (trunkX - (curbX + 0.55)) * ease,
+                  arcY,
+                  trunkZ - ease * 0.85,
+                );
+                u.passengerBag.rotation.set(Math.PI * 0.45 * ease, 0, 0, 'YXZ');
+              }
+            } else if (stopP < 0.88) {
+              // Walk forward along curb to passenger door & get inside the taxi / friend's car!
+              const gp = (stopP - 0.68) / 0.20;
+              const px = curbX + 0.35 + (doorX - (curbX + 0.35)) * gp;
+              const pz = trunkZ + (doorZ - trunkZ) * gp;
+              u.passenger.visible = gp < 0.88;
+              u.passenger.position.set(px, Y, pz);
+              u.passenger.rotation.y = gp < 0.72 ? 0 : -Math.PI * 0.5; // Walk -Z to door, then turn East into cabin!
+              u.passengerRig.update(safeDt, 2.0, false, true, elapsed + i);
+              if (u.passengerBag) u.passengerBag.visible = false; // Stowed in trunk!
+            } else {
+              u.passenger.visible = false;
+              if (u.passengerBag) u.passengerBag.visible = false;
+            }
+          } else {
+            // ── DEPARTURES DROP-OFF (TAXI OR FRIEND'S CAR!) ──
+            // 0.06..0.24: Passenger steps out of door & walks to rear trunk
+            // 0.24..0.44: Lifts suitcase OUT of trunk onto the curb
+            // 0.44..0.96: Grips handle & pulls tilted rolling suitcase straight into the Departures doors!
+            if (u.friend) u.friend.visible = false;
+            if (stopP < 0.06 || stopP > 0.96) {
+              u.passenger.visible = false;
+              if (u.passengerBag) u.passengerBag.visible = false;
+            } else if (stopP < 0.24) {
+              const p = (stopP - 0.06) / 0.18;
+              const px = doorX + (curbX + 0.4 - doorX) * p;
+              const pz = doorZ + (trunkZ - doorZ) * p;
+              u.passenger.visible = true;
+              u.passenger.position.set(px, Y, pz);
+              u.passenger.rotation.y = Math.PI; // Walk +Z back to the trunk!
+              u.passengerRig.update(safeDt, 2.0, false, true, elapsed + i);
+              if (u.passengerBag) u.passengerBag.visible = false;
+            } else if (stopP < 0.44) {
+              const up = (stopP - 0.24) / 0.20;
+              const ease = up * up * (3 - 2 * up);
+              u.passenger.visible = true;
+              u.passenger.position.set(curbX + 0.45, Y, trunkZ);
+              u.passenger.rotation.y = 0; // Face -Z into the rear trunk!
+              u.passengerRig.update(safeDt, 0.6, false, true, elapsed + i);
+              applyLuggageLiftPose(u.passengerAvatar, Math.sin(up * Math.PI) * 0.95);
+              if (u.passengerBag) {
+                u.passengerBag.visible = up > 0.12;
+                const arcY = Y + (1 - ease) * 0.72 + Math.sin(up * Math.PI) * 0.24;
+                u.passengerBag.position.set(
+                  trunkX + (curbX - trunkX) * ease,
+                  arcY,
+                  trunkZ - (1 - ease) * 0.85,
+                );
+                u.passengerBag.rotation.set(Math.PI * 0.45 * (1 - ease), 0, 0, 'YXZ');
+              }
+            } else {
+              const wp = (stopP - 0.44) / 0.52;
+              const px = curbX + (terminalX - curbX) * wp;
+              const endZ = u.bayZ + (-480.0 - u.bayZ) * 0.25;
+              const pz = trunkZ + (endZ - trunkZ) * wp;
+              u.passenger.visible = true;
+              u.passenger.position.set(px, Y, pz);
+              u.passenger.rotation.y = faceDir(terminalX - curbX, endZ - trunkZ);
+              u.passengerRig.update(safeDt, 2.2, false, true, elapsed + i);
+              if (u.passengerBag) {
+                u.passengerBag.visible = true;
+                applyLuggagePullPose(u.passengerAvatar, u.passengerBag, true, elapsed + i, true);
+              }
+            }
           }
         } else {
           u.passenger.visible = false;
+          if (u.passengerBag) u.passengerBag.visible = false;
+          if (u.friend) u.friend.visible = false;
         }
       }
     }
@@ -1590,6 +1750,9 @@ export function buildAirportScene(
       w.root.position.set(w.x, Y, wz);
       w.root.rotation.y = goingNorth ? 0 : Math.PI;
       w.rig.update(safeDt, 2.2, false, true, elapsed + i * 1.1);
+      if (w.bag) {
+        applyLuggagePullPose(w.avatarRoot, w.bag, true, elapsed + i * 1.1, false);
+      }
     }
 
     // 3. Update 12 Live Boarding Passengers walking WEST down the 3 Translucent Glass Jetbridges!
@@ -1600,6 +1763,9 @@ export function buildAirportScene(
       b.root.position.set(bx, Y + 5.34, b.gateZ);
       b.root.rotation.y = Math.PI * 0.5; // Facing West (-X) straight into the wide-body 787!
       b.rig.update(safeDt, 2.1, false, true, elapsed + i * 0.8);
+      if (b.bag) {
+        applyLuggagePullPose(b.avatarRoot, b.bag, true, elapsed + i * 0.8, false);
+      }
     }
 
     // 4. Update 2 Live Ramp Baggage Handlers lifting suitcases from the dolly onto the moving back-of-house belt!
@@ -1618,12 +1784,12 @@ export function buildAirportScene(
       const cycle = ((elapsed / 4.2) + h.phaseOffset) % 1.0;
       const wx = -836.6;
       if (cycle < 0.45) {
-        // Reaching/picking bag off staging cart (+Z) and stepping over to the conveyor (-Z)
         const p = cycle / 0.45;
         const wz = h.bayZ + 1.48 - p * 0.52;
         h.workerRoot.position.set(wx, Y, wz);
         h.workerRoot.rotation.y = p < 0.25 ? Math.PI : 0; // Face cart (+Z), then turn toward belt (-Z)
         h.workerRig.update(safeDt, 1.4, false, true, elapsed + i);
+        applyLuggageLiftPose(h.workerAvatar, Math.sin(p * Math.PI) * 0.92);
         if (h.carriedBag) {
           h.carriedBag.visible = true;
           const arcY = Y + 0.68 + Math.sin(p * Math.PI) * 0.32;
@@ -1631,7 +1797,6 @@ export function buildAirportScene(
           h.carriedBag.rotation.set(Math.PI * 0.5 * p, 0, 0, 'YXZ');
         }
       } else {
-        // Step back to cart to grab next suitcase
         const p = (cycle - 0.45) / 0.55;
         const wz = h.bayZ + 0.96 + p * 0.52;
         h.workerRoot.position.set(wx, Y, wz);

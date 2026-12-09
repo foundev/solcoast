@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import type { ClonedPerson, InteriorPropKind, NpcUniformKind } from './assets';
-import { createHumanRigController, type HumanRigController } from '../entities/humanRig';
+import {
+  applyLuggageLiftPose,
+  applyLuggagePullPose,
+  createHumanRigController,
+  type HumanRigController,
+} from '../entities/humanRig';
 import { createVariedLuggageMesh } from './luggageVariety';
 
 interface CarouselSpec {
@@ -96,7 +101,7 @@ interface LiveBeltCleat {
 
 interface LiveBaggageClaimer {
   /** Rotating pool of 3 distinct arriving traveler avatars so a new person arrives after each departure! */
-  avatars: { root: THREE.Group; rig: HumanRigController }[];
+  avatars: { root: THREE.Group; avatarRoot: THREE.Object3D; rig: HumanRigController }[];
   carouselIdx: number;
   sideSign: 1 | -1; // +1 = east side of carousel, -1 = west side
   pickupZ: number;
@@ -228,7 +233,7 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
     for (let i = 0; i < claimerConfigs.length; i++) {
       const cfg = claimerConfigs[i];
       const spec = CAROUSEL_SPECS[cfg.carouselIdx];
-      const avatars: { root: THREE.Group; rig: HumanRigController }[] = [];
+      const avatars: { root: THREE.Group; avatarRoot: THREE.Object3D; rig: HumanRigController }[] = [];
       for (let v = 0; v < cfg.pedVariants.length; v++) {
         const cloned = clonePedestrian(cfg.pedVariants[v]);
         if (!cloned) continue;
@@ -244,7 +249,7 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
         const rig = createHumanRigController(cloned.scene, cloned.animations);
         rig.update(0.016, 0, false, true, (i * 3 + v) * 0.9);
         group.add(pRoot);
-        avatars.push({ root: pRoot, rig });
+        avatars.push({ root: pRoot, avatarRoot: cloned.scene, rig });
       }
       if (avatars.length === 0) continue;
       claimers.push({
@@ -305,7 +310,7 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
 
       // Determine if this bag is paired with a rotating pool of arriving travelers who claim it!
       const claimer = b.claimedByIdx >= 0 ? claimers[b.claimedByIdx] : undefined;
-      let activeAvatar: { root: THREE.Group; rig: HumanRigController } | undefined;
+      let activeAvatar: { root: THREE.Group; avatarRoot: THREE.Object3D; rig: HumanRigController } | undefined;
       if (claimer && claimer.avatars.length > 0) {
         const activeIdx = ((cycleIdx % claimer.avatars.length) + claimer.avatars.length) % claimer.avatars.length;
         for (let ai = 0; ai < claimer.avatars.length; ai++) {
@@ -385,12 +390,12 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
           activeAvatar.root.position.set(waitX + claimer.sideSign * (ease * 0.22), 0, claimer.pickupZ);
           activeAvatar.root.rotation.y = lookBeltYaw;
           activeAvatar.rig.update(safeDt, 0.8, false, true, elapsed + b.claimedByIdx);
+          applyLuggageLiftPose(activeAvatar.avatarRoot, Math.sin(gp * Math.PI) * 0.95);
         } else {
-          // Traveler walks FORWARD all the way out through the open Arrivals Exit doorway WITH their suitcase!
+          // Traveler walks FORWARD all the way out through the open Arrivals Exit doorway PULLING their tilted suitcase!
           const lp = (u - (pickupU + grabDurU)) / Math.max(0.01, 1.0 - (pickupU + grabDurU));
           const startX = waitX + claimer.sideSign * 0.24;
           const startZ = claimer.pickupZ;
-          // 2-leg natural walk: first straight +Z past the carousel end (z = -10.5), then cleanly out the open doorway!
           const midZ = -10.5;
           let px: number;
           let pz: number;
@@ -415,19 +420,9 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
           activeAvatar.root.rotation.y = heading;
           activeAvatar.rig.update(safeDt, 2.2, false, true, elapsed + b.claimedByIdx);
 
-          // Roll their claimed suitcase cleanly right beside/behind their hand the ENTIRE way out!
-          const len = Math.max(0.001, Math.hypot(moveDx, moveDz));
-          const fwdX = moveDx / len;
-          const fwdZ = moveDz / len;
-          const rightX = -fwdZ;
-          const rightZ = fwdX;
+          // Physically grip the telescoping handle with RightHand & roll tilted suitcase on its rear wheels (y = 0)!
           b.mesh.visible = true;
-          b.mesh.position.set(
-            px + rightX * 0.40 - fwdX * 0.30,
-            0,
-            pz + rightZ * 0.40 - fwdZ * 0.30,
-          );
-          b.mesh.rotation.set(0, heading + Math.PI * 0.5, 0, 'YXZ');
+          applyLuggagePullPose(activeAvatar.avatarRoot, b.mesh, true, elapsed + b.claimedByIdx, true);
         }
       }
     }

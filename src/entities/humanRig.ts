@@ -858,3 +858,115 @@ export function applyCombatPoseOverlay(
     aimBoneInAvatarSpace(_combatRefWorldQ, neck, head, _combatDir.set(0, 0.86, 0.48), flinchW);
   }
 }
+
+const _lugRefQ = new THREE.Quaternion();
+const _lugDir = new THREE.Vector3();
+const _lugHandWorld = new THREE.Vector3();
+const _lugHandLocal = new THREE.Vector3();
+const _lugParentInv = new THREE.Matrix4();
+
+/**
+ * Biomechanically poses a traveler's right arm to grip & pull a rolling suitcase behind them
+ * (eliminating arm swing through the bag) and solves the exact right-triangle tilt angle so:
+ *   1. The suitcase's rolling wheels stay 100% planted on the floor (y = 0, zero floating!)
+ *   2. The suitcase tilts naturally back at ~22°–34° while being pulled (or stands upright when idle)
+ *   3. The telescoping handle grip sits directly inside the avatar's actual 3D RightHand palm!
+ */
+export function applyLuggagePullPose(
+  avatarRoot: THREE.Object3D,
+  bagRoot: THREE.Object3D | null | undefined,
+  walking: boolean,
+  elapsed = 0,
+  bagIsSibling = false,
+): void {
+  const personRoot = avatarRoot.parent ?? avatarRoot;
+  const bones = getAvatarBoneCache(avatarRoot);
+  personRoot.updateMatrixWorld(true);
+  personRoot.getWorldQuaternion(_lugRefQ);
+
+  const { rArm, rFore, rHand } = bones;
+  if (rArm && rFore && rHand) {
+    if (walking) {
+      // Right arm reaches comfortably down, slightly out (+X), and BACK (+Z) pulling the tilted suitcase behind the hip!
+      const bob = Math.sin(elapsed * 6.8) * 0.03;
+      aimBoneInAvatarSpace(_lugRefQ, rArm, rFore, _lugDir.set(0.22, -0.82 + bob, 0.52), 0.96);
+      aimBoneInAvatarSpace(_lugRefQ, rFore, rHand, _lugDir.set(0.10, -0.85, 0.51), 0.96);
+    } else {
+      // Standing in line: right arm rests naturally down beside hip with hand resting on the upright suitcase handle!
+      aimBoneInAvatarSpace(_lugRefQ, rArm, rFore, _lugDir.set(0.20, -0.96, 0.14), 0.88);
+      aimBoneInAvatarSpace(_lugRefQ, rFore, rHand, _lugDir.set(0.10, -0.98, 0.12), 0.88);
+    }
+  }
+
+  if (!bagRoot) return;
+
+  // Read exact 3D position of the RightHand palm in personRoot local coordinates!
+  personRoot.updateMatrixWorld(true);
+  if (rHand) {
+    rHand.getWorldPosition(_lugHandWorld);
+    _lugParentInv.copy(personRoot.matrixWorld).invert();
+    _lugHandLocal.copy(_lugHandWorld).applyMatrix4(_lugParentInv);
+    // Offset slightly down/out from wrist joint to the actual closed palm grip center
+    _lugHandLocal.y -= 0.055;
+    _lugHandLocal.x += 0.025;
+  } else {
+    _lugHandLocal.set(0.27, walking ? 0.82 : 0.90, walking ? 0.28 : 0.08);
+  }
+
+  const handleH = typeof bagRoot.userData?.handleH === 'number' ? bagRoot.userData.handleH : 0.98;
+  const wheelHalfD = typeof bagRoot.userData?.wheelHalfD === 'number' ? bagRoot.userData.wheelHalfD : 0.085;
+  const L = Math.max(0.72, handleH - 0.035);
+  const railZ = 0.045; // Telescoping handle rails sit ~4.5cm toward -Z on luggage GLBs
+
+  // Exact kinematic angle so handle top lands directly inside the RightHand palm while wheels rest at y = 0!
+  const minTilt = walking ? 0.34 : 0.04; // At least ~20° pull tilt when rolling, nearly upright when standing!
+  const maxTilt = walking ? 0.66 : 0.36;
+  const cosRaw = clamp(_lugHandLocal.y / L, Math.cos(maxTilt), Math.cos(minTilt));
+  const theta = Math.acos(cosRaw);
+  const sinT = Math.sin(theta);
+  const cosT = Math.cos(theta);
+
+  // Keep front/pivot wheel tangent to y = 0.000m (zero floating, zero floor penetration!)
+  const bagLocalY = wheelHalfD * sinT;
+  const bagLocalX = _lugHandLocal.x;
+  const bagLocalZ = _lugHandLocal.z + L * sinT + railZ * cosT;
+  const swayRoll = walking ? Math.sin(elapsed * 6.8) * 0.035 : 0;
+
+  if (!bagIsSibling) {
+    bagRoot.position.set(bagLocalX, bagLocalY, bagLocalZ);
+    bagRoot.rotation.set(-theta, 0, swayRoll, 'YXZ');
+  } else {
+    // Convert personRoot-local bag transform into shared parent space (used by BaggageClaimSystem!)
+    const ry = personRoot.rotation.y;
+    const c = Math.cos(ry);
+    const s = Math.sin(ry);
+    const wx = personRoot.position.x + bagLocalX * c + bagLocalZ * s;
+    const wz = personRoot.position.z - bagLocalX * s + bagLocalZ * c;
+    bagRoot.position.set(wx, personRoot.position.y + bagLocalY, wz);
+    bagRoot.rotation.set(-theta, ry, swayRoll, 'YXZ');
+  }
+}
+
+/**
+ * Two-handed reach/lift pose for loading a suitcase into a car trunk or lifting a bag off a baggage carousel!
+ */
+export function applyLuggageLiftPose(avatarRoot: THREE.Object3D, weight = 0.9): void {
+  if (weight <= 0.01) return;
+  const personRoot = avatarRoot.parent ?? avatarRoot;
+  const bones = getAvatarBoneCache(avatarRoot);
+  personRoot.updateMatrixWorld(true);
+  personRoot.getWorldQuaternion(_lugRefQ);
+
+  const { spine2, lArm, lFore, lHand, rArm, rFore, rHand } = bones;
+  if (spine2 && bones.neck) {
+    aimBoneInAvatarSpace(_lugRefQ, spine2, bones.neck, _lugDir.set(0, 0.90, -0.42), weight * 0.55);
+  }
+  if (lArm && lFore && lHand) {
+    aimBoneInAvatarSpace(_lugRefQ, lArm, lFore, _lugDir.set(-0.14, -0.45, -0.88), weight);
+    aimBoneInAvatarSpace(_lugRefQ, lFore, lHand, _lugDir.set(0.12, -0.22, -0.96), weight);
+  }
+  if (rArm && rFore && rHand) {
+    aimBoneInAvatarSpace(_lugRefQ, rArm, rFore, _lugDir.set(0.14, -0.45, -0.88), weight);
+    aimBoneInAvatarSpace(_lugRefQ, rFore, rHand, _lugDir.set(-0.12, -0.22, -0.96), weight);
+  }
+}
