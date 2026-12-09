@@ -110,6 +110,11 @@ import {
   isDeepWater,
 } from './world/cityData';
 import {
+  BOOKABLE_FLIGHTS,
+  evaluateAirportSimulation,
+  type PlayerFlightTicket,
+} from './world/airportSimulation';
+import {
   FLOOR_STRIDE_Y,
   INTERIOR_ORIGIN_Y,
   createInteriorSystem,
@@ -333,6 +338,8 @@ async function bootstrap(): Promise<void> {
   const discoveredDistricts = new Set<DistrictId>(['ocean-drive']);
   const ownedKeycards = new Set<string>();
   const openDoorIds = new Set<string>();
+  let playerFlightTicket: PlayerFlightTicket | null = null;
+  let securityAlertCooldown = 0;
   let player: PlayerState = createInitialPlayerState(vehicles[0]);
 
   const saved = loadWorld();
@@ -1456,6 +1463,61 @@ async function bootstrap(): Promise<void> {
             }
           },
         });
+      } else if (npc.id === 'kslc-checkin-1' || npc.id === 'kslc-checkin-2' || npc.id === 'kslc-checkin-3') {
+        const liveSim = evaluateAirportSimulation(elapsed);
+        for (const fl of BOOKABLE_FLIGHTS) {
+          const liveRow = liveSim.departuresBoard.find(
+            (r) => r.city === fl.destination || r.flightCode === fl.flightCode,
+          );
+          const statusNote = liveRow ? `${liveRow.time} · ${liveRow.status}` : 'ON TIME';
+          const owned = playerFlightTicket?.flightId === fl.id;
+          opts.push({
+            id: `flight-${fl.id}`,
+            label: owned
+              ? `✓ Boarding Pass Active: ${fl.flightCode} → ${fl.destination}`
+              : `Buy Ticket: ${fl.destination} — ${fl.flightCode} ($${fl.price})`,
+            sublabel: `Gate ${fl.gate} · ${fl.concourse} · ${fl.flightTimeLabel} · ${statusNote}`,
+            tone: 'service',
+            onSelect: () => {
+              if (playerFlightTicket?.flightId === fl.id) {
+                hud.showToast(
+                  `Boarding pass ready for ${fl.flightCode} to ${fl.destination} (Gate ${fl.gate})! Take the elevator up to Level 2 TSA.`,
+                  'info',
+                );
+                npcDialogue.close();
+                return;
+              }
+              if (cash >= fl.price) {
+                cash -= fl.price;
+                const seats = ['12A', '14C', '16F', '9D', '21A', '7B', '18C', '4A'];
+                const seat = seats[BOOKABLE_FLIGHTS.indexOf(fl) % seats.length];
+                playerFlightTicket = {
+                  flightId: fl.id,
+                  flightCode: fl.flightCode,
+                  destination: fl.destination,
+                  airportCode: fl.airportCode,
+                  gate: fl.gate,
+                  concourse: fl.concourse,
+                  isInternational: fl.isInternational,
+                  seat,
+                  boardingGroup: fl.isInternational ? 'Group 1 · Int\'l' : 'Group 2 · Main',
+                  tsaVerified: false,
+                  passportVerified: false,
+                };
+                sound.playChime('complete');
+                hud.showToast(
+                  `Boarding Pass Issued (-$${fl.price}): ${fl.flightCode} → ${fl.destination} · Gate ${fl.gate} · Seat ${seat}! Head up to Level 2 TSA Security.`,
+                  'success',
+                );
+                persistNow(false);
+                npcDialogue.close();
+              } else {
+                sound.playChime('fail');
+                npcDialogue.setSpeech(`That ticket to ${fl.destination} is $${fl.price} — looks like you need a bit more cash!`);
+              }
+            },
+          });
+        }
       } else if (npc.id === 'solaire-concierge') {
         if (!ownedKeycards.has('hotel-suite-201')) {
           opts.push({
@@ -2103,7 +2165,10 @@ async function bootstrap(): Promise<void> {
       }
 
       if (activeInterior) {
-        stepPlayerInInterior(
+        if (securityAlertCooldown > 0) securityAlertCooldown = Math.max(0, securityAlertCooldown - dt);
+        const preStepFloor = getFloorFromPlayerY(player.y, activeInterior);
+        const dynCircles = interiorSystem.getDynamicSolidCircles(activeInterior.id, preStepFloor);
+        const interiorStepEvent = stepPlayerInInterior(
           player,
           activeInterior,
           {
@@ -2115,7 +2180,40 @@ async function bootstrap(): Promise<void> {
           },
           dt,
           openDoorIds,
+          {
+            dynamicSolidCircles: dynCircles,
+            flightTicket: playerFlightTicket,
+          },
         );
+        if (interiorStepEvent === 'tsa_blocked_no_ticket' && securityAlertCooldown <= 0) {
+          securityAlertCooldown = 3.2;
+          sound.playChime('fail');
+          hud.showToast(
+            'AIRPORT POLICE: Hold it! You need a valid boarding pass to clear TSA Security. Buy a ticket downstairs at Level 1 Ticketing!',
+            'warn',
+          );
+        } else if (interiorStepEvent === 'passport_blocked_domestic' && securityAlertCooldown <= 0) {
+          securityAlertCooldown = 3.2;
+          sound.playChime('fail');
+          hud.showToast(
+            'PASSPORT CONTROL: Your US flight departs Concourse A (North Pier). Buy an International ticket (Tokyo/London) at 1F Ticketing to enter International Concourse B!',
+            'warn',
+          );
+        } else if (interiorStepEvent === 'tsa_verified' && playerFlightTicket) {
+          playerFlightTicket.tsaVerified = true;
+          sound.playChime('checkpoint');
+          hud.showToast(
+            `TSA VERIFIED: ${playerFlightTicket.flightCode} → ${playerFlightTicket.destination} (Gate ${playerFlightTicket.gate}) — proceed through the scanner!`,
+            'success',
+          );
+        } else if (interiorStepEvent === 'passport_verified' && playerFlightTicket) {
+          playerFlightTicket.passportVerified = true;
+          sound.playChime('complete');
+          hud.showToast(
+            `PASSPORT CLEARED: Welcome to International Terminal Concourse B — proceed to Gate ${playerFlightTicket.gate}!`,
+            'success',
+          );
+        }
 
         const indoorFloor = getFloorFromPlayerY(player.y, activeInterior);
         const indoorEvents: CombatEvent[] = [];
@@ -2251,6 +2349,7 @@ async function bootstrap(): Promise<void> {
           player.y,
           openDoorIds,
           ownedKeycards,
+          playerFlightTicket,
         );
         playerMesh.syncFromState(player, elapsed, dt, null, null, false);
         playerMesh.root.position.set(pWorld.x, pWorld.y, pWorld.z);
@@ -2320,7 +2419,11 @@ async function bootstrap(): Promise<void> {
             ? keyBadges.length > 0
               ? `${activeInterior.districtLabel} · KEYCARDS: ${keyBadges.join(' · ')}`
               : `${activeInterior.districtLabel} · CHECK IN AT 1F FRONT DESK`
-            : activeInterior.districtLabel;
+            : activeInterior.id === 'airport-terminal'
+              ? playerFlightTicket
+                ? `✈ BOARDING PASS: ${playerFlightTicket.flightCode} → ${playerFlightTicket.destination} · GATE ${playerFlightTicket.gate} · SEAT ${playerFlightTicket.seat}`
+                : `${activeInterior.districtLabel} · BUY A FLIGHT TICKET AT 1F TICKETING TO CLEAR TSA`
+              : activeInterior.districtLabel;
         hud.update({
           timeLabel: formatTimeLabel(timeOfDayHours),
           district: {

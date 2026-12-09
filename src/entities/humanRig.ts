@@ -1678,3 +1678,73 @@ export function applySecurityGesturePose(
     }
   }
 }
+
+/**
+ * Two-handed baby stroller pushing pose — parent grips the stroller push-bar at waist height
+ * with subtle walking bounce and gentle glances down at the baby!
+ */
+export function applyStrollerPushPose(
+  avatarRoot: THREE.Object3D,
+  isWalking: boolean,
+  elapsed: number,
+): void {
+  const personRoot = avatarRoot.parent ?? avatarRoot;
+  const bones = getAvatarBoneCache(avatarRoot);
+  personRoot.updateMatrixWorld(true);
+  personRoot.getWorldQuaternion(_lugRefQ);
+
+  const { lArm, lFore, lHand, rArm, rFore, rHand, neck, head, spine2 } = bones;
+  const bob = isWalking ? Math.sin(elapsed * 6.0) * 0.035 : 0;
+  if (spine2 && neck) {
+    aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(0, 0.96, -0.14), 0.45);
+  }
+  if (neck && head) {
+    const checkBaby = Math.sin(elapsed * 0.85) > 0.55;
+    aimBoneInAvatarSpace(
+      _lugRefQ,
+      neck,
+      head,
+      _lugDir.set(Math.sin(elapsed * 0.55) * 0.14, checkBaby ? 0.78 : 0.94, checkBaby ? -0.58 : -0.16),
+      0.55,
+    );
+  }
+  // Both upper arms angle forward-down and forearms extend forward onto the stroller grip bar!
+  if (lArm && lFore && lHand) {
+    aimBoneInAvatarSpace(_lugRefQ, lArm, lFore, _lugDir.set(-0.08, -0.68 + bob, -0.72), 0.95);
+    aimBoneInAvatarSpace(_lugRefQ, lFore, lHand, _lugDir.set(0.06, -0.22 + bob, -0.96), 0.95);
+  }
+  if (rArm && rFore && rHand) {
+    aimBoneInAvatarSpace(_lugRefQ, rArm, rFore, _lugDir.set(0.08, -0.68 - bob, -0.72), 0.95);
+    aimBoneInAvatarSpace(_lugRefQ, rFore, rHand, _lugDir.set(-0.06, -0.22 - bob, -0.96), 0.95);
+  }
+}
+
+/**
+ * Authoritative Airport Police / Security "HALT / STOP!" posture:
+ * Right arm thrust straight forward with raised stop palm while left arm rests sternly at waist.
+ */
+export function applyPoliceStopPose(avatarRoot: THREE.Object3D, weight = 1.0): void {
+  if (weight <= 0.01) return;
+  const personRoot = avatarRoot.parent ?? avatarRoot;
+  const bones = getAvatarBoneCache(avatarRoot);
+  personRoot.updateMatrixWorld(true);
+  personRoot.getWorldQuaternion(_lugRefQ);
+
+  const { lArm, lFore, lHand, rArm, rFore, rHand, spine2, neck, head } = bones;
+  if (spine2 && neck) {
+    aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(0, 0.99, 0.04), weight * 0.75);
+  }
+  if (neck && head) {
+    aimBoneInAvatarSpace(_lugRefQ, neck, head, _lugDir.set(0, 0.98, -0.06), weight * 0.75);
+  }
+  // Right arm extended straight forward in commanding STOP gesture!
+  if (rArm && rFore && rHand) {
+    aimBoneInAvatarSpace(_lugRefQ, rArm, rFore, _lugDir.set(0.06, 0.10, -0.99), weight);
+    aimBoneInAvatarSpace(_lugRefQ, rFore, rHand, _lugDir.set(-0.04, 0.22, -0.97), weight);
+  }
+  // Left hand poised firmly on utility duty belt
+  if (lArm && lFore && lHand) {
+    aimBoneInAvatarSpace(_lugRefQ, lArm, lFore, _lugDir.set(-0.36, -0.88, -0.22), weight * 0.85);
+    aimBoneInAvatarSpace(_lugRefQ, lFore, lHand, _lugDir.set(0.62, -0.58, -0.52), weight * 0.85);
+  }
+}

@@ -33,7 +33,9 @@ import {
 import {
   createAirportSecuritySystem,
   type AirportSecuritySystem,
+  type DynamicSolidCircle,
 } from './airportSecuritySystem';
+import type { PlayerFlightTicket } from './airportSimulation';
 import { applyLuggagePalette, createVariedLuggageMesh } from './luggageVariety';
 import type { FootMoveInput, PlayerState } from '../entities/player';
 import type {
@@ -921,6 +923,10 @@ const PROP_FOOTPRINTS: Partial<Record<InteriorPropKind, [number, number]>> = {
   // so players can walk directly through the screening portals while colliding with explicit side-post colliders!
   airport_tsa_tdc_podium: [1.02, 0.76],
   airport_tsa_bench: [2.80, 0.56],
+  airport_baby_stroller: [0.58, 0.92],
+  airport_luggage_pile: [1.28, 0.88],
+  airport_passport_booth: [1.86, 1.36],
+  airport_queue_barrier: [3.26, 0.34],
   airport_baggage_carousel: [10.30, 3.95],
   airport_gate_seating: [3.32, 0.72],
   airport_gate_podium: [2.28, 0.92],
@@ -6150,20 +6156,33 @@ function isPointInsideVenueFloor(
 /**
  * Steps player walking, sprinting, jumping & solid multi-room wall/door/furniture/NPC collisions.
  */
+export type InteriorStepEvent =
+  | 'tsa_blocked_no_ticket'
+  | 'passport_blocked_domestic'
+  | 'tsa_verified'
+  | 'passport_verified'
+  | null;
+
+export interface InteriorStepOptions {
+  dynamicSolidCircles?: readonly DynamicSolidCircle[];
+  flightTicket?: PlayerFlightTicket | null;
+}
+
 export function stepPlayerInInterior(
   p: PlayerState,
   def: InteriorDef,
   input: FootMoveInput,
   dt: number,
   openDoorIds?: ReadonlySet<string>,
-): void {
+  options?: InteriorStepOptions,
+): InteriorStepEvent {
   const safeDt = clamp(dt, 0.001, 0.05);
   if (p.koTimer > 0 || p.hp <= 0) {
     p.speed = 0;
     p.sprinting = false;
     p.blocking = false;
     p.fallPitch = -Math.PI * 0.48;
-    return;
+    return null;
   }
 
   const camFwd = forwardFromYaw(input.cameraYaw);
@@ -6258,6 +6277,54 @@ export function stepPlayerInInterior(
     }
   }
 
+  // Solid dynamic simulated airport crowds (Police, TSA & Passport Officers, Travelers, Moms, Baby Strollers, Kids!)
+  const dynCircles = options?.dynamicSolidCircles;
+  if (dynCircles && dynCircles.length > 0) {
+    for (let ci = 0; ci < dynCircles.length; ci++) {
+      const c = dynCircles[ci];
+      const minDist = radius + c.radius;
+      const dx = nextX - c.x;
+      const dz = nextZ - c.z;
+      const d = Math.hypot(dx, dz);
+      if (d < minDist) {
+        const nx = d > 0.001 ? dx / d : 0;
+        const nz = d > 0.001 ? dz / d : 1;
+        nextX = c.x + nx * minDist;
+        nextZ = c.z + nz * minDist;
+      }
+    }
+  }
+
+  // Airport Police Ticket-Gated TSA Security & International Terminal Passport Control Enforcement!
+  let stepEvent: InteriorStepEvent = null;
+  if (def.id === 'airport-terminal' && floor === 1) {
+    const ticket = options?.flightTicket ?? null;
+    if (!ticket) {
+      // Without a valid boarding pass, Airport Police & TDC officers physically hold the line at Z = 7.85
+      // so you CANNOT run past security without buying a ticket downstairs at Level 1 Ticketing!
+      if (nextZ < 7.85 && nextZ > 2.2 && Math.abs(nextX) < 35.5) {
+        nextZ = Math.max(nextZ, 7.85);
+        stepEvent = 'tsa_blocked_no_ticket';
+      } else if (Math.abs(nextX) < 5.0 && nextZ < 7.72 && nextZ > 6.8 && moveZ < -0.2) {
+        stepEvent = 'tsa_blocked_no_ticket';
+      }
+    } else {
+      // Ticketed traveler cleared TDC -> trigger boarding pass verification event!
+      if (!ticket.tsaVerified && nextZ < 7.8 && nextZ > -6.0 && Math.abs(nextX) < 35.0) {
+        stepEvent = 'tsa_verified';
+      }
+      // Dedicated International Terminal (Concourse B) Passport Control Enforcement at Z = -29.3!
+      if (!ticket.isInternational) {
+        if (nextZ < -29.3 && nextZ > -32.2 && nextX < -17.5 && nextX > -34.8) {
+          nextZ = Math.max(nextZ, -29.3);
+          stepEvent = 'passport_blocked_domestic';
+        }
+      } else if (!ticket.passportVerified && nextZ < -30.9 && nextX < -17.5 && nextX > -34.8) {
+        stepEvent = 'passport_verified';
+      }
+    }
+  }
+
   // 4. Safety guard: never escape outside the union of room footprints on this floor
   if (!isPointInsideVenueFloor(def, nextX, nextZ, 0.1, floor)) {
     nextX = prevX;
@@ -6291,6 +6358,7 @@ export function stepPlayerInInterior(
   if (p.speed > 0.2 && p.grounded) {
     p.walkPhase += p.speed * safeDt * 1.35;
   }
+  return stepEvent;
 }
 
 // ─── PROCEDURAL TEXTURES FOR FLOORS, ARTWORK, SIGNS & PANORAMIC WINDOW ────────
@@ -6752,6 +6820,7 @@ export interface InteriorSystemHandles {
   applyPbrTextures: (texMap: InteriorTextureMap) => void;
   setActiveInterior: (id: InteriorId | null) => void;
   applyGraphicsOptions: (opts: InteriorGraphicsOptions) => void;
+  getDynamicSolidCircles: (id: InteriorId, floor: number) => readonly DynamicSolidCircle[];
   update: (
     elapsed: number,
     dt: number,
@@ -6761,6 +6830,7 @@ export interface InteriorSystemHandles {
     playerY?: number,
     openDoorIds?: ReadonlySet<string>,
     ownedKeycards?: ReadonlySet<string>,
+    flightTicket?: PlayerFlightTicket | null,
   ) => void;
 }
 
@@ -8253,7 +8323,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     addHangingAirportSign(f1Y, 6.2, -42.0, -11.5, 5.4, 1.0, 'PACIFIC SUSHI & NOODLE', 'RAMEN · POKE BOWLS · FRESH SUSHI', '#18182e', '#ffffff', '#2cf3ff');
     addHangingAirportSign(f1Y, 6.2, 52.0, -23.0, 5.4, 1.0, 'COASTLINE NEWS & BOOKS', 'NEWSPAPERS · BESTSELLERS · SNACKS', '#0e223b', '#ffffff', '#f2c138');
     addHangingAirportSign(f1Y, 6.2, 26.0, -25.0, 5.2, 1.0, 'SOL COAST DUTY-FREE', 'LUXURY WATCHES · FRAGRANCE · TAX-FREE', '#1a1526', '#ffe8b8', '#f2c138');
-    addHangingAirportSign(f1Y, 6.2, -22.0, -25.0, 5.2, 1.0, 'TARMAC SUNSET BAR', 'CRAFT COCKTAILS · ESPRESSO · RUNWAY VIEWS', '#1d1824', '#ffffff', '#ff8a3d');
+    addHangingAirportSign(f1Y, 6.2, -46.0, -25.0, 5.2, 1.0, 'TARMAC SUNSET BAR', 'CRAFT COCKTAILS · ESPRESSO · RUNWAY VIEWS', '#1d1824', '#ffffff', '#ff8a3d');
     addHangingAirportSign(f1Y, 6.2, 48.0, -40.0, 5.6, 1.1, 'GATE A1 · NORTH PIER', 'INTERNATIONAL ARRIVALS & DEPARTURES · SEE MONITOR', '#0b223a', '#ffffff', '#2cf3ff');
     addHangingAirportSign(f1Y, 6.2, 26.0, -34.5, 4.6, 0.95, 'GATE A COFFEE BAR', 'GRAB & GO ESPRESSO · PASTRIES', '#261812', '#ffe8c2', '#f2c138');
     addHangingAirportSign(f1Y, 6.2, 6.0, -40.0, 5.4, 1.1, 'GATE A2 · NORTH PIER', 'INTERNATIONAL ARRIVALS & DEPARTURES · SEE MONITOR', '#0b223a', '#ffffff', '#2cf3ff');
@@ -8920,6 +8990,27 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
       }
     },
 
+    getDynamicSolidCircles(id: InteriorId, floor: number) {
+      const venue = venues.get(id);
+      if (!venue) return [];
+      const out: DynamicSolidCircle[] = [];
+      if (floor === 0 && venue.baggageClaim) {
+        const bc = venue.baggageClaim.getDynamicSolidCircles();
+        for (let i = 0; i < bc.length; i++) out.push(bc[i]);
+      }
+      if (floor === 1) {
+        if (venue.airportSecurity) {
+          const sc = venue.airportSecurity.getDynamicSolidCircles();
+          for (let i = 0; i < sc.length; i++) out.push(sc[i]);
+        }
+        if (venue.airportLive) {
+          const lc = venue.airportLive.getDynamicSolidCircles();
+          for (let i = 0; i < lc.length; i++) out.push(lc[i]);
+        }
+      }
+      return out;
+    },
+
     attachGltfNpcs(clonePedestrian) {
       for (const venue of venues.values()) {
         for (let i = 0; i < venue.npcs.length; i++) {
@@ -9067,6 +9158,7 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
       playerY = INTERIOR_ORIGIN_Y,
       openDoorIds?: ReadonlySet<string>,
       ownedKeycards?: ReadonlySet<string>,
+      flightTicket?: PlayerFlightTicket | null,
     ) {
       if (activeId === null) {
         for (const sf of storefronts) {
@@ -9131,7 +9223,12 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
           }
           venue.baggageClaim?.update(elapsed, dt, !isActive || activeFloor === 0);
           venue.airportLive?.update(elapsed, dt, !isActive || activeFloor === 0, isActive && activeFloor === 1);
-          venue.airportSecurity?.update(elapsed, dt, isActive && activeFloor === 1);
+          venue.airportSecurity?.update(
+            elapsed,
+            dt,
+            isActive && activeFloor === 1,
+            isActive ? { x: playerX, z: playerZ, floor: activeFloor, ticket: flightTicket ?? null } : undefined,
+          );
         } else {
           for (let i = 0; i < venue.npcs.length; i++) {
             venue.npcs[i].root.visible = false;

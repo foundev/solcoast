@@ -385,6 +385,7 @@ export interface AirportTerminalLiveSystem {
     clonePedestrian: (variantIndex: number, uniform?: NpcUniformKind) => ClonedPerson | null,
   ) => void;
   update: (elapsed: number, dt: number, showFloor0: boolean, showFloor1: boolean) => void;
+  getDynamicSolidCircles: () => readonly { x: number; z: number; radius: number }[];
 }
 
 function hash01(seed: number): number {
@@ -450,6 +451,7 @@ export function createAirportTerminalLiveSystem(floor1Y: number): AirportTermina
 
   // Pool of 36 messy real-life Level 2 Gate Passengers (12 per gate: A1, A2, B1!)
   const passengers: LiveGatePassenger[] = [];
+  const solidCircles: { x: number; z: number; radius: number }[] = [];
   let loadedPropsMap: Map<InteriorPropKind, THREE.Group> | null = null;
 
   const attachProps = (propsMap: Map<InteriorPropKind, THREE.Group>) => {
@@ -804,6 +806,7 @@ export function createAirportTerminalLiveSystem(floor1Y: number): AirportTermina
   const update = (elapsed: number, dt: number, showFloor0: boolean, showFloor1: boolean) => {
     floor0Group.visible = showFloor0;
     floor1Group.visible = showFloor1;
+    solidCircles.length = 0;
     if (!showFloor0 && !showFloor1) return;
 
     const safeDt = Math.min(0.05, Math.max(0.004, dt));
@@ -827,9 +830,12 @@ export function createAirportTerminalLiveSystem(floor1Y: number): AirportTermina
         const gateSim = sim.gates[p.gateIdx];
         if (!gz || !gateSim) continue;
         updateGatePassenger(p, gz, gateSim, elapsed, safeDt);
+        if (p.root.visible) {
+          solidCircles.push({ x: p.root.position.x, z: p.root.position.z, radius: 0.34 });
+        }
       }
     }
   };
 
-  return { floor0Group, floor1Group, attachProps, attachNpcs, update };
+  return { floor0Group, floor1Group, attachProps, attachNpcs, update, getDynamicSolidCircles: () => solidCircles };
 }

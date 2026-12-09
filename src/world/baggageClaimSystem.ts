@@ -204,6 +204,7 @@ export interface BaggageClaimSystem {
     clonePedestrian: (variantIndex: number, uniform?: NpcUniformKind) => ClonedPerson | null,
   ) => void;
   update: (elapsed: number, dt: number, visible: boolean) => void;
+  getDynamicSolidCircles: () => readonly { x: number; z: number; radius: number }[];
 }
 
 /**
@@ -224,6 +225,7 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
   const cleats: LiveBeltCleat[] = [];
   const beacons: THREE.MeshBasicMaterial[] = [];
   const displays: DynamicCarouselDisplay[] = [];
+  const solidCircles: { x: number; z: number; radius: number }[] = [];
 
   const cleatGeo = new THREE.BoxGeometry(0.84, 0.020, 0.055);
   const cleatMat = new THREE.MeshStandardMaterial({
@@ -345,6 +347,7 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
 
   const update = (elapsed: number, dt: number, visible: boolean) => {
     group.visible = visible;
+    solidCircles.length = 0;
     if (!visible) return;
     const safeDt = Math.min(0.05, Math.max(0.004, dt));
 
@@ -515,8 +518,11 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
           applyPersonMannerismPose(trav.avatarRoot, trav.personality, false, elapsed + seed, false);
         }
       }
+      if (trav.root.visible) {
+        solidCircles.push({ x: trav.root.position.x, z: trav.root.position.z, radius: 0.34 });
+      }
     }
   };
 
-  return { group, attachProps, attachNpcs, update };
+  return { group, attachProps, attachNpcs, update, getDynamicSolidCircles: () => solidCircles };
 }

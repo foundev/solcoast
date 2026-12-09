@@ -8,7 +8,11 @@ import type {
   InteriorWindowDef,
   StorefrontDef,
 } from './interiors';
-import { TSA_BARRIER_SEGMENTS } from './airportSecuritySystem';
+import {
+  INTERNATIONAL_PASSPORT_GLASS,
+  TSA_BARRIER_SEGMENTS,
+  TSA_ROPE_BARRIERS,
+} from './airportSecuritySystem';
 
 /**
  * Sol Coast International Airport Terminal (KSLC) — 2-Floor, 8-Hall, ~11,500 m² Bustling Major International Terminal!
@@ -254,8 +258,8 @@ export const AIRPORT_TERMINAL_CONFIG: AirportTerminalConfig = {
     },
     {
       id: 'gates-north',
-      name: '2F North Pier — Gates A1 & A2',
-      shortLabel: 'GATES A1-A2',
+      name: '2F Concourse A (Domestic US Pier) — Gates A1 & A2',
+      shortLabel: 'DOMESTIC A1-A2',
       floor: 1,
       minX: 0,
       maxX: 62,
@@ -281,8 +285,8 @@ export const AIRPORT_TERMINAL_CONFIG: AirportTerminalConfig = {
     },
     {
       id: 'gates-south',
-      name: '2F South Pier — Gate B1 & Sky Club Lounge',
-      shortLabel: 'GATE B1 / VIP',
+      name: '2F Concourse B (International Terminal) — Gate B1 & Sky Club',
+      shortLabel: 'INT\'L CONCOURSE B',
       floor: 1,
       minX: -62,
       maxX: 0,
@@ -387,6 +391,26 @@ export const AIRPORT_TERMINAL_CONFIG: AirportTerminalConfig = {
     { minX: 9.96, maxX: 10.16, minZ: 3.12, maxZ: 3.88, minY: 0, maxY: 2.3, floor: 1 },
     { minX: 20.34, maxX: 20.54, minZ: 3.12, maxZ: 3.88, minY: 0, maxY: 2.3, floor: 1 },
     { minX: 21.46, maxX: 21.66, minZ: 3.12, maxZ: 3.88, minY: 0, maxY: 2.3, floor: 1 },
+    // Solid colliders for ALL continuous retractable-belt rope stanchions (TSA serpentine corrals + Passport Control!)
+    ...TSA_ROPE_BARRIERS.map((rb): InteriorAABB => ({
+      minX: rb.minX,
+      maxX: rb.maxX,
+      minZ: rb.minZ,
+      maxZ: rb.maxZ,
+      minY: 0,
+      maxY: rb.height,
+      floor: 1,
+    })),
+    // Solid colliders for International Terminal Passport Control glass partitions & Cross-Pier sterile divider!
+    ...INTERNATIONAL_PASSPORT_GLASS.map((gb): InteriorAABB => ({
+      minX: gb.minX,
+      maxX: gb.maxX,
+      minZ: gb.minZ,
+      maxZ: gb.maxZ,
+      minY: 0,
+      maxY: gb.height,
+      floor: 1,
+    })),
   ],
   props: [
     // ── FLOOR 0: 1F GRAND TICKETING & CHECK-IN HALL ───────────────────────────
@@ -496,20 +520,26 @@ export const AIRPORT_TERMINAL_CONFIG: AirportTerminalConfig = {
     { kind: 'airport_tsa_scanner', x: 17.5, z: 3.5, rotY: 0, scale: 1.0, floor: 1 },
     { kind: 'airport_metal_detector', x: 21.0, z: 3.5, rotY: 0, scale: 1.0, floor: 1 },
     // Travel Document Checker (TDC) Glass-Shielded ID & Boarding Pass Podiums
-    { kind: 'airport_tsa_tdc_podium', x: -13.5, z: 8.8, rotY: 0, scale: 1.0, floor: 1 },
-    { kind: 'airport_tsa_tdc_podium', x: 13.5, z: 8.8, rotY: 0, scale: 1.0, floor: 1 },
+    { kind: 'airport_tsa_tdc_podium', x: -13.5, z: 8.2, rotY: 0, scale: 1.0, floor: 1 },
+    { kind: 'airport_tsa_tdc_podium', x: 13.5, z: 8.2, rotY: 0, scale: 1.0, floor: 1 },
     // Airside Recomposition / Shoe-Tying Benches + Bin-Return Carts
     { kind: 'airport_tsa_bench', x: -19.2, z: -3.4, rotY: 0, scale: 1.0, floor: 1 },
     { kind: 'airport_tsa_bench', x: -7.8, z: -3.4, rotY: 0, scale: 1.0, floor: 1 },
     { kind: 'airport_tsa_bench', x: 7.8, z: -3.4, rotY: 0, scale: 1.0, floor: 1 },
     { kind: 'airport_tsa_bench', x: 19.2, z: -3.4, rotY: 0, scale: 1.0, floor: 1 },
-    // Serpentine TSA Queue Stanchion Corrals + Seating + Trash + FIDS
-    { kind: 'airport_stanchion', x: -20.0, z: 11.4, rotY: 0, scale: 1.0, floor: 1 },
-    { kind: 'airport_stanchion', x: -10.5, z: 11.4, rotY: 0, scale: 1.0, floor: 1 },
-    { kind: 'airport_stanchion', x: 10.5, z: 11.4, rotY: 0, scale: 1.0, floor: 1 },
-    { kind: 'airport_stanchion', x: 20.0, z: 11.4, rotY: 0, scale: 1.0, floor: 1 },
-    { kind: 'airport_stanchion', x: -15.5, z: 13.2, rotY: 0, scale: 1.0, floor: 1 },
-    { kind: 'airport_stanchion', x: 15.5, z: 13.2, rotY: 0, scale: 1.0, floor: 1 },
+    // Bustling Family Luggage Piles around TSA queues, divestiture zones & recomposition benches!
+    { kind: 'airport_luggage_pile', x: -23.6, z: 12.8, rotY: 0.35, scale: 1.0, floor: 1 },
+    { kind: 'airport_luggage_pile', x: 23.6, z: 12.8, rotY: -0.4, scale: 1.0, floor: 1 },
+    { kind: 'airport_luggage_pile', x: -13.5, z: 5.4, rotY: 0.2, scale: 0.95, floor: 1 },
+    { kind: 'airport_luggage_pile', x: 13.5, z: 5.4, rotY: -0.25, scale: 0.95, floor: 1 },
+    { kind: 'airport_luggage_pile', x: -13.6, z: -3.3, rotY: 0.15, scale: 1.0, floor: 1 },
+    { kind: 'airport_luggage_pile', x: 13.6, z: -3.3, rotY: -0.2, scale: 1.0, floor: 1 },
+    // Dedicated International Terminal PASSPORT CONTROL Booths directly in front of Concourse B (Z = -30.5)!
+    { kind: 'airport_passport_booth', x: -30.5, z: -30.5, rotY: 0, scale: 1.0, floor: 1 },
+    { kind: 'airport_passport_booth', x: -26.0, z: -30.5, rotY: 0, scale: 1.0, floor: 1 },
+    { kind: 'airport_passport_booth', x: -21.5, z: -30.5, rotY: 0, scale: 1.0, floor: 1 },
+    { kind: 'airport_luggage_pile', x: -32.4, z: -26.0, rotY: 0.3, scale: 1.0, floor: 1 },
+    // Seating + Trash + FIDS (Note: continuous serpentine rope corrals are rendered & collided by `TSA_ROPE_BARRIERS`!)
     { kind: 'airport_gate_seating', x: -29.0, z: -2.6, rotY: 0, scale: 1.0, floor: 1 },
     { kind: 'airport_gate_seating', x: 29.0, z: -2.6, rotY: 0, scale: 1.0, floor: 1 },
     { kind: 'airport_trash_recycling', x: -33.0, z: 8.5, rotY: Math.PI * 0.5, scale: 1.0, floor: 1 },
@@ -572,12 +602,12 @@ export const AIRPORT_TERMINAL_CONFIG: AirportTerminalConfig = {
     { kind: 'watch_vault_showcase', x: 32.0, z: -25.8, rotY: 0, scale: 1.15, floor: 1 },
     { kind: 'display_pedestal_glass', x: 36.5, z: -25.8, rotY: 0, scale: 1.15, floor: 1 },
 
-    // Tarmac Sunset Bar (South-West Concourse x: -24, z: -26)
-    { kind: 'coffee_cart', x: -22.0, z: -26.2, rotY: 0, scale: 1.3, floor: 1 },
-    { kind: 'bar_stool', x: -24.5, z: -24.2, rotY: Math.PI, scale: 1.05, floor: 1 },
-    { kind: 'bar_stool', x: -22.5, z: -24.2, rotY: Math.PI, scale: 1.05, floor: 1 },
-    { kind: 'bar_stool', x: -20.5, z: -24.2, rotY: Math.PI, scale: 1.05, floor: 1 },
-    { kind: 'bar_stool', x: -18.5, z: -24.2, rotY: Math.PI, scale: 1.05, floor: 1 },
+    // Tarmac Sunset Bar (South-West Concourse x: -46, z: -26, cleanly clear of International Passport Control!)
+    { kind: 'coffee_cart', x: -46.0, z: -26.2, rotY: 0, scale: 1.3, floor: 1 },
+    { kind: 'bar_stool', x: -48.5, z: -24.2, rotY: Math.PI, scale: 1.05, floor: 1 },
+    { kind: 'bar_stool', x: -46.5, z: -24.2, rotY: Math.PI, scale: 1.05, floor: 1 },
+    { kind: 'bar_stool', x: -44.5, z: -24.2, rotY: Math.PI, scale: 1.05, floor: 1 },
+    { kind: 'bar_stool', x: -42.5, z: -24.2, rotY: Math.PI, scale: 1.05, floor: 1 },
 
     // Potted Palms lining the 124m Grand Concourse
     { kind: 'potted_plant_1', x: -59.0, z: -8.5, rotY: 0, scale: 1.35, floor: 1 },
@@ -638,47 +668,47 @@ export const AIRPORT_TERMINAL_CONFIG: AirportTerminalConfig = {
     // ═══════════════════════════════════════════════════════════════════════════
     // FLOOR 0 — STAFF, CHECK-IN QUEUES, CAFÉ SOL QUEUE, NEWSSTAND, BAGGAGE & CUSTOMS
     // ═══════════════════════════════════════════════════════════════════════════
-    // Staff behind counters
+    // Staff behind counters (all sell real boarding passes for direct US & International flights!)
     {
       id: 'kslc-checkin-1',
       name: 'Elena Morales',
-      role: 'Sol Coast Air Lead Agent',
+      role: 'Sol Coast Air Ticketing Agent',
       x: -10.0,
-      z: -3.4,
+      z: -2.85,
       yaw: 0,
       variantIndex: 1,
       uniform: 'concierge',
       floor: 0,
       lines: [
-        'Elena: "Welcome to Sol Coast International! Flights SC-101 to London and SC-408 to Paris are now boarding at Level 2."',
-        'Elena: "Take the central elevator behind me up to Level 2 for TSA Security, the Grand Food Court, and Gates A1–B1."',
+        'Elena: "Welcome to Sol Coast International! Buy a boarding pass here for nonstop US flights (New York, Atlanta, Chicago, LA, Dallas, Boston) or International flights to Tokyo & London."',
+        'Elena: "Airport Police require a valid boarding pass to clear Level 2 TSA Security — and an International ticket to clear Passport Control into Concourse B!"',
       ],
     },
     {
       id: 'kslc-checkin-2',
       name: 'Devon Brooks',
-      role: 'International Ticketing Agent',
+      role: 'US & International Ticketing Agent',
       x: 10.0,
-      z: -3.4,
+      z: -2.85,
       yaw: 0,
       variantIndex: 2,
       uniform: 'concierge',
       floor: 0,
       lines: [
-        'Devon: "Baggage Claim Carousels 1 and 2 are right behind this wall, and Sol Coast News & Travel is just to the north."',
+        'Devon: "Need a boarding pass to get through Level 2 TSA? I can book you on any direct US departure or International Concourse B flight right now!"',
       ],
     },
     {
       id: 'kslc-checkin-3',
       name: 'Priya Nair',
-      role: 'Priority Check-In Agent',
+      role: 'Priority & International Ticketing',
       x: 28.0,
-      z: -3.4,
+      z: -2.85,
       yaw: 0,
       variantIndex: 4,
       uniform: 'concierge',
       floor: 0,
-      lines: ['Priya: "First Class & Sky Club pass? Head straight up to Level 2 for priority screening!"'],
+      lines: ['Priya: "Booking US nonstop or International Concourse B tickets right here — head up the central elevator to TSA once you have your boarding pass!"'],
     },
     {
       id: 'kslc-cafe-barista',
@@ -1126,7 +1156,7 @@ export const AIRPORT_TERMINAL_CONFIG: AirportTerminalConfig = {
       id: 'kslc-bar-bartender',
       name: 'Jules Laurent',
       role: 'Tarmac Sunset Bartender',
-      x: -22.0,
+      x: -46.0,
       z: -28.0,
       yaw: 0,
       variantIndex: 0,

@@ -937,7 +937,7 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
 
     const propsDir = path.resolve(__dirname, '../public/assets/props');
     const dec = new TextDecoder();
-    expect(INTERIOR_PROP_KINDS.length).toBe(156);
+    expect(INTERIOR_PROP_KINDS.length).toBe(160);
     for (const kind of INTERIOR_PROP_KINDS) {
       const buf = fs.readFileSync(path.resolve(propsDir, `${kind}.glb`));
       expect(buf.byteLength, `${kind}.glb non-empty`).toBeGreaterThan(2_000);
@@ -2364,5 +2364,118 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
       expect(Number.isFinite(o.rotation.y)).toBe(true);
       expect(Number.isFinite(o.rotation.z)).toBe(true);
     });
+
+    // 3. Solid dynamic NPC collisions & Ticket-Gated Airport Police / Passport Control Enforcement!
+    const terminal = INTERIORS.find((v) => v.id === 'airport-terminal')!;
+    const p = createInitialPlayerState(createVehicleState(DEFAULT_VEHICLES[0]));
+    p.y = INTERIOR_ORIGIN_Y + FLOOR_STRIDE_Y; // Floor 1 (Level 2 TSA & Passport Control)
+
+    // 3a. Dynamic solid person circle prevents walking right through a crowd member/officer!
+    p.x = -13.5;
+    p.z = 11.2;
+    const dynCrowd = [{ x: -13.5, z: 10.2, radius: 0.36 }];
+    for (let i = 0; i < 40; i++) {
+      stepPlayerInInterior(
+        p,
+        terminal,
+        { forward: 1, right: 0, sprint: true, jump: false, cameraYaw: 0 },
+        1 / 60,
+        undefined,
+        { dynamicSolidCircles: dynCrowd, flightTicket: null },
+      );
+    }
+    expect(Math.hypot(p.x - -13.5, p.z - 10.2)).toBeGreaterThanOrEqual(0.60);
+
+    // 3b. Attempting to run through TSA Security WITHOUT a ticket (through TDC pass-through lane) is blocked by Airport Police!
+    p.x = -12.3;
+    p.z = 8.6;
+    let blockedEv: string | null = null;
+    for (let i = 0; i < 40; i++) {
+      const ev = stepPlayerInInterior(
+        p,
+        terminal,
+        { forward: 1, right: 0, sprint: true, jump: false, cameraYaw: 0 },
+        1 / 60,
+        undefined,
+        { flightTicket: null },
+      );
+      if (ev) blockedEv = ev;
+    }
+    expect(blockedEv).toBe('tsa_blocked_no_ticket');
+    expect(p.z).toBeGreaterThanOrEqual(7.84);
+
+    // 3c. With a bought Domestic US ticket (New York JFK), TSA clears the player straight through!
+    const usTicket = {
+      flightId: 'us-jfk',
+      flightCode: 'SC-115',
+      destination: 'NEW YORK JFK',
+      airportCode: 'JFK',
+      gate: 'A2' as const,
+      concourse: 'Concourse A (Domestic)' as const,
+      isInternational: false,
+      seat: '14C',
+      boardingGroup: 'Group 2',
+      tsaVerified: false,
+      passportVerified: false,
+    };
+    p.x = -17.5;
+    p.z = 7.9;
+    let verifiedEv: string | null = null;
+    for (let i = 0; i < 90; i++) {
+      const ev = stepPlayerInInterior(
+        p,
+        terminal,
+        { forward: 1, right: 0, sprint: false, jump: false, cameraYaw: 0 },
+        1 / 60,
+        undefined,
+        { flightTicket: usTicket },
+      );
+      if (ev === 'tsa_verified') {
+        verifiedEv = ev;
+        usTicket.tsaVerified = true;
+      }
+    }
+    expect(verifiedEv).toBe('tsa_verified');
+    expect(p.z).toBeLessThan(3.0); // Walked cleanly through the Millimeter-Wave Body Scanner!
+
+    // 3d. Trying to enter International Terminal Concourse B with only a Domestic US ticket is stopped at Passport Control!
+    p.x = -24.7;
+    p.z = -28.6;
+    let intlBlockEv: string | null = null;
+    for (let i = 0; i < 40; i++) {
+      const ev = stepPlayerInInterior(
+        p,
+        terminal,
+        { forward: 1, right: 0, sprint: true, jump: false, cameraYaw: 0 },
+        1 / 60,
+        undefined,
+        { flightTicket: usTicket },
+      );
+      if (ev) intlBlockEv = ev;
+    }
+    expect(intlBlockEv).toBe('passport_blocked_domestic');
+    expect(p.z).toBeGreaterThanOrEqual(-29.31);
+
+    // 3e. With an International ticket (London LHR), Passport Control clears the player into International Concourse B!
+    const intlTicket = { ...usTicket, flightId: 'intl-lhr', flightCode: 'BA-208', destination: 'LONDON LHR', gate: 'B1' as const, isInternational: true, passportVerified: false };
+    p.x = -24.7;
+    p.z = -28.6;
+    let passClearEv: string | null = null;
+    for (let i = 0; i < 60; i++) {
+      const ev = stepPlayerInInterior(
+        p,
+        terminal,
+        { forward: 1, right: 0, sprint: false, jump: false, cameraYaw: 0 },
+        1 / 60,
+        undefined,
+        { flightTicket: intlTicket },
+      );
+      if (ev === 'passport_verified') {
+        passClearEv = ev;
+        intlTicket.passportVerified = true;
+      }
+    }
+    expect(passClearEv).toBe('passport_verified');
+    expect(p.z).toBeLessThan(-31.2);
   });
 });

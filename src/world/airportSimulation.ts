@@ -111,11 +111,133 @@ export interface GateScheduleConfig {
 
 export const BAGS_PER_FLIGHT = 8;
 
+export interface BookableFlightDef {
+  id: string;
+  flightCode: string;
+  destination: string;
+  airportCode: string;
+  gate: 'A1' | 'A2' | 'B1';
+  concourse: 'Concourse A (Domestic)' | 'Concourse B (International)';
+  isInternational: boolean;
+  price: number;
+  flightTimeLabel: string;
+}
+
+export interface PlayerFlightTicket {
+  flightId: string;
+  flightCode: string;
+  destination: string;
+  airportCode: string;
+  gate: 'A1' | 'A2' | 'B1';
+  concourse: 'Concourse A (Domestic)' | 'Concourse B (International)';
+  isInternational: boolean;
+  seat: string;
+  boardingGroup: string;
+  tsaVerified: boolean;
+  passportVerified: boolean;
+}
+
+/**
+ * Direct flights bookable at 1F Ticketing Counters & Self-Service Check-In Kiosks!
+ * Every single flight matches a live flight on the Departures FIDS Board:
+ *   - 6 real US direct routes from Miami / Sol Coast (Concourse A — Domestic Gates A1 & A2)
+ *   - 2 real International routes (Concourse B — International Terminal Gate B1 via Passport Control)
+ */
+export const BOOKABLE_FLIGHTS: readonly BookableFlightDef[] = [
+  {
+    id: 'us-atl',
+    flightCode: 'SC-209',
+    destination: 'ATLANTA ATL',
+    airportCode: 'ATL',
+    gate: 'A1',
+    concourse: 'Concourse A (Domestic)',
+    isInternational: false,
+    price: 165,
+    flightTimeLabel: '1h 55m Nonstop',
+  },
+  {
+    id: 'us-jfk',
+    flightCode: 'SC-115',
+    destination: 'NEW YORK JFK',
+    airportCode: 'JFK',
+    gate: 'A2',
+    concourse: 'Concourse A (Domestic)',
+    isInternational: false,
+    price: 245,
+    flightTimeLabel: '3h 05m Nonstop',
+  },
+  {
+    id: 'us-ord',
+    flightCode: 'AA-318',
+    destination: 'CHICAGO ORD',
+    airportCode: 'ORD',
+    gate: 'A1',
+    concourse: 'Concourse A (Domestic)',
+    isInternational: false,
+    price: 230,
+    flightTimeLabel: '3h 20m Nonstop',
+  },
+  {
+    id: 'us-lax',
+    flightCode: 'UA-422',
+    destination: 'LOS ANGELES LAX',
+    airportCode: 'LAX',
+    gate: 'A1',
+    concourse: 'Concourse A (Domestic)',
+    isInternational: false,
+    price: 340,
+    flightTimeLabel: '5h 45m Nonstop',
+  },
+  {
+    id: 'us-dfw',
+    flightCode: 'AA-516',
+    destination: 'DALLAS DFW',
+    airportCode: 'DFW',
+    gate: 'A2',
+    concourse: 'Concourse A (Domestic)',
+    isInternational: false,
+    price: 215,
+    flightTimeLabel: '3h 10m Nonstop',
+  },
+  {
+    id: 'us-bos',
+    flightCode: 'JB-640',
+    destination: 'BOSTON BOS',
+    airportCode: 'BOS',
+    gate: 'A2',
+    concourse: 'Concourse A (Domestic)',
+    isInternational: false,
+    price: 260,
+    flightTimeLabel: '3h 15m Nonstop',
+  },
+  {
+    id: 'intl-hnd',
+    flightCode: 'SC-881',
+    destination: 'TOKYO HND',
+    airportCode: 'HND',
+    gate: 'B1',
+    concourse: 'Concourse B (International)',
+    isInternational: true,
+    price: 590,
+    flightTimeLabel: '14h 10m Int\'l · Passport Req.',
+  },
+  {
+    id: 'intl-lhr',
+    flightCode: 'BA-208',
+    destination: 'LONDON LHR',
+    airportCode: 'LHR',
+    gate: 'B1',
+    concourse: 'Concourse B (International)',
+    isInternational: true,
+    price: 495,
+    flightTimeLabel: '8h 35m Int\'l · Passport Req.',
+  },
+];
+
 export const GATE_SCHEDULES: readonly GateScheduleConfig[] = [
   {
-    // Gate A1 -> feeds Carousel 2 (Bay 2, north side)
-    // At elapsed=0: tInCycle=44s -> ARRIVAL_DEPLANING (787 unloading via belt loader onto cart;
-    // Carousel 2 is STOPPED/STANDBY inside Baggage Claim until the cart arrives in Bay 2!)
+    // Gate A1 (Concourse A — Domestic US Pier) -> feeds Carousel 2 (Bay 2, north side)
+    // At elapsed=0: tInCycle=44s -> ARRIVAL_DEPLANING (unloading via belt loader onto cart; Carousel 2 STANDBY)
     gateIndex: 0,
     gateLabel: 'A1',
     carouselIdx: 1,
@@ -124,16 +246,15 @@ export const GATE_SCHEDULES: readonly GateScheduleConfig[] = [
     maxBeltSpeed: 0.88,
     bagBatchCount: BAGS_PER_FLIGHT,
     roster: [
-      { flightCode: 'SC-302', originCity: 'MADRID MAD', outboundCode: 'SC-303', outboundCity: 'MADRID MAD' },
-      { flightCode: 'SC-418', originCity: 'BOGOTA BOG', outboundCode: 'SC-419', outboundCity: 'BOGOTA BOG' },
-      { flightCode: 'SC-709', originCity: 'FRANKFURT FRA', outboundCode: 'SC-710', outboundCity: 'FRANKFURT FRA' },
-      { flightCode: 'SC-116', originCity: 'TORONTO YYZ', outboundCode: 'SC-117', outboundCity: 'TORONTO YYZ' },
+      { flightCode: 'SC-208', originCity: 'ATLANTA ATL',      outboundCode: 'SC-209', outboundCity: 'ATLANTA ATL' },
+      { flightCode: 'SC-421', originCity: 'LOS ANGELES LAX',  outboundCode: 'SC-422', outboundCity: 'LOS ANGELES LAX' },
+      { flightCode: 'SC-317', originCity: 'CHICAGO ORD',      outboundCode: 'SC-318', outboundCity: 'CHICAGO ORD' },
+      { flightCode: 'SC-515', originCity: 'DALLAS DFW',       outboundCode: 'SC-516', outboundCity: 'DALLAS DFW' },
     ],
   },
   {
-    // Gate A2 -> feeds Carousel 1 (Bay 1, south-center side)
-    // At elapsed=0: tInCycle=106s -> CAROUSEL_DELIVERY (Bay 1 worker actively feeding bags off
-    // docked cart onto moving Carousel 1, amber beacon blinking, passengers claiming & exiting!)
+    // Gate A2 (Concourse A — Domestic US Pier) -> feeds Carousel 1 (Bay 1, south-center side)
+    // At elapsed=0: tInCycle=107.6s -> CAROUSEL_DELIVERY (Bay 1 worker actively feeding moving Carousel 1!)
     gateIndex: 1,
     gateLabel: 'A2',
     carouselIdx: 0,
@@ -142,16 +263,15 @@ export const GATE_SCHEDULES: readonly GateScheduleConfig[] = [
     maxBeltSpeed: 0.92,
     bagBatchCount: BAGS_PER_FLIGHT,
     roster: [
-      { flightCode: 'SC-101', originCity: 'LONDON LHR', outboundCode: 'SC-102', outboundCity: 'LONDON LHR' },
-      { flightCode: 'SC-204', originCity: 'NEW YORK JFK', outboundCode: 'SC-205', outboundCity: 'NEW YORK JFK' },
-      { flightCode: 'SC-512', originCity: 'PARIS CDG', outboundCode: 'SC-513', outboundCity: 'PARIS CDG' },
-      { flightCode: 'SC-338', originCity: 'SAN JUAN SJU', outboundCode: 'SC-339', outboundCity: 'SAN JUAN SJU' },
+      { flightCode: 'SC-114', originCity: 'NEW YORK JFK',   outboundCode: 'SC-115', outboundCity: 'NEW YORK JFK' },
+      { flightCode: 'SC-639', originCity: 'BOSTON BOS',     outboundCode: 'SC-640', outboundCity: 'BOSTON BOS' },
+      { flightCode: 'SC-218', originCity: 'WASHINGTON DCA', outboundCode: 'SC-219', outboundCity: 'WASHINGTON DCA' },
+      { flightCode: 'SC-343', originCity: 'CHARLOTTE CLT',  outboundCode: 'SC-344', outboundCity: 'CHARLOTTE CLT' },
     ],
   },
   {
-    // Gate B1 -> South pier wide-body international gate
-    // At elapsed=0: tInCycle=168s -> DEPARTURE_BOARDING (passengers boarding WEST down jetbridge,
-    // belt loader carrying outbound luggage UP into the 787 cargo hold!)
+    // Gate B1 (Concourse B — Dedicated INTERNATIONAL TERMINAL behind Passport Control!)
+    // At elapsed=0: tInCycle=168s -> DEPARTURE_BOARDING (passengers boarding WEST down jetbridge!)
     gateIndex: 2,
     gateLabel: 'B1',
     carouselIdx: -1,
@@ -160,10 +280,10 @@ export const GATE_SCHEDULES: readonly GateScheduleConfig[] = [
     maxBeltSpeed: 0.90,
     bagBatchCount: BAGS_PER_FLIGHT,
     roster: [
-      { flightCode: 'SC-880', originCity: 'TOKYO HND', outboundCode: 'SC-881', outboundCity: 'TOKYO HND' },
-      { flightCode: 'SC-622', originCity: 'SAO PAULO GRU', outboundCode: 'SC-623', outboundCity: 'SAO PAULO GRU' },
-      { flightCode: 'SC-145', originCity: 'LOS ANGELES LAX', outboundCode: 'SC-146', outboundCity: 'LOS ANGELES LAX' },
-      { flightCode: 'SC-904', originCity: 'ZURICH ZRH', outboundCode: 'SC-905', outboundCity: 'ZURICH ZRH' },
+      { flightCode: 'SC-880', originCity: 'TOKYO HND',     outboundCode: 'SC-881', outboundCity: 'TOKYO HND' },
+      { flightCode: 'SC-101', originCity: 'LONDON LHR',    outboundCode: 'SC-102', outboundCity: 'LONDON LHR' },
+      { flightCode: 'SC-302', originCity: 'MADRID MAD',    outboundCode: 'SC-303', outboundCity: 'MADRID MAD' },
+      { flightCode: 'SC-512', originCity: 'PARIS CDG',     outboundCode: 'SC-513', outboundCity: 'PARIS CDG' },
     ],
   },
 ];
@@ -341,13 +461,16 @@ function getAirlineBadge(flightCode: string): { code: string; color: string } {
   const prefix = flightCode.split('-')[0] || 'SC';
   const palette: Record<string, string> = {
     SC: '#00b4d8',
-    BA: '#d62828',
+    AA: '#dc2626',
+    UA: '#1d4ed8',
+    JB: '#0284c7',
+    BA: '#b91c1c',
     IB: '#f59e0b',
     AF: '#2563eb',
     LH: '#eab308',
     JL: '#dc2626',
     AV: '#e11d48',
-    DL: '#1d4ed8',
+    DL: '#1e3a8a',
   };
   return { code: prefix, color: palette[prefix] ?? '#0ea5e9' };
 }
@@ -724,19 +847,19 @@ export function evaluateGateState(cfg: GateScheduleConfig, elapsed: number): Gat
 
 // Scheduled partner/regional flights filling out the 8-row Arrivals & Departures FIDS boards alongside the 3 live gates!
 const SCHEDULED_EXTRA_ARRIVALS: readonly { offsetMin: number; flightCode: string; city: string; gate: string; belt: string; delayed?: boolean }[] = [
-  { offsetMin: 18, flightCode: 'BA-209', city: 'LONDON LHR',    gate: 'A1', belt: 'BELT 2' },
-  { offsetMin: 31, flightCode: 'AF-090', city: 'PARIS CDG',     gate: 'A2', belt: 'BELT 1' },
-  { offsetMin: 44, flightCode: 'DL-412', city: 'ATLANTA ATL',   gate: 'B2', belt: 'BELT 1', delayed: true },
-  { offsetMin: 58, flightCode: 'AV-006', city: 'BOGOTA BOG',    gate: 'B1', belt: 'BELT 2' },
-  { offsetMin: 74, flightCode: 'LH-462', city: 'FRANKFURT FRA', gate: 'A1', belt: 'BELT 2' },
+  { offsetMin: 18, flightCode: 'AA-317', city: 'CHICAGO ORD',     gate: 'A1', belt: 'BELT 2' },
+  { offsetMin: 31, flightCode: 'UA-421', city: 'LOS ANGELES LAX', gate: 'A1', belt: 'BELT 2' },
+  { offsetMin: 44, flightCode: 'AA-515', city: 'DALLAS DFW',      gate: 'A2', belt: 'BELT 1', delayed: true },
+  { offsetMin: 58, flightCode: 'JB-639', city: 'BOSTON BOS',      gate: 'A2', belt: 'BELT 1' },
+  { offsetMin: 74, flightCode: 'BA-209', city: 'LONDON LHR',      gate: 'B1', belt: 'CUSTOMS' },
 ];
 
 const SCHEDULED_EXTRA_DEPARTURES: readonly { offsetMin: number; flightCode: string; city: string; gate: string; delayed?: boolean }[] = [
-  { offsetMin: 24, flightCode: 'DL-415', city: 'NEW YORK JFK',  gate: 'B2' },
-  { offsetMin: 38, flightCode: 'BA-208', city: 'LONDON LHR',    gate: 'A1' },
-  { offsetMin: 52, flightCode: 'IB-612', city: 'MADRID MAD',    gate: 'A2', delayed: true },
-  { offsetMin: 66, flightCode: 'AF-091', city: 'PARIS CDG',     gate: 'B1' },
-  { offsetMin: 82, flightCode: 'JL-059', city: 'TOKYO HND',     gate: 'B1' },
+  { offsetMin: 20, flightCode: 'AA-318', city: 'CHICAGO ORD',     gate: 'A1' },
+  { offsetMin: 34, flightCode: 'UA-422', city: 'LOS ANGELES LAX', gate: 'A1' },
+  { offsetMin: 48, flightCode: 'AA-516', city: 'DALLAS DFW',      gate: 'A2', delayed: true },
+  { offsetMin: 62, flightCode: 'JB-640', city: 'BOSTON BOS',      gate: 'A2' },
+  { offsetMin: 78, flightCode: 'BA-208', city: 'LONDON LHR',      gate: 'B1' },
 ];
 
 export function evaluateAirportSimulation(elapsed: number): AirportSimSnapshot {
