@@ -209,6 +209,12 @@ export const EXTRA_ADULT_MODEL_FILES: readonly string[] = Array.from(
   (_, i) => `adult_${String(i + 1).padStart(2, '0')}.glb`,
 );
 
+/** 8 distinct rigged SCPD officer variants (men & women officers, caps/shades/hi-vis). */
+export const POLICE_MODEL_FILES: readonly string[] = Array.from(
+  { length: 8 },
+  (_, i) => `police_off_${String(i + 1).padStart(2, '0')}.glb`,
+);
+
 export type PoliceVehicleModelKind = 'suv' | 'interceptor';
 
 export type BuildingKitKind =
@@ -449,6 +455,7 @@ export interface LoadedGameAssets {
   protagonistGltf: GLTF | null;
   pedestrianGltfs: GLTF[];
   kidGltfs: GLTF[];
+  policeGltfs: GLTF[];
   staffGltfs: Partial<Record<NpcUniformKind, GLTF>>;
   mocapClips: THREE.AnimationClip[];
   hdris: Partial<LoadedHdriSet>;
@@ -1408,6 +1415,7 @@ export async function loadGameAssets(
     bark,
     loadedKidGltfs,
     loadedExtraAdultGltfs,
+    loadedPoliceGltfs,
   ] = await Promise.all([
     loadGltfSafe('/assets/models/ferrari.glb', 'Loading exotic vehicles…'),
     loadGltfSafe('/assets/models/car_spyder.glb', 'Loading exotic vehicles…'),
@@ -1477,6 +1485,11 @@ export async function loadGameAssets(
         loadGltfSafe(`/assets/models/${file}`, 'Loading diverse Sol Coast citizens…'),
       ),
     ),
+    Promise.all(
+      POLICE_MODEL_FILES.map((file) =>
+        loadGltfSafe(`/assets/models/${file}`, 'Outfitting Sol Coast Metro Police…'),
+      ),
+    ),
   ]);
 
   pmrem?.dispose();
@@ -1505,6 +1518,7 @@ export async function loadGameAssets(
   const extraAdultGltfs = loadedExtraAdultGltfs.filter((g): g is GLTF => g !== null);
   const pedestrianGltfs = [...baseRpmAdults, ...extraAdultGltfs];
   const kidGltfs = loadedKidGltfs.filter((g): g is GLTF => g !== null);
+  const policeGltfs = loadedPoliceGltfs.filter((g): g is GLTF => g !== null);
 
   const staffGltfs: Partial<Record<NpcUniformKind, GLTF>> = {};
   if (staffConcierge) staffGltfs.concierge = staffConcierge;
@@ -1610,6 +1624,7 @@ export async function loadGameAssets(
     protagonistGltf,
     pedestrianGltfs,
     kidGltfs,
+    policeGltfs,
     staffGltfs,
     mocapClips,
     hdris: {
@@ -1640,6 +1655,10 @@ export async function loadGameAssets(
       if (uniform === 'kid' && kidGltfs.length > 0) {
         const kidIdx = idx % kidGltfs.length;
         return prepareAvatar(kidGltfs[kidIdx], false, idx, 'kid', false, false, kidIdx);
+      }
+      if (uniform === 'police' && policeGltfs.length > 0) {
+        const policeIdx = idx % policeGltfs.length;
+        return prepareAvatar(policeGltfs[policeIdx], false, idx, 'police', true);
       }
       if (uniform && staffGltfs[uniform]) {
         return prepareAvatar(staffGltfs[uniform]!, false, idx, uniform, true);
@@ -1688,6 +1707,7 @@ export async function loadGameAssets(
       }
       pedestrianGltfs.length = 0;
       kidGltfs.length = 0;
+      policeGltfs.length = 0;
       loadedAssets.protagonistGltf = null;
       loadedAssets.ferrariGltf = null;
     },
