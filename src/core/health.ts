@@ -22,6 +22,7 @@ export const BOAT_MAX_HP_TABLE: Record<BoatModelKind, number> = {
   sailboat: 260,
   cruiser: 380,
   cruiseship: 5000,
+  containership: 6000,
 };
 
 export type DestructiblePropKind =

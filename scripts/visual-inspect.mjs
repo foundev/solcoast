@@ -191,6 +191,16 @@ const SHOTS = [
     interiorFloor: 1,
   },
   {
+    name: '28_port_terminal_aerial.png',
+    label: 'Port Sol Container Terminal — Aerial: STS Cranes, Berthed Ship, RTG Yard & Rail Spur',
+    view: [-475, 60, 415, -475, 4, 272, 11.5],
+  },
+  {
+    name: '29_port_quay_cranes.png',
+    label: 'Port Sol Quay — Ship-to-Shore Cranes Working the Berthed Container Ship',
+    view: [-365, 9, 268, -480, 14, 295, 11.5],
+  },
+  {
     name: '27_tsa_queue_phone_gap.png',
     label: 'CLOSE-UP 2F TSA Serpentine Queue — Real Stop-and-Go Line, Phone-Distracted Travelers w/ Glowing Phones, Stroller & Kids!',
     view: [-787.2, 7.3, -472.5, -791.2, 6.1, -464.0, 15.8],

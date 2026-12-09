@@ -12,7 +12,8 @@ export type BoatModelKind =
   | 'sailboat'
   | 'motorboat'
   | 'watertaxi'
-  | 'cruiseship';
+  | 'cruiseship'
+  | 'containership';
 
 export type InteriorPropKind =
   | 'sofa_luxury'
@@ -1372,6 +1373,7 @@ export async function loadGameAssets(
     boatMotorboat,
     boatWatertaxi,
     boatCruiseship,
+    boatContainership,
     protagonistGltf,
     av1,
     av2,
@@ -1434,6 +1436,7 @@ export async function loadGameAssets(
     loadGltfSafe('/assets/models/boat_motorboat.glb', 'Launching Marina Cove boats…'),
     loadGltfSafe('/assets/models/boat_watertaxi.glb', 'Launching Marina Cove boats…'),
     loadGltfSafe('/assets/models/boat_cruiseship.glb', 'Launching coastal liner…'),
+    loadGltfSafe('/assets/models/boat_containership.glb', 'Berthing container ship at Port Sol…'),
     loadGltfSafe('/assets/models/player_protagonist.glb', 'Tailoring Sol Coast protagonist…'),
     loadGltfSafe('/assets/models/avatar_1.glb', 'Loading citizens & hotel staff…'),
     loadGltfSafe('/assets/models/avatar_2.glb', 'Loading citizens & hotel staff…'),
@@ -1512,6 +1515,7 @@ export async function loadGameAssets(
   if (boatMotorboat) boatGltfs.motorboat = boatMotorboat;
   if (boatWatertaxi) boatGltfs.watertaxi = boatWatertaxi;
   if (boatCruiseship) boatGltfs.cruiseship = boatCruiseship;
+  if (boatContainership) boatGltfs.containership = boatContainership;
 
   const baseRpmAdults = [av1, av2, av3, av4, av6, av7].filter((g): g is GLTF => g !== null);
   const baseRpmAdultCount = baseRpmAdults.length;

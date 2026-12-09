@@ -468,8 +468,11 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     // 3. Coastal boat fleet has moored marina craft + actively cruising offshore boats + cruise liner
     const boats = createCoastalBoatFleet();
     expect(boats.length).toBeGreaterThanOrEqual(12);
-    expect(new Set(boats.map((b) => b.kind)).size).toBe(6);
-    const movingStart = boats.filter((b) => !b.moored).map((b) => ({ id: b.id, x: b.x, z: b.z }));
+    expect(new Set(boats.map((b) => b.kind)).size).toBe(7);
+    // Container ships in their loading dwell at berth intentionally stay put.
+    const movingStart = boats
+      .filter((b) => !b.moored && !(b.kind === 'containership' && (b.holdTimer ?? 0) > 0))
+      .map((b) => ({ id: b.id, x: b.x, z: b.z }));
     for (let i = 0; i < 120; i++) {
       stepBoats(boats, 1 / 60);
     }
@@ -495,6 +498,7 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
       'boat_motorboat.glb',
       'boat_watertaxi.glb',
       'boat_cruiseship.glb',
+      'boat_containership.glb',
       'staff_concierge_f.glb',
       'staff_security_m.glb',
       'staff_bartender_m.glb',
