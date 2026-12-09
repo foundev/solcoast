@@ -489,8 +489,11 @@ export function createAirportTerminalLiveSystem(floor1Y: number): AirportTermina
     for (let gi = 0; gi < GATE_ZONES.length; gi++) {
       const gz = GATE_ZONES[gi];
       for (let si = 0; si < roleSchedule.length; si++) {
-        const variant = (gi * 5 + si * 2) % 6;
-        const cloned = clonePedestrian(variant);
+        // 2 real kids per gate (6 across Gates A1/A2/B1!): one traveling beside parent (`si===2`) & one boarding (`si===8`)!
+        const isKid = si === 2 || si === 8;
+        const kidKind: NpcUniformKind | undefined = isKid ? 'kid' : undefined;
+        const variant = isKid ? gi * 13 + si * 5 : gi * 17 + si * 7 + 1;
+        const cloned = clonePedestrian(variant, kidKind);
         if (!cloned) continue;
         cloned.scene.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {
@@ -500,15 +503,20 @@ export function createAirportTerminalLiveSystem(floor1Y: number): AirportTermina
         });
         const seed = gi * 31 + si * 7 + 3;
         const role = roleSchedule[si];
-        const personality = createPersonPersonality(seed + 101);
+        const baseP = createPersonPersonality(seed + 101);
+        const personality: PersonPersonalityProfile = isKid
+          ? { ...baseP, kind: 'curious_tourist', heightScale: 1.0 }
+          : baseP;
 
         const pRoot = new THREE.Group();
-        cloned.scene.scale.setScalar(personality.heightScale);
+        if (!isKid) {
+          cloned.scene.scale.setScalar(personality.heightScale);
+        }
         pRoot.add(cloned.scene);
         pRoot.visible = false;
 
         let bag: THREE.Group | null = null;
-        if (loadedPropsMap && si % 5 !== 4) {
+        if (loadedPropsMap && !isKid && si % 5 !== 4) {
           bag = createVariedLuggageMesh(loadedPropsMap, `gate-${gi}-pax-${si}`, true);
           if (bag) pRoot.add(bag);
         }

@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { describe, expect, it } from 'vitest';
 import { resolveCircleAABB, resolveCircleOBB } from '../src/core/math';
-import { BUILDING_KIT_KINDS } from '../src/world/assets';
+import { BUILDING_KIT_KINDS, EXTRA_ADULT_MODEL_FILES, KID_BASE_SCALES, KID_MODEL_FILES } from '../src/world/assets';
 import {
   FACADE_TILE_METRICS,
   appendRooftopParapetAndMechanicals,
@@ -901,12 +901,42 @@ describe('Sol Coast World Blueprint', () => {
       expect(b1BoardingPhases.has(bp), `Gate B1 reached ${bp}`).toBe(true);
     }
 
-    // 4. Solid baggage conveyor belt colliders (both indoors & outdoors) + bespoke airport ramp worker & kid GLBs!
-    for (const modelFile of ['staff_ramp_worker_m.glb', 'kid_boy.glb', 'kid_girl.glb']) {
+    // 4. Solid baggage conveyor belt colliders (both indoors & outdoors) + bespoke airport ramp worker,
+    //    25 distinct rigged kid GLBs and 40 distinct additional adult GLBs!
+    const kidFiles = Array.from({ length: 25 }, (_, i) => `kid_${String(i + 1).padStart(2, '0')}.glb`);
+    const adultFiles = Array.from({ length: 40 }, (_, i) => `adult_${String(i + 1).padStart(2, '0')}.glb`);
+    const modelHashes = new Set<string>();
+    for (const modelFile of ['staff_ramp_worker_m.glb', ...kidFiles, ...adultFiles]) {
       const mRaw = fs.readFileSync(path.resolve(__dirname, '../public/assets/models', modelFile));
       expect(mRaw.byteLength, `${modelFile} non-empty`).toBeGreaterThan(100_000);
       expect(new TextDecoder().decode(mRaw.subarray(0, 4))).toBe('glTF');
+      // Every kid/adult file is byte-distinct (genuinely different outfit/hair/build, not a copy).
+      let hash = 0x811c9dc5;
+      for (let bi = 0; bi < mRaw.byteLength; bi += 97) {
+        hash = Math.imul(hash ^ mRaw[bi], 0x01000193) >>> 0;
+      }
+      const hashKey = `${mRaw.byteLength}:${hash}`;
+      expect(modelHashes.has(hashKey), `${modelFile} is distinct`).toBe(false);
+      modelHashes.add(hashKey);
+      // Rigged: glTF JSON chunk declares a skin and the shared Mixamo bone names.
+      const jsonLen = mRaw[12] | (mRaw[13] << 8) | (mRaw[14] << 16) | (mRaw[15] << 24);
+      const gltfJson = JSON.parse(new TextDecoder().decode(mRaw.subarray(20, 20 + jsonLen))) as {
+        skins?: unknown[];
+        nodes?: { name?: string }[];
+      };
+      expect(gltfJson.skins?.length ?? 0, `${modelFile} is skinned`).toBeGreaterThan(0);
+      const nodeNames = new Set((gltfJson.nodes ?? []).map((n) => n.name));
+      for (const bone of ['Hips', 'Head', 'LeftArm', 'RightArm', 'LeftLeg', 'RightLeg']) {
+        expect(nodeNames.has(bone), `${modelFile} has ${bone} bone`).toBe(true);
+      }
     }
+    expect(kidFiles.length).toBe(25);
+    expect(adultFiles.length).toBe(40);
+    expect(KID_MODEL_FILES).toEqual(kidFiles);
+    expect(EXTRA_ADULT_MODEL_FILES).toEqual(adultFiles);
+    expect(KID_BASE_SCALES.length).toBe(25);
+    expect(Math.min(...KID_BASE_SCALES)).toBeGreaterThanOrEqual(0.5);
+    expect(Math.max(...KID_BASE_SCALES)).toBeLessThanOrEqual(0.8);
 
     const terminal = INTERIORS.find((v) => v.id === 'airport-terminal')!;
     // Indoor Carousel 1 & Carousel 2 floor-level feeder conveyors block walking through!

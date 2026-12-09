@@ -1497,7 +1497,7 @@ export function buildAirportScene(
     for (let gi = 0; gi < AIRFIELD_LAYOUT.commercialGates.length; gi++) {
       const gate = AIRFIELD_LAYOUT.commercialGates[gi];
       for (let bi = 0; bi < clumpyPhases.length; bi++) {
-        const clonedPed = clonePedestrian((gi * 7 + bi * 2) % 6);
+        const clonedPed = clonePedestrian(gi * 13 + bi * 7 + 2);
         if (!clonedPed) continue;
         const personality = createPersonPersonality(900 + gi * 43 + bi * 17);
         const pRoot = new THREE.Group();

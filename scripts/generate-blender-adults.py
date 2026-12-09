@@ -1,0 +1,620 @@
+"""
+Procedural Headless Blender Generator for 40 Additional Distinct, Mocap-Rigged
+3D Adult Civilian Avatars (`public/assets/models/adult_01.glb` .. `adult_40.glb`).
+
+Spans 20 diverse women (based on `avatar_3.glb` & `avatar_1.glb`) and 20 diverse men
+(based on `avatar_4.glb` & `avatar_2.glb`) with:
+  - 6 natural multi-ethnicity skin tones baked cleanly onto lightweight 256x256 JPEG textures
+  - Varied body builds (slim, average, athletic, broad) & ages (young adult -> middle-aged -> senior)
+  - 16 distinct sculpted hairstyles & headwear + 5 facial hair styles (beard, goatee, mustache)
+  - 14 tailored 3D outfit silhouettes (business suits, blazers & pencil skirts, trench coats,
+    Miami resort shirts, sundresses, maxi dresses, denim/leather jackets, puffer vests,
+    cardigans, hoodies, polos, sweaters, athleisure trackwear)
+  - Varied footwear (dress oxfords, heels, boots, sneakers, sandals) & accessories
+    (sunglasses, eyeglasses, travel backpacks, messenger/crossbody bags, headphones, scarves)
+
+Built on the exact untouched Mixamo/RPM armature scale so Three.js `AnimationMixer` mocap clips
+(`Idle`, `Walk`, `Walk2`, `WalkF`, `WalkF2`, `Run`, `Jump`) keep feet 100% floor-locked.
+
+Run:
+  PYTHONDONTWRITEBYTECODE=1 blender --background --python scripts/generate-blender-adults.py
+  node scripts/compress-props.mjs public/assets/models/adult_*.glb
+"""
+import math
+import os
+import sys
+import bpy
+import bmesh
+from mathutils import Vector
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+MODELS_DIR = os.path.normpath(os.path.join(SCRIPT_DIR, "..", "public", "assets", "models"))
+
+SKIN_PRESETS = {
+    "fair":       ((1.07, 1.01, 0.99), 0.91),
+    "light_warm": ((1.00, 0.97, 0.94), 1.00),
+    "olive":      ((0.92, 0.85, 0.74), 1.08),
+    "golden_tan": ((0.83, 0.71, 0.56), 1.19),
+    "warm_brown": ((0.61, 0.45, 0.33), 1.33),
+    "deep_brown": ((0.39, 0.27, 0.20), 1.49),
+}
+
+
+def make_mat(name, color, roughness=0.68, metallic=0.0):
+    mat = bpy.data.materials.new(name=name)
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    bsdf.inputs["Base Color"].default_value = (*color, 1.0)
+    bsdf.inputs["Roughness"].default_value = roughness
+    bsdf.inputs["Metallic"].default_value = metallic
+    return mat
+
+
+def find_mesh(substr):
+    for o in bpy.context.scene.objects:
+        if o.type == "MESH" and substr.lower() in o.name.lower():
+            return o
+    return None
+
+
+def optimize_and_tint_skin(skin_key):
+    """Downscale textures to 256x256 JPEG (128x128 eyes), strip skin normal maps, & tint skin naturally."""
+    mult, gamma = SKIN_PRESETS.get(skin_key, ((1.0, 1.0, 1.0), 1.0))
+    skin_images = set()
+
+    for mat in bpy.data.materials:
+        if not mat.use_nodes or not mat.node_tree:
+            continue
+        low = mat.name.lower()
+        is_skin_mat = "skin" in low or "body" in low
+        if is_skin_mat:
+            for link in list(mat.node_tree.links):
+                if link.to_socket.name == "Normal":
+                    mat.node_tree.links.remove(link)
+            bsdf = mat.node_tree.nodes.get("Principled BSDF")
+            if bsdf:
+                bsdf.inputs["Roughness"].default_value = 0.64
+            for node in mat.node_tree.nodes:
+                if node.type == "TEX_IMAGE" and node.image:
+                    if any(l.to_socket.name == "Base Color" for l in node.outputs[0].links):
+                        skin_images.add(node.image)
+
+    bpy.ops.outliner.orphans_purge(do_recursive=True)
+
+    for img in list(bpy.data.images):
+        if img.users == 0:
+            bpy.data.images.remove(img)
+            continue
+        w, h = img.size[0], img.size[1]
+        if w == 0 or h == 0:
+            continue
+        is_skin = img in skin_images
+        target = 256 if is_skin else 128
+        if w > target or h > target:
+            img.scale(target, target)
+        if is_skin and (mult != (1.0, 1.0, 1.0) or gamma != 1.0):
+            px = list(img.pixels[:])
+            mr, mg, mb = mult
+            for i in range(0, len(px), 4):
+                r = max(0.0, min(1.0, px[i]))
+                g = max(0.0, min(1.0, px[i + 1]))
+                b = max(0.0, min(1.0, px[i + 2]))
+                px[i] = max(0.0, min(1.0, (r ** gamma) * mr))
+                px[i + 1] = max(0.0, min(1.0, (g ** gamma) * mg))
+                px[i + 2] = max(0.0, min(1.0, (b ** gamma) * mb))
+            img.pixels[:] = px
+            img.update()
+        img.pack()
+
+
+def bind_rigid_to_bone(arm, obj, bone_name):
+    obj.parent = arm
+    vg = obj.vertex_groups.new(name=bone_name)
+    vg.add([v.index for v in obj.data.vertices], 1.0, "REPLACE")
+    mod = obj.modifiers.new("Armature", "ARMATURE")
+    mod.object = arm
+    for p in obj.data.polygons:
+        p.use_smooth = True
+
+
+def add_rigid_box(arm, bone_name, name, size, loc, mat, rot=(0, 0, 0), bevel=0.014):
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=loc, rotation=rot)
+    obj = bpy.context.active_object
+    obj.name = name
+    obj.scale = size
+    bpy.ops.object.transform_apply(scale=True)
+    if bevel > 0:
+        mod = obj.modifiers.new("Bevel", "BEVEL")
+        mod.width = bevel
+        mod.segments = 2
+        mod.angle_limit = math.radians(32)
+        bpy.ops.object.modifier_apply(modifier="Bevel")
+    obj.data.materials.append(mat)
+    bind_rigid_to_bone(arm, obj, bone_name)
+    return obj
+
+
+def add_rigid_sphere(arm, bone_name, name, r, loc, mat, scale=(1, 1, 1), rot=(0, 0, 0), segs=14):
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=segs, ring_count=10, radius=r, location=loc, rotation=rot)
+    obj = bpy.context.active_object
+    obj.name = name
+    obj.scale = scale
+    bpy.ops.object.transform_apply(scale=True)
+    obj.data.materials.append(mat)
+    bind_rigid_to_bone(arm, obj, bone_name)
+    return obj
+
+
+def add_rigid_cyl(arm, bone_name, name, r, h, loc, mat, rot=(0, 0, 0), segs=14):
+    bpy.ops.mesh.primitive_cylinder_add(vertices=segs, radius=r, depth=h, location=loc, rotation=rot)
+    obj = bpy.context.active_object
+    obj.name = name
+    obj.data.materials.append(mat)
+    bind_rigid_to_bone(arm, obj, bone_name)
+    return obj
+
+
+def add_rigid_cone(arm, bone_name, name, r1, r2, depth, loc, mat, rot=(0, 0, 0), segs=22):
+    bpy.ops.mesh.primitive_cone_add(vertices=segs, radius1=r1, radius2=r2, depth=depth, location=loc, rotation=rot)
+    obj = bpy.context.active_object
+    obj.name = name
+    obj.data.materials.append(mat)
+    bind_rigid_to_bone(arm, obj, bone_name)
+    return obj
+
+
+def load_adult_base(avatar_file):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    path = os.path.join(MODELS_DIR, avatar_file)
+    bpy.ops.import_scene.gltf(filepath=path)
+    arm = [o for o in bpy.context.scene.objects if o.type == "ARMATURE"][0]
+
+    # Keep the original Wolf3D_Outfit_Top temporarily if Body has a neck/chest gap (male bases avatar_2/avatar_4)
+    has_neck_gap = avatar_file in ("avatar_2.glb", "avatar_4.glb", "avatar_6.glb")
+    for o in list(bpy.context.scene.objects):
+        if o.type != "MESH":
+            continue
+        low = o.name.lower()
+        if any(
+            k in low
+            for k in (
+                "hair",
+                "glasses",
+                "beard",
+                "teeth",
+                "icosphere",
+                "outfit_bottom",
+                "outfit_footwear",
+            )
+        ):
+            bpy.data.objects.remove(o, do_unlink=True)
+        elif "outfit_top" in low and not has_neck_gap:
+            bpy.data.objects.remove(o, do_unlink=True)
+
+    # Bridge male avatar neck cleanly with a skin-matched neck cylinder so collarless tops never show gaps!
+    if has_neck_gap:
+        body = find_mesh("Wolf3D_Body")
+        neck_b = arm.data.bones.get("Neck")
+        head_b = arm.data.bones.get("Head")
+        if body and neck_b and head_b:
+            neck_p = arm.matrix_world @ neck_b.head_local
+            head_p = arm.matrix_world @ head_b.head_local
+            skin_mat = body.data.materials[0] if body.data.materials else make_mat("NeckSkinFallback", (0.76, 0.56, 0.44))
+            add_rigid_cyl(
+                arm,
+                "Neck",
+                "AdultNeckBridge",
+                0.064,
+                max(0.16, (head_p.z - neck_p.z) + 0.14),
+                (neck_p.x, neck_p.y + 0.004, (neck_p.z + head_p.z) * 0.5 - 0.02),
+                skin_mat,
+                segs=14,
+            )
+    return arm
+
+
+def apply_build_variation(arm, build):
+    """Subtle silhouette build morphing (slim, average, athletic, broad) without shifting joint pivots."""
+    if build == "average":
+        return
+    sx = 0.93 if build == "slim" else (1.07 if build == "broad" else 1.04)
+    sy = 0.94 if build == "slim" else (1.09 if build == "broad" else 1.03)
+    hips_z = (arm.matrix_world @ arm.data.bones["Hips"].head_local).z
+    neck_z = (arm.matrix_world @ arm.data.bones["Neck"].head_local).z
+    for o in bpy.context.scene.objects:
+        if o.type != "MESH":
+            continue
+        low = o.name.lower()
+        if "body" not in low and "outfit_top" not in low:
+            continue
+        inv_m = o.matrix_world.inverted()
+        for v in o.data.vertices:
+            wp = o.matrix_world @ v.co
+            if hips_z - 0.18 < wp.z < neck_z - 0.04:
+                # Taper morph cleanly near waist/chest
+                wp.x *= sx
+                wp.y *= sy
+                v.co = inv_m @ wp
+        o.data.update()
+
+
+def copy_skinned_region(arm, source_substr, name, keep_groups, mat, inflate=0.015, z_min=None, z_max=None):
+    src = find_mesh(source_substr)
+    if not src:
+        return None
+    obj = src.copy()
+    obj.data = src.data.copy()
+    obj.name = name
+    bpy.context.collection.objects.link(obj)
+    obj.data.materials.clear()
+    obj.data.materials.append(mat)
+
+    gnames = {vg.index: vg.name for vg in obj.vertex_groups}
+    keep_v = set()
+    for v in obj.data.vertices:
+        wp = obj.matrix_world @ v.co
+        if z_min is not None and wp.z < z_min:
+            continue
+        if z_max is not None and wp.z > z_max:
+            continue
+        w = sum(g.weight for g in v.groups if gnames.get(g.group) in keep_groups)
+        if w >= 0.35:
+            keep_v.add(v.index)
+
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.verts.ensure_lookup_table()
+    bm.faces.ensure_lookup_table()
+    bm.normal_update()
+
+    del_faces = [f for f in bm.faces if not all(v.index in keep_v for v in f.verts)]
+    bmesh.ops.delete(bm, geom=del_faces, context="FACES")
+    orphan = [v for v in bm.verts if not v.link_faces]
+    if orphan:
+        bmesh.ops.delete(bm, geom=orphan, context="VERTS")
+    bm.normal_update()
+    for v in bm.verts:
+        v.co += v.normal * inflate
+    bm.to_mesh(obj.data)
+    bm.free()
+    for p in obj.data.polygons:
+        p.use_smooth = True
+    obj.data.update()
+    return obj
+
+
+def build_adult_outfit(arm, is_male, outfit, m_top, m_bot, m_acc, m_white, m_dark):
+    hips_z = (arm.matrix_world @ arm.data.bones["Hips"].head_local).z
+    knee_z = (arm.matrix_world @ arm.data.bones["LeftLeg"].head_local).z
+    ankle_z = (arm.matrix_world @ arm.data.bones["LeftFoot"].head_local).z
+    neck_z = (arm.matrix_world @ arm.data.bones["Neck"].head_local).z
+    sp2 = arm.matrix_world @ arm.data.bones["Spine2"].head_local
+    sp1 = arm.matrix_world @ arm.data.bones["Spine1"].head_local
+
+    # On male bases (avatar_2/4), Wolf3D_Outfit_Top gives full unbroken torso+shoulder coverage!
+    orig_top = find_mesh("Wolf3D_Outfit_Top")
+    top_src = "Wolf3D_Outfit_Top" if (is_male and orig_top is not None) else "Wolf3D_Body"
+    top_inf = 0.008 if top_src == "Wolf3D_Outfit_Top" else 0.019
+
+    upper_full = {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "LeftArm", "LeftForeArm", "RightArm", "RightForeArm"}
+    upper_short = {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "LeftArm", "RightArm"}
+    upper_sleeveless = {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder"}
+    torso_only = {"Spine", "Spine1", "Spine2"}
+    arms_only = {"LeftShoulder", "RightShoulder", "LeftArm", "LeftForeArm", "RightArm", "RightForeArm"}
+    legs_full = {"Hips", "LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg"}
+    legs_shorts = {"Hips", "LeftUpLeg", "RightUpLeg"}
+
+    if outfit == "business_suit":
+        copy_skinned_region(arm, top_src, "AdultSuitJacket", upper_full | {"Hips"}, m_top, inflate=top_inf + 0.006, z_min=hips_z - 0.12, z_max=neck_z - 0.01)
+        # Shirt V-front + necktie + lapels
+        add_rigid_box(arm, "Spine2", "AdultDressShirt", (0.11, 0.04, 0.28), (sp2.x, sp2.y - 0.125, sp2.z - 0.02), m_white, bevel=0.008)
+        add_rigid_box(arm, "Spine1", "AdultNecktie", (0.042, 0.026, 0.30), (sp1.x, sp1.y - 0.145, sp1.z + 0.07), m_acc, bevel=0.006)
+        for sx in (-0.068, 0.068):
+            add_rigid_box(arm, "Spine2", f"AdultLapel_{sx}", (0.045, 0.032, 0.25), (sp2.x + sx, sp2.y - 0.132, sp2.z - 0.02), m_top, rot=(0, 0, -sx * 2.2), bevel=0.007)
+        copy_skinned_region(arm, "Wolf3D_Body", "AdultSuitSlacks", legs_full, m_bot, inflate=0.018, z_min=ankle_z + 0.02, z_max=hips_z + 0.04)
+    elif outfit == "womens_blazer_skirt":
+        copy_skinned_region(arm, top_src, "AdultBlazer", upper_full, m_top, inflate=top_inf + 0.005, z_min=hips_z - 0.05, z_max=neck_z - 0.01)
+        add_rigid_box(arm, "Spine2", "AdultBlouseFront", (0.105, 0.036, 0.26), (sp2.x, sp2.y - 0.112, sp2.z - 0.01), m_acc, bevel=0.008)
+        add_rigid_cone(arm, "Hips", "AdultPencilSkirt", 0.185, 0.165, 0.44, (0, 0.01, hips_z - 0.18), m_bot)
+    elif outfit == "trench_coat":
+        copy_skinned_region(arm, top_src, "AdultTrenchTop", upper_full | {"Hips"}, m_top, inflate=top_inf + 0.010, z_min=hips_z - 0.10, z_max=neck_z - 0.01)
+        add_rigid_cone(arm, "Hips", "AdultTrenchSkirt", 0.285, 0.185, 0.56, (0, 0.01, hips_z - 0.26), m_top)
+        add_rigid_cyl(arm, "Spine", "AdultTrenchBelt", 0.182, 0.044, (0, 0.005, hips_z + 0.08), m_acc)
+        copy_skinned_region(arm, "Wolf3D_Body", "AdultTrenchPants", legs_full, m_bot, inflate=0.016, z_min=ankle_z + 0.03, z_max=hips_z + 0.03)
+    elif outfit == "miami_resort_shirt":
+        copy_skinned_region(arm, top_src, "AdultResortShirt", upper_short, m_top, inflate=top_inf + 0.004, z_min=hips_z - 0.06, z_max=neck_z - 0.01)
+        add_rigid_box(arm, "Spine2", "AdultResortCollar", (0.17, 0.145, 0.038), (sp2.x, sp2.y + 0.005, neck_z - 0.025), m_acc, bevel=0.008)
+        add_rigid_box(arm, "Spine1", "AdultResortPlacket", (0.042, 0.028, 0.34), (sp1.x, sp1.y - 0.125, sp1.z + 0.06), m_acc, bevel=0.005)
+        copy_skinned_region(arm, "Wolf3D_Body", "AdultChinoShorts", legs_shorts, m_bot, inflate=0.019, z_min=knee_z + 0.06, z_max=hips_z + 0.04)
+    elif outfit == "summer_sundress":
+        copy_skinned_region(arm, "Wolf3D_Body", "AdultSundressTop", upper_sleeveless | {"Hips"}, m_top, inflate=0.019, z_min=hips_z - 0.03, z_max=neck_z - 0.03)
+        add_rigid_cone(arm, "Hips", "AdultSundressSkirt", 0.30, 0.165, 0.48, (0, 0.01, hips_z - 0.20), m_top)
+        add_rigid_cyl(arm, "Spine", "AdultDressBelt", 0.162, 0.042, (0, 0.005, hips_z + 0.06), m_acc)
+    elif outfit == "maxi_dress":
+        copy_skinned_region(arm, "Wolf3D_Body", "AdultMaxiTop", upper_short | {"Hips"}, m_top, inflate=0.018, z_min=hips_z - 0.04, z_max=neck_z - 0.02)
+        add_rigid_cone(arm, "Hips", "AdultMaxiSkirt", 0.34, 0.165, 0.80, (0, 0.01, hips_z - 0.38), m_top)
+        add_rigid_cyl(arm, "Spine", "AdultMaxiSash", 0.165, 0.055, (0, 0.005, hips_z + 0.06), m_acc)
+    elif outfit == "hoodie_jeans":
+        copy_skinned_region(arm, top_src, "AdultHoodie", upper_full, m_top, inflate=top_inf + 0.008, z_min=hips_z - 0.06, z_max=neck_z - 0.01)
+        add_rigid_sphere(arm, "Spine2", "AdultHoodBack", 0.135, (sp2.x, sp2.y + 0.115, neck_z - 0.04), m_top, scale=(1.18, 0.78, 0.86))
+        copy_skinned_region(arm, "Wolf3D_Body", "AdultJeans", legs_full, m_bot, inflate=0.018, z_min=ankle_z + 0.02, z_max=hips_z + 0.04)
+    elif outfit == "denim_jacket_tee":
+        copy_skinned_region(arm, top_src, "AdultDenimJacket", upper_full, m_top, inflate=top_inf + 0.008, z_min=hips_z - 0.03, z_max=neck_z - 0.01)
+        add_rigid_box(arm, "Spine1", "AdultInnerTee", (0.125, 0.035, 0.34), (sp1.x, sp1.y - 0.122, sp1.z + 0.06), m_acc, bevel=0.008)
+        copy_skinned_region(arm, "Wolf3D_Body", "AdultDenimPants", legs_full, m_bot, inflate=0.018, z_min=ankle_z + 0.02, z_max=hips_z + 0.04)
+    elif outfit == "leather_jacket":
+        m_leather = make_mat("AdultLeather", m_top.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value[:3], roughness=0.36, metallic=0.08)
+        copy_skinned_region(arm, top_src, "AdultLeatherJacket", upper_full, m_leather, inflate=top_inf + 0.009, z_min=hips_z - 0.04, z_max=neck_z - 0.01)
+        add_rigid_box(arm, "Spine2", "AdultLeatherCollar", (0.19, 0.15, 0.045), (sp2.x, sp2.y + 0.005, neck_z - 0.025), m_leather, bevel=0.01)
+        add_rigid_box(arm, "Spine1", "AdultMotoTee", (0.105, 0.032, 0.32), (sp1.x, sp1.y - 0.125, sp1.z + 0.06), m_white, bevel=0.007)
+        copy_skinned_region(arm, "Wolf3D_Body", "AdultMotoJeans", legs_full, m_bot, inflate=0.017, z_min=ankle_z + 0.02, z_max=hips_z + 0.04)
+    elif outfit == "cardigan_slacks":
+        copy_skinned_region(arm, top_src, "AdultCardigan", upper_full | {"Hips"}, m_top, inflate=top_inf + 0.008, z_min=hips_z - 0.09, z_max=neck_z - 0.01)
+        add_rigid_box(arm, "Spine1", "AdultCardiganShirt", (0.12, 0.036, 0.36), (sp1.x, sp1.y - 0.122, sp1.z + 0.06), m_white, bevel=0.008)
+        copy_skinned_region(arm, "Wolf3D_Body", "AdultCardiganSlacks", legs_full, m_bot, inflate=0.019, z_min=ankle_z + 0.02, z_max=hips_z + 0.04)
+    elif outfit == "polo_chinos":
+        copy_skinned_region(arm, top_src, "AdultPolo", upper_short, m_top, inflate=top_inf + 0.004, z_min=hips_z - 0.04, z_max=neck_z - 0.01)
+        add_rigid_cyl(arm, "Spine2", "AdultPoloCollar", 0.088, 0.042, (sp2.x, sp2.y + 0.006, neck_z - 0.022), m_acc)
+        copy_skinned_region(arm, "Wolf3D_Body", "AdultChinos", legs_full, m_bot, inflate=0.018, z_min=ankle_z + 0.02, z_max=hips_z + 0.04)
+    elif outfit == "athleisure_track":
+        copy_skinned_region(arm, top_src, "AdultTrackTop", upper_full, m_top, inflate=top_inf + 0.005, z_min=hips_z - 0.02, z_max=neck_z - 0.01)
+        add_rigid_box(arm, "Spine1", "AdultTrackStripe", (0.28, 0.032, 0.065), (sp1.x, sp1.y - 0.118, sp1.z + 0.10), m_acc, bevel=0.006)
+        copy_skinned_region(arm, "Wolf3D_Body", "AdultJoggers", legs_full, m_bot, inflate=0.015, z_min=ankle_z + 0.03, z_max=hips_z + 0.04)
+    elif outfit == "puffer_vest_shirt":
+        copy_skinned_region(arm, top_src, "AdultBaseLongSleeve", upper_full, m_acc, inflate=top_inf + 0.003, z_min=hips_z - 0.03, z_max=neck_z - 0.01)
+        copy_skinned_region(arm, top_src, "AdultPufferVest", torso_only, m_top, inflate=top_inf + 0.019, z_min=hips_z - 0.02, z_max=neck_z - 0.015)
+        copy_skinned_region(arm, "Wolf3D_Body", "AdultVestJeans", legs_full, m_bot, inflate=0.018, z_min=ankle_z + 0.02, z_max=hips_z + 0.04)
+    elif outfit == "sweater_jeans":
+        copy_skinned_region(arm, top_src, "AdultSweater", upper_full, m_top, inflate=top_inf + 0.008, z_min=hips_z - 0.05, z_max=neck_z - 0.005)
+        add_rigid_cyl(arm, "Neck", "AdultTurtleneck", 0.078, 0.065, (sp2.x, sp2.y + 0.004, neck_z + 0.01), m_top)
+        copy_skinned_region(arm, "Wolf3D_Body", "AdultSweaterJeans", legs_full, m_bot, inflate=0.018, z_min=ankle_z + 0.02, z_max=hips_z + 0.04)
+
+    # Remove temporary source Wolf3D_Outfit_Top on male bases so original shirt doesn't double-render!
+    if orig_top is not None:
+        bpy.data.objects.remove(orig_top, do_unlink=True)
+
+
+def add_adult_footwear(arm, style, shoe_mat, sole_mat):
+    for side, foot_bone, leg_bone in (("L", "LeftFoot", "LeftLeg"), ("R", "RightFoot", "RightLeg")):
+        fb = arm.data.bones.get(foot_bone)
+        if not fb:
+            continue
+        fp = arm.matrix_world @ fb.head_local
+        if style == "boots":
+            add_rigid_cyl(arm, leg_bone, f"AdultBootShaft_{side}", 0.068, 0.26, (fp.x, fp.y + 0.008, fp.z + 0.13), shoe_mat)
+            add_rigid_box(arm, foot_bone, f"AdultBootFoot_{side}", (0.112, 0.270, 0.095), (fp.x, fp.y - 0.062, 0.06), shoe_mat, bevel=0.024)
+            add_rigid_box(arm, foot_bone, f"AdultBootSole_{side}", (0.116, 0.278, 0.030), (fp.x, fp.y - 0.062, 0.015), sole_mat, bevel=0.008)
+        elif style == "heels":
+            add_rigid_box(arm, foot_bone, f"AdultHeelUpper_{side}", (0.096, 0.245, 0.068), (fp.x, fp.y - 0.058, 0.048), shoe_mat, bevel=0.020)
+            add_rigid_cyl(arm, foot_bone, f"AdultHeelPost_{side}", 0.016, 0.065, (fp.x, fp.y + 0.032, 0.032), shoe_mat)
+        elif style == "sandals":
+            add_rigid_box(arm, foot_bone, f"AdultSandalSole_{side}", (0.104, 0.255, 0.022), (fp.x, fp.y - 0.058, 0.011), sole_mat, bevel=0.007)
+            add_rigid_box(arm, foot_bone, f"AdultSandalStrap_{side}", (0.106, 0.055, 0.032), (fp.x, fp.y - 0.120, 0.038), shoe_mat, bevel=0.007)
+        elif style == "loafers":
+            add_rigid_box(arm, foot_bone, f"AdultLoafer_{side}", (0.106, 0.265, 0.082), (fp.x, fp.y - 0.060, 0.052), shoe_mat, bevel=0.022)
+            add_rigid_box(arm, foot_bone, f"AdultLoaferSole_{side}", (0.110, 0.272, 0.024), (fp.x, fp.y - 0.060, 0.012), sole_mat, bevel=0.006)
+        else:  # sneakers
+            add_rigid_box(arm, foot_bone, f"AdultSneaker_{side}", (0.108, 0.262, 0.088), (fp.x, fp.y - 0.058, 0.056), shoe_mat, bevel=0.024)
+            add_rigid_box(arm, foot_bone, f"AdultSneakerSole_{side}", (0.114, 0.272, 0.030), (fp.x, fp.y - 0.058, 0.015), sole_mat, bevel=0.008)
+
+
+def add_adult_hair_and_beard(arm, hair_style, beard_style, hair_mat, hat_mat, hat2_mat):
+    hp = arm.matrix_world @ arm.data.bones["Head"].head_local
+
+    if hair_style == "long_wavy":
+        add_rigid_sphere(arm, "Head", "AdultHairCrown", 0.116, (hp.x, hp.y + 0.018, hp.z + 0.095), hair_mat, scale=(1.04, 1.08, 0.92))
+        add_rigid_sphere(arm, "Head", "AdultHairBackLong", 0.110, (hp.x, hp.y + 0.082, hp.z - 0.055), hair_mat, scale=(1.15, 0.65, 2.05))
+        for sx in (-1.0, 1.0):
+            add_rigid_sphere(arm, "Head", f"AdultHairSideL_{sx}", 0.056, (hp.x + sx * 0.104, hp.y + 0.012, hp.z - 0.025), hair_mat, scale=(0.62, 0.95, 2.35))
+    elif hair_style == "chin_bob":
+        add_rigid_sphere(arm, "Head", "AdultBobCrown", 0.116, (hp.x, hp.y + 0.016, hp.z + 0.095), hair_mat, scale=(1.05, 1.08, 0.92))
+        for sx in (-1.0, 1.0):
+            add_rigid_sphere(arm, "Head", f"AdultBobSide_{sx}", 0.058, (hp.x + sx * 0.102, hp.y + 0.022, hp.z + 0.025), hair_mat, scale=(0.66, 1.12, 1.55))
+        add_rigid_sphere(arm, "Head", "AdultBobBack", 0.106, (hp.x, hp.y + 0.068, hp.z + 0.015), hair_mat, scale=(1.10, 0.68, 1.15))
+    elif hair_style == "high_bun":
+        add_rigid_sphere(arm, "Head", "AdultBunCrown", 0.114, (hp.x, hp.y + 0.016, hp.z + 0.095), hair_mat, scale=(1.03, 1.06, 0.90))
+        add_rigid_sphere(arm, "Head", "AdultTopBun", 0.062, (hp.x, hp.y + 0.048, hp.z + 0.195), hair_mat)
+    elif hair_style == "sleek_ponytail":
+        add_rigid_sphere(arm, "Head", "AdultPonyCrown", 0.114, (hp.x, hp.y + 0.016, hp.z + 0.095), hair_mat, scale=(1.03, 1.06, 0.90))
+        add_rigid_sphere(arm, "Head", "AdultPonyBand", 0.028, (hp.x, hp.y + 0.115, hp.z + 0.125), hat_mat)
+        add_rigid_sphere(arm, "Head", "AdultPonyTail", 0.062, (hp.x, hp.y + 0.155, hp.z + 0.015), hair_mat, scale=(0.74, 0.80, 2.25), rot=(math.radians(-14), 0, 0))
+    elif hair_style == "afro_natural":
+        add_rigid_sphere(arm, "Head", "AdultAfro", 0.158, (hp.x, hp.y + 0.018, hp.z + 0.125), hair_mat, scale=(1.08, 1.08, 1.02))
+    elif hair_style == "pixie_short":
+        add_rigid_sphere(arm, "Head", "AdultPixie", 0.112, (hp.x, hp.y + 0.014, hp.z + 0.096), hair_mat, scale=(1.04, 1.06, 0.88))
+        add_rigid_sphere(arm, "Head", "AdultPixieBangs", 0.078, (hp.x + 0.018, hp.y - 0.064, hp.z + 0.118), hair_mat, scale=(1.28, 0.55, 0.45), rot=(0, 0, math.radians(-12)))
+    elif hair_style == "sun_hat_resort":
+        add_rigid_sphere(arm, "Head", "AdultSunHair", 0.114, (hp.x, hp.y + 0.024, hp.z + 0.068), hair_mat, scale=(1.04, 1.06, 0.90))
+        add_rigid_sphere(arm, "Head", "AdultSunHairBack", 0.102, (hp.x, hp.y + 0.075, hp.z - 0.035), hair_mat, scale=(1.10, 0.65, 1.65))
+        add_rigid_cyl(arm, "Head", "AdultSunBrim", 0.245, 0.014, (hp.x, hp.y + 0.006, hp.z + 0.124), hat_mat, rot=(math.radians(6), 0, 0), segs=22)
+        add_rigid_cyl(arm, "Head", "AdultSunCrown", 0.118, 0.095, (hp.x, hp.y + 0.008, hp.z + 0.172), hat_mat, rot=(math.radians(6), 0, 0), segs=18)
+        add_rigid_cyl(arm, "Head", "AdultSunRibbon", 0.122, 0.025, (hp.x, hp.y + 0.008, hp.z + 0.140), hat2_mat, rot=(math.radians(6), 0, 0), segs=18)
+    elif hair_style == "short_sidepart":
+        add_rigid_sphere(arm, "Head", "AdultMaleHair", 0.112, (hp.x, hp.y + 0.015, hp.z + 0.100), hair_mat, scale=(1.04, 1.07, 0.84))
+        add_rigid_sphere(arm, "Head", "AdultSideSweep", 0.088, (hp.x + 0.018, hp.y - 0.036, hp.z + 0.152), hair_mat, scale=(1.15, 0.92, 0.48), rot=(0, math.radians(8), math.radians(-10)))
+    elif hair_style == "fade_buzz":
+        add_rigid_sphere(arm, "Head", "AdultFadeBase", 0.108, (hp.x, hp.y + 0.014, hp.z + 0.102), hair_mat, scale=(1.02, 1.05, 0.80))
+        add_rigid_sphere(arm, "Head", "AdultFadeTop", 0.094, (hp.x, hp.y - 0.006, hp.z + 0.152), hair_mat, scale=(1.02, 1.06, 0.45))
+    elif hair_style == "curly_top":
+        add_rigid_sphere(arm, "Head", "AdultCurlBase", 0.112, (hp.x, hp.y + 0.016, hp.z + 0.104), hair_mat, scale=(1.03, 1.06, 0.84))
+        for cx, cy, cz, r in ((-0.055, -0.045, 0.165, 0.050), (0.0, -0.058, 0.178, 0.055), (0.055, -0.045, 0.165, 0.050), (-0.075, 0.025, 0.155, 0.052), (0.075, 0.025, 0.155, 0.052), (0.0, 0.075, 0.170, 0.058)):
+            add_rigid_sphere(arm, "Head", f"AdultCurl_{cx}_{cy}", r, (hp.x + cx, hp.y + cy, hp.z + cz), hair_mat, segs=10)
+    elif hair_style == "swept_back":
+        add_rigid_sphere(arm, "Head", "AdultSwept", 0.115, (hp.x, hp.y + 0.024, hp.z + 0.104), hair_mat, scale=(1.04, 1.12, 0.86))
+        add_rigid_sphere(arm, "Head", "AdultSweptRidge", 0.092, (hp.x, hp.y + 0.004, hp.z + 0.156), hair_mat, scale=(1.05, 1.18, 0.46))
+    elif hair_style == "fedora_hat":
+        add_rigid_sphere(arm, "Head", "AdultFedHair", 0.110, (hp.x, hp.y + 0.018, hp.z + 0.082), hair_mat, scale=(1.02, 1.05, 0.78))
+        add_rigid_cyl(arm, "Head", "AdultFedBrim", 0.178, 0.014, (hp.x, hp.y + 0.002, hp.z + 0.128), hat_mat, rot=(math.radians(8), 0, 0), segs=20)
+        add_rigid_cone(arm, "Head", "AdultFedCrown", 0.114, 0.095, 0.105, (hp.x, hp.y + 0.004, hp.z + 0.178), hat_mat, rot=(math.radians(8), 0, 0))
+        add_rigid_cyl(arm, "Head", "AdultFedBand", 0.114, 0.026, (hp.x, hp.y + 0.004, hp.z + 0.145), hat2_mat, rot=(math.radians(8), 0, 0))
+    elif hair_style == "baseball_cap":
+        add_rigid_sphere(arm, "Head", "AdultCapHair", 0.110, (hp.x, hp.y + 0.018, hp.z + 0.086), hair_mat, scale=(1.02, 1.05, 0.78))
+        add_rigid_sphere(arm, "Head", "AdultCapDome", 0.118, (hp.x, hp.y + 0.006, hp.z + 0.124), hat_mat, scale=(1.04, 1.08, 0.76))
+        add_rigid_box(arm, "Head", "AdultCapBrim", (0.172, 0.130, 0.016), (hp.x, hp.y - 0.126, hp.z + 0.108), hat2_mat, rot=(math.radians(8), 0, 0), bevel=0.007)
+    elif hair_style == "beanie_casual":
+        add_rigid_sphere(arm, "Head", "AdultBeanieHair", 0.110, (hp.x, hp.y + 0.020, hp.z + 0.082), hair_mat, scale=(1.02, 1.05, 0.78))
+        add_rigid_sphere(arm, "Head", "AdultBeanieDome", 0.122, (hp.x, hp.y + 0.010, hp.z + 0.135), hat_mat, scale=(1.04, 1.08, 0.94))
+        add_rigid_cyl(arm, "Head", "AdultBeanieCuff", 0.124, 0.044, (hp.x, hp.y + 0.008, hp.z + 0.115), hat2_mat, rot=(math.radians(8), 0, 0))
+    # bald_clean: intentionally clean head!
+
+    # Sculpted facial hair on selected male adults
+    if beard_style == "full_beard":
+        add_rigid_sphere(arm, "Head", "AdultBeardJaw", 0.072, (hp.x, hp.y - 0.068, hp.z - 0.012), hair_mat, scale=(1.08, 0.85, 0.88))
+        add_rigid_box(arm, "Head", "AdultBeardStache", (0.062, 0.026, 0.018), (hp.x, hp.y - 0.112, hp.z + 0.012), hair_mat, bevel=0.006)
+    elif beard_style == "goatee":
+        add_rigid_sphere(arm, "Head", "AdultGoatee", 0.038, (hp.x, hp.y - 0.098, hp.z - 0.028), hair_mat, scale=(0.95, 0.75, 0.95))
+        add_rigid_box(arm, "Head", "AdultGoateeStache", (0.056, 0.022, 0.015), (hp.x, hp.y - 0.112, hp.z + 0.012), hair_mat, bevel=0.005)
+    elif beard_style == "mustache":
+        add_rigid_box(arm, "Head", "AdultMustache", (0.066, 0.024, 0.018), (hp.x, hp.y - 0.114, hp.z + 0.012), hair_mat, bevel=0.006)
+
+
+def add_adult_accessory(arm, accessory, acc_mat, dark_mat):
+    hp = arm.matrix_world @ arm.data.bones["Head"].head_local
+    sp2 = arm.matrix_world @ arm.data.bones["Spine2"].head_local
+    hips_p = arm.matrix_world @ arm.data.bones["Hips"].head_local
+
+    if accessory == "sunglasses":
+        m_lens = make_mat("AdultSunLens", (0.05, 0.06, 0.08), roughness=0.10, metallic=0.4)
+        for sx in (-0.038, 0.038):
+            add_rigid_box(arm, "Head", f"AdultSunRim_{sx}", (0.062, 0.014, 0.038), (hp.x + sx, hp.y - 0.112, hp.z + 0.044), dark_mat, bevel=0.005)
+            add_rigid_box(arm, "Head", f"AdultSunGlass_{sx}", (0.052, 0.017, 0.028), (hp.x + sx, hp.y - 0.114, hp.z + 0.044), m_lens, bevel=0.004)
+        add_rigid_box(arm, "Head", "AdultSunBridge", (0.024, 0.012, 0.010), (hp.x, hp.y - 0.112, hp.z + 0.050), dark_mat, bevel=0.003)
+    elif accessory == "eyeglasses":
+        m_lens = make_mat("AdultClearLens", (0.82, 0.90, 0.95), roughness=0.06, metallic=0.1)
+        for sx in (-0.036, 0.036):
+            add_rigid_box(arm, "Head", f"AdultGlassRim_{sx}", (0.058, 0.012, 0.036), (hp.x + sx, hp.y - 0.110, hp.z + 0.044), dark_mat, bevel=0.004)
+            add_rigid_box(arm, "Head", f"AdultGlassLens_{sx}", (0.048, 0.014, 0.028), (hp.x + sx, hp.y - 0.111, hp.z + 0.044), m_lens, bevel=0.003)
+        add_rigid_box(arm, "Head", "AdultGlassBridge", (0.024, 0.010, 0.008), (hp.x, hp.y - 0.110, hp.z + 0.048), dark_mat, bevel=0.002)
+    elif accessory == "backpack":
+        add_rigid_box(arm, "Spine2", "AdultPackBody", (0.31, 0.15, 0.42), (sp2.x, sp2.y + 0.185, sp2.z - 0.02), acc_mat, bevel=0.042)
+        add_rigid_box(arm, "Spine2", "AdultPackPocket", (0.24, 0.05, 0.18), (sp2.x, sp2.y + 0.258, sp2.z - 0.09), dark_mat, bevel=0.02)
+        for sx in (-0.115, 0.115):
+            add_rigid_box(arm, "Spine2", f"AdultPackStrap_{sx}", (0.042, 0.20, 0.028), (sp2.x + sx, sp2.y + 0.05, sp2.z + 0.17), dark_mat, bevel=0.008)
+    elif accessory == "messenger":
+        add_rigid_box(arm, "Spine1", "AdultMsgStrap", (0.038, 0.26, 0.58), (sp2.x, sp2.y, sp2.z - 0.08), dark_mat, rot=(0, math.radians(32), 0), bevel=0.008)
+        add_rigid_box(arm, "Hips", "AdultMsgBag", (0.10, 0.28, 0.24), (hips_p.x + 0.21, hips_p.y + 0.02, hips_p.z - 0.06), acc_mat, bevel=0.024)
+    elif accessory == "tote":
+        add_rigid_box(arm, "Spine2", "AdultToteStrap", (0.026, 0.05, 0.36), (sp2.x - 0.165, sp2.y + 0.02, sp2.z - 0.04), dark_mat, bevel=0.006)
+        add_rigid_box(arm, "Hips", "AdultToteBag", (0.11, 0.26, 0.28), (hips_p.x - 0.21, hips_p.y + 0.01, hips_p.z - 0.05), acc_mat, bevel=0.022)
+    elif accessory == "scarf":
+        add_rigid_cyl(arm, "Neck", "AdultScarfLoop", 0.098, 0.068, (sp2.x, sp2.y + 0.006, hp.z - 0.082), acc_mat)
+        add_rigid_box(arm, "Spine2", "AdultScarfTail", (0.072, 0.030, 0.28), (sp2.x - 0.045, sp2.y - 0.132, sp2.z + 0.02), acc_mat, bevel=0.008)
+    elif accessory == "headphones":
+        for sx in (-1.0, 1.0):
+            add_rigid_cyl(arm, "Head", f"AdultHpCup_{sx}", 0.044, 0.034, (hp.x + sx * 0.118, hp.y + 0.006, hp.z + 0.044), acc_mat, rot=(0, math.pi * 0.5, 0))
+            add_rigid_box(arm, "Head", f"AdultHpArm_{sx}", (0.018, 0.026, 0.145), (hp.x + sx * 0.115, hp.y + 0.006, hp.z + 0.125), dark_mat, bevel=0.004)
+        add_rigid_box(arm, "Head", "AdultHpBand", (0.235, 0.030, 0.022), (hp.x, hp.y + 0.006, hp.z + 0.200), acc_mat, bevel=0.007)
+
+
+# 40 Hand-Curated Distinct Adult Archetypes (20 Women + 20 Men)
+# (filename, base_avatar, is_male, build, skin, hair_style, hair_rgb, beard, outfit, top_rgb, bot_rgb, acc_rgb, shoe_style, shoe_rgb, accessory)
+ADULT_SPECS = [
+    # --- 20 Diverse Women (adult_01..adult_20) ---
+    ("adult_01.glb", "avatar_3.glb", False, "slim",     "light_warm", "high_bun",       (0.18, 0.11, 0.07), "none", "womens_blazer_skirt", (0.14, 0.22, 0.38), (0.14, 0.20, 0.34), (0.94, 0.90, 0.86), "heels",    (0.14, 0.14, 0.18), "tote"),
+    ("adult_02.glb", "avatar_1.glb", False, "average",  "warm_brown", "afro_natural",   (0.08, 0.06, 0.06), "none", "summer_sundress",     (0.95, 0.62, 0.16), (0.95, 0.62, 0.16), (0.20, 0.64, 0.58), "sandals",  (0.68, 0.42, 0.22), "sunglasses"),
+    ("adult_03.glb", "avatar_3.glb", False, "average",  "olive",      "long_wavy",      (0.16, 0.10, 0.07), "none", "trench_coat",         (0.76, 0.64, 0.48), (0.16, 0.18, 0.24), (0.68, 0.18, 0.24), "boots",    (0.28, 0.16, 0.12), "scarf"),
+    ("adult_04.glb", "avatar_1.glb", False, "slim",     "fair",       "sun_hat_resort", (0.76, 0.58, 0.30), "none", "maxi_dress",          (0.18, 0.66, 0.78), (0.18, 0.66, 0.78), (0.94, 0.82, 0.52), "sandals",  (0.84, 0.72, 0.52), "sunglasses"),
+    ("adult_05.glb", "avatar_3.glb", False, "athletic", "golden_tan", "sleek_ponytail", (0.14, 0.09, 0.06), "none", "athleisure_track",    (0.86, 0.28, 0.46), (0.16, 0.18, 0.24), (0.96, 0.94, 0.96), "sneakers", (0.94, 0.34, 0.52), "headphones"),
+    ("adult_06.glb", "avatar_1.glb", False, "average",  "fair",       "chin_bob",       (0.78, 0.78, 0.82), "none", "cardigan_slacks",     (0.56, 0.46, 0.72), (0.26, 0.28, 0.34), (0.92, 0.88, 0.84), "loafers",  (0.32, 0.26, 0.24), "eyeglasses"), # Senior woman!
+    ("adult_07.glb", "avatar_3.glb", False, "average",  "deep_brown", "sleek_ponytail", (0.07, 0.06, 0.06), "none", "business_suit",       (0.46, 0.14, 0.24), (0.42, 0.12, 0.22), (0.94, 0.78, 0.28), "heels",    (0.16, 0.14, 0.16), "tote"),
+    ("adult_08.glb", "avatar_1.glb", False, "slim",     "light_warm", "long_wavy",      (0.66, 0.26, 0.12), "none", "denim_jacket_tee",    (0.24, 0.42, 0.68), (0.18, 0.20, 0.24), (0.96, 0.92, 0.84), "sneakers", (0.94, 0.94, 0.96), "backpack"),
+    ("adult_09.glb", "avatar_3.glb", False, "broad",    "olive",      "high_bun",       (0.22, 0.14, 0.08), "none", "sweater_jeans",       (0.20, 0.54, 0.46), (0.20, 0.30, 0.48), (0.86, 0.68, 0.36), "boots",    (0.36, 0.22, 0.14), "messenger"),
+    ("adult_10.glb", "avatar_1.glb", False, "average",  "warm_brown", "chin_bob",       (0.10, 0.07, 0.06), "none", "leather_jacket",      (0.14, 0.14, 0.16), (0.22, 0.34, 0.56), (0.88, 0.24, 0.30), "boots",    (0.14, 0.14, 0.16), "sunglasses"),
+    ("adult_11.glb", "avatar_3.glb", False, "slim",     "golden_tan", "long_wavy",      (0.16, 0.10, 0.07), "none", "summer_sundress",     (0.92, 0.34, 0.44), (0.92, 0.34, 0.44), (0.96, 0.88, 0.72), "sandals",  (0.76, 0.56, 0.38), "tote"),
+    ("adult_12.glb", "avatar_1.glb", False, "athletic", "fair",       "baseball_cap",   (0.58, 0.38, 0.18), "none", "hoodie_jeans",        (0.28, 0.56, 0.84), (0.20, 0.24, 0.34), (0.96, 0.48, 0.26), "sneakers", (0.92, 0.92, 0.95), "backpack"),
+    ("adult_13.glb", "avatar_3.glb", False, "average",  "deep_brown", "pixie_short",    (0.08, 0.06, 0.06), "none", "womens_blazer_skirt", (0.22, 0.52, 0.46), (0.18, 0.20, 0.24), (0.96, 0.84, 0.32), "heels",    (0.22, 0.18, 0.16), "eyeglasses"),
+    ("adult_14.glb", "avatar_1.glb", False, "average",  "olive",      "beanie_casual",  (0.24, 0.14, 0.08), "none", "puffer_vest_shirt",   (0.78, 0.24, 0.28), (0.22, 0.30, 0.44), (0.92, 0.90, 0.86), "boots",    (0.42, 0.28, 0.18), "backpack"),
+    ("adult_15.glb", "avatar_3.glb", False, "slim",     "light_warm", "chin_bob",       (0.14, 0.10, 0.08), "none", "polo_chinos",         (0.96, 0.74, 0.22), (0.76, 0.68, 0.54), (0.16, 0.34, 0.62), "loafers",  (0.54, 0.36, 0.22), "sunglasses"),
+    ("adult_16.glb", "avatar_1.glb", False, "broad",    "warm_brown", "sun_hat_resort", (0.10, 0.07, 0.06), "none", "miami_resort_shirt",  (0.22, 0.72, 0.62), (0.94, 0.90, 0.82), (0.94, 0.78, 0.44), "sandals",  (0.64, 0.44, 0.26), "tote"),
+    ("adult_17.glb", "avatar_3.glb", False, "average",  "fair",       "sleek_ponytail", (0.72, 0.54, 0.26), "none", "sweater_jeans",       (0.88, 0.48, 0.56), (0.18, 0.22, 0.32), (0.24, 0.64, 0.74), "sneakers", (0.94, 0.94, 0.96), "scarf"),
+    ("adult_18.glb", "avatar_1.glb", False, "average",  "golden_tan", "afro_natural",   (0.12, 0.08, 0.06), "none", "trench_coat",         (0.26, 0.34, 0.26), (0.18, 0.18, 0.22), (0.86, 0.64, 0.28), "boots",    (0.20, 0.16, 0.14), "messenger"),
+    ("adult_19.glb", "avatar_3.glb", False, "slim",     "deep_brown", "high_bun",       (0.76, 0.76, 0.80), "none", "cardigan_slacks",     (0.20, 0.48, 0.66), (0.74, 0.68, 0.58), (0.94, 0.86, 0.40), "loafers",  (0.36, 0.24, 0.18), "eyeglasses"), # Senior woman!
+    ("adult_20.glb", "avatar_1.glb", False, "athletic", "olive",      "pixie_short",    (0.32, 0.18, 0.10), "none", "maxi_dress",          (0.62, 0.26, 0.68), (0.62, 0.26, 0.68), (0.96, 0.76, 0.24), "sandals",  (0.42, 0.28, 0.18), "sunglasses"),
+
+    # --- 20 Diverse Men (adult_21..adult_40) ---
+    ("adult_21.glb", "avatar_4.glb", True, "average",  "light_warm", "short_sidepart", (0.20, 0.13, 0.08), "none",       "business_suit",      (0.14, 0.18, 0.30), (0.14, 0.18, 0.30), (0.78, 0.16, 0.20), "loafers",  (0.22, 0.14, 0.10), "messenger"),
+    ("adult_22.glb", "avatar_2.glb", True, "broad",    "warm_brown", "fade_buzz",      (0.08, 0.06, 0.06), "full_beard", "miami_resort_shirt", (0.16, 0.66, 0.74), (0.78, 0.70, 0.54), (0.96, 0.48, 0.24), "sandals",  (0.48, 0.32, 0.20), "sunglasses"),
+    ("adult_23.glb", "avatar_4.glb", True, "athletic", "golden_tan", "curly_top",      (0.14, 0.09, 0.06), "goatee",     "athleisure_track",   (0.18, 0.42, 0.78), (0.16, 0.18, 0.24), (0.96, 0.74, 0.16), "sneakers", (0.92, 0.92, 0.96), "headphones"),
+    ("adult_24.glb", "avatar_2.glb", True, "average",  "fair",       "short_sidepart", (0.78, 0.78, 0.82), "mustache",   "cardigan_slacks",    (0.32, 0.46, 0.38), (0.68, 0.62, 0.50), (0.86, 0.76, 0.56), "loafers",  (0.34, 0.22, 0.14), "eyeglasses"), # Senior man!
+    ("adult_25.glb", "avatar_4.glb", True, "average",  "deep_brown", "bald_clean",     (0.08, 0.06, 0.06), "full_beard", "business_suit",      (0.28, 0.30, 0.34), (0.26, 0.28, 0.32), (0.18, 0.54, 0.74), "loafers",  (0.14, 0.14, 0.16), "sunglasses"),
+    ("adult_26.glb", "avatar_2.glb", True, "slim",     "olive",      "swept_back",     (0.18, 0.11, 0.07), "none",       "leather_jacket",     (0.28, 0.16, 0.12), (0.18, 0.24, 0.38), (0.92, 0.90, 0.86), "boots",    (0.24, 0.14, 0.10), "sunglasses"),
+    ("adult_27.glb", "avatar_4.glb", True, "broad",    "light_warm", "baseball_cap",   (0.34, 0.22, 0.12), "goatee",     "hoodie_jeans",       (0.76, 0.22, 0.24), (0.20, 0.30, 0.48), (0.16, 0.24, 0.42), "sneakers", (0.92, 0.92, 0.95), "backpack"),
+    ("adult_28.glb", "avatar_2.glb", True, "average",  "golden_tan", "fedora_hat",     (0.14, 0.10, 0.07), "mustache",   "miami_resort_shirt", (0.94, 0.44, 0.36), (0.92, 0.88, 0.78), (0.86, 0.76, 0.56), "loafers",  (0.62, 0.44, 0.26), "sunglasses"),
+    ("adult_29.glb", "avatar_4.glb", True, "slim",     "fair",       "beanie_casual",  (0.68, 0.30, 0.12), "full_beard", "denim_jacket_tee",   (0.24, 0.40, 0.64), (0.22, 0.22, 0.26), (0.94, 0.66, 0.18), "boots",    (0.44, 0.28, 0.16), "backpack"),
+    ("adult_30.glb", "avatar_2.glb", True, "athletic", "deep_brown", "fade_buzz",      (0.07, 0.06, 0.06), "none",       "polo_chinos",        (0.96, 0.76, 0.18), (0.18, 0.24, 0.36), (0.14, 0.18, 0.28), "sneakers", (0.94, 0.94, 0.96), "backpack"),
+    ("adult_31.glb", "avatar_4.glb", True, "average",  "olive",      "short_sidepart", (0.16, 0.10, 0.07), "none",       "trench_coat",        (0.22, 0.24, 0.28), (0.18, 0.20, 0.24), (0.76, 0.20, 0.24), "loafers",  (0.14, 0.14, 0.16), "scarf"),
+    ("adult_32.glb", "avatar_2.glb", True, "broad",    "warm_brown", "curly_top",      (0.10, 0.07, 0.06), "full_beard", "puffer_vest_shirt",  (0.16, 0.48, 0.36), (0.20, 0.28, 0.44), (0.86, 0.36, 0.20), "boots",    (0.32, 0.20, 0.14), "backpack"),
+    ("adult_33.glb", "avatar_4.glb", True, "average",  "light_warm", "swept_back",     (0.64, 0.48, 0.24), "none",       "polo_chinos",        (0.20, 0.56, 0.78), (0.74, 0.66, 0.52), (0.94, 0.92, 0.88), "loafers",  (0.48, 0.32, 0.20), "sunglasses"),
+    ("adult_34.glb", "avatar_2.glb", True, "slim",     "fair",       "curly_top",      (0.28, 0.18, 0.10), "none",       "sweater_jeans",      (0.54, 0.22, 0.28), (0.18, 0.24, 0.36), (0.92, 0.88, 0.80), "sneakers", (0.88, 0.88, 0.90), "eyeglasses"),
+    ("adult_35.glb", "avatar_4.glb", True, "athletic", "warm_brown", "baseball_cap",   (0.09, 0.07, 0.06), "goatee",     "athleisure_track",   (0.22, 0.68, 0.52), (0.16, 0.18, 0.22), (0.98, 0.82, 0.22), "sneakers", (0.22, 0.68, 0.52), "backpack"),
+    ("adult_36.glb", "avatar_2.glb", True, "average",  "olive",      "bald_clean",     (0.76, 0.76, 0.80), "mustache",   "cardigan_slacks",    (0.22, 0.32, 0.54), (0.30, 0.32, 0.36), (0.84, 0.66, 0.30), "loafers",  (0.26, 0.18, 0.14), "eyeglasses"), # Senior man!
+    ("adult_37.glb", "avatar_4.glb", True, "broad",    "golden_tan", "fade_buzz",      (0.14, 0.09, 0.06), "full_beard", "hoodie_jeans",       (0.22, 0.24, 0.30), (0.26, 0.38, 0.58), (0.96, 0.52, 0.18), "sneakers", (0.94, 0.52, 0.20), "headphones"),
+    ("adult_38.glb", "avatar_2.glb", True, "average",  "deep_brown", "fedora_hat",     (0.08, 0.06, 0.06), "goatee",     "business_suit",      (0.68, 0.62, 0.52), (0.64, 0.58, 0.48), (0.18, 0.44, 0.56), "loafers",  (0.42, 0.26, 0.16), "messenger"),
+    ("adult_39.glb", "avatar_4.glb", True, "slim",     "light_warm", "short_sidepart", (0.24, 0.14, 0.08), "none",       "denim_jacket_tee",   (0.18, 0.28, 0.44), (0.72, 0.62, 0.46), (0.22, 0.70, 0.62), "sneakers", (0.92, 0.92, 0.94), "messenger"),
+    ("adult_40.glb", "avatar_2.glb", True, "athletic", "fair",       "swept_back",     (0.76, 0.76, 0.80), "full_beard", "sweater_jeans",      (0.24, 0.36, 0.52), (0.20, 0.22, 0.28), (0.82, 0.34, 0.22), "boots",    (0.36, 0.24, 0.16), "scarf"), # Distinguished silver-haired traveler!
+]
+
+
+def export_glb(filename):
+    out_path = os.path.join(MODELS_DIR, filename)
+    bpy.ops.export_scene.gltf(
+        filepath=out_path,
+        export_format="GLB",
+        export_apply=True,
+        export_image_format="JPEG",
+        export_jpeg_quality=76,
+        export_draco_mesh_compression_enable=True,
+        export_draco_mesh_compression_level=6,
+        export_normals=True,
+        export_materials="EXPORT",
+    )
+    kb = os.path.getsize(out_path) / 1024.0
+    print(f"[adult-gen] Wrote {filename} ({kb:.1f} KB)")
+
+
+def build_adult(spec):
+    (
+        filename,
+        base_avatar,
+        is_male,
+        build,
+        skin,
+        hair_style,
+        hair_rgb,
+        beard_style,
+        outfit,
+        top_rgb,
+        bot_rgb,
+        acc_rgb,
+        shoe_style,
+        shoe_rgb,
+        accessory,
+    ) = spec
+
+    arm = load_adult_base(base_avatar)
+    apply_build_variation(arm, build)
+
+    m_top = make_mat("AdultTop", top_rgb, roughness=0.74)
+    m_bot = make_mat("AdultBot", bot_rgb, roughness=0.78)
+    m_acc = make_mat("AdultAcc", acc_rgb, roughness=0.62)
+    m_shoe = make_mat("AdultShoe", shoe_rgb, roughness=0.52)
+    m_white = make_mat("AdultWhite", (0.95, 0.95, 0.96), roughness=0.58)
+    m_dark = make_mat("AdultDark", (0.14, 0.15, 0.18), roughness=0.55)
+    m_hair = make_mat("AdultHair", hair_rgb, roughness=0.64)
+
+    build_adult_outfit(arm, is_male, outfit, m_top, m_bot, m_acc, m_white, m_dark)
+    add_adult_footwear(arm, shoe_style, m_shoe, m_white if shoe_style == "sneakers" else m_dark)
+    add_adult_hair_and_beard(arm, hair_style, beard_style, m_hair, m_acc, m_top)
+    add_adult_accessory(arm, accessory, m_acc, m_dark)
+
+    optimize_and_tint_skin(skin)
+    export_glb(filename)
+
+
+if __name__ == "__main__":
+    only = set(sys.argv[sys.argv.index("--") + 1 :]) if "--" in sys.argv else None
+    for spec in ADULT_SPECS:
+        if only and spec[0] not in only:
+            continue
+        build_adult(spec)
+    print(f"[adult-gen] Done generating {len(ADULT_SPECS)} additional adult models!")

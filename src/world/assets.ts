@@ -185,8 +185,29 @@ export type NpcUniformKind =
   | 'security'
   | 'police'
   | 'ramp'
-  | 'kid_boy'
-  | 'kid_girl';
+  | 'kid';
+
+/** 25 distinct rigged Blender child models (5 toddlers, 12 young kids, 8 preteens). */
+export const KID_MODEL_FILES: readonly string[] = Array.from(
+  { length: 25 },
+  (_, i) => `kid_${String(i + 1).padStart(2, '0')}.glb`,
+);
+
+/** Authentic child world-height scales matching each model's age tier (toddlers -> kids -> preteens). */
+export const KID_BASE_SCALES: readonly number[] = [
+  // 5 Toddlers (3-4 yr)
+  0.54, 0.53, 0.56, 0.54, 0.55,
+  // 12 Young Kids (5-8 yr)
+  0.64, 0.62, 0.63, 0.66, 0.61, 0.65, 0.62, 0.66, 0.63, 0.65, 0.64, 0.67,
+  // 8 Preteens (9-12 yr)
+  0.74, 0.72, 0.76, 0.73, 0.77, 0.74, 0.76, 0.75,
+];
+
+/** 40 additional distinct rigged Blender adult civilian models (20 women + 20 men). */
+export const EXTRA_ADULT_MODEL_FILES: readonly string[] = Array.from(
+  { length: 40 },
+  (_, i) => `adult_${String(i + 1).padStart(2, '0')}.glb`,
+);
 
 export type PoliceVehicleModelKind = 'suv' | 'interceptor';
 
@@ -427,6 +448,7 @@ export interface LoadedGameAssets {
   boatGltfs: Partial<Record<BoatModelKind, GLTF>>;
   protagonistGltf: GLTF | null;
   pedestrianGltfs: GLTF[];
+  kidGltfs: GLTF[];
   staffGltfs: Partial<Record<NpcUniformKind, GLTF>>;
   mocapClips: THREE.AnimationClip[];
   hdris: Partial<LoadedHdriSet>;
@@ -948,8 +970,7 @@ function styleUniformedStaff(
     security: { top: 0x13161e, bottom: 0x10131a, shoe: 0x0f1014 },
     police: { top: 0x101f3d, bottom: 0x0c162c, shoe: 0x0f1014 },
     ramp: { top: 0x101c34, bottom: 0x1a1e26, shoe: 0x0d0e11 },
-    kid_boy: { top: 0x1a70c8, bottom: 0xb89e76, shoe: 0xd1282e },
-    kid_girl: { top: 0xf06b80, bottom: 0x3361a3, shoe: 0x47c7ad },
+    kid: { top: 0x1a70c8, bottom: 0xb89e76, shoe: 0xd1282e },
   };
   const pal = palette[uniform];
   const hairTints = [0x231b16, 0x5c3a24, 0x9c7244, 0x1c1c22, 0x6b3522, 0x3b281c];
@@ -1359,8 +1380,6 @@ export async function loadGameAssets(
     staffMaid,
     staffPolice,
     staffRamp,
-    kidBoyGltf,
-    kidGirlGltf,
     animIdle,
     animWalk,
     animWalk2,
@@ -1387,6 +1406,8 @@ export async function loadGameAssets(
     paverBrick,
     roofTile,
     bark,
+    loadedKidGltfs,
+    loadedExtraAdultGltfs,
   ] = await Promise.all([
     loadGltfSafe('/assets/models/ferrari.glb', 'Loading exotic vehicles…'),
     loadGltfSafe('/assets/models/car_spyder.glb', 'Loading exotic vehicles…'),
@@ -1420,8 +1441,6 @@ export async function loadGameAssets(
     loadGltfSafe('/assets/models/staff_maid_f.glb', 'Tailoring hotel staff uniforms…'),
     loadGltfSafe('/assets/models/staff_police_m.glb', 'Outfitting Sol Coast Metro Police…'),
     loadGltfSafe('/assets/models/staff_ramp_worker_m.glb', 'Outfitting KSLC airport ramp crew…'),
-    loadGltfSafe('/assets/models/kid_boy.glb', 'Loading traveling families & kids…'),
-    loadGltfSafe('/assets/models/kid_girl.glb', 'Loading traveling families & kids…'),
     loadGltfSafe('/assets/animations/anim_idle.glb', 'Loading motion-capture animations…'),
     loadGltfSafe('/assets/animations/anim_walk.glb', 'Loading motion-capture animations…'),
     loadGltfSafe('/assets/animations/anim_walk2.glb', 'Loading motion-capture animations…'),
@@ -1448,6 +1467,16 @@ export async function loadGameAssets(
     loadPbrLimited('paver_brick', 1, 1, 'Streaming photographic PBR textures…'),
     loadPbrLimited('roof_tile', 1, 1, 'Streaming photographic PBR textures…'),
     loadPbrLimited('bark', 1, 3, 'Streaming photographic PBR textures…'),
+    Promise.all(
+      KID_MODEL_FILES.map((file) =>
+        loadGltfSafe(`/assets/models/${file}`, 'Loading traveling families & kids…'),
+      ),
+    ),
+    Promise.all(
+      EXTRA_ADULT_MODEL_FILES.map((file) =>
+        loadGltfSafe(`/assets/models/${file}`, 'Loading diverse Sol Coast citizens…'),
+      ),
+    ),
   ]);
 
   pmrem?.dispose();
@@ -1471,7 +1500,12 @@ export async function loadGameAssets(
   if (boatWatertaxi) boatGltfs.watertaxi = boatWatertaxi;
   if (boatCruiseship) boatGltfs.cruiseship = boatCruiseship;
 
-  const pedestrianGltfs = [av1, av2, av3, av4, av6, av7].filter((g): g is GLTF => g !== null);
+  const baseRpmAdults = [av1, av2, av3, av4, av6, av7].filter((g): g is GLTF => g !== null);
+  const baseRpmAdultCount = baseRpmAdults.length;
+  const extraAdultGltfs = loadedExtraAdultGltfs.filter((g): g is GLTF => g !== null);
+  const pedestrianGltfs = [...baseRpmAdults, ...extraAdultGltfs];
+  const kidGltfs = loadedKidGltfs.filter((g): g is GLTF => g !== null);
+
   const staffGltfs: Partial<Record<NpcUniformKind, GLTF>> = {};
   if (staffConcierge) staffGltfs.concierge = staffConcierge;
   if (staffSecurity) staffGltfs.security = staffSecurity;
@@ -1481,8 +1515,6 @@ export async function loadGameAssets(
   if (staffMaid) staffGltfs.maid = staffMaid;
   if (staffPolice) staffGltfs.police = staffPolice;
   if (staffRamp) staffGltfs.ramp = staffRamp;
-  if (kidBoyGltf) staffGltfs.kid_boy = kidBoyGltf;
-  if (kidGirlGltf) staffGltfs.kid_girl = kidGirlGltf;
 
   const mocapClips: THREE.AnimationClip[] = [];
   const pushClip = (gltf: GLTF | null, canonicalName: string) => {
@@ -1516,6 +1548,8 @@ export async function loadGameAssets(
     variantIndex = 0,
     uniform?: NpcUniformKind,
     isDedicatedStaffGltf = false,
+    isBespokeAdultGltf = false,
+    kidModelIdx = -1,
   ): ClonedPerson => {
     const cloned = SkeletonUtils.clone(gltf.scene);
     cloned.rotation.y = Math.PI; // Native +Z -> -Z forward
@@ -1533,49 +1567,33 @@ export async function loadGameAssets(
     });
     if (isProtagonist) {
       polishProtagonistMaterials(cloned);
+    } else if (uniform === 'kid' && kidModelIdx >= 0) {
+      // One of our 25 distinct handcrafted Blender child models (5 toddlers, 12 young kids, 8 preteens)!
+      const baseScale = KID_BASE_SCALES[kidModelIdx % KID_BASE_SCALES.length] ?? 0.64;
+      cloned.scale.setScalar(baseScale);
     } else if (isDedicatedStaffGltf) {
-      if (uniform === 'kid_boy' || uniform === 'kid_girl') {
-        // Dedicated child-proportioned rigged GLB: scale cleanly to real child stature (~1.10–1.20m)
-        // so mocap Hips.position scales proportionally & sneakers stay 100% locked to the floor!
-        const kidVar = Math.abs(variantIndex) % 4;
-        const baseScale = uniform === 'kid_boy' ? 0.65 : 0.62;
-        cloned.scale.setScalar(baseScale + kidVar * 0.015);
-        // Subtle kid-friendly hoodie/sweater color variation so siblings aren't identical twins
-        const topPalette =
-          uniform === 'kid_boy'
-            ? [0x1a70c8, 0x1ea37c, 0xe86b24, 0x5c52d6]
-            : [0xf06b80, 0x9b5de5, 0xf4a236, 0x2ec4b6];
-        const topHex = topPalette[kidVar];
+      // Dedicated Blender-tailored hotel/airport staff GLB already has sculpted suit/uniform & sleeves!
+      // Apply subtle natural hair-color & height variation so two concierges or maids aren't identical twins.
+      const hairTints = [0xffffff, 0x4b2e1e, 0x8a5e36, 0x242024, 0x6e3a24, 0xc9a36a];
+      const tint = hairTints[Math.abs(variantIndex) % hairTints.length];
+      if (tint !== 0xffffff) {
         cloned.traverse((obj) => {
-          if (
-            obj instanceof THREE.Mesh &&
-            /hoodie|sweater/i.test(obj.name) &&
-            obj.material instanceof THREE.MeshStandardMaterial
-          ) {
+          if (obj instanceof THREE.Mesh && /hair/i.test(obj.name) && obj.material instanceof THREE.MeshStandardMaterial) {
             const m = obj.material.clone();
-            m.color.setHex(topHex);
+            m.color.setHex(tint);
             obj.material = m;
           }
         });
-      } else {
-        // Dedicated Blender-tailored hotel staff GLB already has sculpted suit/uniform & sleeves!
-        // Apply subtle natural hair-color & height variation so two concierges or maids aren't identical twins.
-        const hairTints = [0xffffff, 0x4b2e1e, 0x8a5e36, 0x242024, 0x6e3a24, 0xc9a36a];
-        const tint = hairTints[Math.abs(variantIndex) % hairTints.length];
-        if (tint !== 0xffffff) {
-          cloned.traverse((obj) => {
-            if (obj instanceof THREE.Mesh && /hair/i.test(obj.name) && obj.material instanceof THREE.MeshStandardMaterial) {
-              const m = obj.material.clone();
-              m.color.setHex(tint);
-              obj.material = m;
-            }
-          });
-        }
-        const hSeed = ((Math.abs(variantIndex) * 29) % 9) / 8;
-        cloned.scale.setScalar(0.96 + hSeed * 0.06);
       }
+      const hSeed = ((Math.abs(variantIndex) * 29) % 9) / 8;
+      cloned.scale.setScalar(0.96 + hSeed * 0.06);
     } else if (uniform) {
       styleUniformedStaff(cloned, uniform, variantIndex);
+    } else if (isBespokeAdultGltf) {
+      // One of our 40 bespoke Blender adult models (already has tailored outfit, hairstyle, skin tone & accessories!)
+      const hSeed = ((Math.abs(variantIndex) * 37) % 13) / 12;
+      const wSeed = ((Math.abs(variantIndex) * 19) % 9) / 8;
+      cloned.scale.set(0.96 + wSeed * 0.08, 0.95 + hSeed * 0.10, 0.96 + wSeed * 0.08);
     } else {
       styleCivilianPedestrian(cloned, variantIndex);
     }
@@ -1591,6 +1609,7 @@ export async function loadGameAssets(
     boatGltfs,
     protagonistGltf,
     pedestrianGltfs,
+    kidGltfs,
     staffGltfs,
     mocapClips,
     hdris: {
@@ -1618,15 +1637,23 @@ export async function loadGameAssets(
     clonePedestrian(variantIndex = 0, uniform?: NpcUniformKind) {
       if (mocapClips.length === 0) return null;
       const idx = Math.abs(variantIndex);
+      if (uniform === 'kid' && kidGltfs.length > 0) {
+        const kidIdx = idx % kidGltfs.length;
+        return prepareAvatar(kidGltfs[kidIdx], false, idx, 'kid', false, false, kidIdx);
+      }
       if (uniform && staffGltfs[uniform]) {
         return prepareAvatar(staffGltfs[uniform]!, false, idx, uniform, true);
       }
       if (pedestrianGltfs.length === 0) return null;
       // Fallback if dedicated staff GLB is absent: NEVER pick puffer-jacket av2 or cargo av6!
-      const gltf = uniform
-        ? pedestrianGltfs[uniform === 'maid' ? 2 : uniform === 'concierge' ? 5 : 3] ?? pedestrianGltfs[0]
-        : pedestrianGltfs[idx % pedestrianGltfs.length];
-      return prepareAvatar(gltf, false, idx, uniform, false);
+      if (uniform) {
+        const staffFallback =
+          pedestrianGltfs[uniform === 'maid' ? 2 : uniform === 'concierge' ? 5 : 3] ?? pedestrianGltfs[0];
+        return prepareAvatar(staffFallback, false, idx, uniform, false);
+      }
+      const pedSlot = idx % pedestrianGltfs.length;
+      const isBespoke = pedSlot >= baseRpmAdultCount;
+      return prepareAvatar(pedestrianGltfs[pedSlot], false, idx, undefined, false, isBespoke);
     },
     cloneFerrari() {
       if (!ferrariGltf) return null;
@@ -1660,6 +1687,7 @@ export async function loadGameAssets(
         delete staffGltfs[k];
       }
       pedestrianGltfs.length = 0;
+      kidGltfs.length = 0;
       loadedAssets.protagonistGltf = null;
       loadedAssets.ferrariGltf = null;
     },

@@ -401,9 +401,12 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
       behavior,
       seed: baseSeed + idx * 19,
     }));
-    // Add 2 kids tethered right beside the two moms pushing baby strollers!
-    cfgs.push({ id: 100, behavior: 'kid', parentId: 4, lateralOffset: 0.36, seed: baseSeed + 501 });
-    cfgs.push({ id: 101, behavior: 'kid', parentId: 10, lateralOffset: -0.36, seed: baseSeed + 502 });
+    // Add 5 kids of varied ages (toddlers, young boys/girls, preteens) traveling with parents & families!
+    cfgs.push({ id: 100, behavior: 'kid', parentId: 1, lateralOffset: 0.34, seed: baseSeed + 501 });
+    cfgs.push({ id: 101, behavior: 'kid', parentId: 4, lateralOffset: 0.36, seed: baseSeed + 502 });
+    cfgs.push({ id: 102, behavior: 'kid', parentId: 8, lateralOffset: -0.34, seed: baseSeed + 503 });
+    cfgs.push({ id: 103, behavior: 'kid', parentId: 10, lateralOffset: -0.36, seed: baseSeed + 504 });
+    cfgs.push({ id: 104, behavior: 'kid', parentId: 14, lateralOffset: 0.35, seed: baseSeed + 505 });
     return cfgs;
   };
 
@@ -426,7 +429,10 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
       behavior,
       seed: 2200 + idx * 23,
     }));
-    cfgs.push({ id: 200, behavior: 'kid', parentId: 4, lateralOffset: 0.34, seed: 2501 });
+    // 3 kids of different ages queuing with families for International Concourse B!
+    cfgs.push({ id: 200, behavior: 'kid', parentId: 1, lateralOffset: -0.34, seed: 2501 });
+    cfgs.push({ id: 201, behavior: 'kid', parentId: 4, lateralOffset: 0.34, seed: 2502 });
+    cfgs.push({ id: 202, behavior: 'kid', parentId: 8, lateralOffset: 0.32, seed: 2503 });
     return cfgs;
   };
 
@@ -795,7 +801,7 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
       for (let si = 0; si < 5; si++) {
         const seed = li * 41 + si * 11 + 7;
         const personality = createPersonPersonality(seed);
-        const variant = (li * 5 + si * 2) % 6;
+        const variant = li * 11 + si * 7 + 3;
         const cloned = clonePedestrian(variant);
         if (!cloned) continue;
         cloned.scene.traverse((obj) => {
@@ -851,12 +857,8 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
         const isMom = ag.behavior === 'family_stroller';
         const isKid = ag.behavior === 'kid';
         const isPhone = ag.behavior === 'phone_glued';
-        const variant = isMom ? ([0, 2, 5][ai % 3]) : (seedBase + ai * 5) % 6;
-        const kidKind: NpcUniformKind | undefined = isKid
-          ? (seedBase + ai) % 2 === 0
-            ? 'kid_boy'
-            : 'kid_girl'
-          : undefined;
+        const variant = isKid ? seedBase + ai * 7 : isMom ? ([0, 2, 5][ai % 3]) : seedBase + ai * 5;
+        const kidKind: NpcUniformKind | undefined = isKid ? 'kid' : undefined;
         const cloned = clonePedestrian(variant, kidKind);
         if (!cloned) continue;
         cloned.scene.traverse((obj) => {

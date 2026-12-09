@@ -190,6 +190,11 @@ interface TrackedTravelerSlot {
   avatarRoot: THREE.Object3D;
   rig: HumanRigController;
   personality: PersonPersonalityProfile;
+  /** Optional traveling kid standing right beside this parent at Baggage Claim! */
+  kidRoot?: THREE.Group;
+  kidAvatar?: THREE.Object3D;
+  kidRig?: HumanRigController;
+  kidPersonality?: PersonPersonalityProfile;
   /** Offset along rail so waiting passengers spread naturally without stacking on each other! */
   waitSideSign: 1 | -1;
   waitOffsetZ: number;
@@ -305,7 +310,7 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
   ) => {
     for (const spec of CAROUSEL_SPECS) {
       for (let bi = 0; bi < BAGS_PER_FLIGHT; bi++) {
-        const variant = (bi * 2 + spec.carouselIdx * 3) % 6;
+        const variant = bi * 7 + spec.carouselIdx * 13 + 2;
         const cloned = clonePedestrian(variant);
         if (!cloned) continue;
         cloned.scene.traverse((obj) => {
@@ -323,6 +328,32 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
         rig.update(0.016, 0, false, true, (spec.carouselIdx * 8 + bi) * 0.7);
         group.add(pRoot);
 
+        // Spawn 4 traveling kids beside arriving parents (bi=1 & bi=4 on both Carousels 1 & 2)!
+        let kidRoot: THREE.Group | undefined;
+        let kidAvatar: THREE.Object3D | undefined;
+        let kidRig: HumanRigController | undefined;
+        let kidPersonality: PersonPersonalityProfile | undefined;
+        if (bi === 1 || bi === 4) {
+          const kIdx = spec.carouselIdx * 2 + (bi === 1 ? 0 : 1);
+          const clonedKid = clonePedestrian(kIdx * 5 + 3, 'kid');
+          if (clonedKid) {
+            clonedKid.scene.traverse((obj) => {
+              if (obj instanceof THREE.Mesh) {
+                obj.castShadow = false;
+                obj.receiveShadow = false;
+              }
+            });
+            kidPersonality = { ...createPersonPersonality(710 + kIdx * 23), kind: 'curious_tourist', heightScale: 1.0 };
+            kidRoot = new THREE.Group();
+            kidRoot.add(clonedKid.scene);
+            kidRoot.visible = false;
+            kidAvatar = clonedKid.scene;
+            kidRig = createHumanRigController(clonedKid.scene, clonedKid.animations, kidPersonality.walkClip);
+            kidRig.update(0.016, 0, false, true, kIdx * 0.9);
+            group.add(kidRoot);
+          }
+        }
+
         // Even bags claim on East flank (+1), odd bags claim on West flank (-1) — matching BAG_PICKUP_ARCS!
         const waitSideSign: 1 | -1 = bi % 2 === 0 ? 1 : -1;
         travelerSlots.push({
@@ -332,6 +363,10 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
           avatarRoot: cloned.scene,
           rig,
           personality,
+          kidRoot,
+          kidAvatar,
+          kidRig,
+          kidPersonality,
           waitSideSign,
           waitOffsetZ: (Math.floor(bi / 2) - 1.5) * 1.15,
           arriveAtSec: 40.0 + bi * 3.8, // Staggered passenger arrivals from Customs/Jetbridge!
@@ -520,6 +555,20 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
       }
       if (trav.root.visible) {
         solidCircles.push({ x: trav.root.position.x, z: trav.root.position.z, radius: 0.34 });
+      }
+      // Keep tethered Baggage Claim kid right beside Mom/Dad!
+      if (trav.kidRoot && trav.kidAvatar && trav.kidRig && trav.kidPersonality) {
+        trav.kidRoot.visible = trav.root.visible;
+        if (trav.root.visible) {
+          const kidWalking = bagState.stage === 'PASSENGER_EXITING' || (gate.tInCycle >= trav.arriveAtSec && gate.tInCycle < trav.arriveAtSec + 9.0 / trav.personality.speedMul);
+          const offX = sideSign * 0.56;
+          const offZ = 0.42;
+          trav.kidRoot.position.set(trav.root.position.x + offX, 0, trav.root.position.z + offZ);
+          trav.kidRoot.rotation.y = trav.root.rotation.y;
+          trav.kidRig.update(safeDt, kidWalking ? 1.6 : 0, false, true, elapsed + seed + 3.1);
+          applyPersonMannerismPose(trav.kidAvatar, trav.kidPersonality, kidWalking, elapsed + seed + 3.1, false);
+          solidCircles.push({ x: trav.kidRoot.position.x, z: trav.kidRoot.position.z, radius: 0.25 });
+        }
       }
     }
   };
