@@ -34,6 +34,46 @@ export type TugState =
 
 export type JetbridgeFlowMode = 'NONE' | 'DEPLANING' | 'BOARDING';
 
+export type BoardingSubPhase =
+  | 'NONE'
+  | 'GATHERING'
+  | 'ZONES_1_2'
+  | 'MAIN_CABIN'
+  | 'FINAL_CALL'
+  | 'GATE_CLOSED';
+
+export type AircraftGateMotion = 'AWAY' | 'TAXIING_IN' | 'DOCKED' | 'PUSHING_BACK';
+
+export type FidsStatusAccent = 'green' | 'cyan' | 'amber' | 'red' | 'slate';
+
+export interface FidsBoardEntry {
+  time: string;
+  airlineCode: string;
+  airlineColor: string;
+  flightCode: string;
+  city: string;
+  gate: string;
+  belt: string;
+  status: string;
+  accent: FidsStatusAccent;
+  blinking: boolean;
+  /** True when backed directly by one of the 3 live physical terminal gates (A1, A2, B1). */
+  isLiveGate: boolean;
+}
+
+export interface GatePodiumDisplayState {
+  gateLabel: string;
+  airlineCode: string;
+  airlineColor: string;
+  flightCode: string;
+  city: string;
+  schedTime: string;
+  statusLabel: string;
+  zoneLabel: string;
+  accent: FidsStatusAccent;
+  blinking: boolean;
+}
+
 export type FlightBagStage =
   | 'IN_AIRCRAFT'
   | 'ON_BELT_LOADER'
@@ -198,6 +238,16 @@ export interface GateRuntimeState {
 
   // Human flow state
   jetbridgeFlow: JetbridgeFlowMode;
+  boardingSubPhase: BoardingSubPhase;
+  /** 0..1 progress across the active ARRIVAL_DEPLANING wave (0 when not deplaning). */
+  deplaningProgress: number;
+  /** 0..1 progress across the active DEPARTURE_BOARDING wave (0 when not boarding). */
+  boardingProgress: number;
+  /** Physical wide-body aircraft state & meters west of the jetbridge stop bar (0 = docked flush!). */
+  aircraftMotion: AircraftGateMotion;
+  aircraftOffsetM: number;
+  /** Live airline podium display data for this gate on Level 2. */
+  podiumDisplay: GatePodiumDisplayState;
   /** 0..1 intensity of passengers gathered around the carousel waiting for this flight's bags. */
   waitingCrowdFactor: number;
   /** Per-bag exact physical stage & position along the end-to-end aircraft->carousel->exit chain! */
@@ -206,9 +256,15 @@ export interface GateRuntimeState {
 
 export interface AirportSimSnapshot {
   elapsed: number;
+  /** Formatted KSLC local airport clock (e.g. "14:22") displayed on all FIDS screens. */
+  simClockStr: string;
   gates: GateRuntimeState[];
   /** Lookup helper indexed by carouselIdx (0 = Carousel 1, 1 = Carousel 2). */
   carousels: [GateRuntimeState, GateRuntimeState];
+  /** Live 8-row Arrivals FIDS table synchronized directly with physical gates & carousels! */
+  arrivalsBoard: FidsBoardEntry[];
+  /** Live 8-row Departures FIDS table synchronized directly with physical gates & jetbridges! */
+  departuresBoard: FidsBoardEntry[];
   /** Aggregate arrivals wave intensity (0..1) driving curbside pickup taxis & friends' cars. */
   arrivalsCurbIntensity: number;
   /** Aggregate departures wave intensity (0..1) driving curbside drop-off taxis & cars. */
@@ -269,6 +325,32 @@ const BAG_PICKUP_ARCS: readonly number[] = [
   4.4,   // Bag 6: East rail mid
   14.1,  // Bag 7: West rail north (last bag!)
 ];
+
+// Simulated airport clock base: starts at 14:18 local and advances 1 sim-minute per 6 real seconds!
+const SIM_BASE_MINUTES = 14 * 60 + 18;
+const SEC_PER_SIM_MIN = 6.0;
+
+function formatSimTime(totalMinutes: number): string {
+  const mWrap = ((Math.floor(totalMinutes) % 1440) + 1440) % 1440;
+  const hh = Math.floor(mWrap / 60);
+  const mm = mWrap % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+function getAirlineBadge(flightCode: string): { code: string; color: string } {
+  const prefix = flightCode.split('-')[0] || 'SC';
+  const palette: Record<string, string> = {
+    SC: '#00b4d8',
+    BA: '#d62828',
+    IB: '#f59e0b',
+    AF: '#2563eb',
+    LH: '#eab308',
+    JL: '#dc2626',
+    AV: '#e11d48',
+    DL: '#1d4ed8',
+  };
+  return { code: prefix, color: palette[prefix] ?? '#0ea5e9' };
+}
 
 export function evaluateGateState(cfg: GateScheduleConfig, elapsed: number): GateRuntimeState {
   const safeElapsed = Math.max(0, elapsed);
@@ -465,15 +547,135 @@ export function evaluateGateState(cfg: GateScheduleConfig, elapsed: number): Gat
     tugRouteProgress = 0;
   }
 
-  // 6. Jetbridge human direction (DEPLANING = East into terminal; BOARDING = West into plane; NONE = quiet!)
+  // 6. Jetbridge human direction, boarding sub-phase & physical wide-body aircraft taxi/pushback!
+  const depDur = Math.max(24.0, cfg.cycleDurationSec - PHASE_T.WIND_DOWN_END);
+  const depT = Math.max(0, tInCycle - PHASE_T.WIND_DOWN_END);
+  const pushbackDur = 11.0;
+  const boardingActiveDur = Math.max(12.0, depDur - pushbackDur);
+
   let jetbridgeFlow: JetbridgeFlowMode = 'NONE';
-  if (phase === 'ARRIVAL_DEPLANING') {
+  let deplaningProgress = 0;
+  let boardingProgress = 0;
+  let boardingSubPhase: BoardingSubPhase = 'NONE';
+  let aircraftMotion: AircraftGateMotion = 'DOCKED';
+  let aircraftOffsetM = 0;
+
+  if (phase === 'QUIET_STANDBY') {
+    if (tInCycle < 14.0) {
+      // Recently departed aircraft is away on taxiway; gate stands open & quiet
+      aircraftMotion = 'AWAY';
+      aircraftOffsetM = 22.0;
+    } else if (tInCycle < PHASE_T.STANDBY_END) {
+      // Arriving wide-body 787 taxis smoothly nose-east into the gate up to the stop bar!
+      const taxiP = (tInCycle - 14.0) / (PHASE_T.STANDBY_END - 14.0);
+      const ease = 1 - Math.pow(1 - taxiP, 2.2);
+      aircraftMotion = 'TAXIING_IN';
+      aircraftOffsetM = 22.0 * (1 - ease);
+    }
+  } else if (phase === 'ARRIVAL_DEPLANING') {
     jetbridgeFlow = 'DEPLANING';
+    deplaningProgress = (tInCycle - PHASE_T.STANDBY_END) / (PHASE_T.DEPLANING_END - PHASE_T.STANDBY_END);
+    aircraftMotion = 'DOCKED';
+    aircraftOffsetM = 0;
+  } else if (phase === 'CAROUSEL_WIND_DOWN') {
+    boardingSubPhase = 'GATHERING';
+    aircraftMotion = 'DOCKED';
+    aircraftOffsetM = 0;
   } else if (phase === 'DEPARTURE_BOARDING') {
-    jetbridgeFlow = 'BOARDING';
+    if (depT < boardingActiveDur) {
+      jetbridgeFlow = 'BOARDING';
+      boardingProgress = depT / boardingActiveDur;
+      if (boardingProgress < 0.38) boardingSubPhase = 'ZONES_1_2';
+      else if (boardingProgress < 0.74) boardingSubPhase = 'MAIN_CABIN';
+      else boardingSubPhase = 'FINAL_CALL';
+      aircraftMotion = 'DOCKED';
+      aircraftOffsetM = 0;
+    } else {
+      // Boarding doors closed — pushback tug slowly backs the 787 off the gate!
+      jetbridgeFlow = 'NONE';
+      boardingProgress = 1;
+      boardingSubPhase = 'GATE_CLOSED';
+      const pbP = Math.min(1, (depT - boardingActiveDur) / pushbackDur);
+      const ease = pbP * pbP * (3 - 2 * pbP);
+      aircraftMotion = 'PUSHING_BACK';
+      aircraftOffsetM = 22.0 * ease;
+    }
+  } else if (phase === 'CAROUSEL_DELIVERY' && tInCycle > PHASE_T.DELIVERY_END - 16.0) {
+    // Early "gate lice" start gathering around the gate podium before boarding is even called!
+    boardingSubPhase = 'GATHERING';
   }
 
-  // 7. Waiting crowd intensity at the carousel (builds during deplaning/haul, drops as bags are claimed!)
+  // 7. Live Gate Podium Display State (matches FIDS Departures/Arrivals screens 1:1!)
+  const cycleStartSimMin = SIM_BASE_MINUTES + (cycleIndex * cfg.cycleDurationSec - cfg.initialOffsetSec) / SEC_PER_SIM_MIN;
+  const arrSchedStr = formatSimTime(cycleStartSimMin + PHASE_T.STANDBY_END / SEC_PER_SIM_MIN);
+  const depSchedStr = formatSimTime(cycleStartSimMin + (cfg.cycleDurationSec - pushbackDur) / SEC_PER_SIM_MIN);
+  const badge = getAirlineBadge(flight.outboundCode);
+
+  let podiumDisplay: GatePodiumDisplayState;
+  if (phase === 'QUIET_STANDBY') {
+    podiumDisplay = {
+      gateLabel: `GATE ${cfg.gateLabel}`,
+      airlineCode: badge.code,
+      airlineColor: badge.color,
+      flightCode: flight.flightCode,
+      city: flight.originCity,
+      schedTime: arrSchedStr,
+      statusLabel: aircraftMotion === 'TAXIING_IN' ? 'AIRCRAFT TAXIING IN' : 'GATE STANDBY',
+      zoneLabel: aircraftMotion === 'TAXIING_IN' ? 'CLEARING JETBRIDGE' : `NEXT ARRIVAL ${arrSchedStr}`,
+      accent: aircraftMotion === 'TAXIING_IN' ? 'amber' : 'slate',
+      blinking: aircraftMotion === 'TAXIING_IN',
+    };
+  } else if (phase === 'ARRIVAL_DEPLANING') {
+    podiumDisplay = {
+      gateLabel: `GATE ${cfg.gateLabel}`,
+      airlineCode: badge.code,
+      airlineColor: badge.color,
+      flightCode: flight.flightCode,
+      city: `FROM ${flight.originCity}`,
+      schedTime: arrSchedStr,
+      statusLabel: 'DEPLANING',
+      zoneLabel: cNum > 0 ? `BAGGAGE AT CAROUSEL ${cNum}` : 'CUSTOMS & ARRIVALS',
+      accent: 'cyan',
+      blinking: true,
+    };
+  } else if (phase === 'DEPARTURE_BOARDING') {
+    const isFinal = boardingSubPhase === 'FINAL_CALL';
+    const isClosed = boardingSubPhase === 'GATE_CLOSED';
+    podiumDisplay = {
+      gateLabel: `GATE ${cfg.gateLabel}`,
+      airlineCode: badge.code,
+      airlineColor: badge.color,
+      flightCode: flight.outboundCode,
+      city: `TO ${flight.outboundCity}`,
+      schedTime: depSchedStr,
+      statusLabel: isClosed ? 'GATE CLOSED' : isFinal ? 'FINAL CALL' : 'NOW BOARDING',
+      zoneLabel: isClosed
+        ? 'PUSHBACK IN PROGRESS'
+        : isFinal
+          ? 'ALL PASSENGERS BOARD NOW'
+          : boardingSubPhase === 'ZONES_1_2'
+            ? 'ZONES 1 & 2 · PRIORITY'
+            : 'ZONES 3–5 · MAIN CABIN',
+      accent: isClosed ? 'slate' : isFinal ? 'red' : 'green',
+      blinking: !isClosed,
+    };
+  } else {
+    const soon = phase === 'CAROUSEL_WIND_DOWN';
+    podiumDisplay = {
+      gateLabel: `GATE ${cfg.gateLabel}`,
+      airlineCode: badge.code,
+      airlineColor: badge.color,
+      flightCode: flight.outboundCode,
+      city: `TO ${flight.outboundCity}`,
+      schedTime: depSchedStr,
+      statusLabel: soon ? 'BOARDING SOON' : 'TURNAROUND',
+      zoneLabel: soon ? 'PLEASE HAVE PASSES READY' : 'CABIN CLEANING & FUELING',
+      accent: soon ? 'amber' : 'cyan',
+      blinking: false,
+    };
+  }
+
+  // 8. Waiting crowd intensity at the carousel (builds during deplaning/haul, drops as bags are claimed!)
   let waitingCrowdFactor = 0;
   if (phase === 'ARRIVAL_DEPLANING') {
     waitingCrowdFactor = Math.max(0, (tInCycle - PHASE_T.STANDBY_END - 8.0) / 22.0) * 0.65;
@@ -509,15 +711,199 @@ export function evaluateGateState(cfg: GateScheduleConfig, elapsed: number): Gat
     handlerActiveBagIdx,
     handlerLiftProgress,
     jetbridgeFlow,
+    boardingSubPhase,
+    deplaningProgress: Math.max(0, Math.min(1, deplaningProgress)),
+    boardingProgress: Math.max(0, Math.min(1, boardingProgress)),
+    aircraftMotion,
+    aircraftOffsetM,
+    podiumDisplay,
     waitingCrowdFactor: Math.max(0, Math.min(1, waitingCrowdFactor)),
     bags,
   };
 }
 
+// Scheduled partner/regional flights filling out the 8-row Arrivals & Departures FIDS boards alongside the 3 live gates!
+const SCHEDULED_EXTRA_ARRIVALS: readonly { offsetMin: number; flightCode: string; city: string; gate: string; belt: string; delayed?: boolean }[] = [
+  { offsetMin: 18, flightCode: 'BA-209', city: 'LONDON LHR',    gate: 'A1', belt: 'BELT 2' },
+  { offsetMin: 31, flightCode: 'AF-090', city: 'PARIS CDG',     gate: 'A2', belt: 'BELT 1' },
+  { offsetMin: 44, flightCode: 'DL-412', city: 'ATLANTA ATL',   gate: 'B2', belt: 'BELT 1', delayed: true },
+  { offsetMin: 58, flightCode: 'AV-006', city: 'BOGOTA BOG',    gate: 'B1', belt: 'BELT 2' },
+  { offsetMin: 74, flightCode: 'LH-462', city: 'FRANKFURT FRA', gate: 'A1', belt: 'BELT 2' },
+];
+
+const SCHEDULED_EXTRA_DEPARTURES: readonly { offsetMin: number; flightCode: string; city: string; gate: string; delayed?: boolean }[] = [
+  { offsetMin: 24, flightCode: 'DL-415', city: 'NEW YORK JFK',  gate: 'B2' },
+  { offsetMin: 38, flightCode: 'BA-208', city: 'LONDON LHR',    gate: 'A1' },
+  { offsetMin: 52, flightCode: 'IB-612', city: 'MADRID MAD',    gate: 'A2', delayed: true },
+  { offsetMin: 66, flightCode: 'AF-091', city: 'PARIS CDG',     gate: 'B1' },
+  { offsetMin: 82, flightCode: 'JL-059', city: 'TOKYO HND',     gate: 'B1' },
+];
+
 export function evaluateAirportSimulation(elapsed: number): AirportSimSnapshot {
-  const gates = GATE_SCHEDULES.map((cfg) => evaluateGateState(cfg, elapsed));
+  const safeElapsed = Math.max(0, elapsed);
+  const simNowMin = SIM_BASE_MINUTES + safeElapsed / SEC_PER_SIM_MIN;
+  const simClockStr = formatSimTime(simNowMin);
+
+  const gates = GATE_SCHEDULES.map((cfg) => evaluateGateState(cfg, safeElapsed));
   const c1 = gates.find((g) => g.carouselIdx === 0) ?? gates[1];
   const c2 = gates.find((g) => g.carouselIdx === 1) ?? gates[0];
+
+  // Build live 8-row ARRIVALS FIDS board (3 live physical gates FIRST + 5 upcoming scheduled arrivals!)
+  const arrivalsBoard: FidsBoardEntry[] = [];
+  for (let gi = 0; gi < gates.length; gi++) {
+    const g = gates[gi];
+    const cfg = GATE_SCHEDULES[gi];
+    const beltLabel = g.carouselIdx >= 0 ? `BELT ${g.carouselIdx + 1}` : 'CUSTOMS';
+    const cycleStartMin = SIM_BASE_MINUTES + (g.cycleIndex * cfg.cycleDurationSec - cfg.initialOffsetSec) / SEC_PER_SIM_MIN;
+    const arrMin = cycleStartMin + PHASE_T.STANDBY_END / SEC_PER_SIM_MIN;
+    const badge = getAirlineBadge(g.flight.flightCode);
+
+    let status = 'ON TIME';
+    let accent: FidsStatusAccent = 'green';
+    let blinking = false;
+    if (g.phase === 'QUIET_STANDBY') {
+      status = g.aircraftMotion === 'TAXIING_IN' ? 'LANDED · TAXIING' : 'APPROACHING';
+      accent = 'amber';
+      blinking = g.aircraftMotion === 'TAXIING_IN';
+    } else if (g.phase === 'ARRIVAL_DEPLANING') {
+      status = 'DEPLANING';
+      accent = 'cyan';
+      blinking = true;
+    } else if (g.phase === 'BAGGAGE_HAUL') {
+      status = 'BAGS EN ROUTE';
+      accent = 'amber';
+    } else if (g.phase === 'CAROUSEL_DELIVERY') {
+      status = g.carouselIdx >= 0 ? `BAGS AT BELT ${g.carouselIdx + 1}` : 'ARRIVED';
+      accent = 'green';
+      blinking = true;
+    } else if (g.phase === 'CAROUSEL_WIND_DOWN') {
+      status = g.carouselRunning ? `LAST BAGS BELT ${g.carouselIdx + 1}` : 'ARRIVED';
+      accent = g.carouselRunning ? 'amber' : 'slate';
+    } else {
+      // During DEPARTURE_BOARDING, show the NEXT incoming flight scheduled for this gate!
+      const nextArrMin = arrMin + cfg.cycleDurationSec / SEC_PER_SIM_MIN;
+      const nb = getAirlineBadge(g.nextFlight.flightCode);
+      arrivalsBoard.push({
+        time: formatSimTime(nextArrMin),
+        airlineCode: nb.code,
+        airlineColor: nb.color,
+        flightCode: g.nextFlight.flightCode,
+        city: g.nextFlight.originCity,
+        gate: g.gateLabel,
+        belt: beltLabel,
+        status: 'EN ROUTE · ON TIME',
+        accent: 'slate',
+        blinking: false,
+        isLiveGate: true,
+      });
+      continue;
+    }
+
+    arrivalsBoard.push({
+      time: formatSimTime(arrMin),
+      airlineCode: badge.code,
+      airlineColor: badge.color,
+      flightCode: g.flight.flightCode,
+      city: g.flight.originCity,
+      gate: g.gateLabel,
+      belt: beltLabel,
+      status,
+      accent,
+      blinking,
+      isLiveGate: true,
+    });
+  }
+  const slotWindowMin = Math.floor(simNowMin / 15) * 15;
+  for (const ex of SCHEDULED_EXTRA_ARRIVALS) {
+    const b = getAirlineBadge(ex.flightCode);
+    arrivalsBoard.push({
+      time: formatSimTime(slotWindowMin + ex.offsetMin),
+      airlineCode: b.code,
+      airlineColor: b.color,
+      flightCode: ex.flightCode,
+      city: ex.city,
+      gate: ex.gate,
+      belt: ex.belt,
+      status: ex.delayed ? 'DELAYED +20M' : 'ON TIME',
+      accent: ex.delayed ? 'red' : 'green',
+      blinking: false,
+      isLiveGate: false,
+    });
+  }
+
+  // Build live 8-row DEPARTURES FIDS board (3 live physical gates FIRST + 5 upcoming scheduled departures!)
+  const departuresBoard: FidsBoardEntry[] = [];
+  for (let gi = 0; gi < gates.length; gi++) {
+    const g = gates[gi];
+    const cfg = GATE_SCHEDULES[gi];
+    const cycleStartMin = SIM_BASE_MINUTES + (g.cycleIndex * cfg.cycleDurationSec - cfg.initialOffsetSec) / SEC_PER_SIM_MIN;
+    const depMin = cycleStartMin + (cfg.cycleDurationSec - 11.0) / SEC_PER_SIM_MIN;
+    const badge = getAirlineBadge(g.flight.outboundCode);
+
+    let status = 'ON TIME';
+    let accent: FidsStatusAccent = 'green';
+    let blinking = false;
+    if (g.phase === 'QUIET_STANDBY' && g.aircraftMotion === 'AWAY') {
+      status = 'DEPARTED';
+      accent = 'slate';
+    } else if (g.phase === 'DEPARTURE_BOARDING') {
+      if (g.boardingSubPhase === 'ZONES_1_2') {
+        status = 'BOARDING ZN 1-2';
+        accent = 'green';
+        blinking = true;
+      } else if (g.boardingSubPhase === 'MAIN_CABIN') {
+        status = 'NOW BOARDING';
+        accent = 'green';
+        blinking = true;
+      } else if (g.boardingSubPhase === 'FINAL_CALL') {
+        status = 'FINAL CALL';
+        accent = 'red';
+        blinking = true;
+      } else {
+        status = 'GATE CLOSED';
+        accent = 'slate';
+      }
+    } else if (g.phase === 'CAROUSEL_WIND_DOWN') {
+      status = 'BOARDING SOON';
+      accent = 'amber';
+    } else if (g.phase === 'CAROUSEL_DELIVERY') {
+      status = 'GO TO GATE';
+      accent = 'cyan';
+    } else {
+      status = 'CHECK-IN OPEN';
+      accent = 'green';
+    }
+
+    departuresBoard.push({
+      time: formatSimTime(depMin),
+      airlineCode: badge.code,
+      airlineColor: badge.color,
+      flightCode: g.flight.outboundCode,
+      city: g.flight.outboundCity,
+      gate: g.gateLabel,
+      belt: '—',
+      status,
+      accent,
+      blinking,
+      isLiveGate: true,
+    });
+  }
+  for (const ex of SCHEDULED_EXTRA_DEPARTURES) {
+    const b = getAirlineBadge(ex.flightCode);
+    departuresBoard.push({
+      time: formatSimTime(slotWindowMin + ex.offsetMin),
+      airlineCode: b.code,
+      airlineColor: b.color,
+      flightCode: ex.flightCode,
+      city: ex.city,
+      gate: ex.gate,
+      belt: '—',
+      status: ex.delayed ? 'DELAYED +25M' : 'ON TIME',
+      accent: ex.delayed ? 'red' : 'green',
+      blinking: false,
+      isLiveGate: false,
+    });
+  }
 
   let activeArrivals = 0;
   let activeDepartures = 0;
@@ -529,9 +915,12 @@ export function evaluateAirportSimulation(elapsed: number): AirportSimSnapshot {
   }
 
   return {
-    elapsed,
+    elapsed: safeElapsed,
+    simClockStr,
     gates,
     carousels: [c1, c2],
+    arrivalsBoard,
+    departuresBoard,
     arrivalsCurbIntensity: Math.min(1, activeArrivals),
     departuresCurbIntensity: Math.min(1, activeDepartures),
   };

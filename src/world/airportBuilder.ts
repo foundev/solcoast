@@ -1087,8 +1087,18 @@ export function buildAirportScene(
     gateIdx: number;
     gateX: number;
     gateZ: number;
+    lateralOffsetZ: number;
     phaseOffset: number;
     speed: number;
+  }
+  interface GateAircraftUnit {
+    gateIdx: number;
+    airliner: THREE.Group | null;
+    pushbackTug: THREE.Group | null;
+    dockedX: number;
+    dockedZ: number;
+    tugDockedX: number;
+    tugDockedZ: number;
   }
   interface CurbWalker {
     root: THREE.Group;
@@ -1128,6 +1138,7 @@ export function buildAirportScene(
 
   const curbDropoffs: CurbDropoffUnit[] = [];
   const jetbridgeBoarders: JetbridgeBoarder[] = [];
+  const gateAircraftUnits: GateAircraftUnit[] = [];
   const curbWalkers: CurbWalker[] = [];
   const baggageHandlers: BaggageHandlerUnit[] = [];
   const gateCargoUnits: GateCargoUnit[] = [];
@@ -1173,11 +1184,13 @@ export function buildAirportScene(
     }
     placeModel('aviation_fuel_farm', AIRFIELD_LAYOUT.fuelFarm.x, Y, AIRFIELD_LAYOUT.fuelFarm.z, 0, 1.0, true);
 
-    // 3. 3 MASSIVE COMMERCIAL AIRLINERS DOCKED AT TRANSLUCENT GLASS JETBRIDGES + PUSHBACK TUGS!
-    for (const gate of AIRFIELD_LAYOUT.commercialGates) {
+    // 3. 3 MASSIVE COMMERCIAL AIRLINERS AT TRANSLUCENT GLASS JETBRIDGES + PUSHBACK TUGS!
+    //    Each airliner & pushback tug dynamically taxis in and pushes back in lockstep with the live FIDS schedule!
+    for (let gi = 0; gi < AIRFIELD_LAYOUT.commercialGates.length; gi++) {
+      const gate = AIRFIELD_LAYOUT.commercialGates[gi];
       const jb = placeModel('aviation_jetbridge', gate.jetbridgeX, Y + 0.02, gate.jetbridgeZ, 0, 1.0, true);
       if (jb) {
-        // Make jetbridge side glass translucent so boarding passengers walking into the 787s are clearly visible!
+        // Make jetbridge side glass translucent so boarding & deplaning crowds are clearly visible!
         jb.traverse((obj) => {
           if (!(obj instanceof THREE.Mesh)) return;
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
@@ -1192,8 +1205,17 @@ export function buildAirportScene(
         });
       }
       // rotY = -Math.PI * 0.5 points airliner nose (-Z local) EAST (+X) into the Terminal Jetbridge!
-      placeModel('aviation_airliner', gate.airlinerX, Y + 0.03, gate.airlinerZ, -Math.PI * 0.5, gate.scale, true);
-      placeModel('aviation_pushback_tug', gate.tugX, Y + 0.03, gate.tugZ, Math.PI * 0.5, 1.0, true);
+      const airliner = placeModel('aviation_airliner', gate.airlinerX, Y + 0.03, gate.airlinerZ, -Math.PI * 0.5, gate.scale, true);
+      const pushbackTug = placeModel('aviation_pushback_tug', gate.tugX, Y + 0.03, gate.tugZ, Math.PI * 0.5, 1.0, true);
+      gateAircraftUnits.push({
+        gateIdx: gi,
+        airliner,
+        pushbackTug,
+        dockedX: gate.airlinerX,
+        dockedZ: gate.airlinerZ,
+        tugDockedX: gate.tugX,
+        tugDockedZ: gate.tugZ,
+      });
     }
 
     // 4. South Executive Ramp Business Jets, Turboprops & Ground Support
@@ -1459,18 +1481,22 @@ export function buildAirportScene(
       });
     }
 
-    // D. 12 Live Jetbridge Passengers (Deplaning EAST on arrivals, Boarding WEST on departures, QUIET between flights!)
+    // D. 21 Messy, Clumpy Live Jetbridge Passengers (7 per gate — couples, staggered clusters, varied speeds!
+    //    Deplaning EAST on arrivals, Boarding WEST on departures, QUIET between flights!)
+    const clumpyPhases = [0.04, 0.09, 0.23, 0.38, 0.42, 0.67, 0.84];
+    const clumpyLatZ = [-0.42, 0.38, -0.18, 0.44, -0.32, 0.22, -0.10];
+    const clumpySpeeds = [0.052, 0.050, 0.039, 0.056, 0.054, 0.044, 0.048];
     for (let gi = 0; gi < AIRFIELD_LAYOUT.commercialGates.length; gi++) {
       const gate = AIRFIELD_LAYOUT.commercialGates[gi];
-      for (let bi = 0; bi < 4; bi++) {
-        const clonedPed = clonePedestrian((gi * 4 + bi) % 6);
+      for (let bi = 0; bi < clumpyPhases.length; bi++) {
+        const clonedPed = clonePedestrian((gi * 7 + bi * 2) % 6);
         if (!clonedPed) continue;
         const pRoot = new THREE.Group();
         pRoot.add(clonedPed.scene);
-        const bag = makeRollingBag(`jetbridge-${gate.gateLabel}-${bi}`);
+        const bag = bi % 5 !== 4 ? makeRollingBag(`jetbridge-${gate.gateLabel}-${bi}`) : null;
         if (bag) pRoot.add(bag);
         const rig = createHumanRigController(clonedPed.scene, clonedPed.animations);
-        rig.update(0.016, 2.1, false, true, (gi * 4 + bi) * 0.65);
+        rig.update(0.016, 2.1, false, true, (gi * 7 + bi) * 0.65);
         activityRoot.add(pRoot);
         jetbridgeBoarders.push({
           root: pRoot,
@@ -1480,8 +1506,9 @@ export function buildAirportScene(
           gateIdx: gi,
           gateX: gate.jetbridgeX,
           gateZ: gate.jetbridgeZ,
-          phaseOffset: bi * 0.25 + gi * 0.08,
-          speed: 0.048,
+          lateralOffsetZ: clumpyLatZ[bi],
+          phaseOffset: (clumpyPhases[bi] + gi * 0.13) % 1.0,
+          speed: clumpySpeeds[bi],
         });
       }
     }
@@ -1841,10 +1868,22 @@ export function buildAirportScene(
       }
     }
 
-    // 3. Update 12 Live Jetbridge Passengers driven by real Gate Turnaround state:
-    //    - DEPLANING: Arriving travelers walk EAST (plane -> terminal)
-    //    - BOARDING: Departing travelers walk WEST (terminal -> plane)
-    //    - NONE: Jetbridge is genuinely quiet/empty between flights!
+    // 3. Update 21 Messy Clumpy Live Jetbridge Passengers + 3 Wide-Body Airliners (Taxi-In & Pushback!)
+    for (let i = 0; i < gateAircraftUnits.length; i++) {
+      const ga = gateAircraftUnits[i];
+      const gateSim = sim.gates[ga.gateIdx];
+      if (!gateSim) continue;
+      const away = gateSim.aircraftMotion === 'AWAY';
+      if (ga.airliner) {
+        ga.airliner.visible = !away;
+        ga.airliner.position.set(ga.dockedX - gateSim.aircraftOffsetM, Y + 0.03, ga.dockedZ);
+      }
+      if (ga.pushbackTug) {
+        const tugShift = gateSim.aircraftMotion === 'PUSHING_BACK' ? gateSim.aircraftOffsetM : 0;
+        ga.pushbackTug.position.set(ga.tugDockedX - tugShift, Y + 0.03, ga.tugDockedZ);
+      }
+    }
+
     for (let i = 0; i < jetbridgeBoarders.length; i++) {
       const b = jetbridgeBoarders[i];
       const gateSim = sim.gates[b.gateIdx];
@@ -1854,18 +1893,19 @@ export function buildAirportScene(
       }
       b.root.visible = true;
       const p = (elapsed * b.speed + b.phaseOffset) % 1.0;
+      const swayZ = b.lateralOffsetZ + Math.sin(p * Math.PI * 3 + i) * 0.14;
       if (gateSim.jetbridgeFlow === 'DEPLANING') {
         // Walk EAST (+X) from Aircraft L1 Door (-19.8) -> Terminal Rotunda (-2.6)!
         const bx = b.gateX - 19.8 + p * 17.2;
-        b.root.position.set(bx, Y + 5.34, b.gateZ);
+        b.root.position.set(bx, Y + 5.34, b.gateZ + swayZ);
         b.root.rotation.y = -Math.PI * 0.5; // -Z forward points +X (East into terminal!)
       } else {
         // Walk WEST (-X) from Terminal Rotunda (-2.6) -> Aircraft L1 Door (-19.8)!
         const bx = b.gateX - 2.6 - p * 17.2;
-        b.root.position.set(bx, Y + 5.34, b.gateZ);
+        b.root.position.set(bx, Y + 5.34, b.gateZ + swayZ);
         b.root.rotation.y = Math.PI * 0.5; // -Z forward points -X (West into 787!)
       }
-      b.rig.update(safeDt, 2.1, false, true, elapsed + i * 0.8);
+      b.rig.update(safeDt, 1.85 + (i % 3) * 0.25, false, true, elapsed + i * 0.8);
       if (b.bag) {
         applyLuggagePullPose(b.avatarRoot, b.bag, true, elapsed + i * 0.8, false);
       }

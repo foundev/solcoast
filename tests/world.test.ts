@@ -805,6 +805,15 @@ describe('Sol Coast World Blueprint', () => {
     // 1. At t=0: Carousel 1 (Gate A2) is actively delivering bags while Carousel 2 (Gate A1) is STOPPED/STANDBY!
     const s0 = evaluateAirportSimulation(0);
     expect(s0.gates.length).toBe(3);
+    expect(s0.simClockStr).toMatch(/^\d{2}:\d{2}$/);
+    expect(s0.arrivalsBoard.length).toBe(8);
+    expect(s0.departuresBoard.length).toBe(8);
+    // Live FIDS rows match actual physical gate operations at t=0:
+    expect(s0.arrivalsBoard.find((r) => r.gate === 'A1' && r.isLiveGate)?.status).toBe('DEPLANING');
+    expect(s0.arrivalsBoard.find((r) => r.gate === 'A2' && r.isLiveGate)?.status).toBe('BAGS AT BELT 1');
+    expect(s0.departuresBoard.find((r) => r.gate === 'B1' && r.isLiveGate)?.status).toMatch(/BOARDING|FINAL CALL/);
+    expect(s0.gates[0].podiumDisplay.statusLabel).toBe('DEPLANING');
+    expect(s0.gates[2].podiumDisplay.statusLabel).toMatch(/NOW BOARDING|FINAL CALL/);
     expect(GATE_SCHEDULES[0].cycleDurationSec).not.toBe(GATE_SCHEDULES[1].cycleDurationSec);
     expect(GATE_SCHEDULES[1].cycleDurationSec).not.toBe(GATE_SCHEDULES[2].cycleDurationSec);
 
@@ -874,6 +883,21 @@ describe('Sol Coast World Blueprint', () => {
       'EXITED',
     ] as const) {
       expect(bag0Stages.has(reqStage), `bag reached ${reqStage}`).toBe(true);
+    }
+
+    // 3. Over a full cycle, Gate B1 experiences taxi-in, docked, pushback, away, and all boarding sub-phases!
+    const b1Motions = new Set<string>();
+    const b1BoardingPhases = new Set<string>();
+    for (let t = 0; t <= 240; t += 2) {
+      const snap = evaluateAirportSimulation(t);
+      b1Motions.add(snap.gates[2].aircraftMotion);
+      b1BoardingPhases.add(snap.gates[2].boardingSubPhase);
+    }
+    for (const m of ['AWAY', 'TAXIING_IN', 'DOCKED', 'PUSHING_BACK']) {
+      expect(b1Motions.has(m), `Gate B1 aircraft reached ${m}`).toBe(true);
+    }
+    for (const bp of ['ZONES_1_2', 'MAIN_CABIN', 'FINAL_CALL', 'GATE_CLOSED']) {
+      expect(b1BoardingPhases.has(bp), `Gate B1 reached ${bp}`).toBe(true);
     }
   });
 });

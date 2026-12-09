@@ -23,6 +23,10 @@ import {
 } from '../entities/humanRig';
 import { AIRPORT_TERMINAL_CONFIG } from './airportTerminalInterior';
 import { createBaggageClaimSystem, type BaggageClaimSystem } from './baggageClaimSystem';
+import {
+  createAirportTerminalLiveSystem,
+  type AirportTerminalLiveSystem,
+} from './airportTerminalLiveSystem';
 import { applyLuggagePalette, createVariedLuggageMesh } from './luggageVariety';
 import type { FootMoveInput, PlayerState } from '../entities/player';
 import type {
@@ -6605,6 +6609,7 @@ interface BuiltVenue {
   lasers?: THREE.Mesh[];
   monolithMats?: THREE.MeshStandardMaterial[];
   baggageClaim?: BaggageClaimSystem;
+  airportLive?: AirportTerminalLiveSystem;
   exitRing: THREE.Mesh;
   elevatorRings: THREE.Mesh[];
 }
@@ -8168,6 +8173,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
   let lasers: THREE.Mesh[] | undefined;
   let monolithMats: THREE.MeshStandardMaterial[] | undefined;
   let baggageClaim: BaggageClaimSystem | undefined;
+  let airportLive: AirportTerminalLiveSystem | undefined;
 
   const goldMat = getStdMat(0xe6b958, 0.22, 0.85);
   const darkWoodMat = getStdMat(0x422619, 0.42, 0.12);
@@ -8235,10 +8241,10 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     addHangingAirportSign(f1Y, 6.2, 52.0, -23.0, 5.4, 1.0, 'COASTLINE NEWS & BOOKS', 'NEWSPAPERS · BESTSELLERS · SNACKS', '#0e223b', '#ffffff', '#f2c138');
     addHangingAirportSign(f1Y, 6.2, 26.0, -25.0, 5.2, 1.0, 'SOL COAST DUTY-FREE', 'LUXURY WATCHES · FRAGRANCE · TAX-FREE', '#1a1526', '#ffe8b8', '#f2c138');
     addHangingAirportSign(f1Y, 6.2, -22.0, -25.0, 5.2, 1.0, 'TARMAC SUNSET BAR', 'CRAFT COCKTAILS · ESPRESSO · RUNWAY VIEWS', '#1d1824', '#ffffff', '#ff8a3d');
-    addHangingAirportSign(f1Y, 6.2, 48.0, -40.0, 5.6, 1.1, 'GATE A1 · NOW BOARDING', 'FLIGHT SC-101 · LONDON HEATHROW (787)', '#0b223a', '#ffffff', '#2cf3ff');
+    addHangingAirportSign(f1Y, 6.2, 48.0, -40.0, 5.6, 1.1, 'GATE A1 · NORTH PIER', 'INTERNATIONAL ARRIVALS & DEPARTURES · SEE MONITOR', '#0b223a', '#ffffff', '#2cf3ff');
     addHangingAirportSign(f1Y, 6.2, 26.0, -34.5, 4.6, 0.95, 'GATE A COFFEE BAR', 'GRAB & GO ESPRESSO · PASTRIES', '#261812', '#ffe8c2', '#f2c138');
-    addHangingAirportSign(f1Y, 6.2, 6.0, -40.0, 5.4, 1.1, 'GATE A2 · BOARDING ZONE 1', 'FLIGHT SC-204 · NEW YORK JFK (A321)', '#0b223a', '#ffffff', '#2cf3ff');
-    addHangingAirportSign(f1Y, 6.2, -44.0, -40.0, 5.6, 1.1, 'GATE B1 · FINAL BOARDING', 'FLIGHT SC-408 · PARIS CDG (787)', '#0b223a', '#ffffff', '#f2c138');
+    addHangingAirportSign(f1Y, 6.2, 6.0, -40.0, 5.4, 1.1, 'GATE A2 · NORTH PIER', 'INTERNATIONAL ARRIVALS & DEPARTURES · SEE MONITOR', '#0b223a', '#ffffff', '#2cf3ff');
+    addHangingAirportSign(f1Y, 6.2, -44.0, -40.0, 5.6, 1.1, 'GATE B1 · SOUTH PIER', 'INTERNATIONAL ARRIVALS & DEPARTURES · SEE MONITOR', '#0b223a', '#ffffff', '#f2c138');
     addHangingAirportSign(f1Y, 6.2, -16.0, -36.0, 5.8, 1.1, 'SOL COAST SKY CLUB', 'FIRST CLASS & VIP EXECUTIVE LOUNGE', '#161b2a', '#ffe6a8', '#f2c138');
 
     // Illuminated Jetbridge Boarding Portal Frames along Floor 1 West Airside Wall (z = -47.92) at Gates A1, A2 & B1!
@@ -8301,26 +8307,14 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
       staticArch.add(strip);
     }
 
-    // Live Functioning Baggage Claim System (animated moving conveyor belts, 24 varied suitcases
-    // emerging through vinyl curtains from the airside feed tunnel + 4 travelers pulling bags off!)
+    // Live Functioning Baggage Claim System (event-driven carousels, dynamic displays, moving cleats & claimers!)
     baggageClaim = createBaggageClaimSystem();
     group.add(baggageClaim.group);
 
-    // Crisp illuminated dual-sided Carousel Flight Display overlays on Carousel 1 & Carousel 2 monitors!
-    for (const [cx, title, sub] of [
-      [25.0, 'CAROUSEL 1 · SC-101', 'LONDON HEATHROW · BAGS ON BELT'],
-      [45.0, 'CAROUSEL 2 · SC-302', 'MADRID BARAJAS · BAGS ON BELT'],
-    ] as const) {
-      const cTex = createSignTexture(title, sub, '#0b1e36', '#ffffff', '#2cf3ff');
-      const cMat = new THREE.MeshBasicMaterial({ map: cTex });
-      const faceE = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 0.48), cMat);
-      faceE.position.set(cx + 0.11, 2.86, -17.5);
-      faceE.rotation.y = Math.PI * 0.5;
-      const faceW = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 0.48), cMat);
-      faceW.position.set(cx - 0.11, 2.86, -17.5);
-      faceW.rotation.y = -Math.PI * 0.5;
-      staticArch.add(faceE, faceW);
-    }
+    // Live Terminal Flight Information Displays (8 dual-sided FIDS screens + 3 Gate Podium screens)
+    // AND messy, real-life Level 2 Gate Deplaning & Boarding passenger crowds!
+    airportLive = createAirportTerminalLiveSystem(f1Y);
+    group.add(airportLive.floor0Group, airportLive.floor1Group);
 
     // Architectural brushed-steel airport concourse columns on Floor 0 & Floor 1 (cleanly away from walkways)
     for (const [cx, cz] of [
@@ -8835,6 +8829,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     lasers,
     monolithMats,
     baggageClaim,
+    airportLive,
     exitRing,
     elevatorRings,
   };
@@ -8925,6 +8920,7 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
           handle.rig = rig;
         }
         venue.baggageClaim?.attachNpcs(clonePedestrian);
+        venue.airportLive?.attachNpcs(clonePedestrian);
       }
     },
 
@@ -8966,6 +8962,7 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
           }
         }
         venue.baggageClaim?.attachProps(propsMap);
+        venue.airportLive?.attachProps(propsMap);
       }
 
       // Also mount outdoor sidewalk storefront props (potted palms & café chalkboard!)
@@ -9107,6 +9104,7 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
               gfxFountainsEnabled && (isActive ? venue.fountainFloors[i] === activeFloor : !outdoorGroundFloorOnly || venue.fountainFloors[i] === 0);
           }
           venue.baggageClaim?.update(elapsed, dt, !isActive || activeFloor === 0);
+          venue.airportLive?.update(elapsed, dt, !isActive || activeFloor === 0, isActive && activeFloor === 1);
         } else {
           for (let i = 0; i < venue.npcs.length; i++) {
             venue.npcs[i].root.visible = false;
@@ -9115,6 +9113,7 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
             venue.fountainEffects[i].group.visible = false;
           }
           venue.baggageClaim?.update(elapsed, dt, false);
+          venue.airportLive?.update(elapsed, dt, false, false);
         }
 
         if (activeId === null && gfxWindowPeek !== 'inside-only' && distSq < closestOutdoorDist * closestOutdoorDist) {

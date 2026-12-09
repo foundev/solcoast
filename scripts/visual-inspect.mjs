@@ -155,6 +155,27 @@ const SHOTS = [
     label: 'OUTDOOR AIRSIDE — Baggage Handling Bay 1 Close-Up: Ramp Worker Lifting Bag off Docked Cart onto Belt!',
     view: [-840.2, 2.0, -509.2, -836.6, 1.0, -505.4, 15.8],
   },
+  {
+    name: '22_fids_ticketing_screens.png',
+    label: 'CLOSE-UP 1F Ticketing — Live Real-Time Departures FIDS Board & Local Airport Clock!',
+    view: [-789.8, 2.15, -462.5, -794.8, 2.05, -462.5, 15.8],
+    interiorId: 'airport-terminal',
+    interiorFloor: 0,
+  },
+  {
+    name: '23_gate_a1_deplaning_crowd.png',
+    label: 'INSIDE 2F Gate A1 — Live Gate Podium (SC-302 DEPLANING) & Messy Arriving Passenger Wave!',
+    view: [-836.5, 7.2, -523.5, -847.5, 6.2, -526.5, 15.8],
+    interiorId: 'airport-terminal',
+    interiorFloor: 1,
+  },
+  {
+    name: '24_gate_b1_boarding_crowd.png',
+    label: 'INSIDE 2F Gate B1 — Live Gate Podium (SC-881 NOW BOARDING) & Messy Boarding Queue + Sprinters!',
+    view: [-834.5, 7.2, -435.5, -847.0, 6.2, -438.5, 15.8],
+    interiorId: 'airport-terminal',
+    interiorFloor: 1,
+  },
 ];
 
 async function waitForServer(url, timeoutMs = 15000) {
