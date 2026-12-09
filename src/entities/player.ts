@@ -43,6 +43,7 @@ import {
 import type { PedestrianState } from './pedestrians';
 import type { TrafficCarState } from './traffic';
 import { DRIVER_SEAT_OFFSETS, type VehicleState } from './vehicle';
+import type { CarModelKind } from '../world/assets';
 
 export type MeleeMoveKind = 'none' | 'punchLeft' | 'punchRight' | 'kick';
 
@@ -816,11 +817,15 @@ export function computeSafeExitPosition(
 ): { x: number; y: number; z: number } {
   const r = rightFromYaw(v.yaw);
   const f = forwardFromYaw(v.yaw);
+  // Cyclists step off right beside the bike (down-foot side first).
+  const isBike = v.style === 'bicycle';
+  const sideDist = isBike ? 0.55 : 2.35;
+  const endDist = isBike ? 0.9 : 3.1;
   const candidates = [
-    { x: v.x - r.x * 2.35, z: v.z - r.z * 2.35 },
-    { x: v.x + r.x * 2.35, z: v.z + r.z * 2.35 },
-    { x: v.x - f.x * 3.1, z: v.z - f.z * 3.1 },
-    { x: v.x + f.x * 3.1, z: v.z + f.z * 3.1 },
+    { x: v.x - r.x * sideDist + f.x * 0.15, z: v.z - r.z * sideDist + f.z * 0.15 },
+    { x: v.x + r.x * sideDist + f.x * 0.15, z: v.z + r.z * sideDist + f.z * 0.15 },
+    { x: v.x - f.x * endDist, z: v.z - f.z * endDist },
+    { x: v.x + f.x * endDist, z: v.z + f.z * endDist },
   ];
 
   for (const c of candidates) {
@@ -1101,6 +1106,212 @@ export function applySeatedDrivingPose(
   }
 }
 
+/** Per-bicycle rider fit, measured against the protagonist rig (thigh 0.458 m,
+ * shin 0.444 m, upper arm 0.285 m, forearm 0.252 m, hip joints ±0.095 m).
+ * All points are in bike bodyGroup space (ground origin, forward -Z). */
+export interface BikeFit {
+  seat: { x: number; y: number; z: number };
+  crank: { y: number; z: number };
+  grip: { x: number; y: number; z: number };
+  headPoint: { y: number; z: number };
+  headAxis: THREE.Vector3;
+  torsoLean: number;
+}
+
+export const BIKE_FIT: Partial<Record<CarModelKind, BikeFit>> = {
+  bike_cruiser: {
+    seat: { x: 0, y: 1.01, z: 0.23 },
+    crank: { y: 0.3, z: -0.06 },
+    grip: { x: 0.27, y: 1.02, z: -0.2 },
+    headPoint: { y: 0.94, z: -0.4 },
+    headAxis: new THREE.Vector3(0, Math.cos(0.349), Math.sin(0.349)),
+    torsoLean: 0.32,
+  },
+  bike_road: {
+    seat: { x: 0, y: 1.01, z: 0.19 },
+    crank: { y: 0.29, z: -0.07 },
+    grip: { x: 0.19, y: 0.94, z: -0.4 },
+    headPoint: { y: 0.9, z: -0.42 },
+    headAxis: new THREE.Vector3(0, Math.cos(0.279), Math.sin(0.279)),
+    torsoLean: 0.65,
+  },
+  bike_beach: {
+    seat: { x: 0, y: 0.97, z: 0.27 },
+    crank: { y: 0.3, z: -0.02 },
+    grip: { x: 0.29, y: 1.08, z: -0.22 },
+    headPoint: { y: 1.0, z: -0.36 },
+    headAxis: new THREE.Vector3(0, Math.cos(0.419), Math.sin(0.419)),
+    torsoLean: 0.24,
+  },
+};
+
+const _bikeEuler = new THREE.Euler();
+const _bikeQ = new THREE.Quaternion();
+const _bikeTmpB = new THREE.Vector3();
+const _bikeTmpC = new THREE.Vector3();
+const _bikeTmpD = new THREE.Vector3();
+const _bikeKnee = new THREE.Vector3();
+const _bikeIkA = new THREE.Vector3();
+const _bikeIkB = new THREE.Vector3();
+
+/** Two-bone IK: places the mid joint so both segments reach the end target
+ * exactly. `pole` is the bend direction (knees forward/out, elbows down/back). */
+function solveKnee(
+  hip: THREE.Vector3,
+  ankle: THREE.Vector3,
+  l1: number,
+  l2: number,
+  pole: { x: number; y: number; z: number },
+  out: THREE.Vector3,
+): void {
+  _bikeIkA.subVectors(ankle, hip);
+  let d = _bikeIkA.length();
+  const maxD = (l1 + l2) * 0.995;
+  if (d > maxD) d = maxD;
+  if (d < 0.15) d = 0.15;
+  _bikeIkA.normalize();
+  const cosA = clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1);
+  const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+  _bikeIkB.set(pole.x, pole.y, pole.z).normalize();
+  const along = _bikeIkB.dot(_bikeIkA);
+  _bikeIkB.addScaledVector(_bikeIkA, -along).normalize();
+  out.copy(hip).addScaledVector(_bikeIkA, l1 * cosA).addScaledVector(_bikeIkB, l1 * sinA);
+}
+
+/**
+ * Cycling pose with feet solved onto the pedal circle via two-bone IK, hands
+ * solved onto the (steering) grips, torso pitched per bike style with pedal
+ * sway, head counter-pitched into the turn, and a standstill foot-down blend.
+ * `aimWeight` blends mount/dismount transitions; `hipsPosOverride` lets the
+ * dismount animation slide the pelvis back to the standing anchor.
+ */
+export function applyCyclingPose(
+  avatarRoot: THREE.Object3D,
+  restQuats: Map<string, THREE.Quaternion>,
+  fit: BikeFit,
+  v: Pick<VehicleState, 'crankAngle' | 'crankOmega' | 'steerAngle' | 'pedaling' | 'bikeStandBlend' | 'bikeStandSide' | 'rollTilt'>,
+  aimWeight = 1,
+  hipsPosOverride?: THREE.Vector3,
+  bothFeetDown = 0,
+): void {
+  const bones = getAvatarBoneCache(avatarRoot);
+  for (let i = 0; i < bones.all.length; i++) {
+    const entry = bones.all[i];
+    const rq = restQuats.get(entry.name);
+    if (rq) entry.bone.quaternion.copy(rq);
+  }
+  const { hips, spine1, spine2, head, lUpLeg, lLeg, lFoot, rUpLeg, rLeg, rFoot, lArm, lFore, lHand, rArm, rFore, rHand } = bones;
+  if (!hips) return;
+
+  const pedalAmt = v.pedaling ? clamp(v.crankOmega / 3, 0, 1) : 0;
+  const standT = v.bikeStandBlend;
+  const swayX = Math.sin(v.crankAngle) * 0.016 * pedalAmt;
+  const swayY = Math.sin(v.crankAngle * 2) * 0.007 * pedalAmt;
+
+  if (hipsPosOverride) {
+    hips.position.copy(hipsPosOverride);
+  } else {
+    hips.position.set(v.bikeStandSide * 0.085 * standT + swayX, -0.06 * standT + swayY, 0.015);
+  }
+  const rollCounter = -v.rollTilt * 0.3;
+  _bikeEuler.set(-fit.torsoLean * 0.45, Math.sin(v.crankAngle) * 0.05 * pedalAmt, rollCounter);
+  _bikeQ.setFromEuler(_bikeEuler);
+  hips.quaternion.multiply(_bikeQ);
+  if (spine1) {
+    _bikeEuler.set(-fit.torsoLean * 0.3, 0, rollCounter * 0.4);
+    _bikeQ.setFromEuler(_bikeEuler);
+    spine1.quaternion.multiply(_bikeQ);
+  }
+  if (spine2) {
+    _bikeEuler.set(-fit.torsoLean * 0.25, 0, rollCounter * 0.3);
+    _bikeQ.setFromEuler(_bikeEuler);
+    spine2.quaternion.multiply(_bikeQ);
+  }
+  if (head) {
+    _bikeEuler.set(fit.torsoLean * 0.52 - 0.05, -v.steerAngle * 0.4, -v.rollTilt * 0.22);
+    _bikeQ.setFromEuler(_bikeEuler);
+    head.quaternion.multiply(_bikeQ);
+  }
+
+  avatarRoot.updateWorldMatrix(true, true);
+  const refObj = avatarRoot.parent ?? avatarRoot;
+  refObj.getWorldQuaternion(_seatRefWorldQ);
+
+  // ── Legs: ankles ride the pedal circle, knees solved by two-bone IK ──
+  const crankRelY = fit.crank.y - fit.seat.y;
+  const crankRelZ = fit.crank.z - fit.seat.z;
+  const groundRelY = -fit.seat.y;
+  const downSide = v.bikeStandSide >= 0 ? 1 : -1;
+  const legs: Array<{
+    upLeg: typeof lUpLeg; leg: typeof lLeg; foot: typeof lFoot; side: number; phase: number;
+  }> = [
+    { upLeg: rUpLeg, leg: rLeg, foot: rFoot, side: 1, phase: v.crankAngle },
+    { upLeg: lUpLeg, leg: lLeg, foot: lFoot, side: -1, phase: v.crankAngle + Math.PI },
+  ];
+  for (const L of legs) {
+    if (!L.upLeg || !L.leg || !L.foot) continue;
+    // Ankle target on its pedal (ankle sits just above/behind the spindle).
+    const ax = L.side * 0.155;
+    const ay = crankRelY + Math.sin(L.phase) * 0.17 + 0.045;
+    const az = crankRelZ - Math.cos(L.phase) * 0.17 + 0.05;
+    _bikeTmpC.set(ax, ay, az);
+    // Standstill / dismount: foot plants on the ground beside the bike.
+    const plantAmt = L.side === downSide ? Math.max(standT, bothFeetDown) : bothFeetDown;
+    if (plantAmt > 0.001) {
+      _bikeTmpD.set(L.side * 0.34, groundRelY + 0.075, -0.04);
+      _bikeTmpC.lerp(_bikeTmpD, plantAmt);
+    }
+    _bikeTmpB.copy(hips.position);
+    _bikeTmpB.x += L.side * 0.095;
+    if (hipsPosOverride) _bikeTmpB.y += 0.02;
+    solveKnee(_bikeTmpB, _bikeTmpC, 0.458, 0.444, { x: L.side * 0.35, y: 0.25, z: -1 }, _bikeKnee);
+    _seatPos.subVectors(_bikeKnee, _bikeTmpB).normalize();
+    aimBoneInAvatarSpace(_seatRefWorldQ, L.upLeg, L.leg, _seatPos, aimWeight);
+    _seatPos.subVectors(_bikeTmpC, _bikeKnee).normalize();
+    // Ankle pitch: keep the foot reasonably flat on the pedal through the stroke.
+    const footPitch = clamp(Math.atan2(_seatPos.z, -_seatPos.y) * -0.62, -0.7, 0.7);
+    aimBoneInAvatarSpace(_seatRefWorldQ, L.leg, L.foot, _seatPos, aimWeight);
+    _bikeEuler.set(footPitch, 0, 0);
+    _bikeQ.setFromEuler(_bikeEuler);
+    L.foot.quaternion.multiply(_bikeQ);
+  }
+
+  // ── Arms: hands solved onto the steered grips, elbows out/down ──
+  const headRelY = fit.headPoint.y - fit.seat.y;
+  const headRelZ = fit.headPoint.z - fit.seat.z;
+  const arms: Array<{
+    arm: typeof lArm; fore: typeof lFore; hand: typeof lHand; side: number;
+  }> = [
+    { arm: rArm, fore: rFore, hand: rHand, side: 1 },
+    { arm: lArm, fore: lFore, hand: lHand, side: -1 },
+  ];
+  _bikeEuler.set(-fit.torsoLean, 0, rollCounter);
+  _bikeQ.setFromEuler(_bikeEuler);
+  for (const A of arms) {
+    if (!A.arm || !A.fore || !A.hand) continue;
+    // Grip position rotated about the head-tube axis by the steering angle.
+    _bikeTmpC.set(A.side * fit.grip.x, fit.grip.y - fit.seat.y, fit.grip.z - fit.seat.z);
+    _bikeTmpD.set(0, headRelY, headRelZ);
+    _bikeTmpC.sub(_bikeTmpD).applyAxisAngle(fit.headAxis, -v.steerAngle).add(_bikeTmpD);
+    // Shoulder anchor (rest offset rotated by the torso pitch).
+    _bikeTmpB.set(A.side * 0.166, 0.484, -0.02).applyQuaternion(_bikeQ).add(hips.position);
+    solveKnee(_bikeTmpB, _bikeTmpC, 0.285, 0.252, { x: A.side * 0.5, y: -1, z: 0.35 }, _bikeKnee);
+    _seatPos.subVectors(_bikeKnee, _bikeTmpB).normalize();
+    aimBoneInAvatarSpace(_seatRefWorldQ, A.arm, A.fore, _seatPos, aimWeight);
+    _seatPos.subVectors(_bikeTmpC, _bikeKnee).normalize();
+    aimBoneInAvatarSpace(_seatRefWorldQ, A.fore, A.hand, _seatPos, aimWeight);
+    // Wrap the hand around the grip: point the fingers along the grip tube
+    // (inboard + forward toward the stem), rotating with the steering.
+    const handChild = A.hand.children[0];
+    if (handChild) {
+      _bikeTmpD.set(-A.side * 1, 0.08, -0.55)
+        .normalize()
+        .applyAxisAngle(fit.headAxis, -v.steerAngle);
+      aimBoneInAvatarSpace(_seatRefWorldQ, A.hand, handChild, _bikeTmpD, aimWeight);
+    }
+  }
+}
+
 /**
  * Cleanly sculpted, anatomically proportioned 3D human character (~1.82m tall):
  * tailored Miami resort linen blazer over coral tee, rolled forearm cuffs,
@@ -1372,6 +1583,15 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
   const restBoneQuats = new Map<string, THREE.Quaternion>();
   const savedHipsPos = new THREE.Vector3(0, 1.02, 0);
   let wasSeated = false;
+  // Bicycle mount/dismount blend state (pose weights + root transform snapshots)
+  let wasBike = false;
+  let bikeMountBlend = 0;
+  let bikeFitSnap: BikeFit | null = null;
+  let bikePoseSnap: Parameters<typeof applyCyclingPose>[3] | null = null;
+  const bikeSnapPos = new THREE.Vector3();
+  const bikeSnapQuat = new THREE.Quaternion();
+  const bikeSnapHipsPos = new THREE.Vector3();
+  const bikeHipsLerp = new THREE.Vector3();
 
   const attachGltfCharacter = (model: THREE.Object3D, animations: THREE.AnimationClip[]) => {
     if (body.parent) {
@@ -1422,7 +1642,8 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
       // updateMatrixWorld(true) alone leaves vehicleMesh.root 1 frame stale, making the driver stick out on turns.
       activeVehicleBodyGroup.updateWorldMatrix(true, false);
 
-      const seat = DRIVER_SEAT_OFFSETS[activeVehicle.config.modelKind] ?? DRIVER_SEAT_OFFSETS.ferrari;
+      const bikeFit = BIKE_FIT[activeVehicle.config.modelKind];
+      const seat = bikeFit ? bikeFit.seat : (DRIVER_SEAT_OFFSETS[activeVehicle.config.modelKind] ?? DRIVER_SEAT_OFFSETS.ferrari)!;
       _seatPos.set(seat.x, seat.y, seat.z).applyMatrix4(activeVehicleBodyGroup.matrixWorld);
       activeVehicleBodyGroup.getWorldQuaternion(_seatQuat);
 
@@ -1434,12 +1655,30 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
       gltfAvatarRoot.position.y = 0;
       root.updateWorldMatrix(true, true);
 
-      applySeatedDrivingPose(
-        gltfAvatarRoot,
-        restBoneQuats,
-        activeVehicle.steerAngle,
-        activeVehicle.config.modelKind === 'yardtruck',
-      );
+      if (bikeFit) {
+        bikeMountBlend = Math.min(1, bikeMountBlend + dt * 3.2);
+        applyCyclingPose(gltfAvatarRoot, restBoneQuats, bikeFit, activeVehicle, bikeMountBlend);
+        wasBike = true;
+        bikeFitSnap = bikeFit;
+        bikePoseSnap = {
+          crankAngle: activeVehicle.crankAngle,
+          crankOmega: 0,
+          steerAngle: activeVehicle.steerAngle,
+          pedaling: false,
+          bikeStandBlend: 1,
+          bikeStandSide: activeVehicle.bikeStandSide,
+          rollTilt: activeVehicle.rollTilt,
+        };
+      } else {
+        applySeatedDrivingPose(
+          gltfAvatarRoot,
+          restBoneQuats,
+          activeVehicle.steerAngle,
+          activeVehicle.config.modelKind === 'yardtruck',
+        );
+        wasBike = false;
+        bikeMountBlend = 0;
+      }
       wasSeated = true;
       return;
     }
@@ -1447,10 +1686,57 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
     // Restoring on-foot stance cleanly when exiting a car
     if (wasSeated && gltfAvatarRoot) {
       wasSeated = false;
+      if (wasBike && bikeFitSnap !== null) {
+        // Bicycle: snapshot the riding transform; the step-off blend below
+        // slides the rider down beside the bike over ~0.3 s.
+        bikeSnapPos.copy(root.position);
+        bikeSnapQuat.copy(root.quaternion);
+        const hipsBone = gltfAvatarRoot.getObjectByName('Hips');
+        if (hipsBone) bikeSnapHipsPos.copy(hipsBone.position);
+      } else {
+        gltfAvatarRoot.position.y = -0.92;
+        const hips = gltfAvatarRoot.getObjectByName('Hips');
+        if (hips) hips.position.copy(savedHipsPos);
+        root.rotation.set(0, -s.yaw, 0);
+        wasBike = false;
+      }
+    }
+
+    // Bicycle step-off blend: pelvis slides from saddle to standing anchor,
+    // feet settle to the ground, root eases from seat to the exit spot.
+    if (wasBike && bikeMountBlend > 0 && gltfAvatarRoot && bikeFitSnap && bikePoseSnap && s.koTimer <= 0 && s.hp > 0) {
+      bikeMountBlend = Math.max(0, bikeMountBlend - dt / 0.3);
+      const t = 1 - bikeMountBlend;
+      const ease = t * t * (3 - 2 * t);
+      root.visible = true;
+      contactShadow.visible = true;
+      _seatPos.set(s.x, s.y, s.z);
+      root.position.lerpVectors(bikeSnapPos, _seatPos, ease);
+      _seatQuat.setFromEuler(_bikeEuler.set(0, -s.yaw, 0));
+      root.quaternion.slerpQuaternions(bikeSnapQuat, _seatQuat, ease);
+      tumblePivot.position.set(0, 0, 0);
+      tumblePivot.rotation.set(0, 0, 0);
+      gltfAvatarRoot.position.y = -0.92 * ease;
+      bikeHipsLerp.lerpVectors(bikeSnapHipsPos, savedHipsPos, ease);
+      applyCyclingPose(
+        gltfAvatarRoot,
+        restBoneQuats,
+        bikeFitSnap,
+        bikePoseSnap,
+        bikeMountBlend,
+        bikeHipsLerp,
+        ease,
+      );
+      if (bikeMountBlend <= 0) wasBike = false;
+      return;
+    }
+    if (wasBike && gltfAvatarRoot) {
+      // KO interrupted the blend: snap cleanly to the standing restore state.
+      wasBike = false;
+      bikeMountBlend = 0;
       gltfAvatarRoot.position.y = -0.92;
-      const hips = gltfAvatarRoot.getObjectByName('Hips');
-      if (hips) hips.position.copy(savedHipsPos);
-      root.rotation.set(0, -s.yaw, 0);
+      const hipsBone = gltfAvatarRoot.getObjectByName('Hips');
+      if (hipsBone) hipsBone.position.copy(savedHipsPos);
     }
 
     root.visible = true;

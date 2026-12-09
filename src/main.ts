@@ -45,9 +45,11 @@ import {
   resolveVehiclePairCollisions,
   speedToMph,
   stepVehiclePhysics,
+  type VehicleConfig,
   type VehicleMeshHandles,
   type VehicleState,
 } from './entities/vehicle';
+import type { CarModelKind } from './world/assets';
 import { CameraController } from './systems/camera';
 import { healHealth } from './core/health';
 import {
@@ -331,9 +333,41 @@ async function bootstrap(): Promise<void> {
       `Yard Tractor ${idx + 1}`,
     ),
   );
-  const vehicles: VehicleState[] = [...DEFAULT_VEHICLES, ...vipLotConfigs, ...tractorConfigs].map(
-    createVehicleState,
+  // Rideable bicycles parked beside the city bike racks (+ a few bespoke spots).
+  const bikeKinds: CarModelKind[] = ['bike_cruiser', 'bike_road', 'bike_beach'];
+  const bikeConfigs: VehicleConfig[] = [];
+  const bikeSpots: Array<{ x: number; z: number; yaw: number }> = blueprint.bikeRacks
+    .filter((_, i) => i % 2 === 0)
+    .map((rack) => ({ x: rack.x, z: rack.z + 2.1, yaw: rack.yaw }));
+  bikeSpots.push(
+    { x: 152.5, z: 34, yaw: Math.PI * 0.5 },
+    { x: 152.5, z: 52, yaw: Math.PI * 0.5 },
+    { x: -352, z: 258, yaw: 0 },
+    { x: -608, z: 264, yaw: 0 },
   );
+  for (const spot of bikeSpots) {
+    if (DEFAULT_VEHICLES.length + vipLotConfigs.length + tractorConfigs.length + bikeConfigs.length >= 56) break;
+    if (isDeepWater(spot.x, spot.z)) continue;
+    const idx = bikeConfigs.length;
+    bikeConfigs.push(
+      createVehicleConfigForModel(
+        `bike-${idx + 1}`,
+        bikeKinds[idx % bikeKinds.length],
+        spot.x,
+        spot.z,
+        spot.yaw,
+        undefined,
+        undefined,
+        idx % 4,
+      ),
+    );
+  }
+  const vehicles: VehicleState[] = [
+    ...DEFAULT_VEHICLES,
+    ...vipLotConfigs,
+    ...tractorConfigs,
+    ...bikeConfigs,
+  ].map(createVehicleState);
   const vehicleMeshes = new Map<string, VehicleMeshHandles>();
   for (const v of vehicles) {
     vehicleMeshes.set(v.id, createVehicleMesh(v, scene));
@@ -2622,9 +2656,17 @@ async function bootstrap(): Promise<void> {
     } else if (!activeVehicle && nearbyCar) {
       promptText = nearbyCar.vehicle.wrecked
         ? `Repair ${nearbyCar.vehicle.name} (${cash >= 100 ? '$100' : 'Free'})`
-        : `Enter ${nearbyCar.vehicle.name}`;
-    } else if (activeVehicle && Math.abs(activeVehicle.speed) < 3.5) {
-      promptText = `Exit ${activeVehicle.name} (On Foot)`;
+        : nearbyCar.vehicle.style === 'bicycle'
+          ? `Ride ${nearbyCar.vehicle.name}`
+          : `Enter ${nearbyCar.vehicle.name}`;
+    } else if (
+      activeVehicle &&
+      Math.abs(activeVehicle.speed) < (activeVehicle.style === 'bicycle' ? 1.2 : 3.5)
+    ) {
+      promptText =
+        activeVehicle.style === 'bicycle'
+          ? `Dismount ${activeVehicle.name}`
+          : `Exit ${activeVehicle.name} (On Foot)`;
     }
 
     if (snap.interactPressed && !interactConsumed && player.koTimer <= 0) {
@@ -2762,7 +2804,8 @@ async function bootstrap(): Promise<void> {
         lastTriangles = renderer.info.render.triangles;
         return;
       } else if (activeVehicle) {
-        if (Math.abs(activeVehicle.speed) < 10) {
+        const exitSpeedLimit = activeVehicle.style === 'bicycle' ? 1.2 : 10;
+        if (Math.abs(activeVehicle.speed) < exitSpeedLimit) {
           const exitPos = computeSafeExitPosition(activeVehicle, blueprint.colliders);
           player.vehicleId = null;
           player.x = exitPos.x;
@@ -2828,7 +2871,8 @@ async function bootstrap(): Promise<void> {
         relocateTrafficCarAway(tc, blueprint.trafficNodes, player.x, player.z);
 
         // Keep at most 12 dynamically commandeered street cars alive so memory/draws stay bounded
-        const baseFleetCount = DEFAULT_VEHICLES.length + vipLotConfigs.length + tractorConfigs.length;
+        const baseFleetCount =
+          DEFAULT_VEHICLES.length + vipLotConfigs.length + tractorConfigs.length + bikeConfigs.length;
         if (vehicles.length > baseFleetCount + 12) {
           const evictIdx = vehicles.findIndex(
             (v, idx) => idx >= baseFleetCount && v.id !== promoted.id && distXZ(v.x, v.z, player.x, player.z) > 60,
@@ -2884,7 +2928,9 @@ async function bootstrap(): Promise<void> {
         stepVehiclePhysics(
           v,
           {
-            throttle: snap.forward,
+            // Sprint key = stand on the pedals: harder effort on a bicycle.
+            throttle:
+              v.style === 'bicycle' && snap.sprint ? snap.forward * 1.4 : snap.forward,
             steer: snap.right,
             handbrake: snap.handbrakeOrJump,
           },
@@ -3441,7 +3487,7 @@ async function bootstrap(): Promise<void> {
       dt,
       activeVehicle,
       activeBodyGroup,
-      cameraCtrl.mode === 'hood',
+      cameraCtrl.mode === 'hood' && activeVehicle?.style !== 'bicycle',
     );
     trafficMeshes.syncFromState(trafficCars, skyRes.nightFactor, player.x, player.z, elapsed);
     pedestrianMeshes.syncFromState(pedestrians, dt, player.x, player.z, ragdollWorld);
@@ -3474,7 +3520,13 @@ async function bootstrap(): Promise<void> {
       camera.lookAt(inspectOverride.tx, inspectOverride.ty, inspectOverride.tz);
     }
 
-    if (activeVehicle) {
+    if (activeVehicle && activeVehicle.style === 'bicycle') {
+      // Bicycles have no engine: silence the drivetrain (cadence lives on the HUD).
+      sound.updateDriving(false, 0, 0, 0, false);
+      lastPlayerStepIdx = Math.floor(player.walkPhase / Math.PI);
+      wasPlayerGrounded = true;
+      prevPlayerVy = 0;
+    } else if (activeVehicle) {
       const driftAmt = activeVehicle.drifting ? clamp(Math.abs(activeVehicle.lateralSpeed) / 10, 0.25, 1) : 0;
       if (activeVehicle.lastShiftKind !== 'none') {
         sound.playGearShift(activeVehicle.config.engineSound, activeVehicle.lastShiftKind);

@@ -38,7 +38,10 @@ export const PAINT_FINISHES: PaintFinish[] = [
 ];
 
 /** Exact measured cockpit driver-seat Hips anchor (local to vehicle bodyGroup) for every 3D car model */
-export const DRIVER_SEAT_OFFSETS: Record<CarModelKind, { x: number; y: number; z: number }> = {
+// Car/truck seat anchors. Bicycles are intentionally absent: riders use the
+// dedicated BIKE_FIT anchors in player.ts (this record also drives the
+// car-cockpit seat-pose test loop, which is car-specific).
+export const DRIVER_SEAT_OFFSETS: Partial<Record<CarModelKind, { x: number; y: number; z: number }>> = {
   ferrari: { x: -0.34, y: 0.32, z: 0.14 },
   spyder: { x: -0.35, y: 0.42, z: 0.08 },
   gt: { x: -0.35, y: 0.36, z: -0.04 },
@@ -51,7 +54,14 @@ export const DRIVER_SEAT_OFFSETS: Record<CarModelKind, { x: number; y: number; z
   yardtruck: { x: -0.38, y: 1.61, z: -1.72 },
 };
 
-export type VehicleBodyStyle = 'supercar' | 'sedan' | 'spyder' | 'coupe';
+export type VehicleBodyStyle = 'supercar' | 'sedan' | 'spyder' | 'coupe' | 'bicycle';
+
+/** Bicycle head-tube steering axes (three.js space: up + slightly rearward). */
+export const BIKE_HEAD_AXIS: Partial<Record<CarModelKind, THREE.Vector3>> = {
+  bike_cruiser: new THREE.Vector3(0, Math.cos(0.349), Math.sin(0.349)),
+  bike_road: new THREE.Vector3(0, Math.cos(0.279), Math.sin(0.279)),
+  bike_beach: new THREE.Vector3(0, Math.cos(0.419), Math.sin(0.419)),
+};
 
 export type EngineSoundProfile =
   | 'exotic-v12'
@@ -87,6 +97,9 @@ export interface VehicleConfig {
   torqueProfile: TorqueProfile;
   engineSound: EngineSoundProfile;
   maxHp: number;
+  /** Collision footprint half-extents (meters); cars default to 1.06 x 2.28 in physics. */
+  halfWidth?: number;
+  halfLength?: number;
 }
 
 interface ModelPerfPreset {
@@ -103,6 +116,8 @@ interface ModelPerfPreset {
   shiftDuration: number;
   torqueProfile: TorqueProfile;
   engineSound: EngineSoundProfile;
+  halfWidth?: number;
+  halfLength?: number;
 }
 
 export const MODEL_SPEC_TABLE: Record<CarModelKind, ModelPerfPreset> = {
@@ -234,6 +249,58 @@ export const MODEL_SPEC_TABLE: Record<CarModelKind, ModelPerfPreset> = {
     shiftDuration: 0.3,
     torqueProfile: 'low-end',
     engineSound: 'heavy-v8',
+    halfWidth: 1.25,
+    halfLength: 2.9,
+  },
+  // Rideable bicycles (human-powered; 'ev' curve reused as a single-speed
+  // pedal-power curve, audio silenced for bikes in main.ts).
+  bike_cruiser: {
+    name: 'Miami Cruiser',
+    style: 'bicycle',
+    maxSpeed: 8.5,
+    accel: 2.6,
+    brakeDecel: 10,
+    turnRate: 2.0,
+    grip: 14,
+    driftBias: 1,
+    mass: 18,
+    numGears: 1,
+    shiftDuration: 0,
+    torqueProfile: 'ev',
+    engineSound: 'electric-ev',
+    halfWidth: 0.30, halfLength: 0.92,
+  },
+  bike_road: {
+    name: 'Biscayne Road Bike',
+    style: 'bicycle',
+    maxSpeed: 12.5,
+    accel: 3.2,
+    brakeDecel: 11,
+    turnRate: 2.4,
+    grip: 14,
+    driftBias: 1,
+    mass: 11,
+    numGears: 1,
+    shiftDuration: 0,
+    torqueProfile: 'ev',
+    engineSound: 'electric-ev',
+    halfWidth: 0.30, halfLength: 0.92,
+  },
+  bike_beach: {
+    name: 'Key Sol Beach Cruiser',
+    style: 'bicycle',
+    maxSpeed: 9.5,
+    accel: 2.4,
+    brakeDecel: 10,
+    turnRate: 1.9,
+    grip: 14,
+    driftBias: 1,
+    mass: 20,
+    numGears: 1,
+    shiftDuration: 0,
+    torqueProfile: 'ev',
+    engineSound: 'electric-ev',
+    halfWidth: 0.30, halfLength: 0.92,
   },
   // Heavy luxury V8 SUV: 2.35-ton ramming tank, deep bassy rumble, ~105 mph top speed
   suv: {
@@ -290,6 +357,8 @@ export function createVehicleConfigForModel(
     torqueProfile: spec.torqueProfile,
     engineSound: spec.engineSound,
     maxHp: VEHICLE_MAX_HP_TABLE[modelKind],
+    halfWidth: spec.halfWidth,
+    halfLength: spec.halfLength,
   };
 }
 
@@ -357,6 +426,16 @@ export interface VehicleState {
   maxHp: number;
   wrecked: boolean;
   config: VehicleConfig;
+  /** Collision footprint half-extents (undefined = car defaults in physics). */
+  halfWidth?: number;
+  halfLength?: number;
+  /** Bicycle drivetrain state (radians / rad-per-sec); unused by cars. */
+  crankAngle: number;
+  crankOmega: number;
+  pedaling: boolean;
+  /** Which foot is down at a standstill (+1 right, -1 left) and 0..1 blend toward it. */
+  bikeStandSide: number;
+  bikeStandBlend: number;
 }
 
 export function computeGroundSlopeTilt(
@@ -424,6 +503,13 @@ export function createVehicleState(cfg: VehicleConfig): VehicleState {
     maxHp: cfg.maxHp,
     wrecked: false,
     config: cfg,
+    halfWidth: cfg.halfWidth,
+    halfLength: cfg.halfLength,
+    crankAngle: 0,
+    crankOmega: 0,
+    pedaling: false,
+    bikeStandSide: 1,
+    bikeStandBlend: cfg.style === 'bicycle' ? 1 : 0,
   };
 }
 
@@ -462,10 +548,13 @@ export function stepVehiclePhysics(
   const prevForward = forwardSpeed;
 
   const isSportRwd = v.style === 'supercar' || v.style === 'coupe' || v.style === 'spyder';
+  const isBike = v.style === 'bicycle';
   const absSpeed = Math.abs(forwardSpeed);
 
   // Speed-sensitive steering angle (tight low-speed lock, stable high-speed precision)
-  const maxSteerAngle = lerp(0.54, 0.24, clamp(absSpeed / v.config.maxSpeed, 0, 1));
+  const maxSteerAngle = isBike
+    ? lerp(0.52, 0.3, clamp(absSpeed / v.config.maxSpeed, 0, 1))
+    : lerp(0.54, 0.24, clamp(absSpeed / v.config.maxSpeed, 0, 1));
   const targetSteer = input.steer * maxSteerAngle;
   v.steerAngle = lerp(v.steerAngle, targetSteer, clamp(safeDt * 12, 0, 1));
 
@@ -522,6 +611,8 @@ export function stepVehiclePhysics(
     }
 
     forwardSpeed = clamp(forwardSpeed, -17, v.config.maxSpeed);
+    // Bicycles never reverse-pedal: negative throttle is brake-only.
+    if (isBike && forwardSpeed < 0) forwardSpeed = 0;
 
     // 2. Dynamic yaw rotational inertia & per-car tire slip/drift personality!
     const dirSign = forwardSpeed >= -0.1 ? 1 : -1;
@@ -711,14 +802,18 @@ export function stepVehiclePhysics(
   const suspK = 68;
   const suspDamp = 9.5;
   v.suspVel += (-suspK * v.suspOffset - suspDamp * v.suspVel) * safeDt;
-  v.suspOffset = clamp(v.suspOffset + v.suspVel * safeDt, -0.18, 0.16);
+  v.suspOffset = clamp(
+    v.suspOffset + v.suspVel * safeDt,
+    isBike ? -0.035 : -0.18,
+    isBike ? 0.035 : 0.16,
+  );
 
   const curFwd = forwardFromYaw(v.yaw);
   const curRight = rightFromYaw(v.yaw);
   v.speed = v.vx * curFwd.x + v.vz * curFwd.z;
   v.lateralSpeed = v.vx * curRight.x + v.vz * curRight.z;
   v.odometerMeters += horizMoved;
-  v.wheelSpin += (v.speed / 0.37) * safeDt;
+  v.wheelSpin += (v.speed / (isBike ? 0.34 : 0.37)) * safeDt;
 
   // 6. Real Multi-Gear Transmission & RPM Simulation (upshift RPM drop + downshift rev-match blip!)
   const numGears = v.config.numGears;
@@ -790,22 +885,75 @@ export function stepVehiclePhysics(
   }
 
   // Right-hand rule around +X with nose at -Z: +pitch lifts nose (uphill + rear squat), -pitch dips nose (downhill + brake dive)
-  const targetPitch = v.grounded
-    ? clamp(groundPitch + accelInstant * 0.0034 * softness, -0.28, 0.28)
-    : clamp(v.vy * 0.024, -0.22, 0.22);
+  const targetPitch = isBike
+    ? v.grounded
+      ? clamp(groundPitch, -0.3, 0.3)
+      : clamp(v.vy * 0.024, -0.22, 0.22)
+    : v.grounded
+      ? clamp(groundPitch + accelInstant * 0.0034 * softness, -0.28, 0.28)
+      : clamp(v.vy * 0.024, -0.22, 0.22);
   // Right-hand rule around +Z: +roll lifts +X (right side) & lowers -X (left side); turning right (+yawRate) leans left (-X down -> +rollTilt)
   const lateralG = v.grounded ? v.yawRate * v.speed * 0.012 + v.lateralSpeed * 0.008 : 0;
-  const targetRoll = clamp(groundRoll + lateralG * 0.38 * softness, -0.26, 0.26);
+  // Bicycles lean INTO the turn (classic tan(lean) = v*yawRate/g balance),
+  // blending to a parked standstill lean on the down-foot side when stopped.
+  const bikeLean = isBike
+    ? clamp(-Math.atan2(v.yawRate * Math.abs(v.speed), 9.81), -0.62, 0.62)
+    : 0;
+  const bikeStandRoll = -0.2 * v.bikeStandSide;
+  const targetRoll = isBike
+    ? v.wrecked
+      ? -1.25 * v.bikeStandSide // wrecked frame goes down on its side
+      : groundRoll * 0.5 + bikeLean * (1 - v.bikeStandBlend) + bikeStandRoll * v.bikeStandBlend
+    : clamp(groundRoll + lateralG * 0.38 * softness, -0.26, 0.26);
 
   const pitchK = 54;
   const pitchDamp = 8.2;
   v.pitchVel += (pitchK * (targetPitch - v.pitchTilt) - pitchDamp * v.pitchVel) * safeDt;
   v.pitchTilt = clamp(v.pitchTilt + v.pitchVel * safeDt, -0.3, 0.3);
 
-  const rollK = 50;
-  const rollDamp = 7.8;
+  const rollK = isBike ? 110 : 50;
+  const rollDamp = isBike ? 16 : 7.8;
   v.rollVel += (rollK * (targetRoll - v.rollTilt) - rollDamp * v.rollVel) * safeDt;
-  v.rollTilt = clamp(v.rollTilt + v.rollVel * safeDt, -0.28, 0.28);
+  v.rollTilt = clamp(v.rollTilt + v.rollVel * safeDt, isBike ? -0.68 : -0.28, isBike ? 0.68 : 0.28);
+
+  // ── Bicycle drivetrain: cadence follows road speed through the gear ratio
+  //    while pedaling; freewheels to rest on the cranks when coasting, and
+  //    eases the cranks level at a standstill so a foot can go down. ──
+  if (isBike) {
+    v.drifting = false;
+    const gearRatio =
+      v.config.modelKind === 'bike_road' ? 3.1 : v.config.modelKind === 'bike_beach' ? 2.2 : 2.45;
+    v.pedaling = input.throttle > 0.05 && v.grounded;
+    if (Math.abs(input.steer) > 0.25 && Math.abs(v.speed) < 1.2) {
+      v.bikeStandSide = input.steer > 0 ? 1 : -1;
+    }
+    const standTarget = Math.abs(v.speed) < 0.6 && !v.pedaling ? 1 : 0;
+    v.bikeStandBlend = clamp(
+      v.bikeStandBlend + (standTarget > v.bikeStandBlend ? 1 : -1) * safeDt * 3.2,
+      standTarget > v.bikeStandBlend ? v.bikeStandBlend : 0,
+      standTarget > v.bikeStandBlend ? 1 : v.bikeStandBlend,
+    );
+    if (v.pedaling) {
+      const targetOmega = v.speed > 0.3
+        ? clamp(v.speed / (0.34 * gearRatio), 0, 10.5)
+        : 7.0;
+      v.crankOmega += clamp(targetOmega - v.crankOmega, -9 * safeDt, 9 * safeDt);
+    } else {
+      v.crankOmega *= Math.exp(-2.8 * safeDt);
+      if (Math.abs(v.crankOmega) < 0.02) v.crankOmega = 0;
+    }
+    v.crankAngle = (v.crankAngle + v.crankOmega * safeDt) % (Math.PI * 2);
+    if (v.bikeStandBlend > 0.5 && Math.abs(v.speed) < 0.6) {
+      // Ease cranks to the nearest level position (pedals horizontal).
+      const level = Math.round(v.crankAngle / Math.PI) * Math.PI;
+      let diff = level - v.crankAngle;
+      if (diff > Math.PI) diff -= Math.PI * 2;
+      if (diff < -Math.PI) diff += Math.PI * 2;
+      v.crankAngle += diff * clamp(safeDt * 5, 0, 1);
+    }
+    // HUD bar reads cadence for bikes (gear text shows rpm in formatVehicleGear).
+    v.rpm = clamp(v.crankOmega / 10.5, 0, 1);
+  }
 }
 
 /**
@@ -859,6 +1007,8 @@ export function computeGear(speedMetersPerSec: number): string {
 }
 
 export function formatVehicleGear(v: VehicleState): string {
+  // Bicycles have no gearbox: the HUD gear readout shows pedal cadence (rpm).
+  if (v.style === 'bicycle') return `${Math.round(v.crankOmega * 9.5493)}`;
   if (v.gear < 0) return 'R';
   if (v.gear === 0) return 'N';
   if (v.config.numGears <= 1) return 'D';
@@ -1080,6 +1230,7 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
   );
   shadowPlane.rotation.x = -Math.PI * 0.5;
   shadowPlane.position.y = 0.045;
+  if (state.style === 'bicycle') shadowPlane.scale.set(0.32, 0.42, 1);
   bodyGroup.add(shadowPlane);
 
   // 1. TRUE 3D MULTI-STATION LOFTED CURVED AUTOMOTIVE SHELL!
@@ -1296,6 +1447,8 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
   const frontWheelPivots: THREE.Object3D[] = [];
   const proceduralWheelPivots: THREE.Object3D[] = [];
   let gltfWheelBaseRotX = 0;
+  let bikeSteer: THREE.Object3D | null = null;
+  let bikeCrank: THREE.Object3D | null = null;
 
   for (const wp of wheelPositions) {
     const pivot = new THREE.Group();
@@ -1498,6 +1651,15 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
     for (const w of wheelMeshes) {
       w.rotation.x = gltfWheelBaseRotX - s.wheelSpin;
     }
+    if (s.style === 'bicycle') {
+      if (bikeSteer) {
+        bikeSteer.quaternion.setFromAxisAngle(
+          BIKE_HEAD_AXIS[s.config.modelKind] ?? BIKE_HEAD_AXIS.bike_cruiser!,
+          -s.steerAngle,
+        );
+      }
+      if (bikeCrank) bikeCrank.rotation.x = s.crankAngle;
+    }
 
     const duskFade = Math.max(0, Math.min(1, (nightFactor - 0.28) / 0.45));
     headlightMaterial.emissiveIntensity = !s.wrecked && s.headlightsOn ? 0.55 + duskFade * 1.25 : 0.08;
@@ -1530,20 +1692,22 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
       glassMat.needsUpdate = true;
     }
 
-    for (const sp of headGlowSprites) {
-      sp.visible = !s.wrecked && s.headlightsOn && duskFade > 0.05;
-      sp.material.opacity = duskFade * 0.26;
-    }
-    for (const sp of tailGlowSprites) {
-      sp.visible = !s.wrecked && (s.braking || duskFade > 0.05);
-      sp.material.opacity = s.braking ? 0.32 : duskFade * 0.18;
-      const sc = s.braking ? 0.64 : 0.48;
-      sp.scale.set(sc, sc * 0.66, 1);
+    if (s.style !== 'bicycle') {
+      for (const sp of headGlowSprites) {
+        sp.visible = !s.wrecked && s.headlightsOn && duskFade > 0.05;
+        sp.material.opacity = duskFade * 0.26;
+      }
+      for (const sp of tailGlowSprites) {
+        sp.visible = !s.wrecked && (s.braking || duskFade > 0.05);
+        sp.material.opacity = s.braking ? 0.32 : duskFade * 0.18;
+        const sc = s.braking ? 0.64 : 0.48;
+        sp.scale.set(sc, sc * 0.66, 1);
+      }
     }
 
     // Engine damage / wreck hood smoke
     const hpRatio = s.maxHp > 0 ? s.hp / s.maxHp : 1;
-    if ((s.wrecked || hpRatio <= 0.6) && gfxParticlesEnabled) {
+    if (s.style !== 'bicycle' && (s.wrecked || hpRatio <= 0.6) && gfxParticlesEnabled) {
       damageSmokeTimer += dt;
       const interval = s.wrecked ? 0.08 : hpRatio <= 0.3 ? 0.11 : 0.2;
       if (damageSmokeTimer >= interval) {
@@ -1740,6 +1904,20 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
         }
         wheelMeshes.push(wheelObj);
       }
+    }
+
+    // Bicycles: wire the steer/crank/wheel pivots and hide the car glow halos
+    // (their fixed car-body positions would float around a bike frame).
+    if (state.style === 'bicycle') {
+      gltfWheelBaseRotX = 0;
+      const wheelF = carRoot.getObjectByName('WheelFront');
+      const wheelR = carRoot.getObjectByName('WheelRear');
+      if (wheelF) wheelMeshes.push(wheelF);
+      if (wheelR) wheelMeshes.push(wheelR);
+      bikeSteer = carRoot.getObjectByName('Steer') ?? null;
+      bikeCrank = carRoot.getObjectByName('Crank') ?? null;
+      for (const sp of headGlowSprites) sp.visible = false;
+      for (const sp of tailGlowSprites) sp.visible = false;
     }
 
     bodyGroup.add(carRoot);

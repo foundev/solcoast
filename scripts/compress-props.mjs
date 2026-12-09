@@ -52,7 +52,7 @@ for (const file of targets) {
   // node hierarchy — flatten()+join() would bake/remove the pivots the game
   // animates (wheel spin, steering, cranks). Treat them like rigged characters.
   const nodeNames = doc.getRoot().listNodes().map((n) => (n.getName() ?? '').toLowerCase());
-  const isArticulated = nodeNames.some((n) => /^(wheel_|steer$|steer_|crank$|crank_)/.test(n));
+  const isArticulated = nodeNames.some((n) => /^(wheelfront|wheelrear|steer$|crank$)/.test(n));
   if (isSkinned || isArticulated) {
     // Preserve bone hierarchy and skin bindings intact on rigged character GLBs
     await doc.transform(

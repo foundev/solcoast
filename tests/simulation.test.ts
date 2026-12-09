@@ -117,6 +117,61 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     expect(car.drifting).toBe(true);
   });
 
+  it('pedals bicycles with synced cadence, lean-into-turns, no reverse, and standstill foot-down lean', () => {
+    const bike = createVehicleState(
+      createVehicleConfigForModel('test-bike', 'bike_cruiser', 140, 80, 0),
+    );
+    expect(bike.halfWidth).toBe(0.3);
+    expect(bike.halfLength).toBe(0.92);
+
+    // Pedal hard for 3 s: speed builds, cranks follow road speed, never negative.
+    let minSpeed = Infinity;
+    for (let i = 0; i < 180; i++) {
+      stepVehiclePhysics(bike, { throttle: 1, steer: 0, handbrake: false }, 1 / 60, blueprint.colliders);
+      minSpeed = Math.min(minSpeed, bike.speed);
+    }
+    expect(minSpeed).toBeGreaterThanOrEqual(0);
+    expect(bike.speed).toBeGreaterThan(5);
+    expect(bike.pedaling).toBe(true);
+    expect(bike.crankOmega).toBeGreaterThan(3);
+    expect(bike.crankAngle).toBeGreaterThan(2); // &gt; 1/3 turn sustained
+    expect(Number.parseInt(formatVehicleGear(bike), 10)).toBeGreaterThan(30); // cadence rpm
+
+    // Lean into a right turn at speed (negative roll = right side down).
+    for (let i = 0; i < 30; i++) {
+      stepVehiclePhysics(bike, { throttle: 0.6, steer: 1, handbrake: false }, 1 / 60, blueprint.colliders);
+    }
+    expect(bike.rollTilt).toBeLessThan(-0.05);
+    expect(bike.drifting).toBe(false);
+
+    // Coast: cranks freewheel down while the bike keeps rolling.
+    const speedBeforeCoast = bike.speed;
+    for (let i = 0; i < 60; i++) {
+      stepVehiclePhysics(bike, { throttle: 0, steer: 0, handbrake: false }, 1 / 60, blueprint.colliders);
+    }
+    expect(bike.crankOmega).toBeLessThan(1.5);
+    expect(bike.speed).toBeGreaterThan(1);
+
+    // Brake to a stop with reverse throttle: never rolls backward.
+    for (let i = 0; i < 300 && bike.speed > 0.02; i++) {
+      stepVehiclePhysics(bike, { throttle: -1, steer: 0, handbrake: false }, 1 / 60, blueprint.colliders);
+      expect(bike.speed).toBeGreaterThanOrEqual(-0.001);
+    }
+    expect(bike.speed).toBeLessThan(0.05);
+    const stopX = bike.x;
+    const stopZ = bike.z;
+    for (let i = 0; i < 60; i++) {
+      stepVehiclePhysics(bike, { throttle: -1, steer: 0, handbrake: false }, 1 / 60, blueprint.colliders);
+    }
+    expect(Math.abs(bike.x - stopX)).toBeLessThan(0.15);
+    expect(Math.abs(bike.z - stopZ)).toBeLessThan(0.15);
+
+    // Standstill: foot-down blend engages and the bike rests leaned on that side.
+    expect(bike.bikeStandBlend).toBeGreaterThan(0.9);
+    expect(bike.rollTilt).toBeLessThan(-0.1);
+    expect(speedBeforeCoast).toBeGreaterThan(bike.speed);
+  });
+
   it('prevents vehicles from driving off into deep ocean water', () => {
     const car = createVehicleState(DEFAULT_VEHICLES[0]);
     car.x = 205;
@@ -1377,11 +1432,11 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     expect(detectInteriorFootstepSurface('wood')).toBe('wood');
   });
 
-  it('gives all 9 vehicle models distinct performance/sound profiles and simulates real upshifting & downshifting', () => {
+  it('gives all 12 vehicle models distinct performance/sound profiles and simulates real upshifting & downshifting', () => {
     const models = Object.values(MODEL_SPEC_TABLE);
-    expect(models.length).toBe(9); // 8 cars + Port Sol yard tractor
+    expect(models.length).toBe(12); // 8 cars + yard tractor + 3 bicycles
     // The 8 car classes each have a distinct PeriodicWave engine voicing;
-    // the yard tractor deliberately shares the SUV's heavy-V8 diesel voice.
+    // the yard tractor shares the SUV's heavy-V8 voice, bicycles are silent.
     expect(new Set(models.map((m) => m.engineSound)).size).toBe(8);
     for (const m of models) {
       const voicing = ENGINE_SYNTH_PROFILES[m.engineSound];
@@ -1496,7 +1551,7 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
       const refRoot = vehicleRoot.clone(true);
       refRoot.updateMatrixWorld(true);
       const refBody = refRoot.children[0];
-      const seat = DRIVER_SEAT_OFFSETS[car.config.modelKind];
+      const seat = DRIVER_SEAT_OFFSETS[car.config.modelKind]!;
       const expectedPos = new THREE.Vector3(seat.x, seat.y, seat.z).applyMatrix4(refBody.matrixWorld);
       const expectedQuat = refBody.getWorldQuaternion(new THREE.Quaternion());
 
@@ -1516,6 +1571,11 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
         taxi: 1.8,
         suv: 1.82,
         yardtruck: 3.16,
+        // Bicycles have no cabin; entries satisfy the Record type (loop below
+        // only iterates kinds present in DRIVER_SEAT_OFFSETS, i.e. cars/truck).
+        bike_cruiser: 1.6,
+        bike_road: 1.55,
+        bike_beach: 1.58,
       };
       const invBody = new THREE.Matrix4();
       const localBone = new THREE.Vector3();

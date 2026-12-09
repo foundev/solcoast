@@ -14,6 +14,9 @@ export const VEHICLE_MAX_HP_TABLE: Record<CarModelKind, number> = {
   taxi: 165,
   suv: 240,
   yardtruck: 340,
+  bike_cruiser: 90,
+  bike_road: 110,
+  bike_beach: 95,
 };
 
 export const BOAT_MAX_HP_TABLE: Record<BoatModelKind, number> = {

@@ -69,6 +69,7 @@ export class HudController {
   private readonly vehicleBadgeEl = document.getElementById('vehicle-badge')!;
   private readonly speedValEl = document.getElementById('speed-value')!;
   private readonly gearValEl = document.getElementById('gear-value')!;
+  private readonly gearLabelEl = document.getElementById('gear-label');
   private readonly rpmFillEl = document.getElementById('rpm-bar-fill')!;
   private readonly vehHpFillEl = document.getElementById('veh-hp-bar-fill')!;
   private readonly vehHpValueEl = document.getElementById('veh-hp-value')!;
@@ -729,6 +730,9 @@ export class HudController {
       this.setText(this.vehicleNameEl, activeVehicle.name.toUpperCase());
       this.setText(this.speedValEl, String(mph));
       this.setText(this.gearValEl, formatVehicleGear(activeVehicle));
+      if (this.gearLabelEl) {
+        this.setText(this.gearLabelEl, activeVehicle.style === 'bicycle' ? 'CADENCE' : 'GEAR');
+      }
       this.setHidden(this.vehicleBadgeEl, !activeVehicle.drifting);
       const rpmPct = Math.round(6 + Math.min(1, Math.max(0, activeVehicle.rpm)) * 94);
       if (rpmPct !== this.lastRpmPct) {
