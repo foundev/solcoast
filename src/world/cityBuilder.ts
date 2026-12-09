@@ -5,9 +5,11 @@ import type { OceanQuality, ReflectionsQuality, ShadowQuality } from '../systems
 import type {
   BuildingKitKind,
   CarModelKind,
+  ClonedPerson,
   InteriorPropKind,
   InteriorTextureMap,
   LoadedGameAssets,
+  NpcUniformKind,
 } from './assets';
 import { AIRPORT_LANDMARK_BUILDING_IDS, buildAirportScene } from './airportBuilder';
 import {
@@ -102,6 +104,10 @@ export interface CitySceneHandles {
   attachGltfFountains: (propsMap: Map<InteriorPropKind, THREE.Group>) => void;
   attachShowcaseBuildings: (propsMap: Map<InteriorPropKind, THREE.Group>) => void;
   attachWorldProps: (propsMap: Map<InteriorPropKind, THREE.Group>) => void;
+  attachAirportActivity: (
+    cloneCar: (kind: CarModelKind) => THREE.Group | null,
+    clonePedestrian: (variantIndex?: number, uniform?: NpcUniformKind) => ClonedPerson | null,
+  ) => void;
   attachParkedLotCars: (cloneCar: (kind: CarModelKind) => THREE.Group | null) => void;
   applyShowcaseTextures: (texMap: InteriorTextureMap) => void;
   setActiveInteriorBuilding: (interiorId: string | null) => void;
@@ -4396,6 +4402,13 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   lotGroup.add(parkedLotCarsRoot);
   root.add(lotGroup);
 
+  const attachAirportActivity = (
+    cloneCar: (kind: CarModelKind) => THREE.Group | null,
+    clonePedestrian: (variantIndex?: number, uniform?: NpcUniformKind) => ClonedPerson | null,
+  ) => {
+    airportHandles.attachActivity(cloneCar, clonePedestrian);
+  };
+
   const attachParkedLotCars = (_cloneCar: (kind: CarModelKind) => THREE.Group | null) => {
     // All 7 Club Neon VIP Parking Lot cars are now spawned as real drivable VehicleStates in main.ts!
   };
@@ -4425,6 +4438,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     attachGltfFountains,
     attachShowcaseBuildings,
     attachWorldProps,
+    attachAirportActivity,
     attachParkedLotCars,
     applyShowcaseTextures,
     setActiveInteriorBuilding,

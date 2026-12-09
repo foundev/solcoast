@@ -202,38 +202,38 @@ export const AIRFIELD_LAYOUT = {
   commercialGates: [
     {
       gateLabel: 'A1',
-      jetbridgeX: -846.0,
-      jetbridgeZ: -524.0,
-      airlinerX: -883.0,
-      airlinerZ: -521.3,
+      jetbridgeX: -850.0,
+      jetbridgeZ: -528.0,
+      airlinerX: -887.0,
+      airlinerZ: -525.3,
       scale: 1.0,
       halfW: 21.0,
       halfD: 21.5,
-      tugX: -855.5,
-      tugZ: -521.3,
+      tugX: -859.5,
+      tugZ: -525.3,
     },
     {
       gateLabel: 'A2',
-      jetbridgeX: -846.0,
-      jetbridgeZ: -480.0,
-      airlinerX: -879.0,
-      airlinerZ: -478.0,
+      jetbridgeX: -850.0,
+      jetbridgeZ: -484.0,
+      airlinerX: -883.0,
+      airlinerZ: -482.0,
       scale: 0.74,
       halfW: 15.8,
       halfD: 16.0,
-      tugX: -857.0,
-      tugZ: -478.0,
+      tugX: -861.0,
+      tugZ: -482.0,
     },
     {
       gateLabel: 'B1',
-      jetbridgeX: -846.0,
+      jetbridgeX: -850.0,
       jetbridgeZ: -436.0,
-      airlinerX: -883.0,
+      airlinerX: -887.0,
       airlinerZ: -433.3,
       scale: 1.0,
       halfW: 21.0,
       halfD: 21.5,
-      tugX: -855.5,
+      tugX: -859.5,
       tugZ: -433.3,
     },
   ] as readonly {
@@ -1956,12 +1956,12 @@ export function createCityBlueprint(): CityBlueprint {
   const gymMainCol: AABB = { minX: 112.0, maxX: 122.0, minZ: 105.0, maxZ: 125.0, minY: 0, maxY: 5.8 };
   const studioMainCol: AABB = { minX: 276.0, maxX: 286.0, minZ: -415.0, maxZ: -395.0, minY: STARLIGHT_KEY_BOUNDS.baseY, maxY: STARLIGHT_KEY_BOUNDS.baseY + 6.2 };
   const hangarMainCol: AABB = { minX: -812.0, maxX: -802.0, minZ: -390.0, maxZ: -370.0, minY: AIRFIELD_BOUNDS.baseY, maxY: AIRFIELD_BOUNDS.baseY + 6.4 };
-  // Sol Coast International Terminal (2-floor 104m x 60m walkable mega-terminal; storefront wallX = -786.0 facing +X!)
+  // Sol Coast International Terminal (2-floor 124m x 64m walkable mega-terminal; storefront wallX = -786.0 facing +X!)
   const airportTerminalMainCol: AABB = {
     minX: -808.0,
     maxX: -786.0,
-    minZ: -516.0,
-    maxZ: -428.0,
+    minZ: -542.0,
+    maxZ: -418.0,
     minY: AIRFIELD_BOUNDS.baseY,
     maxY: AIRFIELD_BOUNDS.baseY + 11.4,
   };
@@ -2281,9 +2281,9 @@ export function createCityBlueprint(): CityBlueprint {
     {
       id: 'b-airport-terminal',
       x: -797.0,
-      z: -472.0,
+      z: -480.0,
       width: 22.0,
-      depth: 88.0,
+      depth: 124.0,
       height: 11.4,
       baseY: AIRFIELD_BOUNDS.baseY,
       style: 'resort-tower',
@@ -2361,9 +2361,9 @@ export function createCityBlueprint(): CityBlueprint {
     hangarMainCol,
     { minX: -802.0, maxX: -788.0, minZ: -390.0, maxZ: -370.0, minY: AIRFIELD_BOUNDS.baseY, maxY: AIRFIELD_BOUNDS.baseY + 6.4 },
     { minX: -804.0, maxX: -790.0, minZ: -370.0, maxZ: -360.0, minY: AIRFIELD_BOUNDS.baseY, maxY: AIRFIELD_BOUNDS.baseY + 5.4 },
-    // Sol Coast International Terminal (2-Floor Walkable Major Terminal: Ticketing, Baggage, Customs, TSA, Duty-Free & Gates A1-B1)
+    // Sol Coast International Terminal (2-Floor 124m x 64m Walkable Major Terminal: Ticketing, Café, Newsstand, Baggage, Customs, TSA, Food Court & Gates A1-B1)
     airportTerminalMainCol,
-    { minX: -828.0, maxX: -808.0, minZ: -532.0, maxZ: -428.0, minY: AIRFIELD_BOUNDS.baseY, maxY: AIRFIELD_BOUNDS.baseY + 11.4 },
+    { minX: -830.0, maxX: -808.0, minZ: -542.0, maxZ: -418.0, minY: AIRFIELD_BOUNDS.baseY, maxY: AIRFIELD_BOUNDS.baseY + 11.4 },
     // Port Sol Maritime Exchange (Port Sol): Customs Desk, Contraband Container Vault & Dockside Radio Bar
     portExchangeMainCol,
     { minX: -538.0, maxX: -524.0, minZ: 214.0, maxZ: 234.0, minY: PORT_SOL_BOUNDS.baseY, maxY: PORT_SOL_BOUNDS.baseY + 6.4 },

@@ -159,6 +159,12 @@ export interface InteriorNpcDef {
   patrol?: { x: number; z: number }[];
   patrolIndex?: number;
   patrolPause?: number;
+  /** Optional walk speed override (default 1.25 m/s) */
+  patrolSpeed?: number;
+  /** When true, after reaching the final patrol waypoint the NPC loops seamlessly back to waypoint 0 (for boarding/TSA queues!) */
+  queueLoop?: boolean;
+  /** When true, attaches a rolling carry-on suitcase trailing beside the NPC! */
+  carryLuggage?: boolean;
   hp?: number;
   maxHp?: number;
   knockedOut?: boolean;
@@ -428,11 +434,20 @@ export function stepInteriorPatrols(
     const dz = target.z - npc.z;
     const dist = Math.hypot(dx, dz);
     if (dist < 0.22) {
-      npc.patrolIndex = (idx + 1) % npc.patrol.length;
-      npc.patrolPause = 2.4;
+      const nextIdx = idx + 1;
+      if (npc.queueLoop && nextIdx >= npc.patrol.length) {
+        // Seamless queue/boarding stream wrap: return to the tail of the line after stepping through the gate/checkpoint!
+        npc.x = npc.patrol[0].x;
+        npc.z = npc.patrol[0].z;
+        npc.patrolIndex = 1;
+        npc.patrolPause = 1.6;
+      } else {
+        npc.patrolIndex = nextIdx % npc.patrol.length;
+        npc.patrolPause = npc.queueLoop ? 2.8 : 2.4;
+      }
       continue;
     }
-    const walkSpeed = 1.25;
+    const walkSpeed = npc.patrolSpeed ?? 1.25;
     const step = Math.min(dist, walkSpeed * safeDt);
     npc.x += (dx / dist) * step;
     npc.z += (dz / dist) * step;
@@ -892,6 +907,15 @@ const PROP_FOOTPRINTS: Partial<Record<InteriorPropKind, [number, number]>> = {
   airport_gate_podium: [2.28, 0.92],
   airport_fids_board: [4.45, 0.56],
   airport_stanchion: [2.08, 0.34],
+  airport_food_kiosk: [5.30, 1.50],
+  airport_coffee_bar: [4.70, 1.36],
+  airport_newsstand_rack: [2.62, 0.98],
+  airport_foodcourt_table: [2.05, 2.05],
+  airport_vending_machine: [1.14, 0.84],
+  airport_atm_kiosk: [0.76, 0.66],
+  airport_charging_station: [2.25, 1.15],
+  airport_trash_recycling: [1.46, 0.56],
+  airport_rolling_suitcase: [0.46, 0.28],
 };
 
 function buildPropColliders(props: InteriorPropPlacement[]): InteriorPropObb[] {
@@ -8170,43 +8194,86 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
       staticArch.add(grp);
     };
 
-    // Floor 0 — Overhead International Terminal Wayfinding Signage (Ticketing, Elevators, Baggage & Customs)
+    // Floor 0 — Overhead International Terminal Wayfinding Signage (Ticketing, Newsstand, Café Sol, Elevators, Baggage & Customs)
     addHangingAirportSign(0, 4.55, 0, 9.5, 6.2, 1.05, 'SOL COAST INTERNATIONAL', 'TICKETING · CHECK-IN · ELEVATORS TO 2F GATES ↑', '#0c1f36', '#ffffff', '#f2c138');
-    addHangingAirportSign(0, 4.55, 0, -3.5, 4.6, 0.9, 'ELEVATORS TO LEVEL 2', 'TSA SECURITY · DUTY-FREE · GATES A1–B1', '#0c2638', '#ffffff', '#2cf3ff');
+    addHangingAirportSign(0, 4.55, 0, -3.5, 4.8, 0.9, 'ELEVATORS TO LEVEL 2', 'TSA SECURITY · FOOD COURT · GATES A1–B1', '#0c2638', '#ffffff', '#2cf3ff');
     addHangingAirportSign(0, 4.55, 19.0, -5.0, 5.2, 0.9, 'BAGGAGE CLAIM →', 'CAROUSELS 1 & 2 · INTERNATIONAL ARRIVALS', '#0d2038', '#ffffff', '#2cf3ff');
     addHangingAirportSign(0, 4.55, -19.0, -5.0, 5.4, 0.9, '← CUSTOMS & IMMIGRATION', 'PASSPORT CONTROL · BORDER CLEARANCE', '#0d2038', '#ffffff', '#f2c138');
-    addHangingAirportSign(0, 4.55, 30.5, -16.0, 5.2, 0.95, 'BAGGAGE CLAIM 1–2', 'LONDON · MADRID · NEW YORK · TOKYO', '#0c1f36', '#ffffff', '#f2c138');
-    addHangingAirportSign(0, 4.55, -23.0, -15.5, 5.8, 0.95, 'PASSPORT CONTROL', 'ALL PASSPORTS · SOL COAST CITIZENS · VISITORS', '#12243b', '#ffffff', '#f2c138');
+    addHangingAirportSign(0, 4.55, 48.0, 4.0, 5.6, 0.95, 'SOL COAST NEWS & TRAVEL', 'MAGAZINES · BOOKS · SNACKS · TRAVEL GEAR', '#10223a', '#ffffff', '#f2c138');
+    addHangingAirportSign(0, 4.55, -49.0, 4.0, 5.6, 0.95, 'CAFÉ SOL ROASTERS', 'ESPRESSO · ARTISAN PASTRIES · COLD BREW', '#261812', '#ffe9c6', '#f2c138');
+    addHangingAirportSign(0, 4.55, 34.0, -17.0, 5.4, 0.95, 'BAGGAGE CLAIM 1–2', 'LONDON · MADRID · NEW YORK · TOKYO', '#0c1f36', '#ffffff', '#f2c138');
+    addHangingAirportSign(0, 4.55, -26.0, -17.0, 5.8, 0.95, 'PASSPORT CONTROL', 'ALL PASSPORTS · SOL COAST CITIZENS · VISITORS', '#12243b', '#ffffff', '#f2c138');
 
-    // Floor 1 — Overhead Departures Concourse, TSA, Duty-Free, Gates A1/A2/B1 & Sky Club Signage!
+    // Floor 1 — Overhead Departures Concourse, TSA, Grand Food Court, Restaurants, Coffee Shops, Newsstand, Gates & Sky Club!
     addHangingAirportSign(f1Y, 6.2, 0, 9.5, 6.4, 1.15, 'TSA SECURITY CHECKPOINT', 'LANES 1–4 · BOARDING PASS & ID REQUIRED', '#0c2038', '#ffffff', '#2cf3ff');
-    addHangingAirportSign(f1Y, 6.2, 0, -11.5, 7.2, 1.2, '← GATE B1 · SKY CLUB  |  GATES A1–A2 →', 'GRAND DUTY-FREE CONCOURSE · TARMAC BAR', '#0c1f36', '#ffffff', '#f2c138');
-    addHangingAirportSign(f1Y, 6.2, 23.0, -10.5, 5.4, 1.0, 'SOL COAST DUTY-FREE', 'LUXURY WATCHES · FRAGRANCE · TAX-FREE', '#1a1526', '#ffe8b8', '#f2c138');
-    addHangingAirportSign(f1Y, 6.2, -24.0, -13.5, 5.2, 1.0, 'TARMAC SUNSET BAR', 'CRAFT COCKTAILS · ESPRESSO · RUNWAY VIEWS', '#1d1824', '#ffffff', '#ff8a3d');
-    addHangingAirportSign(f1Y, 6.2, 44.0, -37.0, 5.2, 1.1, 'GATE A1 · BOARDING', 'FLIGHT SC-101 · LONDON HEATHROW (787)', '#0b223a', '#ffffff', '#2cf3ff');
-    addHangingAirportSign(f1Y, 6.2, 9.0, -37.0, 5.2, 1.1, 'GATE A2 · ON TIME', 'FLIGHT SC-204 · NEW YORK JFK (A321)', '#0b223a', '#ffffff', '#2cf3ff');
-    addHangingAirportSign(f1Y, 6.2, -10.0, -37.0, 5.2, 1.1, 'GATE B1 · FINAL CALL', 'FLIGHT SC-408 · PARIS CDG (787)', '#0b223a', '#ffffff', '#f2c138');
-    addHangingAirportSign(f1Y, 6.2, -39.0, -34.0, 5.8, 1.1, 'SOL COAST SKY CLUB', 'FIRST CLASS & VIP EXECUTIVE LOUNGE', '#161b2a', '#ffe6a8', '#f2c138');
+    addHangingAirportSign(f1Y, 6.2, 0, -12.0, 7.6, 1.2, 'INTERNATIONAL FOOD COURT & DINING', '← GATE B1 · SKY CLUB  |  GATES A1–A2 →', '#0c1f36', '#ffffff', '#f2c138');
+    addHangingAirportSign(f1Y, 6.2, 42.0, -11.5, 5.4, 1.0, 'BISCAYNE BURGER & GRILL', 'SMASH BURGERS · FRIES · MILKSHAKES', '#381312', '#ffffff', '#ff8a3d');
+    addHangingAirportSign(f1Y, 6.2, 24.0, -11.5, 5.4, 1.0, 'SOL ROAST COFFEE CO.', 'ESPRESSO · LATTE · FRESH CROISSANTS', '#241811', '#ffe8c2', '#f2c138');
+    addHangingAirportSign(f1Y, 6.2, 0.0, -25.2, 5.4, 1.0, 'SOL COAST WOOD-FIRED PIZZA', 'ARTISAN SLICES · PASTA · ESPRESSO', '#2c1412', '#ffffff', '#ff8a3d');
+    addHangingAirportSign(f1Y, 6.2, -24.0, -11.5, 5.4, 1.0, 'HAVANA EXPRESS KITCHEN', 'CUBAN BOWLS · EMPANADAS · CAFECITO', '#16281c', '#ffffff', '#46f7b4');
+    addHangingAirportSign(f1Y, 6.2, -42.0, -11.5, 5.4, 1.0, 'PACIFIC SUSHI & NOODLE', 'RAMEN · POKE BOWLS · FRESH SUSHI', '#18182e', '#ffffff', '#2cf3ff');
+    addHangingAirportSign(f1Y, 6.2, 52.0, -23.0, 5.4, 1.0, 'COASTLINE NEWS & BOOKS', 'NEWSPAPERS · BESTSELLERS · SNACKS', '#0e223b', '#ffffff', '#f2c138');
+    addHangingAirportSign(f1Y, 6.2, 26.0, -25.0, 5.2, 1.0, 'SOL COAST DUTY-FREE', 'LUXURY WATCHES · FRAGRANCE · TAX-FREE', '#1a1526', '#ffe8b8', '#f2c138');
+    addHangingAirportSign(f1Y, 6.2, -22.0, -25.0, 5.2, 1.0, 'TARMAC SUNSET BAR', 'CRAFT COCKTAILS · ESPRESSO · RUNWAY VIEWS', '#1d1824', '#ffffff', '#ff8a3d');
+    addHangingAirportSign(f1Y, 6.2, 48.0, -40.0, 5.6, 1.1, 'GATE A1 · NOW BOARDING', 'FLIGHT SC-101 · LONDON HEATHROW (787)', '#0b223a', '#ffffff', '#2cf3ff');
+    addHangingAirportSign(f1Y, 6.2, 26.0, -34.5, 4.6, 0.95, 'GATE A COFFEE BAR', 'GRAB & GO ESPRESSO · PASTRIES', '#261812', '#ffe8c2', '#f2c138');
+    addHangingAirportSign(f1Y, 6.2, 6.0, -40.0, 5.4, 1.1, 'GATE A2 · BOARDING ZONE 1', 'FLIGHT SC-204 · NEW YORK JFK (A321)', '#0b223a', '#ffffff', '#2cf3ff');
+    addHangingAirportSign(f1Y, 6.2, -44.0, -40.0, 5.6, 1.1, 'GATE B1 · FINAL BOARDING', 'FLIGHT SC-408 · PARIS CDG (787)', '#0b223a', '#ffffff', '#f2c138');
+    addHangingAirportSign(f1Y, 6.2, -16.0, -36.0, 5.8, 1.1, 'SOL COAST SKY CLUB', 'FIRST CLASS & VIP EXECUTIVE LOUNGE', '#161b2a', '#ffe6a8', '#f2c138');
 
-    // Luminous Linear LED Architectural Ceiling Strips (authentic international airport concourse lighting!)
+    // Illuminated Jetbridge Boarding Portal Frames along Floor 1 West Airside Wall (z = -47.92) at Gates A1, A2 & B1!
+    const portalFrameMat = getStdMat(0x162b44, 0.32, 0.72);
+    const portalGlassMat = new THREE.MeshStandardMaterial({
+      color: 0x2cf3ff,
+      emissive: 0x1678b8,
+      emissiveIntensity: 0.45,
+      roughness: 0.2,
+      transparent: true,
+      opacity: 0.35,
+    });
+    for (const [gx, label] of [
+      [48.0, 'JETBRIDGE A1 · BOARDING'],
+      [4.0, 'JETBRIDGE A2 · BOARDING'],
+      [-44.0, 'JETBRIDGE B1 · BOARDING'],
+    ] as const) {
+      const pTop = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.24, 0.36), portalFrameMat);
+      pTop.position.set(gx, f1Y + 2.85, -47.82);
+      const pL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.85, 0.34), portalFrameMat);
+      pL.position.set(gx - 1.65, f1Y + 1.425, -47.82);
+      const pR = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.85, 0.34), portalFrameMat);
+      pR.position.set(gx + 1.65, f1Y + 1.425, -47.82);
+      const pGlow = new THREE.Mesh(new THREE.PlaneGeometry(3.05, 2.7), portalGlassMat);
+      pGlow.position.set(gx, f1Y + 1.36, -47.88);
+      const pSign = new THREE.Mesh(
+        new THREE.PlaneGeometry(3.2, 0.56),
+        new THREE.MeshBasicMaterial({
+          map: createSignTexture(label, 'PLEASE HAVE BOARDING PASS READY', '#0a1f36', '#ffffff', '#2cf3ff'),
+        }),
+      );
+      pSign.position.set(gx, f1Y + 3.26, -47.72);
+      staticArch.add(pTop, pL, pR, pGlow, pSign);
+    }
+
+    // Luminous Linear LED Architectural Ceiling Strips spanning the full 124m international terminal!
     const ledCeilingMat = getBasicMat(0xf4f9ff);
     for (const [lx, ly, lz, lw, ld] of [
-      // Floor 0 Ticketing, Baggage & Customs linear LED troughs
-      [0, 4.49, 10.5, 64, 0.42],
-      [0, 4.49, 0.5, 64, 0.42],
-      [30, 4.49, -11.0, 38, 0.42],
-      [30, 4.49, -21.0, 38, 0.42],
-      [-22, 4.49, -11.0, 52, 0.42],
-      [-22, 4.49, -21.0, 52, 0.42],
-      // Floor 1 TSA, 104m Duty-Free Atrium & North/South Gate Piers linear LED troughs
+      // Floor 0 Ticketing, Newsstand, Café Sol, Baggage & Customs linear LED troughs
+      [13, 4.49, 10.5, 90, 0.44],
+      [13, 4.49, 0.5, 90, 0.44],
+      [-49, 4.49, 5.5, 22, 0.44],
+      [35, 4.49, -12.0, 48, 0.44],
+      [35, 4.49, -22.0, 48, 0.44],
+      [-27, 4.49, -12.0, 62, 0.44],
+      [-27, 4.49, -22.0, 62, 0.44],
+      // Floor 1 TSA, 124m Grand Food Court & North/South Gate Piers linear LED troughs
       [0, f1Y + 6.13, 10.5, 64, 0.55],
       [0, f1Y + 6.13, 0.5, 64, 0.55],
-      [0, f1Y + 6.13, -11.5, 96, 0.55],
-      [0, f1Y + 6.13, -20.5, 96, 0.55],
-      [26, f1Y + 6.13, -31.0, 46, 0.52],
-      [26, f1Y + 6.13, -39.0, 46, 0.52],
-      [-26, f1Y + 6.13, -31.0, 46, 0.52],
-      [-26, f1Y + 6.13, -39.0, 46, 0.52],
+      [0, f1Y + 6.13, -12.5, 116, 0.58],
+      [0, f1Y + 6.13, -23.5, 116, 0.58],
+      [31, f1Y + 6.13, -34.5, 56, 0.54],
+      [31, f1Y + 6.13, -43.0, 56, 0.54],
+      [-31, f1Y + 6.13, -34.5, 56, 0.54],
+      [-31, f1Y + 6.13, -43.0, 56, 0.54],
     ] as const) {
       const strip = new THREE.Mesh(new THREE.PlaneGeometry(lw, ld), ledCeilingMat);
       strip.rotation.x = Math.PI * 0.5;
@@ -8216,14 +8283,14 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
 
     // Architectural brushed-steel airport concourse columns on Floor 0 & Floor 1 (cleanly away from walkways)
     for (const [cx, cz] of [
-      [-16, 12], [16, 12], [-30, -16], [14, -16],
+      [-16, 12], [16, 12], [38, 12], [-32, -17], [14, -17],
     ]) {
       const col0 = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 4.5, 12), poleMat);
       col0.position.set(cx, 2.25, cz);
       staticArch.add(col0);
     }
     for (const [cx, cz] of [
-      [-32, -20], [-12, -20], [12, -20], [32, -20],
+      [-40, -18], [-14, -18], [14, -18], [40, -18],
     ]) {
       const col1 = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.36, 6.1, 12), poleMat);
       col1.position.set(cx, f1Y + 3.05, cz);
@@ -8838,6 +8905,19 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
           const sc = p.scale ?? 1.0;
           instance.scale.setScalar(sc);
           floorGroup.add(instance);
+        }
+
+        // Attach rolling carry-on suitcases beside traveling / queuing / boarding airport NPCs!
+        const suitcaseSrc = propsMap.get('airport_rolling_suitcase');
+        if (suitcaseSrc) {
+          for (const handle of venue.npcs) {
+            if (!handle.def.carryLuggage) continue;
+            const bag = suitcaseSrc.clone(true);
+            bag.position.set(0.38, 0, -0.22);
+            bag.rotation.y = Math.PI * 0.5;
+            bag.scale.setScalar(0.95);
+            handle.root.add(bag);
+          }
         }
       }
 

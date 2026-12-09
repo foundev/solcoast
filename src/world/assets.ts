@@ -143,7 +143,16 @@ export type InteriorPropKind =
   | 'airport_gate_seating'
   | 'airport_gate_podium'
   | 'airport_fids_board'
-  | 'airport_stanchion';
+  | 'airport_stanchion'
+  | 'airport_food_kiosk'
+  | 'airport_coffee_bar'
+  | 'airport_newsstand_rack'
+  | 'airport_foodcourt_table'
+  | 'airport_vending_machine'
+  | 'airport_atm_kiosk'
+  | 'airport_charging_station'
+  | 'airport_trash_recycling'
+  | 'airport_rolling_suitcase';
 
 export type NpcUniformKind =
   | 'concierge'
@@ -331,6 +340,15 @@ export const INTERIOR_PROP_KINDS: InteriorPropKind[] = [
   'airport_gate_podium',
   'airport_fids_board',
   'airport_stanchion',
+  'airport_food_kiosk',
+  'airport_coffee_bar',
+  'airport_newsstand_rack',
+  'airport_foodcourt_table',
+  'airport_vending_machine',
+  'airport_atm_kiosk',
+  'airport_charging_station',
+  'airport_trash_recycling',
+  'airport_rolling_suitcase',
 ];
 
 export interface LoadedPbrTextures {

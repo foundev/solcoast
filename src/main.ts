@@ -502,6 +502,10 @@ async function bootstrap(): Promise<void> {
     streetProps.attachGltfProps(propsMap);
     worldActivityVisuals.attachProps(propsMap);
   }
+  cityHandles.attachAirportActivity(
+    (kind) => assets.cloneCarModel(kind),
+    (idx, uniform) => assets.clonePedestrian(idx, uniform),
+  );
 
   advanceLoading('Placing architectural buildings…', 1);
   if (isMobileHost) await yieldFrame();

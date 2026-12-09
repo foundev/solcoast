@@ -483,8 +483,18 @@ export const STROLL_ROUTES: { x: number; z: number }[][] = [
   ],
   // 52. Sol Coast International Airport — Landside Terminal Arrivals Curb Promenade
   [
-    { x: -781, z: -524 },
-    { x: -781, z: -432 },
+    { x: -781, z: -532 },
+    { x: -781, z: -424 },
+  ],
+  // 53. Sol Coast International Airport — Departures Canopy Inner Sidewalk
+  [
+    { x: -783.5, z: -518 },
+    { x: -783.5, z: -442 },
+  ],
+  // 54. Sol Coast International Airport — Short-Term Parking & Taxi Stand Sidewalk
+  [
+    { x: -763.5, z: -528 },
+    { x: -763.5, z: -432 },
   ],
 ];
 

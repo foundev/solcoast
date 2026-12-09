@@ -773,12 +773,18 @@ describe('Sol Coast World Blueprint', () => {
       expect(decoder.decode(buf.subarray(0, 4)), `${name}.glb glTF magic`).toBe('glTF');
     }
 
-    // 6. Expansive 2-Floor Walkable International Terminal (airport-terminal) exists with 8 halls, elevators & 14+ NPCs
+    // 6. Expansive 2-Floor Walkable International Terminal (airport-terminal) with Food Court, Coffee, Newsstand & 40+ bustling NPCs
     const terminal = INTERIORS.find((v) => v.id === 'airport-terminal');
     expect(terminal, 'walkable airport-terminal exists').toBeDefined();
     expect(terminal!.rooms.length).toBe(8);
     expect(terminal!.elevators?.length).toBe(2);
-    expect(terminal!.npcs.length).toBeGreaterThanOrEqual(14);
+    expect(terminal!.npcs.length).toBeGreaterThanOrEqual(40);
+    expect(terminal!.props.some((p) => p.kind === 'airport_food_kiosk')).toBe(true);
+    expect(terminal!.props.some((p) => p.kind === 'airport_coffee_bar')).toBe(true);
+    expect(terminal!.props.some((p) => p.kind === 'airport_newsstand_rack')).toBe(true);
+    expect(terminal!.props.some((p) => p.kind === 'airport_foodcourt_table')).toBe(true);
+    expect(terminal!.npcs.some((n) => n.carryLuggage)).toBe(true);
+    expect(terminal!.npcs.some((n) => n.queueLoop)).toBe(true);
     expect(AIRFIELD_LAYOUT.commercialGates.length).toBe(3);
   });
 });
