@@ -187,7 +187,9 @@ def apply_child_proportions(arm, head_scale=1.30, chubbiness=0.0):
         body.data.update()
 
 
-def copy_body_region(arm, name, keep_groups, mat, inflate=0.014, z_min=None, z_max=None, src_name="Wolf3D_Body"):
+def copy_body_region(arm, name, keep_groups, mat, inflate=0.014, z_min=None, z_max=None, src_name="Wolf3D_Body", flare=0.0):
+    if z_max is not None:
+        z_max = z_max + 0.11
     body = find_mesh(src_name)
     if not body:
         return None
@@ -202,9 +204,9 @@ def copy_body_region(arm, name, keep_groups, mat, inflate=0.014, z_min=None, z_m
     keep_v = set()
     for v in obj.data.vertices:
         wp = obj.matrix_world @ v.co
-        if z_min is not None and wp.z < z_min:
+        if z_min is not None and wp.z < z_min - 0.05:
             continue
-        if z_max is not None and wp.z > z_max:
+        if z_max is not None and wp.z > z_max + 0.12:
             continue
         w = sum(g.weight for g in v.groups if gnames.get(g.group) in keep_groups)
         if w >= 0.25:
@@ -221,14 +223,24 @@ def copy_body_region(arm, name, keep_groups, mat, inflate=0.014, z_min=None, z_m
     # Clean-cut the region boundaries first: delete verts outside the Z range so
     # hems/collars end in a clean zigzag instead of spiky partial faces.
     if z_min is not None or z_max is not None:
+        # Clamp near-boundary verts onto the region edge (keeps neckline/hem faces
+        # alive as a clean collar/hem ring) and delete verts far outside it.
         mw = obj.matrix_world
-        out_verts = [
-            v for v in bm.verts
-            if (z_min is not None and (mw @ v.co).z < z_min)
-            or (z_max is not None and (mw @ v.co).z > z_max)
-        ]
-        if out_verts:
-            bmesh.ops.delete(bm, geom=out_verts, context="VERTS")
+        far_verts = []
+        for v in bm.verts:
+            wz = (mw @ v.co).z
+            if z_max is not None and wz > z_max:
+                if wz > z_max + 0.12:
+                    far_verts.append(v)
+                else:
+                    v.co.z -= (wz - z_max)
+            elif z_min is not None and wz < z_min:
+                if wz < z_min - 0.05:
+                    far_verts.append(v)
+                else:
+                    v.co.z += (z_min - wz)
+        if far_verts:
+            bmesh.ops.delete(bm, geom=far_verts, context="VERTS")
             bm.verts.ensure_lookup_table()
             bm.faces.ensure_lookup_table()
 
@@ -242,7 +254,24 @@ def copy_body_region(arm, name, keep_groups, mat, inflate=0.014, z_min=None, z_m
     if orphan:
         bmesh.ops.delete(bm, geom=orphan, context="VERTS")
     bm.normal_update()
+    if flare and z_min is not None and z_max is not None and z_max > z_min:
+        # Skinned skirt flare widening toward the hem (bends with striding legs).
+        for v in bm.verts:
+            t = max(0.0, min(1.0, (z_max - v.co.z) / (z_max - z_min)))
+            f = 1.0 + flare * t
+            v.co.x *= f
+            v.co.y *= f
     for v in bm.verts:
+        if v.co.z > 1.0 and abs(v.co.x) < 0.20:
+            # Torso inflate radially from the spine axis: front/back panel normals point
+            # sideways on the low-poly body, so normal-inflate never lifts the garment
+            # off the chest/back and the white body texture pokes through.
+            rx, ry = v.co.x, v.co.y + 0.01
+            rl = math.hypot(rx, ry)
+            if rl > 1e-5:
+                v.co.x += (rx / rl) * inflate
+                v.co.y += (ry / rl) * inflate
+                continue
         v.co += v.normal * inflate
     bm.to_mesh(obj.data)
     bm.free()
@@ -333,41 +362,55 @@ def add_footwear(arm, style, shoe_mat, sole_mat, sock_mat):
 
 
 def add_accessory(arm, kind, acc_mat, trim_mat, strap_mat, head_scale):
+    # glasses/sunglasses intentionally bare-faced: rigid lens boxes float and read as toys.
     sp2 = arm.data.bones.get("Spine2")
     head_b = arm.data.bones.get("Head")
     if kind in ("backpack", "plush_pack") and sp2:
         p = arm.matrix_world @ sp2.head_local
-        add_rigid_box(arm, "Spine2", "KidPackBody", (0.27, 0.135, 0.33), (p.x, p.y + 0.172, p.z + 0.02), acc_mat, bevel=0.042)
-        add_rigid_box(arm, "Spine2", "KidPackPocket", (0.21, 0.052, 0.155), (p.x, p.y + 0.242, p.z - 0.05), trim_mat, bevel=0.022)
-        add_rigid_cyl(arm, "Spine2", "KidPackHandle", 0.012, 0.085, (p.x, p.y + 0.16, p.z + 0.195), strap_mat, rot=(0, math.pi * 0.5, 0))
-        for sx in (-0.102, 0.102):
-            add_rigid_box(arm, "Spine2", f"KidStrap_{sx}", (0.04, 0.185, 0.03), (p.x + sx, p.y + 0.05, p.z + 0.18), strap_mat, bevel=0.008)
-            add_rigid_box(arm, "Spine2", f"KidStrapF_{sx}", (0.04, 0.03, 0.27), (p.x + sx, p.y - 0.055, p.z + 0.05), strap_mat, bevel=0.008)
+        add_rigid_box(arm, "Spine2", "KidPackBody", (0.24, 0.12, 0.28), (p.x, p.y + 0.155, p.z - 0.01), acc_mat, bevel=0.036)
+        add_rigid_box(arm, "Spine2", "KidPackPocket", (0.18, 0.045, 0.13), (p.x, p.y + 0.215, p.z - 0.07), trim_mat, bevel=0.018)
+        add_rigid_cyl(arm, "Spine2", "KidPackHandle", 0.011, 0.075, (p.x, p.y + 0.145, p.z + 0.145), strap_mat, rot=(0, math.pi * 0.5, 0))
+        for sx in (-0.09, 0.09):
+            add_rigid_box(arm, "Spine2", f"KidStrap_{sx}", (0.036, 0.17, 0.028), (p.x + sx, p.y + 0.045, p.z + 0.14), strap_mat, bevel=0.007)
+            add_rigid_box(arm, "Spine2", f"KidStrapF_{sx}", (0.036, 0.028, 0.24), (p.x + sx, p.y - 0.052, p.z + 0.04), strap_mat, bevel=0.007)
         if kind == "plush_pack":
-            # Cute bunny/bear ears sticking up from backpack!
-            for sx in (-0.075, 0.075):
-                add_rigid_sphere(arm, "Spine2", f"KidPackEar_{sx}", 0.048, (p.x + sx, p.y + 0.175, p.z + 0.245), acc_mat, scale=(0.65, 0.45, 1.85))
+            for sx in (-0.065, 0.065):
+                add_rigid_sphere(arm, "Spine2", f"KidPackEar_{sx}", 0.040, (p.x + sx, p.y + 0.158, p.z + 0.185), acc_mat, scale=(0.65, 0.45, 1.75))
     elif kind == "crossbody" and sp2:
         p = arm.matrix_world @ sp2.head_local
         hips_p = arm.matrix_world @ arm.data.bones["Hips"].head_local
-        add_rigid_box(arm, "Spine1", "KidCrossStrap", (0.035, 0.24, 0.54), (p.x, p.y, p.z - 0.05), strap_mat, rot=(0, math.radians(34), 0), bevel=0.008)
-        add_rigid_box(arm, "Hips", "KidCrossBag", (0.09, 0.17, 0.18), (hips_p.x + 0.185, hips_p.y + 0.02, hips_p.z - 0.04), acc_mat, bevel=0.024)
-    elif kind == "glasses" and head_b:
-        hp = arm.matrix_world @ head_b.head_local
-        s = head_scale / 1.30
-        m_frame = make_mat("KidGlassesFrame", (0.12, 0.14, 0.18), roughness=0.35, metallic=0.2)
-        m_lens = make_mat("KidGlassesLens", (0.78, 0.88, 0.94), roughness=0.08, metallic=0.1)
-        for sx in (-0.046 * s, 0.046 * s):
-            add_rigid_box(arm, "Head", f"KidGlassRim_{sx}", (0.068 * s, 0.016 * s, 0.048 * s), (hp.x + sx, hp.y - 0.132 * s, hp.z + 0.042 * s), m_frame, bevel=0.006)
-            add_rigid_box(arm, "Head", f"KidGlassLens_{sx}", (0.056 * s, 0.018 * s, 0.036 * s), (hp.x + sx, hp.y - 0.133 * s, hp.z + 0.042 * s), m_lens, bevel=0.004)
-        add_rigid_box(arm, "Head", "KidGlassBridge", (0.032 * s, 0.014 * s, 0.012 * s), (hp.x, hp.y - 0.132 * s, hp.z + 0.048 * s), m_frame, bevel=0.003)
-    elif kind == "sunglasses" and head_b:
-        hp = arm.matrix_world @ head_b.head_local
-        s = head_scale / 1.30
-        m_dark = make_mat("KidSunLens", (0.06, 0.07, 0.10), roughness=0.12, metallic=0.35)
-        for sx in (-0.048 * s, 0.048 * s):
-            add_rigid_box(arm, "Head", f"KidSunRim_{sx}", (0.074 * s, 0.016 * s, 0.046 * s), (hp.x + sx, hp.y - 0.134 * s, hp.z + 0.042 * s), acc_mat, bevel=0.007)
-            add_rigid_box(arm, "Head", f"KidSunGlass_{sx}", (0.062 * s, 0.019 * s, 0.034 * s), (hp.x + sx, hp.y - 0.136 * s, hp.z + 0.042 * s), m_dark, bevel=0.005)
+        # Hip pouch without the floating diagonal strap bar.
+        add_rigid_box(arm, "Hips", "KidCrossBag", (0.09, 0.17, 0.18), (hips_p.x + 0.185, hips_p.y + 0.03, hips_p.z - 0.02), acc_mat, bevel=0.024)
+
+
+def add_kid_hair_shell(arm, name, centre, r, scale_vec, mat, front_clip=-0.10, bottom_drop=0.40, front_z=0.50):
+    """Clipped hair shell (see adult generator): skull-hugging hair, face always clear."""
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=20, ring_count=14, radius=r, location=centre)
+    obj = bpy.context.active_object
+    obj.name = name
+    obj.scale = scale_vec
+    bpy.ops.object.transform_apply(scale=True)
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    del_verts = []
+    for v in bm.verts:
+        # NOTE: sphere verts are baked at world offset, so compare relative to shell centre.
+        rel_y = v.co.y - centre[1]
+        rel_z = v.co.z - centre[2]
+        if front_clip is not None and rel_y < front_clip * r and rel_z < front_z * r:
+            del_verts.append(v)
+        elif bottom_drop is not None and rel_z < -bottom_drop * r:
+            del_verts.append(v)
+    if del_verts:
+        bmesh.ops.delete(bm, geom=del_verts, context="VERTS")
+    bm.normal_update()
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.materials.append(mat)
+    if hasattr(mat, "use_backface_culling"):
+        mat.use_backface_culling = False  # open shell: visible from below/front too
+    bind_rigid_to_bone(arm, obj, "Head")
+    return obj
 
 
 def add_hair_and_headwear(arm, style, hair_mat, accent_mat, accent2_mat, head_scale):
@@ -375,84 +418,79 @@ def add_hair_and_headwear(arm, style, hair_mat, accent_mat, accent2_mat, head_sc
     s = head_scale / 1.30
 
     if style == "cap_forward":
-        add_rigid_sphere(arm, "Head", "KidHairBack", 0.130 * s, (hp.x, hp.y + 0.025 * s, hp.z + 0.095 * s), hair_mat, scale=(1.04, 1.06, 0.86))
-        add_rigid_sphere(arm, "Head", "KidHairBangs", 0.088 * s, (hp.x, hp.y - 0.072 * s, hp.z + 0.128 * s), hair_mat, scale=(1.32, 0.52, 0.44))
-        add_rigid_sphere(arm, "Head", "KidCapDome", 0.134 * s, (hp.x, hp.y + 0.008 * s, hp.z + 0.136 * s), accent_mat, scale=(1.04, 1.08, 0.78))
-        add_rigid_box(arm, "Head", "KidCapBrim", (0.195 * s, 0.145 * s, 0.018 * s), (hp.x, hp.y - 0.142 * s, hp.z + 0.118 * s), accent2_mat, rot=(math.radians(8), 0, 0), bevel=0.008)
+        add_kid_hair_shell(arm, "KidHairBack", (hp.x, hp.y + 0.028 * s, hp.z + 0.098 * s), 0.128 * s, (1.04, 1.06, 0.86), hair_mat, bottom_drop=0.45)
+        add_kid_hair_shell(arm, "KidCapDome", (hp.x, hp.y + 0.010 * s, hp.z + 0.128 * s), 0.132 * s, (1.04, 1.08, 0.80), accent_mat, front_clip=None, bottom_drop=-0.08)
+        add_rigid_box(arm, "Head", "KidCapBrim", (0.175 * s, 0.125 * s, 0.016 * s), (hp.x, hp.y - 0.132 * s, hp.z + 0.112 * s), accent2_mat, rot=(math.radians(8), 0, 0), bevel=0.007)
     elif style == "cap_backward":
-        add_rigid_sphere(arm, "Head", "KidHairBase", 0.132 * s, (hp.x, hp.y + 0.018 * s, hp.z + 0.102 * s), hair_mat, scale=(1.04, 1.06, 0.88))
-        add_rigid_sphere(arm, "Head", "KidHairFrontTuft", 0.075 * s, (hp.x, hp.y - 0.085 * s, hp.z + 0.125 * s), hair_mat, scale=(1.35, 0.55, 0.52))
-        add_rigid_sphere(arm, "Head", "KidCapBackDome", 0.135 * s, (hp.x, hp.y + 0.012 * s, hp.z + 0.140 * s), accent_mat, scale=(1.04, 1.08, 0.76))
-        add_rigid_box(arm, "Head", "KidCapBackBrim", (0.185 * s, 0.135 * s, 0.018 * s), (hp.x, hp.y + 0.145 * s, hp.z + 0.115 * s), accent2_mat, rot=(math.radians(-10), 0, 0), bevel=0.008)
+        add_kid_hair_shell(arm, "KidHairBase", (hp.x, hp.y + 0.022 * s, hp.z + 0.100 * s), 0.129 * s, (1.04, 1.06, 0.86), hair_mat, bottom_drop=0.45)
+        add_rigid_sphere(arm, "Head", "KidHairFrontTuft", 0.068 * s, (hp.x, hp.y - 0.072 * s, hp.z + 0.122 * s), hair_mat, scale=(1.30, 0.55, 0.50))
+        add_kid_hair_shell(arm, "KidCapBackDome", (hp.x, hp.y + 0.012 * s, hp.z + 0.130 * s), 0.132 * s, (1.04, 1.08, 0.80), accent_mat, front_clip=None, bottom_drop=-0.08)
+        add_rigid_box(arm, "Head", "KidCapBackBrim", (0.165 * s, 0.120 * s, 0.016 * s), (hp.x, hp.y + 0.135 * s, hp.z + 0.108 * s), accent2_mat, rot=(math.radians(-10), 0, 0), bevel=0.007)
     elif style == "pigtails_bows":
-        add_rigid_sphere(arm, "Head", "KidHairCap", 0.135 * s, (hp.x, hp.y + 0.02 * s, hp.z + 0.112 * s), hair_mat, scale=(1.04, 1.06, 0.90))
-        add_rigid_sphere(arm, "Head", "KidHairBangs", 0.090 * s, (hp.x, hp.y - 0.068 * s, hp.z + 0.134 * s), hair_mat, scale=(1.36, 0.58, 0.52))
+        add_kid_hair_shell(arm, "KidHairCap", (hp.x, hp.y + 0.022 * s, hp.z + 0.108 * s), 0.132 * s, (1.04, 1.06, 0.90), hair_mat, bottom_drop=0.38)
+        add_rigid_sphere(arm, "Head", "KidHairBangs", 0.082 * s, (hp.x, hp.y - 0.058 * s, hp.z + 0.130 * s), hair_mat, scale=(1.32, 0.56, 0.50))
         for sx in (-1.0, 1.0):
-            add_rigid_sphere(arm, "Head", f"KidPigtail_{sx}", 0.072 * s, (hp.x + sx * 0.168 * s, hp.y + 0.045 * s, hp.z + 0.085 * s), hair_mat, scale=(0.82, 0.88, 1.72), rot=(0, sx * math.radians(16), 0))
-            add_rigid_box(arm, "Head", f"KidBow_{sx}", (0.068 * s, 0.028 * s, 0.036 * s), (hp.x + sx * 0.145 * s, hp.y + 0.015 * s, hp.z + 0.165 * s), accent_mat, rot=(0, sx * math.radians(22), 0), bevel=0.01)
+            add_rigid_sphere(arm, "Head", f"KidPigtail_{sx}", 0.064 * s, (hp.x + sx * 0.158 * s, hp.y + 0.042 * s, hp.z + 0.078 * s), hair_mat, scale=(0.80, 0.86, 1.65), rot=(0, sx * math.radians(16), 0))
+            add_rigid_box(arm, "Head", f"KidBow_{sx}", (0.058 * s, 0.026 * s, 0.032 * s), (hp.x + sx * 0.140 * s, hp.y + 0.018 * s, hp.z + 0.158 * s), accent_mat, rot=(0, sx * math.radians(22), 0), bevel=0.009)
     elif style == "afro_puffs":
-        add_rigid_sphere(arm, "Head", "KidAfroBase", 0.138 * s, (hp.x, hp.y + 0.018 * s, hp.z + 0.112 * s), hair_mat, scale=(1.06, 1.08, 0.92))
+        add_kid_hair_shell(arm, "KidAfroBase", (hp.x, hp.y + 0.032 * s, hp.z + 0.120 * s), 0.128 * s, (1.05, 1.07, 1.02), hair_mat, front_clip=0.35, bottom_drop=0.25, front_z=0.45)
         for sx in (-1.0, 1.0):
-            add_rigid_sphere(arm, "Head", f"KidPuff_{sx}", 0.095 * s, (hp.x + sx * 0.135 * s, hp.y + 0.022 * s, hp.z + 0.215 * s), hair_mat, scale=(1.05, 1.05, 1.02))
-        add_rigid_cyl(arm, "Head", "KidHeadband", 0.138 * s, 0.026 * s, (hp.x, hp.y + 0.008 * s, hp.z + 0.132 * s), accent_mat, rot=(math.radians(18), 0, 0))
+            add_rigid_sphere(arm, "Head", f"KidPuff_{sx}", 0.065 * s, (hp.x + sx * 0.112 * s, hp.y + 0.022 * s, hp.z + 0.185 * s), hair_mat, scale=(1.05, 1.05, 1.02))
     elif style == "high_ponytail":
-        add_rigid_sphere(arm, "Head", "KidPonyBase", 0.132 * s, (hp.x, hp.y + 0.022 * s, hp.z + 0.112 * s), hair_mat, scale=(1.04, 1.06, 0.90))
-        add_rigid_sphere(arm, "Head", "KidPonyScrunchie", 0.034 * s, (hp.x, hp.y + 0.128 * s, hp.z + 0.172 * s), accent_mat)
-        add_rigid_sphere(arm, "Head", "KidPonyTail", 0.072 * s, (hp.x, hp.y + 0.182 * s, hp.z + 0.068 * s), hair_mat, scale=(0.76, 0.85, 2.08), rot=(math.radians(-16), 0, 0))
+        add_kid_hair_shell(arm, "KidPonyBase", (hp.x, hp.y + 0.024 * s, hp.z + 0.108 * s), 0.130 * s, (1.04, 1.06, 0.90), hair_mat, bottom_drop=0.40)
+        add_rigid_sphere(arm, "Head", "KidPonyScrunchie", 0.032 * s, (hp.x, hp.y + 0.118 * s, hp.z + 0.165 * s), accent_mat)
+        add_rigid_sphere(arm, "Head", "KidPonyTail", 0.064 * s, (hp.x, hp.y + 0.168 * s, hp.z + 0.062 * s), hair_mat, scale=(0.74, 0.82, 1.95), rot=(math.radians(-16), 0, 0))
     elif style == "top_bun_bow":
-        add_rigid_sphere(arm, "Head", "KidBunBase", 0.136 * s, (hp.x, hp.y + 0.020 * s, hp.z + 0.114 * s), hair_mat, scale=(1.05, 1.06, 0.90))
-        add_rigid_sphere(arm, "Head", "KidTopBun", 0.070 * s, (hp.x, hp.y + 0.028 * s, hp.z + 0.238 * s), hair_mat)
-        add_rigid_box(arm, "Head", "KidBunBow", (0.105 * s, 0.032 * s, 0.044 * s), (hp.x, hp.y - 0.040 * s, hp.z + 0.222 * s), accent_mat, bevel=0.012)
+        add_kid_hair_shell(arm, "KidBunBase", (hp.x, hp.y + 0.022 * s, hp.z + 0.110 * s), 0.132 * s, (1.05, 1.06, 0.90), hair_mat, bottom_drop=0.40)
+        add_rigid_sphere(arm, "Head", "KidTopBun", 0.062 * s, (hp.x, hp.y + 0.030 * s, hp.z + 0.228 * s), hair_mat)
+        add_rigid_box(arm, "Head", "KidBunBow", (0.092 * s, 0.030 * s, 0.040 * s), (hp.x, hp.y - 0.032 * s, hp.z + 0.215 * s), accent_mat, bevel=0.011)
     elif style == "curly_mop":
-        add_rigid_sphere(arm, "Head", "KidCurlyBase", 0.138 * s, (hp.x, hp.y + 0.016 * s, hp.z + 0.118 * s), hair_mat, scale=(1.06, 1.08, 0.94))
+        add_kid_hair_shell(arm, "KidCurlyBase", (hp.x, hp.y + 0.020 * s, hp.z + 0.114 * s), 0.134 * s, (1.06, 1.08, 0.94), hair_mat, bottom_drop=0.38)
         for cx, cy, cz, r in (
-            (-0.075, -0.055, 0.185, 0.062),
-            (0.0, -0.072, 0.198, 0.066),
-            (0.075, -0.055, 0.185, 0.062),
-            (-0.105, 0.03, 0.165, 0.064),
-            (0.105, 0.03, 0.165, 0.064),
-            (0.0, 0.095, 0.195, 0.072),
-            (-0.05, 0.11, 0.135, 0.062),
-            (0.05, 0.11, 0.135, 0.062),
+            (-0.068, -0.048, 0.178, 0.054),
+            (0.0, -0.062, 0.190, 0.058),
+            (0.068, -0.048, 0.178, 0.054),
+            (-0.095, 0.028, 0.160, 0.056),
+            (0.095, 0.028, 0.160, 0.056),
+            (0.0, 0.088, 0.188, 0.062),
         ):
             add_rigid_sphere(arm, "Head", f"KidCurl_{cx}_{cy}", r * s, (hp.x + cx * s, hp.y + cy * s, hp.z + cz * s), hair_mat, segs=10)
     elif style == "bob_cut":
-        add_rigid_sphere(arm, "Head", "KidBobCrown", 0.138 * s, (hp.x, hp.y + 0.018 * s, hp.z + 0.115 * s), hair_mat, scale=(1.06, 1.08, 0.92))
-        add_rigid_sphere(arm, "Head", "KidBobBangs", 0.092 * s, (hp.x, hp.y - 0.070 * s, hp.z + 0.135 * s), hair_mat, scale=(1.38, 0.56, 0.48))
+        add_kid_hair_shell(arm, "KidBobCrown", (hp.x, hp.y + 0.020 * s, hp.z + 0.108 * s), 0.134 * s, (1.06, 1.08, 0.96), hair_mat, bottom_drop=0.52)
+        add_rigid_sphere(arm, "Head", "KidBobBangs", 0.084 * s, (hp.x, hp.y - 0.060 * s, hp.z + 0.130 * s), hair_mat, scale=(1.34, 0.54, 0.46))
         for sx in (-1.0, 1.0):
-            add_rigid_sphere(arm, "Head", f"KidBobSide_{sx}", 0.066 * s, (hp.x + sx * 0.120 * s, hp.y + 0.025 * s, hp.z + 0.042 * s), hair_mat, scale=(0.68, 1.15, 1.65))
-        add_rigid_sphere(arm, "Head", "KidBobBack", 0.118 * s, (hp.x, hp.y + 0.078 * s, hp.z + 0.032 * s), hair_mat, scale=(1.12, 0.72, 1.18))
+            add_rigid_sphere(arm, "Head", f"KidBobSide_{sx}", 0.060 * s, (hp.x + sx * 0.114 * s, hp.y + 0.026 * s, hp.z + 0.040 * s), hair_mat, scale=(0.66, 1.10, 1.55))
+        add_rigid_sphere(arm, "Head", "KidBobBack", 0.110 * s, (hp.x, hp.y + 0.066 * s, hp.z + 0.030 * s), hair_mat, scale=(1.10, 0.70, 1.15))
     elif style == "buzz_fade":
-        add_rigid_sphere(arm, "Head", "KidBuzz", 0.128 * s, (hp.x, hp.y + 0.018 * s, hp.z + 0.112 * s), hair_mat, scale=(1.02, 1.04, 0.88))
-        add_rigid_sphere(arm, "Head", "KidBuzzTop", 0.108 * s, (hp.x, hp.y - 0.010 * s, hp.z + 0.165 * s), hair_mat, scale=(1.04, 1.08, 0.52))
+        add_kid_hair_shell(arm, "KidBuzz", (hp.x, hp.y + 0.020 * s, hp.z + 0.110 * s), 0.127 * s, (1.02, 1.04, 0.86), hair_mat, front_clip=-0.15, bottom_drop=0.05, front_z=0.38)
     elif style == "skater_headphones":
-        add_rigid_sphere(arm, "Head", "KidSkaterHair", 0.136 * s, (hp.x, hp.y + 0.015 * s, hp.z + 0.114 * s), hair_mat, scale=(1.08, 1.10, 0.90))
-        add_rigid_sphere(arm, "Head", "KidSkaterFringe", 0.092 * s, (hp.x + 0.025 * s, hp.y - 0.076 * s, hp.z + 0.138 * s), hair_mat, scale=(1.38, 0.62, 0.52), rot=(0, 0, math.radians(-14)))
+        add_kid_hair_shell(arm, "KidSkaterHair", (hp.x, hp.y + 0.018 * s, hp.z + 0.110 * s), 0.132 * s, (1.08, 1.10, 0.92), hair_mat, bottom_drop=0.38)
+        add_rigid_sphere(arm, "Head", "KidSkaterFringe", 0.084 * s, (hp.x + 0.022 * s, hp.y - 0.064 * s, hp.z + 0.132 * s), hair_mat, scale=(1.34, 0.60, 0.50), rot=(0, 0, math.radians(-14)))
         for sx in (-1.0, 1.0):
-            add_rigid_cyl(arm, "Head", f"KidHpCup_{sx}", 0.048 * s, 0.036 * s, (hp.x + sx * 0.138 * s, hp.y + 0.005 * s, hp.z + 0.048 * s), accent_mat, rot=(0, math.pi * 0.5, 0))
-            add_rigid_box(arm, "Head", f"KidHpArm_{sx}", (0.020 * s, 0.030 * s, 0.165 * s), (hp.x + sx * 0.135 * s, hp.y + 0.005 * s, hp.z + 0.140 * s), accent2_mat, bevel=0.005)
-        add_rigid_box(arm, "Head", "KidHpBand", (0.275 * s, 0.034 * s, 0.024 * s), (hp.x, hp.y + 0.005 * s, hp.z + 0.228 * s), accent_mat, bevel=0.008)
+            add_rigid_cyl(arm, "Head", f"KidHpCup_{sx}", 0.045 * s, 0.034 * s, (hp.x + sx * 0.140 * s, hp.y + 0.006 * s, hp.z + 0.050 * s), accent_mat, rot=(0, math.pi * 0.5, 0))
+            add_rigid_box(arm, "Head", f"KidHpArm_{sx}", (0.019 * s, 0.028 * s, 0.155 * s), (hp.x + sx * 0.137 * s, hp.y + 0.006 * s, hp.z + 0.136 * s), accent2_mat, bevel=0.005)
+        add_rigid_box(arm, "Head", "KidHpBand", (0.275 * s, 0.032 * s, 0.022 * s), (hp.x, hp.y + 0.006 * s, hp.z + 0.204 * s), accent_mat, bevel=0.007)
     elif style == "beanie":
-        add_rigid_sphere(arm, "Head", "KidBeanieHair", 0.130 * s, (hp.x, hp.y + 0.024 * s, hp.z + 0.088 * s), hair_mat, scale=(1.04, 1.06, 0.82))
-        add_rigid_sphere(arm, "Head", "KidBeanieDome", 0.140 * s, (hp.x, hp.y + 0.010 * s, hp.z + 0.145 * s), accent_mat, scale=(1.04, 1.06, 0.92))
-        add_rigid_cyl(arm, "Head", "KidBeanieCuff", 0.142 * s, 0.048 * s, (hp.x, hp.y + 0.008 * s, hp.z + 0.125 * s), accent2_mat, rot=(math.radians(8), 0, 0))
-        add_rigid_sphere(arm, "Head", "KidBeaniePom", 0.044 * s, (hp.x, hp.y + 0.022 * s, hp.z + 0.268 * s), accent2_mat)
+        add_kid_hair_shell(arm, "KidBeanieHair", (hp.x, hp.y + 0.026 * s, hp.z + 0.086 * s), 0.128 * s, (1.04, 1.06, 0.84), hair_mat, bottom_drop=0.48)
+        add_kid_hair_shell(arm, "KidBeanieDome", (hp.x, hp.y + 0.012 * s, hp.z + 0.136 * s), 0.137 * s, (1.04, 1.06, 0.94), accent_mat, front_clip=None, bottom_drop=-0.08)
+        add_rigid_cyl(arm, "Head", "KidBeanieCuff", 0.139 * s, 0.045 * s, (hp.x, hp.y + 0.010 * s, hp.z + 0.120 * s), accent2_mat, rot=(math.radians(8), 0, 0))
+        add_rigid_sphere(arm, "Head", "KidBeaniePom", 0.040 * s, (hp.x, hp.y + 0.022 * s, hp.z + 0.258 * s), accent2_mat)
     elif style == "sun_hat":
-        add_rigid_sphere(arm, "Head", "KidSunHair", 0.132 * s, (hp.x, hp.y + 0.026 * s, hp.z + 0.082 * s), hair_mat, scale=(1.05, 1.06, 0.88))
-        add_rigid_cyl(arm, "Head", "KidSunBrim", 0.245 * s, 0.016 * s, (hp.x, hp.y + 0.005 * s, hp.z + 0.142 * s), accent_mat, rot=(math.radians(6), 0, 0), segs=22)
-        add_rigid_cyl(arm, "Head", "KidSunCrown", 0.134 * s, 0.105 * s, (hp.x, hp.y + 0.008 * s, hp.z + 0.195 * s), accent_mat, rot=(math.radians(6), 0, 0), segs=18)
-        add_rigid_cyl(arm, "Head", "KidSunRibbon", 0.138 * s, 0.028 * s, (hp.x, hp.y + 0.008 * s, hp.z + 0.160 * s), accent2_mat, rot=(math.radians(6), 0, 0), segs=18)
+        add_kid_hair_shell(arm, "KidSunHair", (hp.x, hp.y + 0.028 * s, hp.z + 0.080 * s), 0.129 * s, (1.05, 1.06, 0.90), hair_mat, bottom_drop=0.52)
+        add_rigid_cyl(arm, "Head", "KidSunBrim", 0.205 * s, 0.014 * s, (hp.x, hp.y + 0.006 * s, hp.z + 0.118 * s), accent_mat, rot=(math.radians(6), 0, 0), segs=22)
+        add_rigid_cyl(arm, "Head", "KidSunCrown", 0.130 * s, 0.098 * s, (hp.x, hp.y + 0.009 * s, hp.z + 0.162 * s), accent_mat, rot=(math.radians(6), 0, 0), segs=18)
+        add_rigid_cyl(arm, "Head", "KidSunRibbon", 0.134 * s, 0.026 * s, (hp.x, hp.y + 0.009 * s, hp.z + 0.132 * s), accent2_mat, rot=(math.radians(6), 0, 0), segs=18)
     elif style == "bucket_hat":
-        add_rigid_sphere(arm, "Head", "KidBucketHair", 0.130 * s, (hp.x, hp.y + 0.022 * s, hp.z + 0.092 * s), hair_mat, scale=(1.04, 1.06, 0.84))
-        add_rigid_cone(arm, "Head", "KidBucketBrim", 0.195 * s, 0.138 * s, 0.055 * s, (hp.x, hp.y + 0.006 * s, hp.z + 0.132 * s), accent_mat, rot=(math.radians(6), 0, 0))
-        add_rigid_cyl(arm, "Head", "KidBucketCrown", 0.136 * s, 0.092 * s, (hp.x, hp.y + 0.010 * s, hp.z + 0.190 * s), accent_mat, rot=(math.radians(6), 0, 0))
+        add_kid_hair_shell(arm, "KidBucketHair", (hp.x, hp.y + 0.024 * s, hp.z + 0.090 * s), 0.128 * s, (1.04, 1.06, 0.86), hair_mat, bottom_drop=0.48)
+        add_rigid_cone(arm, "Head", "KidBucketBrim", 0.190 * s, 0.136 * s, 0.052 * s, (hp.x, hp.y + 0.008 * s, hp.z + 0.128 * s), accent_mat, rot=(math.radians(6), 0, 0))
+        add_rigid_cyl(arm, "Head", "KidBucketCrown", 0.133 * s, 0.088 * s, (hp.x, hp.y + 0.011 * s, hp.z + 0.184 * s), accent_mat, rot=(math.radians(6), 0, 0))
     elif style == "twin_braids":
-        add_rigid_sphere(arm, "Head", "KidBraidCrown", 0.134 * s, (hp.x, hp.y + 0.018 * s, hp.z + 0.114 * s), hair_mat, scale=(1.05, 1.07, 0.90))
+        add_kid_hair_shell(arm, "KidBraidCrown", (hp.x, hp.y + 0.020 * s, hp.z + 0.110 * s), 0.131 * s, (1.05, 1.07, 0.90), hair_mat, bottom_drop=0.38)
         for sx in (-1.0, 1.0):
             for bi in range(4):
-                bz = 0.068 - bi * 0.048
-                add_rigid_sphere(arm, "Head", f"KidBraid_{sx}_{bi}", (0.036 - bi * 0.003) * s, (hp.x + sx * 0.128 * s, hp.y + (0.04 - bi * 0.012) * s, hp.z + bz * s), hair_mat, segs=10)
-            add_rigid_sphere(arm, "Head", f"KidBraidTie_{sx}", 0.024 * s, (hp.x + sx * 0.128 * s, hp.y - 0.005 * s, hp.z - 0.118 * s), accent_mat, segs=10)
+                bz = 0.064 - bi * 0.044
+                add_rigid_sphere(arm, "Head", f"KidBraid_{sx}_{bi}", (0.033 - bi * 0.003) * s, (hp.x + sx * 0.124 * s, hp.y + (0.042 - bi * 0.012) * s, hp.z + bz * s), hair_mat, segs=10)
+            add_rigid_sphere(arm, "Head", f"KidBraidTie_{sx}", 0.022 * s, (hp.x + sx * 0.124 * s, hp.y - 0.002 * s, hp.z - 0.108 * s), accent_mat, segs=10)
 
 
 def build_outfit(arm, outfit, m_top, m_bot, m_acc, m_white):
@@ -464,17 +502,17 @@ def build_outfit(arm, outfit, m_top, m_bot, m_acc, m_white):
     sp1 = arm.matrix_world @ arm.data.bones["Spine1"].head_local
 
     # Waist overlap groups (Hips in tops, Spine in bottoms) prevent bare-midriff gaps!
-    upper_full = {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "LeftArm", "LeftForeArm", "RightArm", "RightForeArm", "Hips"}
-    upper_short = {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "LeftArm", "RightArm", "Hips"}
-    upper_sleeveless = {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "Hips"}
-    torso_only = {"Spine", "Spine1", "Spine2", "Hips"}
+    upper_full = {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "LeftArm", "LeftForeArm", "RightArm", "RightForeArm", "Hips", "Neck", "Head"}
+    upper_short = {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "LeftArm", "RightArm", "Hips", "Neck", "Head"}
+    upper_sleeveless = {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "Hips", "Neck", "Head"}
+    torso_only = {"Spine", "Spine1", "Spine2", "Hips", "Neck", "Head"}
     arms_only = {"LeftShoulder", "RightShoulder", "LeftArm", "LeftForeArm", "RightArm", "RightForeArm"}
-    legs_full = {"Hips", "LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg", "Spine"}
+    legs_full = {"Hips", "LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg", "Spine", "LeftFoot", "RightFoot"}
     legs_shorts = {"Hips", "LeftUpLeg", "RightUpLeg", "Spine"}
 
     if outfit == "hoodie_shorts":
         copy_body_region(arm, "KidHoodie", upper_full, m_top, inflate=0.022, z_min=hips_z - 0.10, z_max=neck_z - 0.01)
-        add_rigid_sphere(arm, "Spine2", "KidHoodBack", 0.125, (sp2.x, sp2.y + 0.105, neck_z - 0.04), m_top, scale=(1.15, 0.78, 0.85))
+        add_rigid_sphere(arm, "Spine2", "KidHoodBack", 0.105, (sp2.x, sp2.y + 0.082, neck_z - 0.05), m_top, scale=(1.15, 0.72, 0.80))
         copy_body_region(arm, "KidShorts", legs_shorts, m_bot, inflate=0.018, z_min=knee_z + 0.06, z_max=hips_z + 0.09)
     elif outfit == "sweater_skirt_leggings":
         copy_body_region(arm, "KidSweater", upper_full, m_top, inflate=0.020, z_min=hips_z + 0.01, z_max=neck_z - 0.01)
@@ -484,19 +522,16 @@ def build_outfit(arm, outfit, m_top, m_bot, m_acc, m_white):
         copy_body_region(arm, "KidTee", upper_short, m_top, inflate=0.016, z_min=hips_z + 0.02, z_max=neck_z - 0.01)
         copy_body_region(arm, "KidOveralls", legs_full | {"Spine", "Spine1"}, m_bot, inflate=0.022, z_min=ankle_z + 0.04, z_max=hips_z + 0.09)
         for sx in (-0.075, 0.075):
-            add_rigid_box(arm, "Spine2", f"KidBibStrap_{sx}", (0.036, 0.20, 0.026), (sp2.x + sx, sp2.y + 0.01, neck_z - 0.055), m_bot, bevel=0.008)
-        add_rigid_box(arm, "Spine1", "KidBibPocket", (0.11, 0.035, 0.09), (sp1.x, sp1.y - 0.125, sp1.z + 0.04), m_acc, bevel=0.01)
+            add_rigid_box(arm, "Spine2", f"KidBibStrap_{sx}", (0.036, 0.05, 0.026), (sp2.x + sx, sp2.y - 0.085, neck_z - 0.055), m_bot, bevel=0.008)
+        add_rigid_box(arm, "Spine1", "KidBibPocket", (0.11, 0.028, 0.09), (sp1.x, sp1.y - 0.148, sp1.z + 0.04), m_acc, bevel=0.01)
     elif outfit == "sundress_bare":
         copy_body_region(arm, "KidSundressTop", upper_sleeveless | {"Hips"}, m_top, inflate=0.020, z_min=hips_z - 0.03, z_max=neck_z - 0.02)
         add_rigid_cone(arm, "Hips", "KidSundressSkirt", 0.275, 0.150, 0.40, (0, 0.01, hips_z - 0.16), m_top)
-        add_rigid_cyl(arm, "Spine", "KidWaistSash", 0.148, 0.045, (0, 0.005, hips_z + 0.06), m_bot)
     elif outfit == "basketball_kit":
         copy_body_region(arm, "KidJersey", upper_sleeveless, m_top, inflate=0.020, z_min=hips_z - 0.03, z_max=neck_z - 0.02)
-        add_rigid_box(arm, "Spine1", "KidJerseyStripe", (0.20, 0.028, 0.065), (sp1.x, sp1.y - 0.118, sp1.z + 0.05), m_acc, bevel=0.006)
         copy_body_region(arm, "KidSportShorts", legs_shorts, m_bot, inflate=0.022, z_min=knee_z + 0.04, z_max=hips_z + 0.09)
     elif outfit == "soccer_kit":
         copy_body_region(arm, "KidSoccerTop", upper_short, m_top, inflate=0.018, z_min=hips_z - 0.01, z_max=neck_z - 0.01)
-        add_rigid_box(arm, "Spine1", "KidSoccerStripe", (0.065, 0.028, 0.30), (sp1.x, sp1.y - 0.116, sp1.z + 0.04), m_acc, bevel=0.006)
         copy_body_region(arm, "KidSoccerShorts", legs_shorts, m_bot, inflate=0.020, z_min=knee_z + 0.08, z_max=hips_z + 0.09)
     elif outfit == "varsity_jeans":
         copy_body_region(arm, "KidVarsityBody", torso_only, m_top, inflate=0.024, z_min=hips_z + 0.01, z_max=neck_z - 0.01)
@@ -504,7 +539,6 @@ def build_outfit(arm, outfit, m_top, m_bot, m_acc, m_white):
         copy_body_region(arm, "KidJeans", legs_full, m_bot, inflate=0.018, z_min=ankle_z + 0.03, z_max=hips_z + 0.09)
     elif outfit == "denim_jacket_pants":
         copy_body_region(arm, "KidJacket", upper_full, m_top, inflate=0.023, z_min=hips_z + 0.02, z_max=neck_z - 0.01)
-        add_rigid_box(arm, "Spine1", "KidInnerTee", (0.105, 0.030, 0.30), (sp1.x, sp1.y - 0.116, sp1.z + 0.05), m_acc, bevel=0.008)
         copy_body_region(arm, "KidPants", legs_full, m_bot, inflate=0.017, z_min=ankle_z + 0.03, z_max=hips_z + 0.09)
     elif outfit == "jumper_tights":
         copy_body_region(arm, "KidJumperTop", upper_full | {"Hips"}, m_top, inflate=0.021, z_min=hips_z - 0.10, z_max=neck_z - 0.01)
@@ -521,8 +555,9 @@ def build_outfit(arm, outfit, m_top, m_bot, m_acc, m_white):
     elif outfit == "raincoat_boots":
         copy_body_region(arm, "KidRaincoat", upper_full | {"Hips"}, m_top, inflate=0.028, z_min=hips_z - 0.10, z_max=neck_z - 0.005)
         add_rigid_cone(arm, "Hips", "KidRainFlare", 0.25, 0.16, 0.28, (0, 0.01, hips_z - 0.10), m_top)
-        add_rigid_sphere(arm, "Spine2", "KidRainHood", 0.132, (sp2.x, sp2.y + 0.11, neck_z - 0.035), m_top, scale=(1.18, 0.82, 0.86))
+        add_rigid_sphere(arm, "Spine2", "KidRainHood", 0.112, (sp2.x, sp2.y + 0.088, neck_z - 0.045), m_top, scale=(1.15, 0.75, 0.80))
         copy_body_region(arm, "KidRainPants", legs_full, m_bot, inflate=0.016, z_min=ankle_z + 0.04, z_max=hips_z + 0.09)
+
 
 
 # 25 hand-curated distinct child archetypes!
@@ -598,6 +633,17 @@ def build_kid(spec):
     add_footwear(arm, shoe_style, m_shoe, m_white, m_white)
     add_hair_and_headwear(arm, hair_style, m_hair, m_acc, m_top, head_scale)
     add_accessory(arm, accessory, m_acc, m_top, m_strap, head_scale)
+
+    # Neckline/shoulder overlay shell (see adult generator): guarantees upper-chest coverage.
+    _hips_z = (arm.matrix_world @ arm.data.bones["Hips"].head_local).z
+    _neck_z = (arm.matrix_world @ arm.data.bones["Neck"].head_local).z
+    _ov_groups = (
+        {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "Hips", "Neck", "Head"} if outfit in ("sundress_bare", "basketball_kit")
+        else {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "LeftArm", "RightArm", "Hips", "Neck", "Head"} if outfit in ("overalls_tee", "soccer_kit", "tourist_hawaiian")
+        else {"Spine", "Spine1", "Spine2", "Hips", "Neck", "Head"} if outfit == "varsity_jeans"
+        else {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "LeftArm", "LeftForeArm", "RightArm", "RightForeArm", "Hips", "Neck", "Head"}
+    )
+    copy_body_region(arm, "KidTopOverlay", _ov_groups, m_top, inflate=0.030, z_min=_hips_z + 0.18, z_max=_neck_z + 0.05)
 
     # Female RPM body has a vertex-free abdomen gap (~0.99-1.17m) that only
     # Outfit_Top covers — bridge the waist so tops/bottoms always meet!
