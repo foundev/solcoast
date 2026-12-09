@@ -268,6 +268,8 @@ const DISTRICT_POLICE_PROFILES: Record<DistrictId, DistrictPoliceProfile> = {
 
   'port-sol': { tier: 'sparse', baseEtaSec: 85, label: 'Industrial Cargo Docks' },
   'everglade-edge': { tier: 'sparse', baseEtaSec: 95, label: 'Western Outskirts' },
+  'palmetto-estates': { tier: 'high-security', baseEtaSec: 26, label: 'Gated Estates Security Liaison' },
+  'sunset-village': { tier: 'sparse', baseEtaSec: 80, label: 'North Plains Outskirts' },
 };
 
 export function getDistrictPoliceProfile(districtId: DistrictId): DistrictPoliceProfile {

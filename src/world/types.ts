@@ -22,7 +22,9 @@ export type DistrictId =
   | 'emerald-cay'
   | 'pelican-cay'
   | 'sol-airfield'
-  | 'midtown-medical';
+  | 'midtown-medical'
+  | 'palmetto-estates'
+  | 'sunset-village';
 
 export interface DistrictInfo {
   id: DistrictId;

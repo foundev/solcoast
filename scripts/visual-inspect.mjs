@@ -206,6 +206,26 @@ const SHOTS = [
     view: [-614, 12, 196, -555, 2, 242, 11.5],
   },
   {
+    name: '33_town_aerial.png',
+    label: 'North Plains Town Aerial — Palmetto Estates (gated) & Sunset Village Trailer Park split by the Boulevard',
+    view: [-200, 150, -780, -200, 0, -1120, 15],
+  },
+  {
+    name: '34_expressway.png',
+    label: 'Biscayne Expressway — 8-Lane Divided Highway with Median Barrier & Sound Walls',
+    view: [-160, 14, -520, -205, 2, -640, 15.5],
+  },
+  {
+    name: '35_palmetto_gate.png',
+    label: 'Palmetto Estates Gate — Guardhouse, Barrier Arm & Stucco Perimeter Wall',
+    view: [-224, 6, -1058, -196, 2.5, -1100, 15.5],
+  },
+  {
+    name: '36_sunset_village.png',
+    label: 'Sunset Village Trailer Park — Gravel Streets, Chain-Link Fence & Manufactured Homes',
+    view: [-330, 10, -940, -395, 1.5, -1005, 15.5],
+  },
+  {
     name: '27_tsa_queue_phone_gap.png',
     label: 'CLOSE-UP 2F TSA Serpentine Queue — Real Stop-and-Go Line, Phone-Distracted Travelers w/ Glowing Phones, Stroller & Kids!',
     view: [-787.2, 7.3, -472.5, -791.2, 6.1, -464.0, 15.8],

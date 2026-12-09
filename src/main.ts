@@ -110,7 +110,9 @@ import {
   getDistrictAt,
   getGroundHeight,
   isDeepWater,
+  ESTATE_LOTS,
   PORT_TRACTOR_SPOTS,
+  TRAILER_LOTS,
 } from './world/cityData';
 import {
   BOOKABLE_FLIGHTS,
@@ -362,11 +364,42 @@ async function bootstrap(): Promise<void> {
       ),
     );
   }
+  // Parked cars in the north-plains town driveways (estates + trailer park).
+  const townCarConfigs: VehicleConfig[] = [];
+  {
+    const estateKinds: CarModelKind[] = ['ev', 'gt', 'suv'];
+    ESTATE_LOTS.slice(0, 3).forEach((lot, i) => {
+      townCarConfigs.push(
+        createVehicleConfigForModel(
+          `town-estate-${i + 1}`,
+          estateKinds[i % estateKinds.length],
+          lot.x + 14,
+          lot.z + lot.facing * 10,
+          lot.facing > 0 ? Math.PI : 0,
+        ),
+      );
+    });
+    const trailerKinds: CarModelKind[] = ['suv', 'coupe', 'jdm'];
+    [1, 5, 9].forEach((lotIdx, i) => {
+      const lot = TRAILER_LOTS[lotIdx];
+      if (!lot) return;
+      townCarConfigs.push(
+        createVehicleConfigForModel(
+          `town-trailer-${i + 1}`,
+          trailerKinds[i % trailerKinds.length],
+          lot.x + 3,
+          lot.z + lot.facing * 5.5,
+          lot.facing > 0 ? Math.PI : 0,
+        ),
+      );
+    });
+  }
   const vehicles: VehicleState[] = [
     ...DEFAULT_VEHICLES,
     ...vipLotConfigs,
     ...tractorConfigs,
     ...bikeConfigs,
+    ...townCarConfigs,
   ].map(createVehicleState);
   const vehicleMeshes = new Map<string, VehicleMeshHandles>();
   for (const v of vehicles) {

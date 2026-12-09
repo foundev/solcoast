@@ -65,7 +65,9 @@ export const STREET_NAMES: Record<number, string> = {
 export const MAINLAND_BOUNDS = {
   minX: -788,
   maxX: 156,
-  minZ: -770,
+  // Northward extension: flat inland plains (terrain is 0 beyond z=-755)
+  // holding the Palmetto Estates / Sunset Village suburban town.
+  minZ: -1420,
   maxZ: 192.8,
 };
 
@@ -100,6 +102,121 @@ export const PORT_CHASSIS_POOL = [
   { x: -362, z: 252 },
   { x: -362, z: 264 },
 ];
+
+/**
+ * Biscayne Expressway: 8-lane divided highway on Avenue -200 from the
+ * downtown north edge (z=-290) through the north rim and across the plains
+ * to the Palmetto Estates / Sunset Village suburban town. Flanking blocks
+ * along the widened stretch carry sound walls + landscaped lots instead of
+ * buildings.
+ */
+export const EXPRESSWAY = {
+  centerX: -200,
+  halfWidth: 17,
+  width: 34,
+  startZ: -290,
+};
+
+/** Suburban town layout on the north plains (single source for colliders + visuals). */
+export const TOWN = {
+  boulevardZ: -1080,
+  highwayX: -200,
+  boulevardMinX: -540,
+  boulevardMaxX: 120,
+  estatesRect: { minX: -522, maxX: 122, minZ: -1312, maxZ: -1096 },
+  trailerRect: { minX: -522, maxX: 122, minZ: -1065, maxZ: -928 },
+  estatesGateX: -200,
+  trailerGateX: -260,
+  estateStreetsZ: [-1165, -1245],
+  estateStreetsX: [-420, -20],
+  trailerStreetsZ: [-985, -1030],
+};
+
+export interface EstateLot {
+  x: number;
+  z: number;
+  /** Front faces +Z (1, toward the boulevard side street) or -Z (-1). */
+  facing: 1 | -1;
+  variant: number;
+  wallColor: number;
+  roofColor: number;
+  hasPool: boolean;
+}
+
+const ESTATE_WALLS = [0xf2e8d5, 0xe8dcc8, 0xf6efe2, 0xe3d5bd, 0xdcc7a8, 0xefe3d0];
+const ESTATE_ROOFS = [0x8a4b38, 0x6e5a50, 0x9c5a44, 0x7a6a5c, 0xa35f45];
+
+export const ESTATE_LOTS: EstateLot[] = (() => {
+  const lots: EstateLot[] = [];
+  const rows: Array<{ z: number; facing: 1 | -1 }> = [
+    { z: -1132, facing: -1 }, // front north to the -1165 street
+    { z: -1198, facing: -1 }, // front north to the -1165 street
+    { z: -1274, facing: 1 }, // front south to the -1245 street
+  ];
+  const cols = [-488, -358, -268, -148, 18, 84];
+  let n = 0;
+  rows.forEach((row, ri) => {
+    for (const x of cols) {
+      if (Math.abs(x + 420) < 26 || Math.abs(x + 20) < 26) continue; // N-S streets
+      if (ri === 0 && Math.abs(x + 200) < 26) continue; // gate drive corridor
+      lots.push({
+        x,
+        z: row.z,
+        facing: row.facing,
+        variant: n % 3,
+        wallColor: ESTATE_WALLS[n % ESTATE_WALLS.length],
+        roofColor: ESTATE_ROOFS[(n * 2 + 1) % ESTATE_ROOFS.length],
+        hasPool: n % 2 === 0,
+      });
+      n++;
+    }
+  });
+  return lots;
+})();
+
+export interface TrailerLot {
+  x: number;
+  z: number;
+  facing: 1 | -1;
+  doubleWide: boolean;
+  color: number;
+  seed: number;
+}
+
+const TRAILER_COLORS = [0xe8e4da, 0xdfe6e2, 0xe6d9c4, 0xd8e2ea, 0xe9ded2, 0xdde3d5];
+
+export const TRAILER_LOTS: TrailerLot[] = (() => {
+  const lots: TrailerLot[] = [];
+  const rows: Array<{ z: number; facing: 1 | -1 }> = [
+    { z: -971, facing: 1 },
+    { z: -999, facing: -1 },
+    { z: -1019, facing: 1 },
+    { z: -1041, facing: -1 },
+  ];
+  const streetXs = [-450, -310, 10, 70];
+  const colSets: number[][] = [
+    Array.from({ length: 15 }, (_, i) => -500 + i * 17), // west section (-500..-262)
+    Array.from({ length: 16 }, (_, i) => -152 + i * 17), // east section (-152..103)
+  ];
+  let s = 0;
+  rows.forEach((row, ri) => {
+    for (const cols of colSets) {
+      cols.forEach((x, i) => {
+        if (streetXs.some((sx) => Math.abs(x - sx) < 13)) return;
+        if (((i * 7 + ri * 3 + s) % 10) >= 7) return; // ~30% vacant pads
+        lots.push({
+          x,
+          z: row.z,
+          facing: row.facing,
+          doubleWide: (i + ri) % 3 === 0,
+          color: TRAILER_COLORS[s % TRAILER_COLORS.length],
+          seed: s++,
+        });
+      });
+    }
+  });
+  return lots;
+})();
 
 /** Drivable yard-tractor parking spots along the west fence. */
 export const PORT_TRACTOR_SPOTS = [
@@ -581,6 +698,8 @@ function nearestGridLine(lines: readonly number[], v: number): number {
  * and follows smoothed road-corridor profiles on streets so drivable grades stay gentle everywhere.
  */
 export function getTerrainHeight(x: number, z: number): number {
+  // North plains town plateau: dry flat land above the ocean swell (Port Sol pattern).
+  if (z <= -755 && x > -772 && x < 104) return 0.35;
   if (x >= 104 || z >= 154 || x <= -772 || z <= -755) return 0;
   const { height: raw, padFactor } = getRawTerrain(x, z);
   ensureRoadProfiles();
@@ -829,6 +948,16 @@ export const DISTRICTS: Record<DistrictId, DistrictInfo> = {
     id: 'midtown-medical',
     name: 'Biscayne Civic & Medical',
     tagline: 'Metro precinct headquarters, coastal medical center & civic avenue',
+  },
+  'palmetto-estates': {
+    id: 'palmetto-estates',
+    name: 'Palmetto Estates',
+    tagline: 'Gated luxury community, manicured lawns & palmetto-lined boulevards',
+  },
+  'sunset-village': {
+    id: 'sunset-village',
+    name: 'Sunset Village',
+    tagline: 'Trailer park community off the Biscayne Expressway north plains',
   },
 };
 
@@ -1455,6 +1584,9 @@ export function getDistrictAt(x: number, z: number): DistrictInfo {
   if (z >= 190 && x >= PORT_SOL_BOUNDS.minX - 10 && x <= PORT_SOL_BOUNDS.maxX + 10) return DISTRICTS['port-sol'];
   if (z >= 168 && x < 216) return DISTRICTS['marina-cove'];
   if (x >= 152 && z > -186) return DISTRICTS['sol-beach'];
+  if (z < -770) {
+    return z < TOWN.boulevardZ ? DISTRICTS['palmetto-estates'] : DISTRICTS['sunset-village'];
+  }
   if (z < -570) return DISTRICTS['bayview-heights'];
   if (x < -570) return DISTRICTS['everglade-edge'];
   if (x < -385) {
@@ -1619,8 +1751,31 @@ export function createCityBlueprint(): CityBlueprint {
 
   // 1. Road network segments (expanded 11x11 coastal metropolis grid + twin causeways + Starlight Key + Port Sol!)
   for (const ax of AVENUE_XS) {
-    roads.push({ x1: ax, z1: -740, x2: ax, z2: 160, width: ROAD_WIDTH });
+    if (ax === EXPRESSWAY.centerX) {
+      // Biscayne Expressway: downtown avenue stays 2-lane to the north edge
+      // of downtown, then widens to a divided 8-lane highway running north.
+      roads.push({ x1: ax, z1: EXPRESSWAY.startZ, x2: ax, z2: 160, width: ROAD_WIDTH });
+      roads.push({ x1: ax, z1: -740, x2: ax, z2: EXPRESSWAY.startZ, width: EXPRESSWAY.width });
+    } else {
+      roads.push({ x1: ax, z1: -740, x2: ax, z2: 160, width: ROAD_WIDTH });
+    }
   }
+  // Expressway continues at grade across the north plains rim into the town.
+  roads.push({ x1: EXPRESSWAY.centerX, z1: -740, x2: EXPRESSWAY.centerX, z2: TOWN.boulevardZ, width: EXPRESSWAY.width });
+  // Suburban town streets: boulevard + gated-estate loop + trailer-park gravel grid.
+  roads.push({ x1: TOWN.boulevardMinX, z1: TOWN.boulevardZ, x2: TOWN.boulevardMaxX, z2: TOWN.boulevardZ, width: 18 });
+  roads.push({ x1: EXPRESSWAY.centerX, z1: TOWN.boulevardZ, x2: EXPRESSWAY.centerX, z2: -1165, width: 13 }); // estates gate drive
+  roads.push({ x1: -500, z1: -1165, x2: 100, z2: -1165, width: 12 });
+  roads.push({ x1: -500, z1: -1245, x2: 100, z2: -1245, width: 12 });
+  roads.push({ x1: -420, z1: -1096, x2: -420, z2: -1312, width: 12 });
+  roads.push({ x1: -20, z1: -1096, x2: -20, z2: -1312, width: 12 });
+  roads.push({ x1: -500, z1: -985, x2: 100, z2: -985, width: 9 });
+  roads.push({ x1: -500, z1: -1030, x2: 100, z2: -1030, width: 9 });
+  roads.push({ x1: -450, z1: -940, x2: -450, z2: -1064, width: 9 });
+  roads.push({ x1: -310, z1: -940, x2: -310, z2: -1064, width: 9 });
+  roads.push({ x1: 10, z1: -940, x2: 10, z2: -1064, width: 9 });
+  roads.push({ x1: 70, z1: -940, x2: 70, z2: -1064, width: 9 });
+  roads.push({ x1: TOWN.trailerGateX, z1: TOWN.boulevardZ, x2: TOWN.trailerGateX, z2: -1030, width: 9 }); // trailer-park entrance drive
   for (const sz of STREET_ZS) {
     roads.push({ x1: -740, z1: sz, x2: 140, z2: sz, width: ROAD_WIDTH });
   }
@@ -1672,6 +1827,65 @@ export function createCityBlueprint(): CityBlueprint {
     { minX: -617.4, maxX: -616.6, minZ: 196, maxZ: 286, minY: 0, maxY: 2.6 },
     { minX: -343.4, maxX: -342.6, minZ: 196, maxZ: 286, minY: 0, maxY: 2.6 },
   );
+
+  // Biscayne Expressway + suburban town colliders (north plains):
+  // median barrier + sound walls (gapped at cross streets), gated-estates
+  // perimeter wall (gate gap at x=-200), trailer-park chain-link fence
+  // (entrance gap at x=-260, frontage gaps where park streets meet highway),
+  // guardhouse, mansions, trailers, trailer-park office.
+  {
+    const medianSegs: Array<[number, number]> = [
+      [-369, -301], [-459, -391], [-549, -481], [-639, -571], [-1069, -661],
+    ];
+    for (const [mz1, mz2] of medianSegs) {
+      colliders.push({ minX: -201, maxX: -199, minZ: mz1, maxZ: mz2, minY: -0.5, maxY: 1.1 });
+      // Sound walls only along the in-city stretch (clamped at the north rim).
+      const wz1 = Math.max(mz1, -740);
+      if (mz2 > wz1) {
+        colliders.push({ minX: -220.5, maxX: -218.5, minZ: wz1, maxZ: mz2, minY: -0.5, maxY: 3.2 });
+        colliders.push({ minX: -181.5, maxX: -179.5, minZ: wz1, maxZ: mz2, minY: -0.5, maxY: 3.2 });
+      }
+    }
+    const ER = TOWN.estatesRect;
+    const wallY = { minY: -0.5, maxY: 2.6 };
+    colliders.push(
+      { minX: ER.minX, maxX: TOWN.estatesGateX - 14, minZ: ER.maxZ - 0.6, maxZ: ER.maxZ + 0.6, ...wallY },
+      { minX: TOWN.estatesGateX + 14, maxX: ER.maxX, minZ: ER.maxZ - 0.6, maxZ: ER.maxZ + 0.6, ...wallY },
+      { minX: ER.minX, maxX: ER.maxX, minZ: ER.minZ - 0.6, maxZ: ER.minZ + 0.6, ...wallY },
+      { minX: ER.minX - 0.6, maxX: ER.minX + 0.6, minZ: ER.minZ, maxZ: ER.maxZ, ...wallY },
+      { minX: ER.maxX - 0.6, maxX: ER.maxX + 0.6, minZ: ER.minZ, maxZ: ER.maxZ, ...wallY },
+    );
+    const TR = TOWN.trailerRect;
+    const fenceY = { minY: -0.5, maxY: 2.2 };
+    colliders.push(
+      { minX: TR.minX, maxX: TOWN.trailerGateX - 12, minZ: TR.minZ - 0.5, maxZ: TR.minZ + 0.5, ...fenceY },
+      { minX: TOWN.trailerGateX + 12, maxX: TR.maxX, minZ: TR.minZ - 0.5, maxZ: TR.minZ + 0.5, ...fenceY },
+      { minX: TR.minX, maxX: TR.maxX, minZ: TR.maxZ - 0.5, maxZ: TR.maxZ + 0.5, ...fenceY },
+      { minX: TR.minX - 0.5, maxX: TR.minX + 0.5, minZ: TR.minZ, maxZ: TR.maxZ, ...fenceY },
+      { minX: TR.maxX - 0.5, maxX: TR.maxX + 0.5, minZ: TR.minZ, maxZ: TR.maxZ, ...fenceY },
+    );
+    // Chain-link fences separating the park sections from the highway corridor
+    // (gaps where the park's E-W streets cross to the frontage).
+    const hwyFenceSegs: Array<[number, number]> = [
+      [TR.minZ, -991], [-979, -1036], [-1024, TR.maxZ],
+    ];
+    for (const [fz1, fz2] of hwyFenceSegs) {
+      colliders.push({ minX: -226.5, maxX: -225.5, minZ: fz1, maxZ: fz2, ...fenceY });
+      colliders.push({ minX: -174.5, maxX: -173.5, minZ: fz1, maxZ: fz2, ...fenceY });
+    }
+    // Gate guardhouse (east of the estates gate drive)
+    colliders.push({ minX: -188, maxX: -180, minZ: -1108, maxZ: -1100, minY: -0.5, maxY: 3.6 });
+    // Trailer-park office
+    colliders.push({ minX: -290, maxX: -280, minZ: -1055, maxZ: -1049, minY: -0.5, maxY: 3.4 });
+    for (const lot of ESTATE_LOTS) {
+      colliders.push({ minX: lot.x - 11, maxX: lot.x + 11, minZ: lot.z - 9, maxZ: lot.z + 9, minY: -0.5, maxY: 10 });
+    }
+    for (const lot of TRAILER_LOTS) {
+      const hw = lot.doubleWide ? 7.8 : 5.8;
+      const hd = lot.doubleWide ? 2.9 : 1.9;
+      colliders.push({ minX: lot.x - hw, maxX: lot.x + hw, minZ: lot.z - hd, maxZ: lot.z + hd, minY: -0.5, maxY: 3.4 });
+    }
+  }
 
   // Sol Coast International Airport Landside Terminal Boulevard (Arrivals / Departures Drop-Off Loop off Palmetto Expwy — keeps city traffic strictly LANDSIDE!)
   roads.push({ x1: -740, z1: AIRFIELD_LAYOUT.terminalRoadMinZ, x2: AIRFIELD_LAYOUT.terminalRoadX, z2: AIRFIELD_LAYOUT.terminalRoadMinZ, width: 15 });
@@ -1853,6 +2067,12 @@ export function createCityBlueprint(): CityBlueprint {
 
       // Landmark Open Plaza 5: Everglade Stunt & Drift Plaza (-740..-650, -290..-200)
       if (AVENUE_XS[bx] === -740 && STREET_ZS[bz] === -290) {
+        continue;
+      }
+
+      // Biscayne Expressway reservation: blocks flanking Avenue -200 north of
+      // downtown carry sound walls + landscaped lots instead of buildings.
+      if ((AVENUE_XS[bx] === -290 || AVENUE_XS[bx] === -200) && centerZ < EXPRESSWAY.startZ) {
         continue;
       }
 
@@ -3130,6 +3350,57 @@ export function createCityBlueprint(): CityBlueprint {
     streetLights.push({ x, y: getGroundHeight(x, 266.5), z: 266.5, yaw: Math.PI, color: 0xffca7a });
   }
 
+  // Biscayne Expressway + suburban town streetlights & palms (north plains)
+  for (let z = -320; z >= -1060; z -= 38) {
+    const side = Math.round(z / 38) % 2 === 0 ? -1 : 1;
+    const lx = EXPRESSWAY.centerX + side * 18.5;
+    streetLights.push({ x: lx, y: getGroundHeight(lx, z), z, yaw: side > 0 ? -Math.PI / 2 : Math.PI / 2, color: 0xffe0a3 });
+  }
+  for (let x = -520; x <= 100; x += 42) {
+    streetLights.push({ x, y: getGroundHeight(x, TOWN.boulevardZ - 10.5), z: TOWN.boulevardZ - 10.5, yaw: 0, color: 0xffe0a3 });
+    streetLights.push({ x: x + 21, y: getGroundHeight(x + 21, TOWN.boulevardZ + 10.5), z: TOWN.boulevardZ + 10.5, yaw: Math.PI, color: 0xffe0a3 });
+  }
+  for (const sz of TOWN.estateStreetsZ) {
+    for (let x = -490; x <= 95; x += 48) {
+      streetLights.push({ x, y: getGroundHeight(x, sz - 7.5), z: sz - 7.5, yaw: 0, color: 0xffe8c0 });
+    }
+  }
+  for (const sz of TOWN.trailerStreetsZ) {
+    for (let x = -490; x <= 95; x += 56) {
+      streetLights.push({ x, y: getGroundHeight(x, sz - 6), z: sz - 6, yaw: 0, color: 0xffd9a0 });
+    }
+  }
+  // Expressway median palms + boulevard palms + estate-lot palms
+  for (let z = -310; z >= -1065; z -= 26) {
+    palms.push({
+      x: EXPRESSWAY.centerX, y: getGroundHeight(EXPRESSWAY.centerX, z), z,
+      height: 8.5 + (Math.abs(z) % 7) * 0.4, leanX: 0, leanZ: 0, seed: Math.abs(z) % 97,
+    });
+  }
+  for (let x = -510; x <= 100; x += 34) {
+    palms.push({
+      x, y: getGroundHeight(x, TOWN.boulevardZ - 12), z: TOWN.boulevardZ - 12,
+      height: 9 + (x % 5) * 0.5, leanX: 0.03, leanZ: -0.02, seed: Math.abs(x) % 89,
+    });
+  }
+  for (const lot of ESTATE_LOTS) {
+    palms.push({
+      x: lot.x - 13, y: 0, z: lot.z + lot.facing * 8,
+      height: 9.5 + (lot.x % 4), leanX: 0.04, leanZ: 0.02, seed: Math.abs(lot.x) % 83,
+    });
+    palms.push({
+      x: lot.x + 13, y: 0, z: lot.z - lot.facing * 6,
+      height: 8.5 + (lot.z % 3), leanX: -0.03, leanZ: 0.05, seed: Math.abs(lot.z) % 79,
+    });
+  }
+  for (let x = -500; x <= 100; x += 64) {
+    if (Math.abs(x - EXPRESSWAY.centerX) < 30) continue;
+    palms.push({
+      x, y: 0, z: -1010,
+      height: 8 + (x % 4) * 0.6, leanX: 0.06, leanZ: -0.04, seed: Math.abs(x) % 71,
+    });
+  }
+
   // 7. Beach lifeguard towers & umbrellas following the curving shoreline
   const lifeguardZs = [-95, 10, 105];
   const lifeguardColors = [0xc26e5c, 0x4b7e86, 0xc9a86a];
@@ -3281,6 +3552,56 @@ export function createCityBlueprint(): CityBlueprint {
   trafficNodes[baseIdx + 8].neighbors.push(starlightEastMid);
   trafficNodes[emBase + 2].neighbors.push(pelBase + 7);
   trafficNodes[emBase + 3].neighbors.push(pelBase + 7);
+
+  // Connect Biscayne Expressway + suburban town (north plains) into traffic network:
+  // highway chain from Avenue -200's north grid node → boulevard → estates gate
+  // loop + trailer-park gravel grid (dead-end cul-de-sacs at street termini).
+  {
+    const tBase = trafficNodes.length;
+    const rimIdx = gridNodeId(AVENUE_XS.indexOf(-200), STREET_ZS.indexOf(-740));
+    const tn = (
+      x: number,
+      z: number,
+      neighbors: number[],
+    ) => trafficNodes.push({ id: tBase + trafficNodes.length - tBase, x, z, neighbors });
+    const N = (off: number) => tBase + off;
+    tn(-200, -770, [rimIdx, N(1)]);
+    tn(-200, -855, [N(0), N(2)]);
+    tn(-200, -1080, [N(1), N(3), N(4), N(7)]);
+    tn(-420, -1080, [N(2), N(5), N(15)]);
+    tn(-20, -1080, [N(2), N(6)]);
+    tn(-500, -1080, [N(3)]);
+    tn(100, -1080, [N(4)]);
+    tn(-200, -1102, [N(2), N(8)]);
+    tn(-200, -1165, [N(7), N(9), N(10)]);
+    tn(-420, -1165, [N(8), N(10), N(11)]);
+    tn(-20, -1165, [N(8), N(9), N(12)]);
+    tn(-420, -1245, [N(9), N(13)]);
+    tn(-20, -1245, [N(10), N(14)]);
+    tn(-420, -1300, [N(11)]);
+    tn(-20, -1300, [N(12)]);
+    // Trailer park: boulevard link (15) → entrance drive (16) → gravel grid.
+    // Offsets: 15(-260,-1080) 16(-260,-1030) 17(-450,-1030) 18(-450,-985)
+    // 19(-310,-985) 20(-310,-1030) 21(-260,-985) 22(10,-985) 23(10,-1030)
+    // 24(70,-985) 25(70,-1030)
+    tn(-260, -1080, [N(3), N(2), N(16)]);
+    tn(-260, -1030, [N(15), N(20), N(23)]);
+    tn(-450, -1030, [N(20), N(18)]);
+    tn(-450, -985, [N(17), N(19)]);
+    tn(-310, -985, [N(18), N(21), N(20)]);
+    tn(-310, -1030, [N(19), N(17), N(16)]);
+    tn(-260, -985, [N(19), N(22)]);
+    tn(10, -985, [N(21), N(24), N(23)]);
+    tn(10, -1030, [N(22), N(25), N(16)]);
+    tn(70, -985, [N(22), N(25)]);
+    tn(70, -1030, [N(24), N(23)]);
+    trafficNodes[rimIdx].neighbors.push(N(0));
+    const link = (a: number, b: number) => {
+      if (!trafficNodes[a].neighbors.includes(b)) trafficNodes[a].neighbors.push(b);
+    };
+    link(N(2), N(15));
+    link(N(3), N(15));
+  }
 
   // 10. Deterministic Street, Park, Beach, Pier & Storefront Props + Tight 2D OBB Colliders!
   //     Every physical outdoor object shares ONE single source of truth for visuals & modern OBB collision!

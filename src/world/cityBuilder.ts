@@ -20,6 +20,8 @@ import {
   CAUSEWAY,
   EMERALD_CAUSEWAY,
   EMERALD_CAY_BOUNDS,
+  ESTATE_LOTS,
+  EXPRESSWAY,
   ISLAND_LINK_BRIDGE,
   KEY_SOL_BOUNDS,
   MAINLAND_BOUNDS,
@@ -34,6 +36,8 @@ import {
   SIDEWALK_HEIGHT,
   SOUTH_PIER,
   STARLIGHT_KEY_BOUNDS,
+  TOWN,
+  TRAILER_LOTS,
   getBeachHeight,
   getDistrictAt,
   getGroundHeight,
@@ -1675,7 +1679,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   const mlD = MAINLAND_BOUNDS.maxZ - MAINLAND_BOUNDS.minZ;
   const mlCX = (MAINLAND_BOUNDS.minX + MAINLAND_BOUNDS.maxX) * 0.5;
   const mlCZ = (MAINLAND_BOUNDS.minZ + MAINLAND_BOUNDS.maxZ) * 0.5;
-  const mainlandGeo = new THREE.PlaneGeometry(mlW, mlD, 144, 144);
+  const mainlandGeo = new THREE.PlaneGeometry(mlW, mlD, 150, 272);
   mainlandGeo.rotateX(-Math.PI * 0.5);
   const mlPos = mainlandGeo.attributes.position;
   for (let i = 0; i < mlPos.count; i++) {
@@ -2536,6 +2540,506 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       );
       armBar.position.x = 2.3;
       armPivot.add(armBar);
+    }
+  }
+
+  // 5c2. Biscayne Expressway corridor + Palmetto Estates / Sunset Village town (north plains):
+  // divided-highway median & sound walls, stucco-walled gated estates with
+  // McMansions on manicured lawns, and a fenced trailer park on gravel streets.
+  {
+    const civic = new THREE.Group();
+    root.add(civic);
+    const town = new THREE.Group();
+    town.position.y = 0.35; // north-plains plateau height (matches getTerrainHeight)
+    root.add(town);
+    const matCache = new Map<string, THREE.MeshStandardMaterial>();
+    const std = (color: number, roughness = 0.85, metalness = 0.05): THREE.MeshStandardMaterial => {
+      const key = `${color}|${roughness}|${metalness}`;
+      let m = matCache.get(key);
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+        matCache.set(key, m);
+      }
+      return m;
+    };
+    const glassMat = std(0x1d2c3a, 0.18, 0.65);
+    const boxInto = (
+      list: THREE.BufferGeometry[],
+      w: number, h: number, d: number,
+      x: number, y: number, z: number,
+      ry = 0,
+    ): void => {
+      const g = new THREE.BoxGeometry(w, h, d);
+      if (ry !== 0) g.rotateY(ry);
+      g.translate(x, y, z);
+      list.push(g);
+    };
+    const cylInto = (
+      list: THREE.BufferGeometry[],
+      rTop: number, rBot: number, h: number, seg: number,
+      x: number, y: number, z: number,
+      rx = 0, ry = 0, rz = 0,
+    ): void => {
+      const g = new THREE.CylinderGeometry(rTop, rBot, h, seg);
+      if (rx !== 0) g.rotateX(rx);
+      if (ry !== 0) g.rotateY(ry);
+      if (rz !== 0) g.rotateZ(rz);
+      g.translate(x, y, z);
+      list.push(g);
+    };
+    const makeSign = (
+      lines: string[], w: number, h: number, bg: string, fg: string,
+    ): THREE.Mesh => {
+      const cv = document.createElement('canvas');
+      cv.width = 1024; cv.height = 256;
+      const ctx = cv.getContext('2d')!;
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, 1024, 256);
+      ctx.strokeStyle = fg; ctx.lineWidth = 10; ctx.strokeRect(14, 14, 996, 228);
+      ctx.fillStyle = fg;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      lines.forEach((line, i) => {
+        ctx.font = `bold ${lines.length > 1 && i > 0 ? 52 : 84}px Georgia, serif`;
+        ctx.fillText(line, 512, 128 + (i - (lines.length - 1) / 2) * 84);
+      });
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      const m = new THREE.Mesh(
+        new THREE.PlaneGeometry(w, h),
+        new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, metalness: 0.1, side: THREE.DoubleSide }),
+      );
+      m.castShadow = true;
+      return m;
+    };
+
+    // ── Expressway median barrier, sound walls & landscaped lots (in-city stretch) ──
+    {
+      const medianSegs: Array<[number, number]> = [
+        [-369, -301], [-459, -391], [-549, -481], [-639, -571], [-1069, -661],
+      ];
+      const concreteGeos: THREE.BufferGeometry[] = [];
+      const capGeos: THREE.BufferGeometry[] = [];
+      const grassGeos: THREE.BufferGeometry[] = [];
+      for (const [mz1, mz2] of medianSegs) {
+        for (let z = mz1; z < mz2; z += 18) {
+          const zm = z + 9;
+          const gy = getGroundHeight(EXPRESSWAY.centerX, zm);
+          boxInto(concreteGeos, 1.6, 1.5, 18.2, EXPRESSWAY.centerX, gy + 0.45, zm);
+          boxInto(capGeos, 2.0, 0.22, 18.2, EXPRESSWAY.centerX, gy + 1.3, zm);
+          const wz1 = Math.max(mz1, -740);
+          if (z >= wz1 && z < mz2) {
+            for (const sx of [-219.5, -180.5]) {
+              const sy = getGroundHeight(sx, zm);
+              boxInto(concreteGeos, 1.6, 4.2, 18.2, sx, sy + 1.5, zm);
+              boxInto(capGeos, 2.0, 0.3, 18.2, sx, sy + 3.75, zm);
+            }
+          }
+        }
+      }
+      // Landscaped grass lots where expressway-adjacent buildings were skipped
+      const lotRows: Array<[number, number]> = [
+        [-369, -301], [-459, -391], [-549, -481], [-639, -571], [-740, -661],
+      ];
+      for (const [rz1, rz2] of lotRows) {
+        for (let z = rz1; z < rz2; z += 15) {
+          const zm = z + 7.5;
+          for (const lx of [-255.5, -144.5]) {
+            const gy = getGroundHeight(lx, zm);
+            boxInto(grassGeos, 69, 1.4, 15.2, lx, gy - 0.62, zm);
+          }
+        }
+      }
+      addMergedGroup(civic, concreteGeos, std(0xb9bcc0, 0.9, 0.02), true, true);
+      addMergedGroup(civic, capGeos, std(0x8f959c, 0.85, 0.05), true, true);
+      addMergedGroup(civic, grassGeos, std(0x63934a, 1.0, 0), false, true);
+    }
+
+    // ── Palmetto Estates: stucco perimeter wall, gate pillars, guardhouse, signs ──
+    {
+      const ER = TOWN.estatesRect;
+      const wallGeos: THREE.BufferGeometry[] = [];
+      const capGeos: THREE.BufferGeometry[] = [];
+      const stucco = std(0xe9dfc9, 0.92, 0);
+      const runWall = (x1: number, z1: number, x2: number, z2: number): void => {
+        const len = Math.hypot(x2 - x1, z2 - z1);
+        const ry = Math.atan2(z2 - z1, x2 - x1) * -1;
+        const horiz = Math.abs(x2 - x1) > Math.abs(z2 - z1);
+        boxInto(wallGeos, horiz ? len : 0.8, 2.4, horiz ? 0.8 : len, (x1 + x2) / 2, 1.2, (z1 + z2) / 2, 0);
+        boxInto(capGeos, horiz ? len : 1.05, 0.28, horiz ? 1.05 : len, (x1 + x2) / 2, 2.54, (z1 + z2) / 2, 0);
+        void ry;
+        const steps = Math.max(1, Math.round(len / 14));
+        for (let i = 1; i < steps; i++) {
+          const px = x1 + ((x2 - x1) * i) / steps;
+          const pz = z1 + ((z2 - z1) * i) / steps;
+          boxInto(wallGeos, 1.15, 3.0, 1.15, px, 1.5, pz);
+          boxInto(capGeos, 1.5, 0.3, 1.5, px, 3.12, pz);
+        }
+      };
+      // Manicured community green under the whole enclave
+      const estatesGreen = new THREE.Mesh(
+        new THREE.BoxGeometry(ER.maxX - ER.minX + 6, 0.08, ER.maxZ - ER.minZ + 6),
+        std(0x6fa355, 1.0, 0),
+      );
+      estatesGreen.position.set((ER.minX + ER.maxX) / 2, 0.02, (ER.minZ + ER.maxZ) / 2);
+      estatesGreen.receiveShadow = true;
+      town.add(estatesGreen);
+      runWall(ER.minX, ER.maxZ, TOWN.estatesGateX - 14, ER.maxZ);
+      runWall(TOWN.estatesGateX + 14, ER.maxZ, ER.maxX, ER.maxZ);
+      runWall(ER.minX, ER.minZ, ER.maxX, ER.minZ);
+      runWall(ER.minX, ER.minZ, ER.minX, ER.maxZ);
+      runWall(ER.maxX, ER.minZ, ER.maxX, ER.maxZ);
+      // Gate pillars flanking the entrance (taller, carry the name sign)
+      for (const px of [TOWN.estatesGateX - 15, TOWN.estatesGateX + 15]) {
+        boxInto(wallGeos, 1.6, 5.6, 1.6, px, 2.8, ER.maxZ);
+        boxInto(capGeos, 2.1, 0.4, 2.1, px, 5.8, ER.maxZ);
+        const ball = new THREE.SphereGeometry(0.55, 10, 8);
+        ball.translate(px, 6.35, ER.maxZ);
+        capGeos.push(ball);
+      }
+      addMergedGroup(town, wallGeos, stucco, true, true);
+      addMergedGroup(town, capGeos, std(0xcfc3a8, 0.9, 0), true, true);
+
+      const sign = makeSign(['PALMETTO ESTATES'], 17, 2.6, '#274035', '#f0e2b8');
+      sign.position.set(TOWN.estatesGateX, 4.15, ER.maxZ + 0.85);
+      town.add(sign);
+      const signBack = new THREE.Mesh(new THREE.BoxGeometry(17.4, 2.9, 0.25), std(0x274035, 0.7, 0.1));
+      signBack.position.set(TOWN.estatesGateX, 4.15, ER.maxZ + 0.55);
+      signBack.castShadow = true;
+      town.add(signBack);
+
+      // Guardhouse beside the gate drive
+      const gh = new THREE.Group();
+      gh.position.set(-184, 0, -1104);
+      const ghWalls: THREE.BufferGeometry[] = [];
+      boxInto(ghWalls, 8, 3.2, 6, 0, 1.6, 0);
+      addMergedGroup(gh, ghWalls, stucco, true, true);
+      const ghRoof = createHippedTileRoofGeometry(8, 6, 1.7);
+      ghRoof.translate(0, 3.2, 0);
+      const ghRoofMesh = new THREE.Mesh(ghRoof, std(0x7a4a38, 0.9, 0));
+      ghRoofMesh.castShadow = true;
+      gh.add(ghRoofMesh);
+      const ghGlass: THREE.BufferGeometry[] = [];
+      boxInto(ghGlass, 3.2, 1.3, 0.12, -1.4, 2.0, 3.04);
+      boxInto(ghGlass, 0.12, 1.3, 3.2, -4.04, 2.0, 0);
+      boxInto(ghGlass, 0.12, 1.3, 6.2, 4.04, 2.0, 0);
+      addMergedGroup(gh, ghGlass, glassMat, false, false);
+      const ghDoor = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.3, 0.12), std(0x4a3423, 0.8, 0));
+      ghDoor.position.set(2.4, 1.15, 3.04);
+      gh.add(ghDoor);
+      town.add(gh);
+
+      // Raised barrier arm at the gate
+      const armGroup = new THREE.Group();
+      armGroup.position.set(-207.5, 1.05, ER.maxZ - 1.5);
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.15, 0.7), std(0xd8d3c8, 0.7, 0.2));
+      post.position.y = -0.5;
+      post.castShadow = true;
+      armGroup.add(post);
+      const armPivot = new THREE.Group();
+      armPivot.rotation.z = 1.25;
+      for (let i = 0; i < 6; i++) {
+        const seg = new THREE.Mesh(
+          new THREE.BoxGeometry(1.05, 0.16, 0.3),
+          std(i % 2 === 0 ? 0xc03428 : 0xf2f0ea, 0.6, 0.1),
+        );
+        seg.position.x = 0.55 + i * 1.05;
+        seg.castShadow = true;
+        armPivot.add(seg);
+      }
+      armGroup.add(armPivot);
+      town.add(armGroup);
+    }
+
+    // ── Palmetto Estates mansions on manicured lawns ──
+    {
+      const trimMat = std(0xf6f1e6, 0.8, 0);
+      const doorMat = std(0x4a3423, 0.75, 0.05);
+      const hedgeMat = std(0x2e5d33, 1.0, 0);
+      const lawnMats = [std(0x59a347, 1, 0), std(0x67ad4e, 1, 0), std(0x4f9a44, 1, 0)];
+      const driveMat = std(0xb9b4a8, 0.95, 0);
+      const poolWaterMat = std(0x3ec6e0, 0.15, 0.1);
+
+      interface Block { w: number; h: number; d: number; x: number; z: number }
+      const blocksFor = (variant: number): Block[] => {
+        if (variant === 1) {
+          return [
+            { w: 16, h: 8, d: 13, x: 0, z: 0 },
+            { w: 9, h: 5.5, d: 15, x: -12, z: 1 },
+            { w: 11, h: 3.6, d: 8, x: 13, z: 1 },
+          ];
+        }
+        if (variant === 2) {
+          return [
+            { w: 22, h: 5.5, d: 13, x: 0, z: 0 },
+            { w: 6.5, h: 10, d: 6.5, x: 0, z: 4.5 },
+            { w: 13, h: 3.8, d: 8, x: 16, z: 0 },
+          ];
+        }
+        return [
+          { w: 18, h: 7, d: 12, x: 0, z: 0 },
+          { w: 9.5, h: 4.5, d: 9.5, x: -13.5, z: 0.5 },
+          { w: 11, h: 3.6, d: 8, x: 14, z: 0.5 },
+        ];
+      };
+
+      for (const lot of ESTATE_LOTS) {
+        const g = new THREE.Group();
+        g.position.set(lot.x, 0, lot.z);
+        g.rotation.y = lot.facing > 0 ? 0 : Math.PI;
+        const wallGeos: THREE.BufferGeometry[] = [];
+        const roofGeos: THREE.BufferGeometry[] = [];
+        const glassGeos: THREE.BufferGeometry[] = [];
+        const trimGeos: THREE.BufferGeometry[] = [];
+        const blocks = blocksFor(lot.variant);
+        for (const b of blocks) {
+          boxInto(wallGeos, b.w, b.h, b.d, b.x, b.h / 2, b.z);
+          const roof = createHippedTileRoofGeometry(b.w, b.d, b.h > 6 ? 2.6 : 1.9);
+          roof.translate(b.x, b.h, b.z);
+          roofGeos.push(roof);
+          // Corner trim pilasters
+          for (const cx of [-b.w / 2, b.w / 2]) {
+            for (const cz of [-b.d / 2, b.d / 2]) {
+              boxInto(trimGeos, 0.5, b.h, 0.5, b.x + cx, b.h / 2, b.z + cz);
+            }
+          }
+        }
+        const main = blocks[0];
+        // Front windows (two rows on the main block, facing +Z local)
+        for (const wy of [2.2, 5.2]) {
+          if (lot.variant === 2 && wy > 4) continue;
+          for (let wx = -main.w / 2 + 2.2; wx < main.w / 2 - 1; wx += 3.4) {
+            if (Math.abs(wx) < 1.6 && wy < 3) continue; // entry door below
+            boxInto(glassGeos, 1.7, 1.5, 0.14, main.x + wx, wy, main.z + main.d / 2 + 0.05);
+          }
+        }
+        // Side windows
+        for (const sz of [-3, 0, 3]) {
+          boxInto(glassGeos, 0.14, 1.4, 1.6, main.x - main.w / 2 - 0.05, 3.4, main.z + sz);
+          boxInto(glassGeos, 0.14, 1.4, 1.6, main.x + main.w / 2 + 0.05, 3.4, main.z + sz);
+        }
+        // Portico: slab roof on columns over the entry + steps
+        boxInto(trimGeos, 7, 0.35, 3.4, main.x, 3.9, main.z + main.d / 2 + 1.7);
+        for (const cx of [-3, -1, 1, 3]) {
+          cylInto(trimGeos, 0.22, 0.26, 3.7, 10, main.x + cx, 1.85, main.z + main.d / 2 + 3.1);
+        }
+        boxInto(trimGeos, 4.6, 0.35, 1.6, main.x, 0.18, main.z + main.d / 2 + 3.4);
+        boxInto(trimGeos, 3.4, 0.18, 1.2, main.x, 0.09, main.z + main.d / 2 + 4.4);
+        // Garage doors on the garage block front
+        const gar = blocks[2];
+        for (const gx of [-2.6, 2.6]) {
+          boxInto(glassGeos, 4.2, 2.4, 0.14, gar.x + gx, 1.35, gar.z + gar.d / 2 + 0.05);
+        }
+        addMergedGroup(g, wallGeos, std(lot.wallColor, 0.9, 0), true, true);
+        addMergedGroup(g, roofGeos, std(lot.roofColor, 0.92, 0), true, true);
+        addMergedGroup(g, glassGeos, glassMat, false, false);
+        addMergedGroup(g, trimGeos, trimMat, true, true);
+        const door = new THREE.Mesh(new THREE.BoxGeometry(1.8, 3.1, 0.16), doorMat);
+        door.position.set(main.x, 1.55, main.z + main.d / 2 + 0.08);
+        g.add(door);
+
+        // Lot: lawn, driveway to the street, hedges, flower beds, optional pool
+        const lawn = new THREE.Mesh(new THREE.BoxGeometry(46, 0.1, 34), lawnMats[lot.variant]);
+        lawn.position.set(0, 0.03, 2);
+        lawn.receiveShadow = true;
+        g.add(lawn);
+        const driveGeos: THREE.BufferGeometry[] = [];
+        boxInto(driveGeos, 7.5, 0.14, 15, gar.x, 0.07, gar.z + gar.d / 2 + 7.5);
+        boxInto(driveGeos, 3.2, 0.14, 8, main.x, 0.07, main.z + main.d / 2 + 7);
+        addMergedGroup(g, driveGeos, driveMat, false, true);
+        const hedgeGeos: THREE.BufferGeometry[] = [];
+        boxInto(hedgeGeos, 40, 0.85, 1.1, 0, 0.42, 16.5);
+        boxInto(hedgeGeos, 1.1, 0.85, 30, -22.5, 0.42, 2);
+        boxInto(hedgeGeos, 1.1, 0.85, 30, 22.5, 0.42, 2);
+        boxInto(hedgeGeos, 3.4, 1.0, 1.2, -6, 0.5, main.z + main.d / 2 + 2.2);
+        boxInto(hedgeGeos, 3.4, 1.0, 1.2, 6, 0.5, main.z + main.d / 2 + 2.2);
+        addMergedGroup(g, hedgeGeos, hedgeMat, true, true);
+        const flowerGeos: THREE.BufferGeometry[] = [];
+        boxInto(flowerGeos, 5.5, 0.4, 0.9, -3.4, 0.22, main.z + main.d / 2 + 1.1);
+        boxInto(flowerGeos, 5.5, 0.4, 0.9, 3.4, 0.22, main.z + main.d / 2 + 1.1);
+        addMergedGroup(g, flowerGeos, std(lot.variant === 1 ? 0xd94f7a : 0xe8843a, 0.9, 0), false, false);
+        if (lot.hasPool) {
+          const coping = new THREE.Mesh(new THREE.BoxGeometry(12, 0.3, 6.4), trimMat);
+          coping.position.set(main.x - 2, 0.15, main.z - main.d / 2 - 5.2);
+          coping.receiveShadow = true;
+          g.add(coping);
+          const water = new THREE.Mesh(new THREE.BoxGeometry(11, 0.12, 5.4), poolWaterMat);
+          water.position.set(main.x - 2, 0.26, main.z - main.d / 2 - 5.2);
+          g.add(water);
+        }
+        town.add(g);
+      }
+    }
+
+    // ── Sunset Village trailer park: chain-link fence, gravel pads, trailers ──
+    {
+      const TR = TOWN.trailerRect;
+      // Gravel park ground
+      const gravel = new THREE.Mesh(
+        new THREE.BoxGeometry(TR.maxX - TR.minX + 4, 0.08, TR.maxZ - TR.minZ + 4),
+        std(0xb3a284, 1.0, 0),
+      );
+      gravel.position.set((TR.minX + TR.maxX) / 2, 0.01, (TR.minZ + TR.maxZ) / 2);
+      gravel.receiveShadow = true;
+      town.add(gravel);
+
+      // Chain-link fence: posts + rails merged, mesh panels semi-transparent
+      const postGeos: THREE.BufferGeometry[] = [];
+      const railGeos: THREE.BufferGeometry[] = [];
+      const panelGeos: THREE.BufferGeometry[] = [];
+      const runFence = (x1: number, z1: number, x2: number, z2: number): void => {
+        const len = Math.hypot(x2 - x1, z2 - z1);
+        const horiz = Math.abs(x2 - x1) > Math.abs(z2 - z1);
+        const mx = (x1 + x2) / 2;
+        const mz = (z1 + z2) / 2;
+        boxInto(panelGeos, horiz ? len : 0.05, 1.9, horiz ? 0.05 : len, mx, 1.15, mz);
+        boxInto(railGeos, horiz ? len : 0.09, 0.09, horiz ? 0.09 : len, mx, 2.12, mz);
+        const steps = Math.max(1, Math.round(len / 6));
+        for (let i = 0; i <= steps; i++) {
+          const px = x1 + ((x2 - x1) * i) / steps;
+          const pz = z1 + ((z2 - z1) * i) / steps;
+          cylInto(postGeos, 0.05, 0.05, 2.2, 6, px, 1.1, pz);
+        }
+      };
+      runFence(TR.minX, TR.minZ, TOWN.trailerGateX - 12, TR.minZ);
+      runFence(TOWN.trailerGateX + 12, TR.minZ, TR.maxX, TR.minZ);
+      runFence(TR.minX, TR.maxZ, TR.maxX, TR.maxZ);
+      runFence(TR.minX, TR.minZ, TR.minX, TR.maxZ);
+      runFence(TR.maxX, TR.minZ, TR.maxX, TR.maxZ);
+      const hwyFenceSegs: Array<[number, number]> = [
+        [TR.minZ, -991], [-979, -1036], [-1024, TR.maxZ],
+      ];
+      for (const [fz1, fz2] of hwyFenceSegs) {
+        runFence(-226, fz1, -226, fz2);
+        runFence(-174, fz1, -174, fz2);
+      }
+      addMergedGroup(town, postGeos, std(0x8a939c, 0.45, 0.8), true, false);
+      addMergedGroup(town, railGeos, std(0x9aa4ae, 0.4, 0.8), false, false);
+      const panelMat = new THREE.MeshStandardMaterial({
+        color: 0xaeb8c0, roughness: 0.35, metalness: 0.75,
+        transparent: true, opacity: 0.34, side: THREE.DoubleSide, depthWrite: false,
+      });
+      addMergedGroup(town, panelGeos, panelMat, false, false);
+
+      // Entrance sign
+      const tSign = makeSign(['SUNSET VILLAGE', 'TRAILER PARK'], 11, 2.4, '#7a5c38', '#fdf6e3');
+      tSign.position.set(TOWN.trailerGateX, 2.9, TR.minZ - 0.7);
+      tSign.rotation.y = Math.PI;
+      town.add(tSign);
+
+      const skirtMat = std(0x565a5e, 0.9, 0.1);
+      const roofMat = std(0xd9dcda, 0.55, 0.55);
+      const tireMat = std(0x17181a, 0.95, 0);
+      const padGeos: THREE.BufferGeometry[] = [];
+
+      for (const lot of TRAILER_LOTS) {
+        const L = lot.doubleWide ? 15 : 11;
+        const W = lot.doubleWide ? 5.2 : 3.4;
+        const g = new THREE.Group();
+        g.position.set(lot.x, 0, lot.z);
+        g.rotation.y = lot.facing > 0 ? 0 : Math.PI;
+        boxInto(padGeos, L + 3, 0.09, W + 3.4, lot.x, 0.045, lot.z + lot.facing * 0.8);
+        const bodyGeos: THREE.BufferGeometry[] = [];
+        const roofGeos: THREE.BufferGeometry[] = [];
+        const darkGeos: THREE.BufferGeometry[] = [];
+        // Skirt + body + flat metal roof with crown strip
+        boxInto(darkGeos, L - 0.4, 0.55, W - 0.4, 0, 0.28, 0);
+        boxInto(bodyGeos, L, 2.05, W, 0, 1.57, 0);
+        boxInto(roofGeos, L + 0.25, 0.32, W + 0.35, 0, 2.75, 0);
+        boxInto(roofGeos, L - 1.2, 0.22, W * 0.45, 0, 2.98, 0);
+        // Windows + door on the street-facing side (+Z local)
+        const winGeos: THREE.BufferGeometry[] = [];
+        boxInto(winGeos, 1.5, 0.95, 0.1, -L / 2 + 2.2, 1.85, W / 2 + 0.04);
+        boxInto(winGeos, 1.5, 0.95, 0.1, L / 2 - 2.2, 1.85, W / 2 + 0.04);
+        if (lot.doubleWide) boxInto(winGeos, 1.5, 0.95, 0.1, 0, 1.85, W / 2 + 0.04);
+        boxInto(winGeos, 1.1, 0.8, 0.1, -L / 2 + 1.2, 1.8, -W / 2 - 0.04);
+        boxInto(winGeos, 0.1, 0.7, 0.9, L / 2 + 0.04, 1.8, 0);
+        addMergedGroup(g, winGeos, glassMat, false, false);
+        const door = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.0, 0.1), std(0x6b4a30, 0.8, 0.05));
+        door.position.set(L / 2 - 3.6, 1.55, W / 2 + 0.05);
+        g.add(door);
+        // Porch slab + posts + steps at the door
+        const porchGeos: THREE.BufferGeometry[] = [];
+        boxInto(porchGeos, 2.6, 0.14, 1.7, L / 2 - 3.6, 0.62, W / 2 + 0.85);
+        boxInto(porchGeos, 1.4, 0.12, 0.7, L / 2 - 3.6, 0.32, W / 2 + 1.9);
+        cylInto(porchGeos, 0.05, 0.05, 2.0, 6, L / 2 - 4.7, 1.6, W / 2 + 1.55);
+        cylInto(porchGeos, 0.05, 0.05, 2.0, 6, L / 2 - 2.5, 1.6, W / 2 + 1.55);
+        if (lot.seed % 2 === 0) {
+          // Awning over the door (pitched slab)
+          const awn = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.08, 1.9), std(0x9c6b4a, 0.85, 0.05));
+          awn.position.set(L / 2 - 3.6, 2.62, W / 2 + 0.9);
+          awn.rotation.x = -0.42;
+          awn.castShadow = true;
+          g.add(awn);
+        }
+        addMergedGroup(g, porchGeos, std(0x8a7a63, 0.9, 0), true, true);
+        // Hitch A-frame at the -X end
+        const hitchGeos: THREE.BufferGeometry[] = [];
+        boxInto(hitchGeos, 2.2, 0.14, 0.16, -L / 2 - 0.9, 0.5, -0.55, 0.42);
+        boxInto(hitchGeos, 2.2, 0.14, 0.16, -L / 2 - 0.9, 0.5, 0.55, -0.42);
+        boxInto(hitchGeos, 0.3, 0.3, 0.3, -L / 2 - 1.9, 0.45, 0);
+        addMergedGroup(g, hitchGeos, std(0x3c4046, 0.6, 0.6), true, false);
+        // Wheels peeking below the skirt + stabilizer jacks
+        const wheelGeos: THREE.BufferGeometry[] = [];
+        cylInto(wheelGeos, 0.34, 0.34, 0.22, 12, -1.2, 0.34, W / 2 - 0.18, Math.PI / 2, 0, 0);
+        cylInto(wheelGeos, 0.34, 0.34, 0.22, 12, 1.2, 0.34, W / 2 - 0.18, Math.PI / 2, 0, 0);
+        cylInto(wheelGeos, 0.34, 0.34, 0.22, 12, -1.2, 0.34, -W / 2 + 0.18, Math.PI / 2, 0, 0);
+        cylInto(wheelGeos, 0.34, 0.34, 0.22, 12, 1.2, 0.34, -W / 2 + 0.18, Math.PI / 2, 0, 0);
+        addMergedGroup(g, wheelGeos, tireMat, false, false);
+        // AC unit on the side wall + propane tank for some lots
+        const ac = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.9, 0.5), std(0xb9bdc0, 0.6, 0.4));
+        ac.position.set(L / 2 - 1.6, 1.5, -W / 2 - 0.22);
+        ac.castShadow = true;
+        g.add(ac);
+        if (lot.seed % 3 === 0) {
+          const tankGeos: THREE.BufferGeometry[] = [];
+          cylInto(tankGeos, 0.42, 0.42, 1.05, 12, -L / 2 + 1.2, 0.75, -W / 2 - 0.85);
+          const cap = new THREE.SphereGeometry(0.42, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2);
+          cap.translate(-L / 2 + 1.2, 1.28, -W / 2 - 0.85);
+          tankGeos.push(cap);
+          addMergedGroup(g, tankGeos, std(0xe8e6df, 0.5, 0.3), true, false);
+        }
+        addMergedGroup(g, darkGeos, skirtMat, true, true);
+        addMergedGroup(g, bodyGeos, std(lot.color, 0.5, 0.3), true, true);
+        addMergedGroup(g, roofGeos, roofMat, true, true);
+        town.add(g);
+      }
+      addMergedGroup(town, padGeos, std(0xcac4b4, 1.0, 0), false, true);
+
+      // Park office + playground corner
+      {
+        const off = new THREE.Group();
+        off.position.set(-285, 0, -1052);
+        off.rotation.y = Math.PI / 2; // front faces the entrance drive
+        const ow: THREE.BufferGeometry[] = [];
+        boxInto(ow, 10, 3.3, 6, 0, 1.65, 0);
+        addMergedGroup(off, ow, std(0xe3d3ae, 0.9, 0), true, true);
+        const orf = createHippedTileRoofGeometry(10, 6, 1.5);
+        orf.translate(0, 3.3, 0);
+        const orfMesh = new THREE.Mesh(orf, std(0x8a8d90, 0.7, 0.3));
+        orfMesh.castShadow = true;
+        off.add(orfMesh);
+        const og: THREE.BufferGeometry[] = [];
+        boxInto(og, 2.2, 1.1, 0.12, -2.6, 2.0, 3.04);
+        boxInto(og, 2.2, 1.1, 0.12, 2.6, 2.0, 3.04);
+        addMergedGroup(off, og, glassMat, false, false);
+        const osign = makeSign(['OFFICE'], 3.4, 0.9, '#5d4a32', '#fdf6e3');
+        osign.position.set(0, 2.85, 3.12);
+        off.add(osign);
+        town.add(off);
+
+        const swingGeos: THREE.BufferGeometry[] = [];
+        boxInto(swingGeos, 0.14, 2.4, 0.14, -478, 1.2, -952);
+        boxInto(swingGeos, 0.14, 2.4, 0.14, -472, 1.2, -952);
+        boxInto(swingGeos, 6.2, 0.14, 0.14, -475, 2.42, -952);
+        boxInto(swingGeos, 0.9, 0.08, 0.45, -476.8, 0.95, -952);
+        boxInto(swingGeos, 0.9, 0.08, 0.45, -473.2, 0.95, -952);
+        addMergedGroup(town, swingGeos, std(0x7a8894, 0.5, 0.7), true, false);
+        const slide = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.1, 3.2), std(0xd94f3a, 0.6, 0.2));
+        slide.position.set(-468, 0.85, -950);
+        slide.rotation.x = 0.5;
+        slide.castShadow = true;
+        town.add(slide);
+      }
     }
   }
 

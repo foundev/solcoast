@@ -74,7 +74,7 @@ import {
 } from '../src/entities/vehicle';
 import { RagdollPhysicsWorld } from '../src/systems/ragdollWorld';
 import { DRACO_DECODER_PATH, INTERIOR_PROP_KINDS, INTERIOR_TEXTURE_KEYS } from '../src/world/assets';
-import { PORT_YARD_BLOCK_RECTS, createCityBlueprint, getGroundHeight, isDeepWater, isOnCityBlockSidewalk } from '../src/world/cityData';
+import { ESTATE_LOTS, PORT_YARD_BLOCK_RECTS, TRAILER_LOTS, createCityBlueprint, getGroundHeight, isDeepWater, isOnCityBlockSidewalk } from '../src/world/cityData';
 import {
   FLOOR_STRIDE_Y,
   INTERIOR_ORIGIN_Y,
@@ -230,6 +230,48 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
       stepVehiclePhysics(bike, { throttle: 1, steer: 0, handbrake: false }, 1 / 60, blueprint.colliders);
     }
     expect(bike.x).toBeLessThan(PORT_YARD_BLOCK_RECTS[2].minX - 0.4);
+  });
+
+  it('north-plains town: estates wall/gate, mansions, trailers, and highway median are solid', () => {
+    const walk = (cameraYaw: number) => ({ forward: 1, right: 0, sprint: true, jump: false, cameraYaw });
+    const runInto = (sx: number, sz: number, cameraYaw: number, steps = 360) => {
+      const p = createInitialPlayerState(null);
+      p.x = sx; p.z = sz; p.y = getGroundHeight(sx, sz);
+      for (let i = 0; i < steps; i++) {
+        stepPlayerOnFoot(p, walk(cameraYaw), 1 / 60, blueprint.colliders, []);
+      }
+      return p;
+    };
+
+    // Plains plateau is dry, level land (not ocean).
+    expect(getGroundHeight(-300, -1000)).toBeGreaterThan(0.3);
+    expect(isDeepWater(-300, -1000)).toBe(false);
+    expect(isDeepWater(-200, -900)).toBe(false); // expressway corridor
+
+    // Estates perimeter wall blocks away from the gate (south wall z=-1096).
+    const wallHit = runInto(-300, -1088, 0); // walk north (-Z) into the wall
+    expect(wallHit.z).toBeGreaterThan(-1096.5);
+    expect(wallHit.z).toBeLessThan(-1095.0);
+
+    // The gate gap (x -214..-186) is passable: walking north at x=-200 enters.
+    const throughGate = runInto(-200, -1088, 0, 180);
+    expect(throughGate.z).toBeLessThan(-1105);
+
+    // A mansion collider blocks (first estate lot center).
+    const mansion = runInto(ESTATE_LOTS[0].x, ESTATE_LOTS[0].z - 16, Math.PI);
+    expect(mansion.z).toBeGreaterThan(ESTATE_LOTS[0].z - 9.5);
+    expect(mansion.z).toBeLessThan(ESTATE_LOTS[0].z - 8.5);
+
+    // A trailer collider blocks.
+    const t0 = TRAILER_LOTS[0];
+    const trailerHit = runInto(t0.x, t0.z - 8, Math.PI, 240);
+    expect(trailerHit.z).toBeGreaterThan(t0.z - 3.4);
+    expect(trailerHit.z).toBeLessThan(t0.z - 2.4);
+
+    // Highway median barrier blocks crossing at mid-block (z=-900, plains).
+    const medianHit = runInto(-212, -900, Math.PI / 2); // walk east (+X) into median
+    expect(medianHit.x).toBeGreaterThan(-201.6);
+    expect(medianHit.x).toBeLessThan(-200.6);
   });
 
   it('prevents vehicles from driving off into deep ocean water', () => {
