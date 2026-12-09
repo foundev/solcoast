@@ -1309,6 +1309,71 @@ export function applyCyclingPose(
         .applyAxisAngle(fit.headAxis, -v.steerAngle);
       aimBoneInAvatarSpace(_seatRefWorldQ, A.hand, handChild, _bikeTmpD, aimWeight);
     }
+    // Curl the fingers around the grip tube (rig has full finger chains).
+    applyBikeFingerCurl(avatarRoot, A.side > 0 ? 'Right' : 'Left', aimWeight);
+  }
+}
+
+interface BikeFingerChain {
+  bones: THREE.Object3D[];
+  rest: THREE.Quaternion[];
+  curl: number[];
+}
+
+const _bikeFingerQ = new THREE.Quaternion();
+const _bikeFingerAxis = new THREE.Vector3(1, 0, 0);
+
+function getBikeFingerChains(avatarRoot: THREE.Object3D): Map<string, BikeFingerChain> {
+  const ud = avatarRoot.userData as { __bikeFingers?: Map<string, BikeFingerChain> };
+  if (ud.__bikeFingers) return ud.__bikeFingers;
+  const chains = new Map<string, BikeFingerChain>();
+  for (const sidePrefix of ['Left', 'Right'] as const) {
+    for (const finger of ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky'] as const) {
+      const bones: THREE.Object3D[] = [];
+      const rest: THREE.Quaternion[] = [];
+      for (let i = 1; i <= 4; i++) {
+        const bone = avatarRoot.getObjectByName(`${sidePrefix}Hand${finger}${i}`);
+        if (!bone) break;
+        bones.push(bone);
+        rest.push(bone.quaternion.clone());
+      }
+      if (bones.length > 0) {
+        chains.set(`${sidePrefix}:${finger}`, {
+          bones,
+          rest,
+          curl: finger === 'Thumb' ? [0.38, 0.34, 0.26, 0.18] : [0.66, 0.58, 0.44, 0.3],
+        });
+      }
+    }
+  }
+  ud.__bikeFingers = chains;
+  return chains;
+}
+
+function applyBikeFingerCurl(avatarRoot: THREE.Object3D, sidePrefix: string, weight: number): void {
+  const chains = getBikeFingerChains(avatarRoot);
+  for (const finger of ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky']) {
+    const chain = chains.get(`${sidePrefix}:${finger}`);
+    if (!chain) continue;
+    for (let i = 0; i < chain.bones.length; i++) {
+      const bone = chain.bones[i];
+      bone.quaternion.copy(chain.rest[i]);
+      const amt = chain.curl[i] * weight;
+      if (amt > 0.001) {
+        _bikeFingerQ.setFromAxisAngle(_bikeFingerAxis, amt);
+        bone.quaternion.multiply(_bikeFingerQ);
+      }
+    }
+  }
+}
+
+/** Restore flat rest fingers (curl must not leak into walk/combat poses after dismount). */
+export function resetBikeFingerPose(avatarRoot: THREE.Object3D): void {
+  const chains = getBikeFingerChains(avatarRoot);
+  for (const chain of chains.values()) {
+    for (let i = 0; i < chain.bones.length; i++) {
+      chain.bones[i].quaternion.copy(chain.rest[i]);
+    }
   }
 }
 
@@ -1734,6 +1799,7 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
       // KO interrupted the blend: snap cleanly to the standing restore state.
       wasBike = false;
       bikeMountBlend = 0;
+      resetBikeFingerPose(gltfAvatarRoot);
       gltfAvatarRoot.position.y = -0.92;
       const hipsBone = gltfAvatarRoot.getObjectByName('Hips');
       if (hipsBone) hipsBone.position.copy(savedHipsPos);

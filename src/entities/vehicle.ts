@@ -914,7 +914,8 @@ export function stepVehiclePhysics(
   const rollK = isBike ? 110 : 50;
   const rollDamp = isBike ? 16 : 7.8;
   v.rollVel += (rollK * (targetRoll - v.rollTilt) - rollDamp * v.rollVel) * safeDt;
-  v.rollTilt = clamp(v.rollTilt + v.rollVel * safeDt, isBike ? -0.68 : -0.28, isBike ? 0.68 : 0.28);
+  const rollLimit = isBike ? (v.wrecked ? 1.45 : 0.68) : 0.28;
+  v.rollTilt = clamp(v.rollTilt + v.rollVel * safeDt, -rollLimit, rollLimit);
 
   // ── Bicycle drivetrain: cadence follows road speed through the gear ratio
   //    while pedaling; freewheels to rest on the cranks when coasting, and
@@ -923,7 +924,7 @@ export function stepVehiclePhysics(
     v.drifting = false;
     const gearRatio =
       v.config.modelKind === 'bike_road' ? 3.1 : v.config.modelKind === 'bike_beach' ? 2.2 : 2.45;
-    v.pedaling = input.throttle > 0.05 && v.grounded;
+    v.pedaling = input.throttle > 0.05 && v.grounded && !v.wrecked;
     if (Math.abs(input.steer) > 0.25 && Math.abs(v.speed) < 1.2) {
       v.bikeStandSide = input.steer > 0 ? 1 : -1;
     }

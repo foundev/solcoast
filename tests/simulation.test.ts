@@ -170,6 +170,15 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     expect(bike.bikeStandBlend).toBeGreaterThan(0.9);
     expect(bike.rollTilt).toBeLessThan(-0.1);
     expect(speedBeforeCoast).toBeGreaterThan(bike.speed);
+
+    // Wrecked: pedaling stops and the frame tips all the way onto its side.
+    bike.wrecked = true;
+    bike.speed = 3;
+    for (let i = 0; i < 120; i++) {
+      stepVehiclePhysics(bike, { throttle: 1, steer: 0, handbrake: false }, 1 / 60, blueprint.colliders);
+    }
+    expect(bike.pedaling).toBe(false);
+    expect(Math.abs(bike.rollTilt)).toBeGreaterThan(1.0);
   });
 
   it('prevents vehicles from driving off into deep ocean water', () => {

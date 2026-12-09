@@ -3077,13 +3077,30 @@ async function bootstrap(): Promise<void> {
     }
     if (activeVehicle && activeVehicle.wrecked) {
       const exitPos = computeSafeExitPosition(activeVehicle, blueprint.colliders);
+      const wreckedBike = activeVehicle.style === 'bicycle';
+      const fallSpeed = Math.abs(activeVehicle.speed);
       player.vehicleId = null;
       player.x = exitPos.x;
       player.y = exitPos.y;
       player.z = exitPos.z;
       player.yaw = activeVehicle.yaw;
-      player.vx = 0;
-      player.vz = 0;
+      if (wreckedBike) {
+        // Rider goes over with the frame: thrown to the fall side with the
+        // bike's momentum, tumbling briefly before getting up.
+        const rightX = Math.cos(activeVehicle.yaw);
+        const rightZ = Math.sin(activeVehicle.yaw);
+        const fwdX = Math.sin(activeVehicle.yaw);
+        const fwdZ = -Math.cos(activeVehicle.yaw);
+        const side = activeVehicle.bikeStandSide >= 0 ? 1 : -1;
+        const throwSpeed = 2.2 + fallSpeed * 0.35;
+        player.vx = rightX * side * throwSpeed + fwdX * activeVehicle.speed * 0.3;
+        player.vz = rightZ * side * throwSpeed + fwdZ * activeVehicle.speed * 0.3;
+        player.vy = Math.max(player.vy, 1.6);
+        player.koTimer = Math.max(player.koTimer, 1.1);
+      } else {
+        player.vx = 0;
+        player.vz = 0;
+      }
       activeVehicle = null;
     }
 
