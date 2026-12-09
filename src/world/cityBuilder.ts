@@ -1037,8 +1037,12 @@ function buildBuildingMesh(
       pushMergedBox(accentDetailGeos, b.width + 0.6, 0.06, b.depth + 0.6, 0, ey + 0.12, 0);
     }
   } else if (b.style === 'skyscraper') {
-    // 4 distinct Miami / Brickell high-rise skyscraper archetypes with structural fins, mechanical bands & varied crowns!
-    const skyVariant = bSeed % 4;
+    // Miami / Brickell high-rise archetypes with structural fins, mechanical bands & varied crowns!
+    // Tall towers (>=165m) take the two signature Miami silhouettes: Panorama-style
+    // stepped lantern crown (4) and One Thousand Museum-style diagrid exoskeleton (5).
+    let skyVariant = bSeed % 4;
+    if (b.height >= 165) skyVariant = 4 + (bSeed % 2);
+    else if (b.height >= 110 && bSeed % 3 === 0) skyVariant = 4;
 
     // Extruded vertical architectural corner columns anchored below y = 0 (breaks box flatness & never floats!)
     for (const sx of [-1, 1]) {
@@ -1054,9 +1058,10 @@ function buildBuildingMesh(
         );
       }
     }
-    // Recessed dark mechanical louver floor band mid-tower on tall high-rises (> 48m)
-    if (b.height > 48) {
-      const mechY = Math.round((b.height * 0.56) / 3.7) * 3.7;
+    // Recessed dark mechanical louver floor bands on tall high-rises (stacked on supertalls)
+    const mechBands = b.height > 140 ? [0.42, 0.72] : b.height > 48 ? [0.56] : [];
+    for (const mf of mechBands) {
+      const mechY = Math.round((b.height * mf) / 3.7) * 3.7;
       pushMergedBox(darkMetalDetailGeos, b.width + 0.18, 2.6, b.depth + 0.18, 0, mechY, 0);
     }
 
@@ -1138,7 +1143,7 @@ function buildBuildingMesh(
       pushMergedBox(hvacDetailGeos, upperW * 0.44, 2.8, upperD * 0.44, offX, crownTopY + 1.4, 0);
       pushMergedBox(darkMetalDetailGeos, upperW + 0.2, 0.55, upperD + 0.2, offX, crownTopY + 0.25, 0);
       crownW = 0; // Handled offset crown mechanicals directly
-    } else {
+    } else if (skyVariant === 3) {
       // Archetype 3: Ribbed Neo-Deco Limestone/Glass Skyline Tower + Central Spire
       const ribStep = Math.max(3.6, b.width / 4);
       for (let rx = -b.width * 0.5 + ribStep; rx < b.width * 0.5 - 0.8; rx += ribStep) {
@@ -1161,6 +1166,113 @@ function buildBuildingMesh(
       const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.38, 13, 8), shared.stuccoTrimMat);
       spire.position.y = crownTopY + 6.5;
       group.add(spire);
+    } else if (skyVariant === 4) {
+      // Archetype 4: Panorama Tower-inspired supertall — triple wedding-cake setbacks,
+      // glowing glass lantern crown with Paramount-style ring + orb, and a spirelet.
+      const tiers: Array<[number, number]> = [
+        [0.66, 0.13],
+        [0.52, 0.11],
+        [0.4, 0.09],
+      ];
+      let ty = b.height;
+      let lastW = b.width;
+      let lastD = b.depth;
+      for (const [wf, hf] of tiers) {
+        const th = b.height * hf;
+        const tw = b.width * wf;
+        const td = b.depth * wf;
+        const tier = new THREE.Mesh(
+          createMetricBuildingBox(tw, th, td, metric.tileW, metric.tileH),
+          towerMats,
+        );
+        tier.position.y = ty + th * 0.5;
+        tier.castShadow = true;
+        group.add(tier);
+        shadowMeshes.push(tier);
+        ty += th;
+        lastW = tw;
+        lastD = td;
+      }
+      const lanternH = Math.max(5, b.height * 0.045);
+      const lantern = new THREE.Mesh(
+        new THREE.BoxGeometry(lastW * 0.62, lanternH, lastD * 0.62),
+        towerMats,
+      );
+      lantern.position.y = ty + lanternH * 0.5;
+      lantern.castShadow = true;
+      group.add(lantern);
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(lastW * 0.26, 0.85, 10, 28),
+        shared.stuccoTrimMat,
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = ty + lanternH * 0.55;
+      group.add(ring);
+      const orb = new THREE.Mesh(
+        new THREE.SphereGeometry(lastW * 0.15, 14, 10),
+        shared.darkMetalMat,
+      );
+      orb.position.y = ty + lanternH * 0.55;
+      group.add(orb);
+      const spirelet = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.3, 11, 8), shared.darkMetalMat);
+      spirelet.position.y = ty + lanternH + 5.5;
+      group.add(spirelet);
+      crownTopY = ty + lanternH;
+      crownW = lastW * 0.62;
+      crownD = lastD * 0.62;
+    } else {
+      // Archetype 5: One Thousand Museum-inspired exoskeleton — white diagrid lattice
+      // (X-braces + ring beams) flowing over a flared podium, helipad crown.
+      const podium = new THREE.Mesh(
+        createMetricBuildingBox(b.width * 1.14, 7, b.depth * 1.14, metric.tileW, metric.tileH),
+        towerMats,
+      );
+      podium.position.y = 3.5;
+      podium.castShadow = true;
+      group.add(podium);
+      shadowMeshes.push(podium);
+      const bayW = 14;
+      const bandH = 16;
+      const diagLen = Math.hypot(bayW, bandH);
+      const ang = Math.atan2(bandH, bayW);
+      const diagGeo = (
+        len: number, wdt: number, dep: number, rz: number, rx: number,
+        x: number, y: number, z: number,
+      ): void => {
+        const g = new THREE.BoxGeometry(len, wdt, dep);
+        if (rz !== 0) g.rotateZ(rz);
+        if (rx !== 0) g.rotateX(rx);
+        g.translate(x, y, z);
+        trimDetailGeos.push(g);
+      };
+      for (let y0 = 7; y0 + bandH <= b.height + 1; y0 += bandH) {
+        const yc = y0 + bandH / 2;
+        pushMergedBox(trimDetailGeos, b.width + 1.3, 1.4, b.depth + 1.3, 0, y0, 0);
+        for (let bx = -b.width / 2 + bayW / 2; bx < b.width / 2 - 2; bx += bayW) {
+          const cx = bx + bayW / 2;
+          diagGeo(diagLen, 1.5, 0.8, ang, 0, cx, yc, b.depth / 2 + 0.45);
+          diagGeo(diagLen, 1.5, 0.8, -ang, 0, cx, yc, b.depth / 2 + 0.45);
+          diagGeo(diagLen, 1.5, 0.8, -ang, 0, cx, yc, -b.depth / 2 - 0.45);
+          diagGeo(diagLen, 1.5, 0.8, ang, 0, cx, yc, -b.depth / 2 - 0.45);
+        }
+        for (let bz = -b.depth / 2 + bayW / 2; bz < b.depth / 2 - 2; bz += bayW) {
+          const cz = bz + bayW / 2;
+          diagGeo(0.8, 1.5, diagLen, 0, ang, b.width / 2 + 0.45, yc, cz);
+          diagGeo(0.8, 1.5, diagLen, 0, -ang, b.width / 2 + 0.45, yc, cz);
+          diagGeo(0.8, 1.5, diagLen, 0, -ang, -b.width / 2 - 0.45, yc, cz);
+          diagGeo(0.8, 1.5, diagLen, 0, ang, -b.width / 2 - 0.45, yc, cz);
+        }
+      }
+      const padR = Math.min(b.width, b.depth) * 0.3;
+      const helipad = new THREE.Mesh(
+        new THREE.CylinderGeometry(padR, padR, 0.18, 24),
+        shared.darkMetalMat,
+      );
+      helipad.position.y = b.height + 0.12;
+      group.add(helipad);
+      crownTopY = b.height;
+      crownW = b.width;
+      crownD = b.depth;
     }
 
     if (crownW > 0) {

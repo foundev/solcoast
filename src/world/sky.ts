@@ -227,7 +227,7 @@ export class SkySystem {
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 10;
-    this.sunLight.shadow.camera.far = 260;
+    this.sunLight.shadow.camera.far = 420; // covers supertall downtown crowns
     const d = 78;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;

@@ -2145,7 +2145,14 @@ export function createCityBlueprint(): CityBlueprint {
           let hasRoofSign = false;
 
           if (style === 'skyscraper') {
-            height = 38 + rng() * 48;
+            // Miami-scale height tiers clustered near the Biscayne core
+            // (Panorama Tower 265m/85st · One Thousand Museum 216m/62st · Paramount 213m/60st).
+            const coreDist = Math.hypot(centerX + 160, centerZ + 110);
+            const roll = rng();
+            if (coreDist < 140 && roll < 0.35) height = 228 + rng() * 37;
+            else if (coreDist < 230 && roll < 0.5) height = 168 + rng() * 58;
+            else if (roll < 0.7) height = 108 + rng() * 62;
+            else height = 52 + rng() * 52;
             wallColor = SKYSCRAPER_WALLS[Math.floor(rng() * SKYSCRAPER_WALLS.length)];
             accentColor = 0x5be3ff;
             neonColor = rng() < 0.7 ? NEON_COLORS[Math.floor(rng() * NEON_COLORS.length)] : undefined;

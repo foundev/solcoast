@@ -45,8 +45,8 @@ const SHOTS = [
   },
   {
     name: '02_downtown_biscayne_skyline.png',
-    label: 'Downtown Biscayne — Stepped/Slanted/Cantilevered Skyscrapers',
-    view: [-102, 22, 18, -195, 28, -58, 16.5],
+    label: 'Downtown Biscayne — Miami Supertall Skyline: Stepped Lanterns, Diagrid Exoskeletons, Slanted & Cantilever Crowns',
+    view: [-15, 115, 110, -175, 72, -130, 15.5],
   },
   {
     name: '03_sunset_hills_slope_villas.png',

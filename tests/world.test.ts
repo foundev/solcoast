@@ -331,6 +331,21 @@ describe('Sol Coast World Blueprint', () => {
     expect(getDistrictAt(200, -380).id).toBe('starlight-key');
   });
 
+  it('downtown skyscrapers reach Miami supertall heights in varied tiers', () => {
+    const downtown = blueprint.buildings.filter(
+      (b) => b.style === 'skyscraper' && getDistrictAt(b.x, b.z).id === 'downtown-biscayne',
+    );
+    expect(downtown.length).toBeGreaterThan(10);
+    const heights = downtown.map((b) => b.height).sort((a, b2) => a - b2);
+    // Panorama-Tower-scale mega cluster exists at the core (real Miami max ~265m)
+    expect(heights[heights.length - 1]).toBeGreaterThanOrEqual(240);
+    expect(heights[heights.length - 1]).toBeLessThanOrEqual(270);
+    // Several supertalls plus a tall median — not a flat uniform band
+    expect(heights.filter((h) => h >= 165).length).toBeGreaterThanOrEqual(3);
+    expect(heights[Math.floor(heights.length / 2)]).toBeGreaterThan(80);
+    expect(heights[0]).toBeGreaterThan(45);
+  });
+
   it('places every mission giver off road asphalt on dry, obstacle-free sidewalks/plazas or inside real venues', () => {
     for (const m of MISSIONS) {
       expect(isDeepWater(m.startX, m.startZ), `mission ${m.id} start in water`).toBe(false);
