@@ -2964,6 +2964,17 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         g.position.set(lot.x, 0, lot.z);
         g.rotation.y = lot.facing > 0 ? 0 : Math.PI;
         boxInto(padGeos, L + 3, 0.09, W + 3.4, lot.x, 0.045, lot.z + lot.facing * 0.8);
+        // Driveway from the pad front edge to the street edge (aligned with the door)
+        {
+          const streetZ = lot.z >= -999 ? -985 : -1030;
+          const padFront = lot.z + lot.facing * (0.8 + (W + 3.4) / 2);
+          const streetEdge = streetZ - lot.facing * 4.5;
+          const len = Math.abs(streetEdge - padFront);
+          if (len > 0.4) {
+            const doorX = lot.facing > 0 ? lot.x + L / 2 - 3.6 : lot.x - (L / 2 - 3.6);
+            boxInto(padGeos, 3.4, 0.08, len, doorX, 0.04, (padFront + streetEdge) / 2);
+          }
+        }
         const bodyGeos: THREE.BufferGeometry[] = [];
         const roofGeos: THREE.BufferGeometry[] = [];
         const darkGeos: THREE.BufferGeometry[] = [];

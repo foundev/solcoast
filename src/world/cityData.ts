@@ -188,10 +188,10 @@ const TRAILER_COLORS = [0xe8e2d2, 0xcfd8c8, 0xdcc7a0, 0xb9cdd6, 0xe3d5c2, 0xc4d2
 export const TRAILER_LOTS: TrailerLot[] = (() => {
   const lots: TrailerLot[] = [];
   const rows: Array<{ z: number; facing: 1 | -1 }> = [
-    { z: -971, facing: 1 },
-    { z: -999, facing: -1 },
-    { z: -1019, facing: 1 },
-    { z: -1041, facing: -1 },
+    { z: -971, facing: -1 }, // front north to the -985 street
+    { z: -999, facing: 1 }, // front south to the -985 street
+    { z: -1019, facing: -1 }, // front north to the -1030 street
+    { z: -1041, facing: 1 }, // front south to the -1030 street
   ];
   const streetXs = [-450, -310, 10, 70];
   const colSets: number[][] = [
