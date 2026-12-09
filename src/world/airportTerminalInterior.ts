@@ -8,6 +8,7 @@ import type {
   InteriorWindowDef,
   StorefrontDef,
 } from './interiors';
+import { TSA_BARRIER_SEGMENTS } from './airportSecuritySystem';
 
 /**
  * Sol Coast International Airport Terminal (KSLC) — 2-Floor, 8-Hall, ~11,500 m² Bustling Major International Terminal!
@@ -364,6 +365,28 @@ export const AIRPORT_TERMINAL_CONFIG: AirportTerminalConfig = {
     { minX: 25.44, maxX: 27.30, minZ: -28.0, maxZ: -27.2, minY: 0, maxY: 2.1, floor: 0 },
     { minX: 45.78, maxX: 46.96, minZ: -28.0, maxZ: -21.8, minY: 0, maxY: 1.0, floor: 0 },
     { minX: 45.44, maxX: 47.30, minZ: -28.0, maxZ: -27.2, minY: 0, maxY: 2.1, floor: 0 },
+
+    // Floor 1 (Level 2) TSA Security Checkpoint frosted-glass partition barriers along Z = +3.5
+    // Seals EVERY bypass gap so crossing Landside -> Airside requires walking through one of the 4 screening portals!
+    ...TSA_BARRIER_SEGMENTS.map(([minX, maxX]): InteriorAABB => ({
+      minX,
+      maxX,
+      minZ: 3.36,
+      maxZ: 3.64,
+      minY: 0,
+      maxY: 2.2,
+      floor: 1,
+    })),
+    // Side-tower colliders for Lanes 1 & 2 Millimeter-Wave AIT Body Scanners (center 1.3m portal remains walkable!)
+    { minX: -18.46, maxX: -18.14, minZ: 2.86, maxZ: 4.14, minY: 0, maxY: 2.4, floor: 1 },
+    { minX: -16.86, maxX: -16.54, minZ: 2.86, maxZ: 4.14, minY: 0, maxY: 2.4, floor: 1 },
+    { minX: -6.96, maxX: -6.64, minZ: 2.86, maxZ: 4.14, minY: 0, maxY: 2.4, floor: 1 },
+    { minX: -5.36, maxX: -5.04, minZ: 2.86, maxZ: 4.14, minY: 0, maxY: 2.4, floor: 1 },
+    // Side-post colliders for Lanes 3 & 4 Walk-Through Metal Detectors (center 0.96m archway remains walkable!)
+    { minX: 8.84, maxX: 9.04, minZ: 3.12, maxZ: 3.88, minY: 0, maxY: 2.3, floor: 1 },
+    { minX: 9.96, maxX: 10.16, minZ: 3.12, maxZ: 3.88, minY: 0, maxY: 2.3, floor: 1 },
+    { minX: 20.34, maxX: 20.54, minZ: 3.12, maxZ: 3.88, minY: 0, maxY: 2.3, floor: 1 },
+    { minX: 21.46, maxX: 21.66, minZ: 3.12, maxZ: 3.88, minY: 0, maxY: 2.3, floor: 1 },
   ],
   props: [
     // ── FLOOR 0: 1F GRAND TICKETING & CHECK-IN HALL ───────────────────────────
@@ -458,21 +481,35 @@ export const AIRPORT_TERMINAL_CONFIG: AirportTerminalConfig = {
     { kind: 'airport_fids_board', x: -28.0, z: -25.8, rotY: 0, scale: 1.0, floor: 0 },
     { kind: 'airport_trash_recycling', x: -58.0, z: -15.0, rotY: Math.PI * 0.5, scale: 1.0, floor: 0 },
 
-    // ── FLOOR 1: 2F TSA SECURITY CHECKPOINT (4 FULL X-RAY + METAL DETECTOR LANES!) ─
+    // ── FLOOR 1: 2F TSA SECURITY CHECKPOINT (2 AIT BODY SCANNERS + 2 METAL DETECTORS + 4 X-RAY LANES!) ─
     { kind: 'hotel_elevator_doors', x: 0, z: 15.85, rotY: Math.PI, scale: 1.15, floor: 1 },
+    // Lane 1 (Standard): X-Ray Conveyor + Millimeter-Wave AIT Full-Body Scanner
     { kind: 'airport_tsa_scanner', x: -21.0, z: 3.5, rotY: 0, scale: 1.0, floor: 1 },
-    { kind: 'airport_metal_detector', x: -17.5, z: 3.5, rotY: 0, scale: 1.0, floor: 1 },
+    { kind: 'airport_body_scanner', x: -17.5, z: 3.5, rotY: 0, scale: 1.0, floor: 1 },
+    // Lane 2 (Standard): X-Ray Conveyor + Millimeter-Wave AIT Full-Body Scanner
     { kind: 'airport_tsa_scanner', x: -9.5, z: 3.5, rotY: 0, scale: 1.0, floor: 1 },
-    { kind: 'airport_metal_detector', x: -6.0, z: 3.5, rotY: 0, scale: 1.0, floor: 1 },
+    { kind: 'airport_body_scanner', x: -6.0, z: 3.5, rotY: 0, scale: 1.0, floor: 1 },
+    // Lane 3 (Standard): X-Ray Conveyor + Walk-Through Metal Detector
     { kind: 'airport_tsa_scanner', x: 6.0, z: 3.5, rotY: 0, scale: 1.0, floor: 1 },
     { kind: 'airport_metal_detector', x: 9.5, z: 3.5, rotY: 0, scale: 1.0, floor: 1 },
+    // Lane 4 (TSA PreCheck): X-Ray Conveyor + Walk-Through Metal Detector
     { kind: 'airport_tsa_scanner', x: 17.5, z: 3.5, rotY: 0, scale: 1.0, floor: 1 },
     { kind: 'airport_metal_detector', x: 21.0, z: 3.5, rotY: 0, scale: 1.0, floor: 1 },
-    // TSA Queue Stanchions + Repacking Benches + Trash
-    { kind: 'airport_stanchion', x: -19.0, z: 9.6, rotY: 0, scale: 1.0, floor: 1 },
-    { kind: 'airport_stanchion', x: -8.0, z: 9.6, rotY: 0, scale: 1.0, floor: 1 },
-    { kind: 'airport_stanchion', x: 8.0, z: 9.6, rotY: 0, scale: 1.0, floor: 1 },
-    { kind: 'airport_stanchion', x: 19.0, z: 9.6, rotY: 0, scale: 1.0, floor: 1 },
+    // Travel Document Checker (TDC) Glass-Shielded ID & Boarding Pass Podiums
+    { kind: 'airport_tsa_tdc_podium', x: -13.5, z: 8.8, rotY: 0, scale: 1.0, floor: 1 },
+    { kind: 'airport_tsa_tdc_podium', x: 13.5, z: 8.8, rotY: 0, scale: 1.0, floor: 1 },
+    // Airside Recomposition / Shoe-Tying Benches + Bin-Return Carts
+    { kind: 'airport_tsa_bench', x: -19.2, z: -3.4, rotY: 0, scale: 1.0, floor: 1 },
+    { kind: 'airport_tsa_bench', x: -7.8, z: -3.4, rotY: 0, scale: 1.0, floor: 1 },
+    { kind: 'airport_tsa_bench', x: 7.8, z: -3.4, rotY: 0, scale: 1.0, floor: 1 },
+    { kind: 'airport_tsa_bench', x: 19.2, z: -3.4, rotY: 0, scale: 1.0, floor: 1 },
+    // Serpentine TSA Queue Stanchion Corrals + Seating + Trash + FIDS
+    { kind: 'airport_stanchion', x: -20.0, z: 11.4, rotY: 0, scale: 1.0, floor: 1 },
+    { kind: 'airport_stanchion', x: -10.5, z: 11.4, rotY: 0, scale: 1.0, floor: 1 },
+    { kind: 'airport_stanchion', x: 10.5, z: 11.4, rotY: 0, scale: 1.0, floor: 1 },
+    { kind: 'airport_stanchion', x: 20.0, z: 11.4, rotY: 0, scale: 1.0, floor: 1 },
+    { kind: 'airport_stanchion', x: -15.5, z: 13.2, rotY: 0, scale: 1.0, floor: 1 },
+    { kind: 'airport_stanchion', x: 15.5, z: 13.2, rotY: 0, scale: 1.0, floor: 1 },
     { kind: 'airport_gate_seating', x: -29.0, z: -2.6, rotY: 0, scale: 1.0, floor: 1 },
     { kind: 'airport_gate_seating', x: 29.0, z: -2.6, rotY: 0, scale: 1.0, floor: 1 },
     { kind: 'airport_trash_recycling', x: -33.0, z: 8.5, rotY: Math.PI * 0.5, scale: 1.0, floor: 1 },
@@ -968,125 +1005,36 @@ export const AIRPORT_TERMINAL_CONFIG: AirportTerminalConfig = {
     // ═══════════════════════════════════════════════════════════════════════════
     // FLOOR 1 (LEVEL 2) — TSA LINES, FOOD COURT, COFFEE, NEWSSTAND & LIVE BOARDING!
     // ═══════════════════════════════════════════════════════════════════════════
-    // TSA Security Officers & Active Screening Queues
+    // TSA Security Supervisors (talkable; live multi-stage screening crowd, Police & TSA officers are simulated by airportSecuritySystem.ts!)
     {
       id: 'kslc-tsa-officer-1',
       name: 'Officer Ramirez',
       role: 'TSA Screening Supervisor',
-      x: -14.0,
-      z: 2.5,
-      yaw: 0,
+      x: -24.5,
+      z: 7.4,
+      yaw: Math.PI * 0.25,
       variantIndex: 0,
       uniform: 'security',
       floor: 1,
       lines: [
-        'Officer Ramirez: "Laptops in the bins, boarding passes out! Step right through the metal detector."',
-        'Officer Ramirez: "Once you clear TSA, the Grand Food Court, coffee shops, newsstand, and Gates A1–B1 are straight ahead."',
+        'Officer Ramirez: "Laptops and liquids in the gray bins, IDs out at the podium! Lanes 1 and 2 have the full-body scanners."',
+        'Officer Ramirez: "Once you clear TSA, grab your bags at the benches and head straight into the Grand Food Court and Gates A1–B1."',
       ],
     },
     {
       id: 'kslc-tsa-officer-2',
       name: 'Officer Bennett',
-      role: 'TSA X-Ray Operator',
-      x: 13.5,
-      z: 2.5,
-      yaw: 0,
+      role: 'Airport Police Checkpoint Sergeant',
+      x: 24.5,
+      z: 7.4,
+      yaw: -Math.PI * 0.25,
       variantIndex: 5,
-      uniform: 'security',
+      uniform: 'police',
       floor: 1,
-      lines: ['Officer Bennett: "All four screening lanes are open — moving travelers through fast!"'],
-    },
-    {
-      id: 'kslc-tsa-q-1',
-      name: 'Noah Sullivan',
-      role: 'TSA Queue Passenger',
-      x: -17.5,
-      z: 7.5,
-      yaw: Math.PI,
-      variantIndex: 2,
-      floor: 1,
-      hideNameplate: true,
-      carryLuggage: true,
-      queueLoop: true,
-      patrolSpeed: 0.9,
-      patrolIndex: 1,
-      patrolPause: 1.5,
-      patrol: [
-        { x: -17.5, z: 11.2 },
-        { x: -17.5, z: 7.4 },
-        { x: -17.5, z: 3.5 },
-        { x: -17.5, z: -1.8 },
+      lines: [
+        'Officer Bennett: "All four screening lanes are open — PreCheck on Lane 4 is moving under two minutes."',
+        'Officer Bennett: "Keep clear of the frosted security partitions and pass strictly through the screening portals."',
       ],
-      lines: ['Noah: "Shoes off, laptop out — almost through security!"'],
-    },
-    {
-      id: 'kslc-tsa-q-2',
-      name: 'Zoe Martinez',
-      role: 'TSA Queue Passenger',
-      x: -6.0,
-      z: 5.5,
-      yaw: Math.PI,
-      variantIndex: 1,
-      floor: 1,
-      hideNameplate: true,
-      carryLuggage: true,
-      queueLoop: true,
-      patrolSpeed: 0.9,
-      patrolIndex: 2,
-      patrolPause: 1.0,
-      patrol: [
-        { x: -6.0, z: 11.2 },
-        { x: -6.0, z: 7.4 },
-        { x: -6.0, z: 3.5 },
-        { x: -6.0, z: -1.8 },
-      ],
-      lines: ['Zoe: "Heading straight to Sol Roast Coffee Co. in the food court once I clear!"'],
-    },
-    {
-      id: 'kslc-tsa-q-3',
-      name: 'Ethan Brooks',
-      role: 'TSA Queue Passenger',
-      x: 9.5,
-      z: 7.8,
-      yaw: Math.PI,
-      variantIndex: 0,
-      floor: 1,
-      hideNameplate: true,
-      carryLuggage: true,
-      queueLoop: true,
-      patrolSpeed: 0.9,
-      patrolIndex: 1,
-      patrolPause: 2.0,
-      patrol: [
-        { x: 9.5, z: 11.2 },
-        { x: 9.5, z: 7.4 },
-        { x: 9.5, z: 3.5 },
-        { x: 9.5, z: -1.8 },
-      ],
-      lines: ['Ethan: "Four X-ray lanes keep this terminal moving smoothly."'],
-    },
-    {
-      id: 'kslc-tsa-q-4',
-      name: 'Olivia Park',
-      role: 'TSA Queue Passenger',
-      x: 21.0,
-      z: 4.5,
-      yaw: Math.PI,
-      variantIndex: 3,
-      floor: 1,
-      hideNameplate: true,
-      carryLuggage: true,
-      queueLoop: true,
-      patrolSpeed: 0.9,
-      patrolIndex: 2,
-      patrolPause: 0.8,
-      patrol: [
-        { x: 21.0, z: 11.2 },
-        { x: 21.0, z: 7.4 },
-        { x: 21.0, z: 3.5 },
-        { x: 21.0, z: -1.8 },
-      ],
-      lines: ['Olivia: "Just passed the metal detector — time for sushi before Gate B1!"'],
     },
 
     // Food Court Chefs, Baristas, Newsstand & Bartender

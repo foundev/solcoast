@@ -18,8 +18,11 @@ import {
 import {
   applyCombatPoseOverlay,
   applyLuggagePullPose,
+  applyPersonMannerismPose,
   createHumanRigController,
+  createPersonPersonality,
   type HumanRigController,
+  type PersonPersonalityProfile,
 } from '../entities/humanRig';
 import { AIRPORT_TERMINAL_CONFIG } from './airportTerminalInterior';
 import { createBaggageClaimSystem, type BaggageClaimSystem } from './baggageClaimSystem';
@@ -27,6 +30,10 @@ import {
   createAirportTerminalLiveSystem,
   type AirportTerminalLiveSystem,
 } from './airportTerminalLiveSystem';
+import {
+  createAirportSecuritySystem,
+  type AirportSecuritySystem,
+} from './airportSecuritySystem';
 import { applyLuggagePalette, createVariedLuggageMesh } from './luggageVariety';
 import type { FootMoveInput, PlayerState } from '../entities/player';
 import type {
@@ -910,7 +917,10 @@ const PROP_FOOTPRINTS: Partial<Record<InteriorPropKind, [number, number]>> = {
   lighthouse_fresnel_beacon: [1.36, 1.36],
   airport_checkin_desk: [4.55, 1.30],
   airport_tsa_scanner: [1.18, 4.35],
-  airport_metal_detector: [1.14, 0.72],
+  // Note: `airport_body_scanner` and `airport_metal_detector` intentionally omit solid center OBBs
+  // so players can walk directly through the screening portals while colliding with explicit side-post colliders!
+  airport_tsa_tdc_podium: [1.02, 0.76],
+  airport_tsa_bench: [2.80, 0.56],
   airport_baggage_carousel: [10.30, 3.95],
   airport_gate_seating: [3.32, 0.72],
   airport_gate_podium: [2.28, 0.92],
@@ -6564,6 +6574,7 @@ interface BuiltNpcHandle {
   avatarRoot: THREE.Object3D | null;
   luggageRoot?: THREE.Group;
   rig: HumanRigController | null;
+  personality: PersonPersonalityProfile;
   prevX: number;
   prevZ: number;
 }
@@ -6610,6 +6621,7 @@ interface BuiltVenue {
   monolithMats?: THREE.MeshStandardMaterial[];
   baggageClaim?: BaggageClaimSystem;
   airportLive?: AirportTerminalLiveSystem;
+  airportSecurity?: AirportSecuritySystem;
   exitRing: THREE.Mesh;
   elevatorRings: THREE.Mesh[];
 }
@@ -8174,6 +8186,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
   let monolithMats: THREE.MeshStandardMaterial[] | undefined;
   let baggageClaim: BaggageClaimSystem | undefined;
   let airportLive: AirportTerminalLiveSystem | undefined;
+  let airportSecurity: AirportSecuritySystem | undefined;
 
   const goldMat = getStdMat(0xe6b958, 0.22, 0.85);
   const darkWoodMat = getStdMat(0x422619, 0.42, 0.12);
@@ -8231,7 +8244,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     addHangingAirportSign(0, 4.55, -26.0, -17.0, 5.8, 0.95, 'PASSPORT CONTROL', 'ALL PASSPORTS · SOL COAST CITIZENS · VISITORS', '#12243b', '#ffffff', '#f2c138');
 
     // Floor 1 — Overhead Departures Concourse, TSA, Grand Food Court, Restaurants, Coffee Shops, Newsstand, Gates & Sky Club!
-    addHangingAirportSign(f1Y, 6.2, 0, 9.5, 6.4, 1.15, 'TSA SECURITY CHECKPOINT', 'LANES 1–4 · BOARDING PASS & ID REQUIRED', '#0c2038', '#ffffff', '#2cf3ff');
+    // (Live TSA Security Checkpoint Wait-Time overhead sign is mounted directly by `airportSecuritySystem.ts`!)
     addHangingAirportSign(f1Y, 6.2, 0, -12.0, 7.6, 1.2, 'INTERNATIONAL FOOD COURT & DINING', '← GATE B1 · SKY CLUB  |  GATES A1–A2 →', '#0c1f36', '#ffffff', '#f2c138');
     addHangingAirportSign(f1Y, 6.2, 42.0, -11.5, 5.4, 1.0, 'BISCAYNE BURGER & GRILL', 'SMASH BURGERS · FRIES · MILKSHAKES', '#381312', '#ffffff', '#ff8a3d');
     addHangingAirportSign(f1Y, 6.2, 24.0, -11.5, 5.4, 1.0, 'SOL ROAST COFFEE CO.', 'ESPRESSO · LATTE · FRESH CROISSANTS', '#241811', '#ffe8c2', '#f2c138');
@@ -8315,6 +8328,11 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     // AND messy, real-life Level 2 Gate Deplaning & Boarding passenger crowds!
     airportLive = createAirportTerminalLiveSystem(f1Y);
     group.add(airportLive.floor0Group, airportLive.floor1Group);
+
+    // Live Multi-Stage Level 2 TSA Security Checkpoint (frosted glass barriers, Police + TSA officers,
+    // X-Ray belts with trays & bags, hands-up AIT body scanners, wand checks & individualized travelers!)
+    airportSecurity = createAirportSecuritySystem(f1Y);
+    group.add(airportSecurity.group);
 
     // Architectural brushed-steel airport concourse columns on Floor 0 & Floor 1 (cleanly away from walkways)
     for (const [cx, cz] of [
@@ -8805,12 +8823,16 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
 
   // Indoor NPC mount points
   const npcs: BuiltNpcHandle[] = [];
-  for (const nDef of def.npcs) {
+  for (let ni = 0; ni < def.npcs.length; ni++) {
+    const nDef = def.npcs[ni];
     const npcRoot = new THREE.Group();
     npcRoot.position.set(nDef.x, getVisualFloorBaseY(nDef.floor ?? 0), nDef.z);
     npcRoot.rotation.y = -nDef.yaw;
     group.add(npcRoot);
-    npcs.push({ def: nDef, root: npcRoot, avatarRoot: null, rig: null, prevX: nDef.x, prevZ: nDef.z });
+    let idHash = ni * 31 + 17;
+    for (let ci = 0; ci < nDef.id.length; ci++) idHash = (idHash * 33 + nDef.id.charCodeAt(ci)) & 0x7fffffff;
+    const personality = createPersonPersonality(idHash);
+    npcs.push({ def: nDef, root: npcRoot, avatarRoot: null, rig: null, personality, prevX: nDef.x, prevZ: nDef.z });
   }
 
   return {
@@ -8830,6 +8852,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     monolithMats,
     baggageClaim,
     airportLive,
+    airportSecurity,
     exitRing,
     elevatorRings,
   };
@@ -8911,16 +8934,18 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
           });
           const shadow = new THREE.Mesh(shadowGeo, shadowMat);
           shadow.position.y = 0.036;
+          cloned.scene.scale.setScalar(handle.personality.heightScale);
           handle.root.add(shadow, cloned.scene);
           handle.avatarRoot = cloned.scene;
 
-          const rig = createHumanRigController(cloned.scene, cloned.animations);
+          const rig = createHumanRigController(cloned.scene, cloned.animations, handle.personality.walkClip);
           rig.update(0.016, 0, false, true, i * 0.8);
           rig.mixer.setTime((i * 0.85) % 2.0);
           handle.rig = rig;
         }
         venue.baggageClaim?.attachNpcs(clonePedestrian);
         venue.airportLive?.attachNpcs(clonePedestrian);
+        venue.airportSecurity?.attachNpcs(clonePedestrian);
       }
     },
 
@@ -8963,6 +8988,7 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
         }
         venue.baggageClaim?.attachProps(propsMap);
         venue.airportLive?.attachProps(propsMap);
+        venue.airportSecurity?.attachProps(propsMap);
       }
 
       // Also mount outdoor sidewalk storefront props (potted palms & café chalkboard!)
@@ -9105,6 +9131,7 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
           }
           venue.baggageClaim?.update(elapsed, dt, !isActive || activeFloor === 0);
           venue.airportLive?.update(elapsed, dt, !isActive || activeFloor === 0, isActive && activeFloor === 1);
+          venue.airportSecurity?.update(elapsed, dt, isActive && activeFloor === 1);
         } else {
           for (let i = 0; i < venue.npcs.length; i++) {
             venue.npcs[i].root.visible = false;
@@ -9114,6 +9141,7 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
           }
           venue.baggageClaim?.update(elapsed, dt, false);
           venue.airportLive?.update(elapsed, dt, false, false);
+          venue.airportSecurity?.update(elapsed, dt, false);
         }
 
         if (activeId === null && gfxWindowPeek !== 'inside-only' && distSq < closestOutdoorDist * closestOutdoorDist) {
@@ -9241,10 +9269,24 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
             handle.root.rotation.z = Math.sin(elapsed * 2.7 + i * 0.9) * 0.055;
             handle.rig.update(dt, 0.1, false, true, elapsed + i);
           } else {
-            const animSpeed = handle.def.hostile && speedMps > 0.2 ? speedMps * 2.4 : speedMps > 0.15 ? 2.4 : 0;
+            const animSpeed =
+              handle.def.hostile && speedMps > 0.2
+                ? speedMps * 2.4
+                : speedMps > 0.15
+                  ? 2.25 * handle.personality.speedMul
+                  : 0;
             handle.rig.update(dt, animSpeed, Boolean(handle.def.hostile && speedMps > 2.0), true, elapsed + i);
           }
           if (handle.avatarRoot && !handle.def.knockedOut) {
+            if (!handle.def.hostile && !handle.def.dancing) {
+              applyPersonMannerismPose(
+                handle.avatarRoot,
+                handle.personality,
+                speedMps > 0.15,
+                elapsed + i,
+                Boolean(handle.luggageRoot),
+              );
+            }
             if (handle.luggageRoot && !handle.def.hostile) {
               applyLuggagePullPose(handle.avatarRoot, handle.luggageRoot, speedMps > 0.15, elapsed + i);
             }

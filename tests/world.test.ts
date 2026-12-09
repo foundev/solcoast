@@ -919,5 +919,38 @@ describe('Sol Coast World Blueprint', () => {
       const blocked = bpWorld.colliders.some((c) => resolveCircleAABB(bx, bz, 0.42, c).hit);
       expect(blocked, `outdoor sortation belt (${bx}, ${bz}) is solid`).toBe(true);
     }
+
+    // 5. Level 2 TSA Security Checkpoint: all 4 bespoke TSA Blender GLBs exist, frosted glass barriers block
+    //    bypassing security, while all 4 Body Scanner & Metal Detector center portals remain cleanly walkable!
+    const propsDir = path.resolve(__dirname, '../public/assets/props');
+    for (const tsaGlb of [
+      'airport_body_scanner.glb',
+      'airport_tsa_tdc_podium.glb',
+      'airport_tsa_tray.glb',
+      'airport_tsa_bench.glb',
+    ]) {
+      const raw = fs.readFileSync(path.resolve(propsDir, tsaGlb));
+      expect(raw.byteLength, `${tsaGlb} non-empty`).toBeGreaterThan(2000);
+      expect(new TextDecoder().decode(raw.subarray(0, 4))).toBe('glTF');
+    }
+    expect(terminal.props.filter((p) => p.kind === 'airport_body_scanner').length).toBe(2);
+    expect(terminal.props.filter((p) => p.kind === 'airport_metal_detector').length).toBe(2);
+    expect(terminal.props.filter((p) => p.kind === 'airport_tsa_tdc_podium').length).toBe(2);
+    expect(terminal.props.filter((p) => p.kind === 'airport_tsa_bench').length).toBe(4);
+
+    // Frosted glass security barriers block bypassing at center & between lanes!
+    for (const bypassX of [-28.0, -13.5, 0.0, 13.5, 28.0]) {
+      const blocked = terminal.colliders.some(
+        (c) => (c.floor ?? 0) === 1 && resolveCircleAABB(bypassX, 3.5, 0.42, c).hit,
+      );
+      expect(blocked, `TSA security barrier at x=${bypassX} blocks bypassing`).toBe(true);
+    }
+    // Center of all 4 screening portals (2 AIT body scanners + 2 metal detectors) are cleanly walkable!
+    for (const portalX of [-17.5, -6.0, 9.5, 21.0]) {
+      const blocked = terminal.colliders.some(
+        (c) => (c.floor ?? 0) === 1 && resolveCircleAABB(portalX, 3.5, 0.42, c).hit,
+      );
+      expect(blocked, `TSA screening portal center x=${portalX} is walkable`).toBe(false);
+    }
   });
 });

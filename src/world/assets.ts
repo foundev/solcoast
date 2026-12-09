@@ -141,6 +141,10 @@ export type InteriorPropKind =
   | 'airport_checkin_desk'
   | 'airport_tsa_scanner'
   | 'airport_metal_detector'
+  | 'airport_body_scanner'
+  | 'airport_tsa_tdc_podium'
+  | 'airport_tsa_tray'
+  | 'airport_tsa_bench'
   | 'airport_baggage_carousel'
   | 'airport_gate_seating'
   | 'airport_gate_podium'
@@ -352,6 +356,10 @@ export const INTERIOR_PROP_KINDS: InteriorPropKind[] = [
   'airport_checkin_desk',
   'airport_tsa_scanner',
   'airport_metal_detector',
+  'airport_body_scanner',
+  'airport_tsa_tdc_podium',
+  'airport_tsa_tray',
+  'airport_tsa_bench',
   'airport_baggage_carousel',
   'airport_gate_seating',
   'airport_gate_podium',

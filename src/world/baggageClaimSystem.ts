@@ -3,8 +3,11 @@ import type { ClonedPerson, InteriorPropKind, NpcUniformKind } from './assets';
 import {
   applyLuggagePullPose,
   applyLuggageTransferPose,
+  applyPersonMannerismPose,
   createHumanRigController,
+  createPersonPersonality,
   type HumanRigController,
+  type PersonPersonalityProfile,
 } from '../entities/humanRig';
 import {
   BAGS_PER_FLIGHT,
@@ -186,6 +189,7 @@ interface TrackedTravelerSlot {
   root: THREE.Group;
   avatarRoot: THREE.Object3D;
   rig: HumanRigController;
+  personality: PersonPersonalityProfile;
   /** Offset along rail so waiting passengers spread naturally without stacking on each other! */
   waitSideSign: 1 | -1;
   waitOffsetZ: number;
@@ -308,10 +312,12 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
             obj.receiveShadow = false;
           }
         });
+        const personality = createPersonPersonality(spec.carouselIdx * 37 + bi * 13 + 5);
         const pRoot = new THREE.Group();
+        cloned.scene.scale.setScalar(personality.heightScale);
         pRoot.add(cloned.scene);
         pRoot.visible = false;
-        const rig = createHumanRigController(cloned.scene, cloned.animations);
+        const rig = createHumanRigController(cloned.scene, cloned.animations, personality.walkClip);
         rig.update(0.016, 0, false, true, (spec.carouselIdx * 8 + bi) * 0.7);
         group.add(pRoot);
 
@@ -323,6 +329,7 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
           root: pRoot,
           avatarRoot: cloned.scene,
           rig,
+          personality,
           waitSideSign,
           waitOffsetZ: (Math.floor(bi / 2) - 1.5) * 1.15,
           arriveAtSec: 40.0 + bi * 3.8, // Staggered passenger arrivals from Customs/Jetbridge!
@@ -478,11 +485,12 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
         trav.root.visible = true;
         trav.root.position.set(px, 0, pz);
         trav.root.rotation.y = faceDir(moveDx, moveDz);
-        trav.rig.update(safeDt, 2.15, false, true, elapsed + seed);
+        trav.rig.update(safeDt, 2.05 * trav.personality.speedMul, false, true, elapsed + seed);
+        applyPersonMannerismPose(trav.avatarRoot, trav.personality, true, elapsed + seed, true);
         applyLuggagePullPose(trav.avatarRoot, slot.mesh, true, elapsed + seed, true);
       } else {
-        // Arriving passenger walks in from Customs after their plane lands, then waits calmly at the rail!
-        const walkDur = 9.0;
+        // Arriving passenger walks in from Customs after their plane lands, then waits with their own temperament at the rail!
+        const walkDur = 9.0 / trav.personality.speedMul;
         if (gate.tInCycle < trav.arriveAtSec) {
           trav.root.visible = false;
         } else if (gate.tInCycle < trav.arriveAtSec + walkDur) {
@@ -494,13 +502,17 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
           trav.root.visible = true;
           trav.root.position.set(px, 0, pz);
           trav.root.rotation.y = faceDir(waitX - enterX, waitZ - enterZ);
-          trav.rig.update(safeDt, 1.95, false, true, elapsed + seed);
+          trav.rig.update(safeDt, 1.9 * trav.personality.speedMul, false, true, elapsed + seed);
+          applyPersonMannerismPose(trav.avatarRoot, trav.personality, true, elapsed + seed, false);
         } else {
-          // Standing calmly beside the carousel checking the display / watching for their bag!
+          // Standing beside the carousel with individualized temperament (impatient pacing/watch-checking, calm, phone-scrolling, tired!)
           trav.root.visible = true;
-          trav.root.position.set(waitX, 0, waitZ);
+          const impatientShift =
+            trav.personality.kind === 'impatient' ? Math.sin(elapsed * 2.2 + seed) * 0.16 : 0;
+          trav.root.position.set(waitX, 0, waitZ + impatientShift);
           trav.root.rotation.y = lookBeltYaw + Math.sin(elapsed * 1.15 + seed * 1.7) * 0.28;
           trav.rig.update(safeDt, 0, false, true, elapsed + seed);
+          applyPersonMannerismPose(trav.avatarRoot, trav.personality, false, elapsed + seed, false);
         }
       }
     }

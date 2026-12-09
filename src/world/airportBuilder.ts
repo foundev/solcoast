@@ -4,8 +4,11 @@ import type { CarModelKind, ClonedPerson, InteriorPropKind, NpcUniformKind } fro
 import {
   applyLuggagePullPose,
   applyLuggageTransferPose,
+  applyPersonMannerismPose,
   createHumanRigController,
+  createPersonPersonality,
   type HumanRigController,
+  type PersonPersonalityProfile,
 } from '../entities/humanRig';
 import { AIRFIELD_BOUNDS, AIRFIELD_LAYOUT } from './cityData';
 import {
@@ -1084,6 +1087,7 @@ export function buildAirportScene(
     avatarRoot: THREE.Object3D;
     bag: THREE.Group | null;
     rig: HumanRigController;
+    personality: PersonPersonalityProfile;
     gateIdx: number;
     gateX: number;
     gateZ: number;
@@ -1105,6 +1109,7 @@ export function buildAirportScene(
     avatarRoot: THREE.Object3D;
     bag: THREE.Group | null;
     rig: HumanRigController;
+    personality: PersonPersonalityProfile;
     x: number;
     zMin: number;
     zMax: number;
@@ -1461,23 +1466,26 @@ export function buildAirportScene(
       const wsSpec = walkerSpecs[i];
       const clonedPed = clonePedestrian(wsSpec.variant, wsSpec.uniform);
       if (!clonedPed) continue;
+      const personality = createPersonPersonality(700 + i * 29);
       const pRoot = new THREE.Group();
+      clonedPed.scene.scale.setScalar(personality.heightScale);
       pRoot.add(clonedPed.scene);
       const bag = !wsSpec.uniform ? makeRollingBag(`curb-walker-${i}`) : null;
       if (bag) pRoot.add(bag);
-      const rig = createHumanRigController(clonedPed.scene, clonedPed.animations);
-      rig.update(0.016, 2.2, false, true, i * 0.9);
+      const rig = createHumanRigController(clonedPed.scene, clonedPed.animations, personality.walkClip);
+      rig.update(0.016, 2.2 * personality.speedMul, false, true, i * 0.9);
       activityRoot.add(pRoot);
       curbWalkers.push({
         root: pRoot,
         avatarRoot: clonedPed.scene,
         bag,
         rig,
+        personality,
         x: wsSpec.x,
         zMin: wsSpec.zMin,
         zMax: wsSpec.zMax,
         phaseOffset: wsSpec.phase,
-        speed: wsSpec.speed,
+        speed: wsSpec.speed * personality.speedMul,
       });
     }
 
@@ -1491,24 +1499,27 @@ export function buildAirportScene(
       for (let bi = 0; bi < clumpyPhases.length; bi++) {
         const clonedPed = clonePedestrian((gi * 7 + bi * 2) % 6);
         if (!clonedPed) continue;
+        const personality = createPersonPersonality(900 + gi * 43 + bi * 17);
         const pRoot = new THREE.Group();
+        clonedPed.scene.scale.setScalar(personality.heightScale);
         pRoot.add(clonedPed.scene);
         const bag = bi % 5 !== 4 ? makeRollingBag(`jetbridge-${gate.gateLabel}-${bi}`) : null;
         if (bag) pRoot.add(bag);
-        const rig = createHumanRigController(clonedPed.scene, clonedPed.animations);
-        rig.update(0.016, 2.1, false, true, (gi * 7 + bi) * 0.65);
+        const rig = createHumanRigController(clonedPed.scene, clonedPed.animations, personality.walkClip);
+        rig.update(0.016, 2.1 * personality.speedMul, false, true, (gi * 7 + bi) * 0.65);
         activityRoot.add(pRoot);
         jetbridgeBoarders.push({
           root: pRoot,
           avatarRoot: clonedPed.scene,
           bag,
           rig,
+          personality,
           gateIdx: gi,
           gateX: gate.jetbridgeX,
           gateZ: gate.jetbridgeZ,
           lateralOffsetZ: clumpyLatZ[bi],
           phaseOffset: (clumpyPhases[bi] + gi * 0.13) % 1.0,
-          speed: clumpySpeeds[bi],
+          speed: clumpySpeeds[bi] * personality.speedMul,
         });
       }
     }
@@ -1863,7 +1874,8 @@ export function buildAirportScene(
       const wz = w.zMax - p * span;
       w.root.position.set(w.x, Y, wz);
       w.root.rotation.y = goingNorth ? 0 : Math.PI;
-      w.rig.update(safeDt, 2.2, false, true, elapsed + i * 1.1);
+      w.rig.update(safeDt, 2.1 * w.personality.speedMul, false, true, elapsed + i * 1.1);
+      applyPersonMannerismPose(w.avatarRoot, w.personality, true, elapsed + i * 1.1, Boolean(w.bag));
       if (w.bag) {
         applyLuggagePullPose(w.avatarRoot, w.bag, true, elapsed + i * 1.1, false);
       }
@@ -1906,7 +1918,8 @@ export function buildAirportScene(
         b.root.position.set(bx, Y + 5.34, b.gateZ + swayZ);
         b.root.rotation.y = Math.PI * 0.5; // -Z forward points -X (West into 787!)
       }
-      b.rig.update(safeDt, 1.85 + (i % 3) * 0.25, false, true, elapsed + i * 0.8);
+      b.rig.update(safeDt, 1.95 * b.personality.speedMul, false, true, elapsed + i * 0.8);
+      applyPersonMannerismPose(b.avatarRoot, b.personality, true, elapsed + i * 0.8, Boolean(b.bag));
       if (b.bag) {
         applyLuggagePullPose(b.avatarRoot, b.bag, true, elapsed + i * 0.8, false);
       }

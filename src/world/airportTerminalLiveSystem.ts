@@ -2,8 +2,11 @@ import * as THREE from 'three';
 import type { ClonedPerson, InteriorPropKind, NpcUniformKind } from './assets';
 import {
   applyLuggagePullPose,
+  applyPersonMannerismPose,
   createHumanRigController,
+  createPersonPersonality,
   type HumanRigController,
+  type PersonPersonalityProfile,
 } from '../entities/humanRig';
 import {
   evaluateAirportSimulation,
@@ -361,6 +364,7 @@ interface LiveGatePassenger {
   root: THREE.Group;
   avatarRoot: THREE.Object3D;
   rig: HumanRigController;
+  personality: PersonPersonalityProfile;
   bag: THREE.Group | null;
   /** Individual deterministic personality/jitter parameters for genuinely messy real-life motion! */
   speedMul: number;
@@ -492,7 +496,12 @@ export function createAirportTerminalLiveSystem(floor1Y: number): AirportTermina
             obj.receiveShadow = false;
           }
         });
+        const seed = gi * 31 + si * 7 + 3;
+        const role = roleSchedule[si];
+        const personality = createPersonPersonality(seed + 101);
+
         const pRoot = new THREE.Group();
+        cloned.scene.scale.setScalar(personality.heightScale);
         pRoot.add(cloned.scene);
         pRoot.visible = false;
 
@@ -502,12 +511,10 @@ export function createAirportTerminalLiveSystem(floor1Y: number): AirportTermina
           if (bag) pRoot.add(bag);
         }
 
-        const rig = createHumanRigController(cloned.scene, cloned.animations);
+        const rig = createHumanRigController(cloned.scene, cloned.animations, personality.walkClip);
         rig.update(0.016, 0, false, true, (gi * 12 + si) * 0.73);
         floor1Group.add(pRoot);
 
-        const seed = gi * 31 + si * 7 + 3;
-        const role = roleSchedule[si];
         // Clumpy, organic scatter coordinates in the gate lounge (NOT a neat grid!)
         const rx = hash01(seed + 1);
         const rz = hash01(seed + 2);
@@ -521,8 +528,9 @@ export function createAirportTerminalLiveSystem(floor1Y: number): AirportTermina
           root: pRoot,
           avatarRoot: cloned.scene,
           rig,
+          personality,
           bag,
-          speedMul: 0.78 + hash01(seed + 3) * 0.52,
+          speedMul: personality.speedMul,
           lateralJitter: (hash01(seed + 4) - 0.5) * 1.45,
           phaseOffset: hash01(seed + 5),
           loungeX,
@@ -563,6 +571,7 @@ export function createAirportTerminalLiveSystem(floor1Y: number): AirportTermina
         p.root.position.set(p.loungeX, floor1Y, p.loungeZ);
         p.root.rotation.y = faceDir(gz.jetwayX - p.loungeX, gz.jetwayZ - p.loungeZ) + Math.sin(elapsed * 0.9 + seed) * 0.25;
         p.rig.update(safeDt, 0, false, true, elapsed + seed);
+        applyPersonMannerismPose(p.avatarRoot, p.personality, false, elapsed + seed, Boolean(p.bag));
         if (p.bag) applyLuggagePullPose(p.avatarRoot, p.bag, false, elapsed + seed, false);
         return;
       }
@@ -596,6 +605,7 @@ export function createAirportTerminalLiveSystem(floor1Y: number): AirportTermina
         p.root.position.set(px, floor1Y, pz);
         p.root.rotation.y = Math.sin(elapsed * 1.2 + seed) * 0.55; // Looking around at gate signs & phone!
         p.rig.update(safeDt, 0, false, true, elapsed + seed);
+        applyPersonMannerismPose(p.avatarRoot, p.personality, false, elapsed + seed, Boolean(p.bag));
         if (p.bag) applyLuggagePullPose(p.avatarRoot, p.bag, false, elapsed + seed, false);
         return;
       }
@@ -626,6 +636,7 @@ export function createAirportTerminalLiveSystem(floor1Y: number): AirportTermina
       p.root.position.set(px, floor1Y, pz);
       p.root.rotation.y = faceDir(dx, dz);
       p.rig.update(safeDt, walking ? 1.85 * p.speedMul : 0, false, true, elapsed + seed);
+      applyPersonMannerismPose(p.avatarRoot, p.personality, walking, elapsed + seed, Boolean(p.bag));
       if (p.bag) applyLuggagePullPose(p.avatarRoot, p.bag, walking, elapsed + seed, false);
       return;
     }
@@ -694,6 +705,7 @@ export function createAirportTerminalLiveSystem(floor1Y: number): AirportTermina
         p.root.position.set(gx, floor1Y, gzPos);
         p.root.rotation.y = faceDir(gz.podiumX - gx, gz.podiumZ - gzPos) + Math.sin(elapsed * 0.9 + seed) * 0.22;
         p.rig.update(safeDt, 0, false, true, elapsed + seed);
+        applyPersonMannerismPose(p.avatarRoot, p.personality, false, elapsed + seed, Boolean(p.bag));
         if (p.bag) applyLuggagePullPose(p.avatarRoot, p.bag, false, elapsed + seed, false);
         return;
       }
@@ -746,6 +758,7 @@ export function createAirportTerminalLiveSystem(floor1Y: number): AirportTermina
       p.root.position.set(px, floor1Y, pz);
       p.root.rotation.y = faceDir(dx, dz);
       p.rig.update(safeDt, speed, false, true, elapsed + seed);
+      applyPersonMannerismPose(p.avatarRoot, p.personality, speed > 0.2, elapsed + seed, Boolean(p.bag));
       if (p.bag) applyLuggagePullPose(p.avatarRoot, p.bag, speed > 0.2, elapsed + seed, false);
       return;
     }
@@ -770,6 +783,7 @@ export function createAirportTerminalLiveSystem(floor1Y: number): AirportTermina
       p.root.position.set(px, floor1Y, pz);
       p.root.rotation.y = faceDir(gz.podiumX - px, gz.podiumZ - pz) + Math.sin(elapsed * 0.7 + seed) * 0.35;
       p.rig.update(safeDt, 0, false, true, elapsed + seed);
+      applyPersonMannerismPose(p.avatarRoot, p.personality, false, elapsed + seed, Boolean(p.bag));
       if (p.bag) applyLuggagePullPose(p.avatarRoot, p.bag, false, elapsed + seed, false);
       return;
     }
@@ -780,6 +794,7 @@ export function createAirportTerminalLiveSystem(floor1Y: number): AirportTermina
       p.root.position.set(p.loungeX, floor1Y, p.loungeZ);
       p.root.rotation.y = faceDir(gz.podiumX - p.loungeX, gz.podiumZ - p.loungeZ);
       p.rig.update(safeDt, 0, false, true, elapsed + seed);
+      applyPersonMannerismPose(p.avatarRoot, p.personality, false, elapsed + seed, Boolean(p.bag));
       if (p.bag) applyLuggagePullPose(p.avatarRoot, p.bag, false, elapsed + seed, false);
     } else {
       p.root.visible = false;

@@ -1375,3 +1375,306 @@ export function applyLuggageLiftPose(avatarRoot: THREE.Object3D, weight = 0.9): 
     aimBoneInAvatarSpace(_lugRefQ, rFore, rHand, _lugDir.set(-0.18, -0.18, -0.96), weight);
   }
 }
+
+export type PersonPersonalityKind =
+  | 'impatient'
+  | 'calm'
+  | 'phone_scroll'
+  | 'tired'
+  | 'curious_tourist'
+  | 'brisk_business';
+
+export interface PersonPersonalityProfile {
+  kind: PersonPersonalityKind;
+  /** Which of the 4 optical mocap walk clips this individual uses (`walk`, `walk2`, `walk_f`, `walk_f2`). */
+  walkClip: 'walk' | 'walk2' | 'walk_f' | 'walk_f2';
+  /** Individual natural walking cadence multiplier (0.78 = leisurely stroller .. 1.28 = brisk commuter). */
+  speedMul: number;
+  /** Subtle organic stature variation (0.94 .. 1.05). */
+  heightScale: number;
+  /** Unique deterministic phase offset so nobody's fidgets or head turns ever synchronize! */
+  phase: number;
+  /** Individual head-scan tempo. */
+  lookFreq: number;
+  /** Individual posture lean bias (-0.08 upright .. +0.16 slouched/hurried). */
+  leanBias: number;
+  /** Subtle shoulder roll / stride swagger factor. */
+  swayMul: number;
+}
+
+const PERSONALITY_KINDS: readonly PersonPersonalityKind[] = [
+  'impatient',
+  'calm',
+  'phone_scroll',
+  'tired',
+  'curious_tourist',
+  'brisk_business',
+];
+
+const MOCAP_WALK_CLIPS: readonly ('walk' | 'walk2' | 'walk_f' | 'walk_f2')[] = [
+  'walk',
+  'walk2',
+  'walk_f',
+  'walk_f2',
+];
+
+function pHash01(seed: number): number {
+  const s = Math.sin(seed * 127.1 + 311.7) * 43758.5453123;
+  return s - Math.floor(s);
+}
+
+/**
+ * Generates a deterministic, individual gait & temperament profile so every passenger in the airport
+ * moves with distinct speed, walk clip, posture, head-scanning habits, and waiting mannerisms!
+ */
+export function createPersonPersonality(seed: number): PersonPersonalityProfile {
+  const h0 = pHash01(seed + 1);
+  const h1 = pHash01(seed + 7);
+  const h2 = pHash01(seed + 13);
+  const h3 = pHash01(seed + 29);
+  const h4 = pHash01(seed + 43);
+
+  const kind = PERSONALITY_KINDS[Math.floor(h0 * PERSONALITY_KINDS.length) % PERSONALITY_KINDS.length];
+  const walkClip = MOCAP_WALK_CLIPS[Math.floor(h1 * MOCAP_WALK_CLIPS.length) % MOCAP_WALK_CLIPS.length];
+
+  let baseSpeed = 1.0;
+  let leanBias = 0.0;
+  let swayMul = 1.0;
+  switch (kind) {
+    case 'impatient':
+      baseSpeed = 1.20 + h2 * 0.12;
+      leanBias = 0.12;
+      swayMul = 1.25;
+      break;
+    case 'calm':
+      baseSpeed = 0.86 + h2 * 0.10;
+      leanBias = -0.04;
+      swayMul = 0.72;
+      break;
+    case 'phone_scroll':
+      baseSpeed = 0.80 + h2 * 0.10;
+      leanBias = 0.08;
+      swayMul = 0.85;
+      break;
+    case 'tired':
+      baseSpeed = 0.78 + h2 * 0.10;
+      leanBias = 0.16;
+      swayMul = 1.15;
+      break;
+    case 'curious_tourist':
+      baseSpeed = 0.90 + h2 * 0.12;
+      leanBias = -0.03;
+      swayMul = 1.05;
+      break;
+    case 'brisk_business':
+      baseSpeed = 1.14 + h2 * 0.14;
+      leanBias = -0.02;
+      swayMul = 0.90;
+      break;
+  }
+
+  return {
+    kind,
+    walkClip,
+    speedMul: baseSpeed,
+    heightScale: 0.94 + h3 * 0.11,
+    phase: h4 * Math.PI * 2 * 5,
+    lookFreq: 0.55 + h2 * 0.75,
+    leanBias,
+    swayMul,
+  };
+}
+
+/**
+ * Applies individualized real-life posture, gait lean, head-scanning, watch-checking, phone-scrolling,
+ * and impatient/calm waiting mannerisms on top of the active mocap animation clip.
+ * Never overrides the right arm when `rightHandBusy` is true (e.g., pulling a rolling suitcase).
+ */
+export function applyPersonMannerismPose(
+  avatarRoot: THREE.Object3D,
+  profile: PersonPersonalityProfile,
+  isWalking: boolean,
+  elapsed: number,
+  rightHandBusy = false,
+): void {
+  const personRoot = avatarRoot.parent ?? avatarRoot;
+  const bones = getAvatarBoneCache(avatarRoot);
+  personRoot.updateMatrixWorld(true);
+  personRoot.getWorldQuaternion(_lugRefQ);
+
+  const t = elapsed + profile.phase;
+  const { spine1, spine2, neck, head, lArm, lFore, lHand, rArm, rFore, rHand } = bones;
+
+  if (profile.kind === 'impatient') {
+    // Impatient traveler: cranes neck peeking left/right around queue, checks watch periodically, leans forward!
+    const peekCycle = Math.sin(t * 1.45);
+    const watchWindow = Math.sin(t * 0.62);
+    const checkingWatch = !isWalking && watchWindow > 0.42;
+    const watchW = checkingWatch ? clamp((watchWindow - 0.42) / 0.25, 0, 1) * 0.92 : 0;
+
+    if (spine2 && neck) {
+      const leanX = !isWalking ? peekCycle * 0.14 : 0;
+      const leanZ = isWalking ? -0.18 : -0.10 - Math.abs(peekCycle) * 0.06;
+      aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(leanX, 0.96, leanZ), 0.55);
+    }
+    if (neck && head) {
+      const headX = checkingWatch ? -0.22 : peekCycle * 0.42;
+      const headY = checkingWatch ? 0.68 : 0.94;
+      const headZ = checkingWatch ? -0.68 : -0.18;
+      aimBoneInAvatarSpace(_lugRefQ, neck, head, _lugDir.set(headX, headY, headZ), 0.72);
+    }
+    if (watchW > 0.02 && lArm && lFore && lHand) {
+      // Lift left forearm across chest to glance sharply at wrist watch!
+      aimBoneInAvatarSpace(_lugRefQ, lArm, lFore, _lugDir.set(-0.22, -0.62, -0.75), watchW);
+      aimBoneInAvatarSpace(_lugRefQ, lFore, lHand, _lugDir.set(0.76, 0.34, -0.54), watchW);
+    }
+  } else if (profile.kind === 'phone_scroll') {
+    // Phone scroller: left hand raised holding phone near chest, head pitched down reading screen!
+    const glanceUp = Math.sin(t * 0.48) > 0.72;
+    const phoneW = isWalking ? 0.72 : 0.90;
+    if (spine2 && neck) {
+      aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(0, 0.96, -0.14), 0.35);
+    }
+    if (neck && head) {
+      aimBoneInAvatarSpace(
+        _lugRefQ,
+        neck,
+        head,
+        _lugDir.set(Math.sin(t * 0.6) * 0.08, glanceUp ? 0.96 : 0.72, glanceUp ? -0.12 : -0.68),
+        0.74,
+      );
+    }
+    if (lArm && lFore && lHand) {
+      aimBoneInAvatarSpace(_lugRefQ, lArm, lFore, _lugDir.set(-0.18, -0.68, -0.70), phoneW);
+      aimBoneInAvatarSpace(_lugRefQ, lFore, lHand, _lugDir.set(0.58, 0.24, -0.78), phoneW);
+    }
+  } else if (profile.kind === 'tired') {
+    // Tired / jet-lagged traveler: gently slouched shoulders & slightly drooping head
+    const breath = Math.sin(t * 0.85) * 0.03;
+    if (spine1 && spine2) {
+      aimBoneInAvatarSpace(_lugRefQ, spine1, spine2, _lugDir.set(0, 0.95, -0.22 + breath), 0.45);
+    }
+    if (spine2 && neck) {
+      aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(0, 0.93, -0.28 + breath), 0.50);
+    }
+    if (neck && head) {
+      aimBoneInAvatarSpace(_lugRefQ, neck, head, _lugDir.set(Math.sin(t * 0.35) * 0.14, 0.82, -0.52), 0.52);
+    }
+  } else if (profile.kind === 'curious_tourist') {
+    // Curious tourist: actively looks left, right, and UP at terminal architecture, planes, & signs!
+    const pan = Math.sin(t * profile.lookFreq) * 0.58;
+    const gazeUp = 0.22 + 0.18 * Math.sin(t * 0.42 + 1.1);
+    if (neck && head) {
+      aimBoneInAvatarSpace(_lugRefQ, neck, head, _lugDir.set(pan, 0.92, gazeUp), 0.70);
+    }
+    if (spine2 && neck && !isWalking) {
+      aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(pan * 0.18, 0.97, 0.06), 0.32);
+    }
+  } else if (profile.kind === 'calm') {
+    // Calm frequent flyer: relaxed upright posture, gentle slow breathing & calm hands!
+    if (spine2 && neck) {
+      aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(Math.sin(t * 0.4) * 0.04, 0.99, 0.06), 0.35);
+    }
+    if (neck && head) {
+      aimBoneInAvatarSpace(_lugRefQ, neck, head, _lugDir.set(Math.sin(t * 0.38) * 0.22, 0.97, -0.05), 0.42);
+    }
+    if (!isWalking && !rightHandBusy && lArm && lFore && lHand && rArm && rFore && rHand) {
+      // Relaxed clasped hands resting calmly in front of waist
+      aimBoneInAvatarSpace(_lugRefQ, lArm, lFore, _lugDir.set(-0.18, -0.92, -0.34), 0.58);
+      aimBoneInAvatarSpace(_lugRefQ, lFore, lHand, _lugDir.set(0.55, -0.68, -0.48), 0.58);
+      aimBoneInAvatarSpace(_lugRefQ, rArm, rFore, _lugDir.set(0.18, -0.92, -0.34), 0.58);
+      aimBoneInAvatarSpace(_lugRefQ, rFore, rHand, _lugDir.set(-0.55, -0.68, -0.48), 0.58);
+    }
+  } else {
+    // brisk_business: crisp erect posture & sharp glances toward flight boards/gates
+    if (spine2 && neck) {
+      aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(0, 0.99, isWalking ? -0.10 : 0.04), 0.40);
+    }
+    if (neck && head) {
+      const sharpLook = Math.tanh(Math.sin(t * 0.72) * 2.4) * 0.34;
+      aimBoneInAvatarSpace(_lugRefQ, neck, head, _lugDir.set(sharpLook, 0.97, -0.08), 0.55);
+    }
+  }
+}
+
+/**
+ * Iconic Millimeter-Wave AIT Full-Body Airport Scanner stance:
+ * feet planted wide on the yellow footprint pads, torso tall, BOTH arms raised overhead in an inverted-V!
+ */
+export function applyBodyScannerPose(avatarRoot: THREE.Object3D, weight = 1.0): void {
+  if (weight <= 0.01) return;
+  const personRoot = avatarRoot.parent ?? avatarRoot;
+  const bones = getAvatarBoneCache(avatarRoot);
+  personRoot.updateMatrixWorld(true);
+  personRoot.getWorldQuaternion(_lugRefQ);
+
+  const { spine2, neck, head, lUpLeg, lLeg, rUpLeg, rLeg, lArm, lFore, lHand, rArm, rFore, rHand } = bones;
+  if (spine2 && neck) {
+    aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(0, 0.995, 0.03), weight * 0.8);
+  }
+  if (neck && head) {
+    aimBoneInAvatarSpace(_lugRefQ, neck, head, _lugDir.set(0, 0.99, -0.04), weight * 0.8);
+  }
+  // Wide planted shoulder-width stance matching the yellow footprints
+  if (lUpLeg && lLeg) {
+    aimBoneInAvatarSpace(_lugRefQ, lUpLeg, lLeg, _lugDir.set(-0.22, -0.97, 0.02), weight * 0.85);
+  }
+  if (rUpLeg && rLeg) {
+    aimBoneInAvatarSpace(_lugRefQ, rUpLeg, rLeg, _lugDir.set(0.22, -0.97, 0.02), weight * 0.85);
+  }
+  // Both hands raised high overhead forming the unmistakable AIT diamond/inverted-V silhouette!
+  if (lArm && lFore && lHand) {
+    aimBoneInAvatarSpace(_lugRefQ, lArm, lFore, _lugDir.set(-0.68, 0.72, -0.08), weight);
+    aimBoneInAvatarSpace(_lugRefQ, lFore, lHand, _lugDir.set(0.46, 0.88, -0.10), weight);
+  }
+  if (rArm && rFore && rHand) {
+    aimBoneInAvatarSpace(_lugRefQ, rArm, rFore, _lugDir.set(0.68, 0.72, -0.08), weight);
+    aimBoneInAvatarSpace(_lugRefQ, rFore, rHand, _lugDir.set(-0.46, 0.88, -0.10), weight);
+  }
+}
+
+/**
+ * Security checkpoint officer & traveler gestures:
+ *  - 'present_id': Traveler holds left hand out over TDC podium showing ID/boarding pass
+ *  - 'officer_wave': Officer waves traveler forward through the screening lane
+ *  - 'wand_sweep': Officer sweeps handheld metal-detector wand up & down beside a secondary-screened traveler
+ */
+export function applySecurityGesturePose(
+  avatarRoot: THREE.Object3D,
+  mode: 'present_id' | 'officer_wave' | 'wand_sweep',
+  elapsed: number,
+  weight = 0.92,
+): void {
+  if (weight <= 0.01) return;
+  const personRoot = avatarRoot.parent ?? avatarRoot;
+  const bones = getAvatarBoneCache(avatarRoot);
+  personRoot.updateMatrixWorld(true);
+  personRoot.getWorldQuaternion(_lugRefQ);
+
+  const { lArm, lFore, lHand, rArm, rFore, rHand, neck, head } = bones;
+  if (mode === 'present_id') {
+    if (lArm && lFore && lHand) {
+      aimBoneInAvatarSpace(_lugRefQ, lArm, lFore, _lugDir.set(-0.16, -0.52, -0.84), weight);
+      aimBoneInAvatarSpace(_lugRefQ, lFore, lHand, _lugDir.set(0.22, 0.14, -0.96), weight);
+    }
+    if (neck && head) {
+      aimBoneInAvatarSpace(_lugRefQ, neck, head, _lugDir.set(0, 0.92, -0.36), weight * 0.65);
+    }
+  } else if (mode === 'officer_wave') {
+    const wave = Math.sin(elapsed * 4.2);
+    if (rArm && rFore && rHand) {
+      aimBoneInAvatarSpace(_lugRefQ, rArm, rFore, _lugDir.set(0.32, -0.12 + wave * 0.18, -0.90), weight);
+      aimBoneInAvatarSpace(_lugRefQ, rFore, rHand, _lugDir.set(-0.18 + wave * 0.25, 0.56, -0.78), weight);
+    }
+  } else {
+    // Handheld security wand sweeping smoothly up and down along the passenger's torso & legs
+    const sweep = Math.sin(elapsed * 3.8);
+    if (rArm && rFore && rHand) {
+      aimBoneInAvatarSpace(_lugRefQ, rArm, rFore, _lugDir.set(0.18, -0.25 + sweep * 0.35, -0.88), weight);
+      aimBoneInAvatarSpace(_lugRefQ, rFore, rHand, _lugDir.set(-0.12 + Math.cos(elapsed * 3.8) * 0.18, sweep * 0.45, -0.86), weight);
+    }
+    if (neck && head) {
+      aimBoneInAvatarSpace(_lugRefQ, neck, head, _lugDir.set(0, 0.88 + sweep * 0.12, -0.45), weight * 0.6);
+    }
+  }
+}

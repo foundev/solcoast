@@ -21,7 +21,15 @@ import {
 } from '../src/world/trafficSignals';
 import { createCoastalBoatFleet, stepBoats } from '../src/entities/boats';
 import { createSculptedCarBodyGeometry, createSculptedCabinGeometry } from '../src/entities/carGeometry';
-import { applyLuggageTransferPose, captureAvatarRestPose, createHumanRigController } from '../src/entities/humanRig';
+import {
+  applyBodyScannerPose,
+  applyLuggageTransferPose,
+  applyPersonMannerismPose,
+  applySecurityGesturePose,
+  captureAvatarRestPose,
+  createHumanRigController,
+  createPersonPersonality,
+} from '../src/entities/humanRig';
 import {
   PED_RENDER_DIST,
   STROLL_ROUTES,
@@ -929,7 +937,7 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
 
     const propsDir = path.resolve(__dirname, '../public/assets/props');
     const dec = new TextDecoder();
-    expect(INTERIOR_PROP_KINDS.length).toBe(152);
+    expect(INTERIOR_PROP_KINDS.length).toBe(156);
     for (const kind of INTERIOR_PROP_KINDS) {
       const buf = fs.readFileSync(path.resolve(propsDir, `${kind}.glb`));
       expect(buf.byteLength, `${kind}.glb non-empty`).toBeGreaterThan(2_000);
@@ -1162,9 +1170,14 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     expect(p.z).toBeGreaterThanOrEqual(4.9 + 0.45);
     expect(p.z).toBeLessThan(4.9 + 0.65);
 
-    // 8b. Every floor-standing prop across all 4 venues produces a tight OBB collider (zero ghost props!)
+    // 8b. Every floor-standing prop across all venues produces a tight OBB collider (zero ghost props!),
+    // except walk-through security portals (`airport_body_scanner` / `airport_metal_detector`) which use
+    // explicit left/right side-tower colliders so players can walk directly through the center scanner archway!
+    const WALK_THROUGH_PORTAL_PROPS = new Set(['airport_body_scanner', 'airport_metal_detector']);
     for (const venue of INTERIORS) {
-      const floorStanding = venue.props.filter((pr) => !pr.hangFromCeiling && (pr.y ?? 0) < 0.35);
+      const floorStanding = venue.props.filter(
+        (pr) => !pr.hangFromCeiling && (pr.y ?? 0) < 0.35 && !WALK_THROUGH_PORTAL_PROPS.has(pr.kind),
+      );
       expect(
         venue.propColliders.length,
         `${venue.id} must generate tight OBBs for every floor-standing prop`,
@@ -2284,5 +2297,72 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     });
     expect(bag.position.distanceTo(toPos)).toBeLessThan(1e-4);
     expect(bag.rotation.x).toBeCloseTo(Math.PI * 0.5, 4);
+  });
+
+  it('diversifies human gaits/temperaments and poses hands cleanly overhead in the TSA millimeter-wave body scanner', () => {
+    // 1. Deterministic personality distribution covers all 6 distinct temperaments & all 4 real mocap walk clips!
+    const kinds = new Set<string>();
+    const clips = new Set<string>();
+    let minSpd = Infinity;
+    let maxSpd = -Infinity;
+    for (let s = 0; s < 48; s++) {
+      const p = createPersonPersonality(s * 7 + 3);
+      kinds.add(p.kind);
+      clips.add(p.walkClip);
+      minSpd = Math.min(minSpd, p.speedMul);
+      maxSpd = Math.max(maxSpd, p.speedMul);
+      expect(p.heightScale).toBeGreaterThanOrEqual(0.93);
+      expect(p.heightScale).toBeLessThanOrEqual(1.06);
+    }
+    expect(kinds.size).toBe(6);
+    expect(clips.size).toBe(4);
+    expect(maxSpd - minSpd).toBeGreaterThan(0.35);
+
+    // 2. Verify `applyBodyScannerPose`, `applyPersonMannerismPose` & `applySecurityGesturePose` on a full humanoid skeleton
+    const avatarRoot = new THREE.Group();
+    const makeBone = (name: string, x: number, y: number, z: number, p: THREE.Object3D): THREE.Bone => {
+      const b = new THREE.Bone();
+      b.name = name;
+      b.position.set(x, y, z);
+      p.add(b);
+      return b;
+    };
+    const hips = makeBone('Hips', 0, 0.96, 0, avatarRoot);
+    const spine = makeBone('Spine', 0, 0.14, 0, hips);
+    const spine1 = makeBone('Spine1', 0, 0.14, 0, spine);
+    const spine2 = makeBone('Spine2', 0, 0.14, 0, spine1);
+    const neck = makeBone('Neck', 0, 0.14, 0, spine2);
+    makeBone('Head', 0, 0.14, 0, neck);
+    const lArm = makeBone('LeftArm', 0.18, 0.10, 0, spine2);
+    const lFore = makeBone('LeftForeArm', 0, -0.28, 0, lArm);
+    const lHand = makeBone('LeftHand', 0, -0.26, 0, lFore);
+    const rArm = makeBone('RightArm', -0.18, 0.10, 0, spine2);
+    const rFore = makeBone('RightForeArm', 0, -0.28, 0, rArm);
+    const rHand = makeBone('RightHand', 0, -0.26, 0, rFore);
+    makeBone('LeftUpLeg', 0.10, -0.04, 0, hips);
+    makeBone('RightUpLeg', -0.10, -0.04, 0, hips);
+
+    // Hands-up Millimeter-Wave AIT Body Scanner pose lifts BOTH hands above shoulder height!
+    avatarRoot.updateMatrixWorld(true);
+    const lShoulderY = lArm.getWorldPosition(new THREE.Vector3()).y;
+    const rShoulderY = rArm.getWorldPosition(new THREE.Vector3()).y;
+    applyBodyScannerPose(avatarRoot, 1.0);
+    avatarRoot.updateMatrixWorld(true);
+    expect(lHand.getWorldPosition(new THREE.Vector3()).y).toBeGreaterThan(lShoulderY + 0.12);
+    expect(rHand.getWorldPosition(new THREE.Vector3()).y).toBeGreaterThan(rShoulderY + 0.12);
+
+    // Every temperament & security gesture runs cleanly with finite bone rotations
+    for (let s = 0; s < 12; s++) {
+      const prof = createPersonPersonality(s * 13);
+      applyPersonMannerismPose(avatarRoot, prof, s % 2 === 0, 4.5 + s, s % 3 === 0);
+    }
+    for (const mode of ['present_id', 'officer_wave', 'wand_sweep'] as const) {
+      applySecurityGesturePose(avatarRoot, mode, 3.2, 1.0);
+    }
+    avatarRoot.traverse((o) => {
+      expect(Number.isFinite(o.rotation.x)).toBe(true);
+      expect(Number.isFinite(o.rotation.y)).toBe(true);
+      expect(Number.isFinite(o.rotation.z)).toBe(true);
+    });
   });
 });
