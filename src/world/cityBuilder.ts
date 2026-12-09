@@ -3068,6 +3068,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       const stripeGeosByColor = new Map<number, THREE.BufferGeometry[]>();
       const yardGrassGeos: THREE.BufferGeometry[] = [];
       const yardDirtGeos: THREE.BufferGeometry[] = [];
+      const shedGeos: THREE.BufferGeometry[] = [];
 
       for (const lot of TRAILER_LOTS) {
         const L = lot.doubleWide ? 15 : 11;
@@ -3134,6 +3135,20 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         boxInto(porchGeos, 1.4, 0.12, 0.7, L / 2 - 3.6, 0.32, W / 2 + 1.9);
         cylInto(porchGeos, 0.05, 0.05, 2.0, 6, L / 2 - 4.7, 1.6, W / 2 + 1.55);
         cylInto(porchGeos, 0.05, 0.05, 2.0, 6, L / 2 - 2.5, 1.6, W / 2 + 1.55);
+        if (lot.seed % 3 === 0) {
+          // Carport over the driveway beside the door
+          boxInto(porchGeos, 7.2, 0.14, 4.8, L / 2 - 3.6, 2.62, W / 2 + 2.4);
+          for (const [px, pz] of [[-3.3, 0.4], [3.3, 0.4], [-3.3, 4.4], [3.3, 4.4]] as const) {
+            cylInto(porchGeos, 0.07, 0.07, 2.55, 6, L / 2 - 3.6 + px, 1.28, W / 2 + pz);
+          }
+        }
+        if (lot.seed % 4 === 1) {
+          // Storage shed behind the unit (world-space merged)
+          const wx = lot.x - lot.facing * (L / 2 - 2);
+          const wz = lot.z - lot.facing * (W / 2 + 2.2);
+          boxInto(shedGeos, 2.4, 2.3, 2.0, wx, 1.15, wz);
+          boxInto(shedGeos, 2.7, 0.16, 2.3, wx, 2.38, wz);
+        }
         if (lot.seed % 2 === 0) {
           // Two porch chairs + side table on the slab
           for (const cx of [-0.8, 0.7]) {
@@ -3247,47 +3262,111 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         addMergedGroup(town, wireGeos, std(0x24262a, 0.7, 0.3), false, false);
       }
 
-      // Boxy parked pickup trucks beside a few homes (+ one by the office)
+      // South-strip fills (RV/boat storage, gardens, pavilion, court, dumpsters, mailboxes)
       {
-        const buildPickup = (x: number, z: number, ry: number, color: number): void => {
-          const pg = new THREE.Group();
-          pg.position.set(x, 0, z);
-          pg.rotation.y = ry;
-          const bodyGeos: THREE.BufferGeometry[] = [];
-          const glassGeos: THREE.BufferGeometry[] = [];
-          const darkGeos: THREE.BufferGeometry[] = [];
-          boxInto(bodyGeos, 1.6, 0.72, 1.85, 2.25, 0.78, 0); // hood
-          boxInto(bodyGeos, 1.7, 1.45, 1.82, 0.55, 1.28, 0); // cab
-          boxInto(bodyGeos, 3.3, 0.55, 1.85, -1.95, 0.88, 0); // bed floor
-          boxInto(bodyGeos, 3.3, 0.62, 0.1, -1.95, 1.35, 0.88); // bed sides
-          boxInto(bodyGeos, 3.3, 0.62, 0.1, -1.95, 1.35, -0.88);
-          boxInto(bodyGeos, 0.1, 0.62, 1.85, -3.55, 1.35, 0); // tailgate
-          boxInto(bodyGeos, 0.12, 0.3, 1.9, -3.62, 0.62, 0); // rear bumper step
-          boxInto(glassGeos, 0.1, 0.62, 1.6, 1.42, 1.62, 0); // windshield
-          boxInto(glassGeos, 1.3, 0.55, 0.08, 0.55, 1.66, 0.93);
-          boxInto(glassGeos, 1.3, 0.55, 0.08, 0.55, 1.66, -0.93);
-          for (const [wx, wz] of [[2.3, 0.95], [2.3, -0.95], [-2.3, 0.95], [-2.3, -0.95]] as const) {
-            cylInto(darkGeos, 0.42, 0.42, 0.28, 12, wx, 0.42, wz, Math.PI / 2, 0, 0);
+        const rvBody: THREE.BufferGeometry[] = [];
+        const rvGlass: THREE.BufferGeometry[] = [];
+        const darkList: THREE.BufferGeometry[] = [];
+        const woodGeos: THREE.BufferGeometry[] = [];
+        const gardenSoil: THREE.BufferGeometry[] = [];
+        const gardenGreen: THREE.BufferGeometry[] = [];
+        const dumpsterGeos: THREE.BufferGeometry[] = [];
+        // Camper vans stored along the south fence
+        for (let i = 0; i < 5; i++) {
+          const cx = -465 + i * 17;
+          const cz = -944;
+          boxInto(rvBody, 7.5, 2.4, 2.4, cx, 1.65, cz);
+          boxInto(rvBody, 1.9, 1.7, 2.3, cx + 4.5, 1.3, cz);
+          boxInto(rvBody, 7.7, 0.3, 2.5, cx, 2.95, cz);
+          boxInto(rvGlass, 6.8, 0.75, 0.08, cx, 2.05, cz + 1.24);
+          boxInto(rvGlass, 6.8, 0.75, 0.08, cx, 2.05, cz - 1.24);
+          boxInto(rvGlass, 0.08, 0.7, 2.0, cx + 5.48, 1.75, cz);
+          for (const [wx, wz] of [[3.4, 1.15], [3.4, -1.15], [-2.8, 1.15], [-2.8, -1.15]] as const) {
+            cylInto(darkList, 0.38, 0.38, 0.24, 12, cx + wx, 0.38, cz + wz, Math.PI / 2, 0, 0);
           }
-          boxInto(darkGeos, 0.18, 0.32, 1.9, 3.12, 0.55, 0); // front bumper
-          addMergedGroup(pg, bodyGeos, std(color, 0.35, 0.55), true, true);
-          addMergedGroup(pg, glassGeos, glassMat, false, false);
-          addMergedGroup(pg, darkGeos, tireMat, true, false);
-          town.add(pg);
-        };
-        buildPickup(-272, -1046, Math.PI / 2, 0x7a3b2e);
-        const spots = [3, 12, 20];
-        const colors = [0x4a5d7a, 0x8a7a4a, 0x5d6d5a];
-        spots.forEach((idx, i) => {
-          const lot = TRAILER_LOTS[idx];
-          if (!lot) return;
-          buildPickup(
-            lot.x - (lot.doubleWide ? 9.5 : 7.5),
-            lot.z + lot.facing * 4.6,
-            lot.facing > 0 ? 0 : Math.PI,
-            colors[i],
-          );
+        }
+        // Fishing boats on trailers stored beside the campers
+        const boatColors = [0xdfe5e8, 0xbfd4de, 0xe8d9b8];
+        boatColors.forEach((color, bi) => {
+          const bx = -352 + bi * 21;
+          const bz = -941;
+          const hullGeos: THREE.BufferGeometry[] = [];
+          boxInto(hullGeos, 5.2, 1.0, 2.1, bx, 1.1, bz);
+          const bow = new THREE.ConeGeometry(1.12, 1.9, 4);
+          bow.rotateZ(-Math.PI / 2);
+          bow.rotateY(Math.PI / 4);
+          bow.scale(1, 0.62, 1);
+          bow.translate(bx + 3.45, 1.1, bz);
+          hullGeos.push(bow);
+          boxInto(hullGeos, 1.1, 0.5, 1.7, bx + 1.2, 1.75, bz); // console/windshield base
+          addMergedGroup(town, hullGeos, std(color, 0.4, 0.35), true, true);
+          // trailer frame + wheels + motor
+          boxInto(darkList, 6.4, 0.16, 0.16, bx, 0.45, bz + 0.85);
+          boxInto(darkList, 6.4, 0.16, 0.16, bx, 0.45, bz - 0.85);
+          boxInto(darkList, 0.5, 0.85, 0.5, bx - 3.1, 1.05, bz);
+          for (const wz of [1.05, -1.05]) {
+            cylInto(darkList, 0.34, 0.34, 0.2, 12, bx - 0.6, 0.34, bz + wz, Math.PI / 2, 0, 0);
+          }
         });
+        // Community garden plots (east section south strip)
+        for (let i = 0; i < 6; i++) {
+          const gx = -140 + i * 13;
+          boxInto(gardenSoil, 10, 0.14, 7, gx, 0.07, -947);
+          for (const dz of [-2.2, 0, 2.2]) {
+            boxInto(gardenGreen, 9, 0.3, 1.1, gx, 0.2, -947 + dz);
+          }
+        }
+        // Picnic pavilion with tables
+        {
+          const px = -45;
+          const pz = -947;
+          for (const [ox, oz] of [[-3.2, -2.4], [3.2, -2.4], [-3.2, 2.4], [3.2, 2.4]] as const) {
+            cylInto(woodGeos, 0.09, 0.11, 2.7, 8, px + ox, 1.35, pz + oz);
+          }
+          const proof = createHippedTileRoofGeometry(8.6, 6.6, 1.5);
+          proof.translate(px, 2.7, pz);
+          const proofMesh = new THREE.Mesh(proof, std(0x8a4b38, 0.9, 0));
+          proofMesh.castShadow = true;
+          town.add(proofMesh);
+          for (const [tx, tz] of [[-1.7, 0], [1.7, 0.6]] as const) {
+            boxInto(woodGeos, 1.9, 0.09, 0.95, px + tx, 0.78, pz + tz);
+            boxInto(woodGeos, 1.9, 0.08, 0.32, px + tx, 0.46, pz + tz + 0.72);
+            boxInto(woodGeos, 1.9, 0.08, 0.32, px + tx, 0.46, pz + tz - 0.72);
+            boxInto(woodGeos, 0.12, 0.72, 0.8, px + tx - 0.7, 0.36, pz + tz);
+            boxInto(woodGeos, 0.12, 0.72, 0.8, px + tx + 0.7, 0.36, pz + tz);
+          }
+        }
+        // Basketball half-court in the west corner
+        {
+          const courtGeos: THREE.BufferGeometry[] = [];
+          boxInto(courtGeos, 12, 0.09, 9, -503, 0.045, -948);
+          addMergedGroup(town, courtGeos, std(0xcac4b4, 1.0, 0), false, true);
+          cylInto(darkList, 0.09, 0.11, 3.9, 8, -508.5, 1.95, -948);
+          const bb = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.1, 1.9), std(0xf0ede4, 0.6, 0.1));
+          bb.position.set(-508.3, 3.55, -948);
+          bb.castShadow = true;
+          town.add(bb);
+          const rim = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.035, 8, 18), std(0xc05a28, 0.6, 0.3));
+          rim.rotation.x = Math.PI / 2;
+          rim.position.set(-507.85, 3.05, -948);
+          town.add(rim);
+        }
+        // Dumpsters at street corners + mailbox kiosk by the office
+        for (const [dx, dz] of [[-444, -990], [-316, -990], [-244, -1024], [64, -990]] as const) {
+          boxInto(dumpsterGeos, 2.3, 1.3, 1.2, dx, 0.72, dz);
+          boxInto(dumpsterGeos, 2.4, 0.12, 1.3, dx, 1.43, dz);
+        }
+        boxInto(darkList, 0.14, 1.5, 0.14, -270.5, 0.75, -1059);
+        boxInto(darkList, 0.14, 1.5, 0.14, -267.5, 0.75, -1059);
+        boxInto(rvBody, 3.4, 1.15, 0.55, -269, 1.65, -1059);
+        addMergedGroup(town, rvBody, std(0xe9e7e0, 0.5, 0.3), true, true);
+        addMergedGroup(town, rvGlass, glassMat, false, false);
+        addMergedGroup(town, darkList, tireMat, true, false);
+        addMergedGroup(town, woodGeos, std(0x8a6a48, 0.9, 0), true, true);
+        addMergedGroup(town, gardenSoil, std(0x6b4e33, 1.0, 0), false, true);
+        addMergedGroup(town, gardenGreen, std(0x4d8a3c, 1.0, 0), false, true);
+        addMergedGroup(town, dumpsterGeos, std(0x2e4a38, 0.8, 0.2), true, true);
+        addMergedGroup(town, shedGeos, std(0x7a6a55, 0.9, 0.05), true, true);
       }
 
       // Park office + playground corner

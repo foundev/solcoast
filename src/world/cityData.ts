@@ -194,25 +194,36 @@ export const TRAILER_LOTS: TrailerLot[] = (() => {
     { z: -1041, facing: 1 }, // front south to the -1030 street
   ];
   const streetXs = [-450, -310, 10, 70];
-  const colSets: number[][] = [
-    Array.from({ length: 15 }, (_, i) => -500 + i * 17), // west section (-500..-262)
-    Array.from({ length: 16 }, (_, i) => -152 + i * 17), // east section (-152..103)
+  // Tight cursor pitch (single 13m / double-wide 17m) so rows read dense
+  // like a real park; ~82% occupied with occasional vacant pads + sheds.
+  const sections: Array<[number, number]> = [
+    [-503, -240], // west section (highway corridor starts at -226)
+    [-160, 104], // east section
   ];
   let s = 0;
   rows.forEach((row, ri) => {
-    for (const cols of colSets) {
-      cols.forEach((x, i) => {
-        if (streetXs.some((sx) => Math.abs(x - sx) < 13)) return;
-        if (((i * 7 + ri * 3 + s) % 10) >= 7) return; // ~30% vacant pads
-        lots.push({
-          x,
-          z: row.z,
-          facing: row.facing,
-          doubleWide: (i + ri) % 3 === 0,
-          color: TRAILER_COLORS[s % TRAILER_COLORS.length],
-          seed: s++,
-        });
-      });
+    for (const [sx0, sx1] of sections) {
+      let x = sx0;
+      let slot = 0;
+      while (x <= sx1) {
+        const doubleWide = (slot * 3 + ri) % 4 === 0;
+        const pitch = doubleWide ? 17 : 13;
+        const cx = x + pitch / 2;
+        const nearStreet = streetXs.some((sx) => Math.abs(cx - sx) < 8);
+        const vacant = ((slot * 7 + ri * 3 + s) % 10) >= 8; // ~20% vacant pads
+        if (!nearStreet && !vacant && cx <= sx1) {
+          lots.push({
+            x: cx,
+            z: row.z,
+            facing: row.facing,
+            doubleWide,
+            color: TRAILER_COLORS[s % TRAILER_COLORS.length],
+            seed: s++,
+          });
+        }
+        x += pitch;
+        slot++;
+      }
     }
   });
   return lots;

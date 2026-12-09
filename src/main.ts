@@ -379,8 +379,8 @@ async function bootstrap(): Promise<void> {
         ),
       );
     });
-    const trailerKinds: CarModelKind[] = ['suv', 'coupe', 'jdm'];
-    [1, 5, 9].forEach((lotIdx, i) => {
+    const trailerKinds: CarModelKind[] = ['suv', 'coupe', 'jdm', 'suv', 'gt', 'ev'];
+    [1, 5, 9, 18, 36, 54].forEach((lotIdx, i) => {
       const lot = TRAILER_LOTS[lotIdx];
       if (!lot) return;
       townCarConfigs.push(
