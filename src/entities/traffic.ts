@@ -167,6 +167,7 @@ function computeIdmInteraction(v: number, gap: number, dv: number, minGap = IDM_
 }
 
 export function createTrafficCars(nodes: TrafficNode[], count = 48): TrafficCarState[] {
+  trafficRecycleCursor = 0;
   const rng = createRng(991122);
   const cars: TrafficCarState[] = [];
   if (nodes.length === 0) return cars;
@@ -420,7 +421,7 @@ function recycleTrafficNearFocus(
     car.y = getGroundHeight(pos.x, pos.z);
     car.yaw = pos.yaw;
     car.yawRate = 0;
-    const spd = Math.min(car.cruiseSpeed, lane.speedLimit);
+    const spd = Math.min(car.cruiseSpeed, lane.speedLimit, 9.5);
     car.speed = spd;
     car.vx = Math.sin(pos.yaw) * spd;
     car.vz = -Math.cos(pos.yaw) * spd;

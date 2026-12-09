@@ -88,6 +88,31 @@ const SHOTS = [
     label: 'Grove Botanical Park — Hillside Arboretum, Koi Pond, Bridge & Conservatory',
     view: [-476, 18.0, -32, -516, 4.5, -70, 15.6],
   },
+  {
+    name: '11_airport_overview.png',
+    label: 'Sol Coast Executive Airport (KSLC) — Full Aerial Overview (Runway 18/36, Taxiway A, Apron & ATC)',
+    view: [-945, 72.0, -155, -835, 4.0, -405, 16.0],
+  },
+  {
+    name: '12_airport_runway36_approach.png',
+    label: 'Sol Coast Airport — Runway 36 Threshold, Piano Keys, PAPIs, Approach Pier & Hold-Short Bars',
+    view: [-900, 12.5, -148, -900, 2.0, -340, 16.2],
+  },
+  {
+    name: '13_airport_apron_jets_hangars.png',
+    label: 'Sol Coast Airport — Executive Apron, Parked Business Jets, Turboprop, Hangars & Boarding Stairs',
+    view: [-872, 13.5, -342, -810, 4.5, -422, 15.8],
+  },
+  {
+    name: '14_airport_atc_tower_landside.png',
+    label: 'Sol Coast Airport — Landside Terminal Canopy, Security Fence, Flight-Line Gate & 30m ATC Tower',
+    view: [-750, 14.5, -430, -805, 12.0, -505, 16.0],
+  },
+  {
+    name: '15_airport_night_lighting.png',
+    label: 'Sol Coast Airport — Night FAA Runway/Taxiway/PAPI Lighting, Apron Floods & ATC Beacon',
+    view: [-930, 32.0, -195, -855, 3.0, -430, 22.4],
+  },
 ];
 
 async function waitForServer(url, timeoutMs = 15000) {

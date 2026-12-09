@@ -6921,7 +6921,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
       return { pbr: 'concrete', tint: 0x2e2c34, trimHex: 0x78656e, plinthHex: 0x1d1c22 };
     }
     if (def.id === 'port-hangar') {
-      return { pbr: 'concrete', tint: 0x3c4148, trimHex: 0x8c7648, plinthHex: 0x24282e };
+      return { pbr: 'plaster', tint: 0xd8dfe6, trimHex: 0x162d4a, plinthHex: 0x5c646e };
     }
     if (def.id === 'port-exchange') {
       return { pbr: 'concrete', tint: 0x384048, trimHex: 0x527370, plinthHex: 0x232930 };

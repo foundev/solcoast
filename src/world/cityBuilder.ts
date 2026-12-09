@@ -9,6 +9,7 @@ import type {
   InteriorTextureMap,
   LoadedGameAssets,
 } from './assets';
+import { AIRPORT_LANDMARK_BUILDING_IDS, buildAirportScene } from './airportBuilder';
 import {
   AIRFIELD_BOUNDS,
   AIRFIELD_PENINSULA,
@@ -2186,32 +2187,17 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   pelSand.receiveShadow = true;
   root.add(pelSand);
 
-  // 5e. Sol Coast Airfield Executive Tarmac, Runway Lights & Painted Threshold Stripes!
+  // 5e. Sol Coast Executive Airport (KSLC) — Engineered Coastal Seawall, Runway 18/36, Parallel Taxiway Alpha,
+  //     Concrete Executive Apron, Bespoke ATC Tower/Hangars/Aircraft, FAA Lighting, Fence & Animated Flyover Jet!
   const afDeck = createShapedQuayDeck(
     AIRFIELD_PENINSULA,
-    { west: 0, east: 4, north: 0, south: 0 },
+    { west: 0, east: 1, north: 0, south: 0 },
     AIRFIELD_BOUNDS.baseY,
     2.2,
     new THREE.MeshStandardMaterial({ color: 0x3b424d, roughness: 0.88 }),
   );
   root.add(afDeck);
-
-  // Illuminated cyan/amber runway edge lights lining the 320m runway at x = -860
-  const rwLightMat = new THREE.MeshStandardMaterial({
-    color: 0x46f7b4,
-    emissive: 0x46f7b4,
-    emissiveIntensity: 2.0,
-  });
-  neonMaterials.push(rwLightMat);
-  const rwLightGeos: THREE.BufferGeometry[] = [];
-  for (let rz = -525; rz <= -215; rz += 22) {
-    for (const sx of [-12.2, 12.2]) {
-      const g = new THREE.CylinderGeometry(0.18, 0.24, 0.42, 8);
-      g.translate(-860 + sx, AIRFIELD_BOUNDS.baseY + 0.22, rz);
-      rwLightGeos.push(g);
-    }
-  }
-  addMergedGroup(root, rwLightGeos, rwLightMat);
+  const airportHandles = buildAirportScene(root, neonMaterials);
 
   // 6. PBR Normal- & Roughness-Mapped Asphalt Road Network (all 22 segments merged into 1 single draw call & 1 shared material!)
   const roadMat = new THREE.MeshStandardMaterial({
@@ -2271,11 +2257,11 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
               : surfaceKind === 'pelican'
                 ? PELICAN_CAY_BOUNDS.baseY
                 : surfaceKind === 'airfield'
-                  ? wx < AIRFIELD_BOUNDS.maxX - 6
+                  ? wx < AIRFIELD_BOUNDS.maxX - 2
                     ? AIRFIELD_BOUNDS.baseY
-                    : wx > AIRFIELD_BOUNDS.maxX + 2
+                    : wx > AIRFIELD_BOUNDS.maxX + 6
                       ? getTerrainHeight(wx, wz)
-                      : ((AIRFIELD_BOUNDS.maxX + 2 - wx) / 8) * AIRFIELD_BOUNDS.baseY
+                      : ((AIRFIELD_BOUNDS.maxX + 6 - wx) / 8) * AIRFIELD_BOUNDS.baseY
                   : surfaceKind === 'port'
                     ? wz > PORT_SOL_BOUNDS.minZ + 6
                       ? PORT_SOL_BOUNDS.baseY
@@ -3122,7 +3108,8 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       sharedBuildingMats,
     );
     root.add(built.group);
-    const isShowcase = b.id in SHOWCASE_BUILDING_MAP || UNIFIED_VENUE_IDS.has(b.id);
+    const isShowcase =
+      b.id in SHOWCASE_BUILDING_MAP || UNIFIED_VENUE_IDS.has(b.id) || AIRPORT_LANDMARK_BUILDING_IDS.has(b.id);
     if (isShowcase) {
       built.group.visible = false;
     }
@@ -3555,6 +3542,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
 
     lighthouseBeacon.rotation.y = elapsed * 1.6;
     lighthouseBeacon.position.y = SOUTH_PIER.deckY + 15.6 + Math.sin(elapsed * 2.2) * 0.2;
+    airportHandles.update(elapsed, nightFactor, focusX, focusZ);
 
     for (const y of yachts) {
       y.group.position.y = y.baseY + Math.sin(elapsed * 1.3 + y.phase) * 0.14;
@@ -4079,6 +4067,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   };
 
   const attachWorldProps = (propsMap: Map<InteriorPropKind, THREE.Group>) => {
+    airportHandles.attachProps(propsMap);
     const lifeguardSrc = propsMap.get('prop_lifeguard_tower');
     const umbrellaSrc = propsMap.get('prop_beach_umbrella');
     let attachedBeach = false;

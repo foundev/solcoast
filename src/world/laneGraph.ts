@@ -227,9 +227,10 @@ export function buildLaneGraph(nodes: readonly TrafficNode[]): LaneGraph {
       const rightZ = dirX;
 
       const isKeySolLoop = from.x >= 250 && to.x >= 250;
-      const laneOffset = isKeySolLoop ? 3.2 : 3.8;
+      const isAirportTerminal = from.x <= -738 && to.x <= -738 && (from.x < -742 || to.x < -742);
+      const laneOffset = isKeySolLoop ? 3.2 : isAirportTerminal ? 3.4 : 3.8;
       // Stop-line setback sits cleanly behind the 2.8m crosswalk at +/-9.4m (outer edge 10.8m)
-      const desiredMargin = isKeySolLoop ? 8.2 : 11.2;
+      const desiredMargin = isKeySolLoop ? 8.2 : isAirportTerminal ? 6.2 : 11.2;
       const margin = Math.min(desiredMargin, segLen * 0.35);
 
       const startX = from.x + dirX * margin + rightX * laneOffset;

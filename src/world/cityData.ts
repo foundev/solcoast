@@ -148,11 +148,60 @@ export const PELICAN_EMERALD_BRIDGE = {
 };
 
 export const AIRFIELD_BOUNDS = {
-  minX: -940,
+  minX: -962,
   maxX: -784,
-  minZ: -560,
-  maxZ: -190,
+  minZ: -595,
+  maxZ: -175,
   baseY: 0.25,
+};
+
+/** Single source of truth for Sol Coast Executive Airport (KSLC) airside & landside geometry. */
+export const AIRFIELD_LAYOUT = {
+  runway: {
+    centerX: -900,
+    width: 30,
+    startZ: -575, // North threshold (Runway 18)
+    endZ: -195, // South threshold (Runway 36)
+    blastPadLen: 15, // Yellow overrun chevron blast pads on both ends (-590..-575 and -195..-180)
+  },
+  taxiwayAlpha: {
+    centerX: -858,
+    width: 14,
+    startZ: -568,
+    endZ: -202,
+  },
+  connectorZs: [-562, -450, -310, -208] as readonly number[],
+  apron: {
+    minX: -851,
+    maxX: -814,
+    minZ: -568,
+    maxZ: -202,
+  },
+  terminalRoadX: -772,
+  gateZs: [-470, -290] as readonly number[],
+  fenceX: -784,
+  atcTower: { x: -799, z: -520, w: 14.5, d: 14.5, h: 30 },
+  fuelFarm: { x: -799, z: -568, w: 16, d: 18, h: 5.5 },
+  hangars: [
+    { id: 'airfield-hangar-1', label: 'HANGAR 01 · SOL JET', x: -799, z: -432, w: 24, d: 34, h: 12.2 },
+    { id: 'airfield-hangar-2', label: 'HANGAR 02 · COASTAL AIR', x: -799, z: -326, w: 24, d: 34, h: 12.2 },
+  ] as readonly { id: string; label: string; x: number; z: number; w: number; d: number; h: number }[],
+  helipad: { x: -799, z: -226, radius: 10.5 },
+  windsock: { x: -938, z: -385 },
+  parkedAircraft: [
+    // yaw = Math.PI * 0.5 points aircraft nose (-Z local) toward -X (West, toward Taxiway A & Runway)
+    { kind: 'aviation_bizjet' as const, x: -834, z: -512, yaw: Math.PI * 0.5, halfW: 8.4, halfD: 8.0 },
+    { kind: 'aviation_bizjet' as const, x: -835, z: -434, yaw: Math.PI * 0.5, halfW: 8.4, halfD: 8.0 },
+    { kind: 'aviation_bizjet' as const, x: -837, z: -376, yaw: Math.PI * 0.5, halfW: 8.4, halfD: 8.0 },
+    { kind: 'aviation_turboprop' as const, x: -835, z: -326, yaw: Math.PI * 0.5, halfW: 6.4, halfD: 7.2 },
+    { kind: 'aviation_turboprop' as const, x: -836, z: -544, yaw: Math.PI * 0.5, halfW: 6.4, halfD: 7.2 },
+  ],
+  groundSupport: [
+    { kind: 'aviation_fuel_truck' as const, x: -826, z: -312, yaw: 0, halfW: 1.35, halfD: 4.0 },
+    // Boarding airstairs docked cleanly to the forward port cabin door (+Z side, nose points -X -> upper deck points -Z at yaw=0!)
+    { kind: 'aviation_boarding_stairs' as const, x: -839.2, z: -430.6, yaw: 0, halfW: 1.0, halfD: 2.3 },
+    { kind: 'aviation_boarding_stairs' as const, x: -841.2, z: -372.6, yaw: 0, halfW: 1.0, halfD: 2.3 },
+  ],
 };
 
 export interface StuntRampSpec {
@@ -277,10 +326,10 @@ export const STUNT_RAMPS: StuntRampSpec[] = [
   },
   {
     id: 'ramp-airfield-runway',
-    name: 'Airfield Runway Lift-Off',
+    name: 'Airfield Apron Lift-Off',
     district: 'sol-airfield',
-    x: -860,
-    z: -330,
+    x: -842,
+    z: -242,
     yaw: 0,
     width: 6.4,
     length: 12.0,
@@ -377,6 +426,7 @@ const TERRAIN_FLAT_PADS = [
   { minX: -197, maxX: -153, minZ: -157, maxZ: -113 }, // Biscayne Express Respray garage lot
   { minX: 73, maxX: 117, minZ: -287, maxZ: -243 }, // North Beach Paint & Tune garage lot
   { minX: -67, maxX: -23, minZ: -697, maxZ: -653 }, // Bayview Ridge Service garage lot
+  { minX: -788, maxX: -754, minZ: -540, maxZ: -220 }, // Sol Coast Executive Airport Landside Terminal Drive & Parking
 ];
 
 /** Drive-in respray garage shell (open front faces `yaw`; pad center is the trigger point). */
@@ -399,7 +449,7 @@ export const RESPRAY_GARAGES: ResprayGarageSpec[] = [
   { id: 'bay-bayview', district: 'bayview-heights', x: -45, z: -675, yaw: Math.PI },
   { id: 'bay-emerald-cay', district: 'emerald-cay', x: 534, z: -235, yaw: 0 },
   { id: 'bay-pelican-reef', district: 'pelican-cay', x: 505, z: -415, yaw: -Math.PI * 0.5 },
-  { id: 'bay-airfield-hangar', district: 'sol-airfield', x: -818, z: -272, yaw: 0 },
+  { id: 'bay-airfield-hangar', district: 'sol-airfield', x: -818, z: -268, yaw: 0 },
 ];
 
 /** Garage shell dimensions shared by collision (here) and visuals (worldActivities). */
@@ -803,8 +853,14 @@ export const PORT_PENINSULA: PeninsulaSpec = {
 
 export const AIRFIELD_PENINSULA: PeninsulaSpec = {
   bounds: AIRFIELD_BOUNDS,
-  landings: [{ edge: 'east', at: (AIRFIELD_BOUNDS.minZ + AIRFIELD_BOUNDS.maxZ) * 0.5, half: 10000 }],
-  skirts: { west: 0, east: 2, north: 0, south: 0 },
+  // Engineered straight coastal seawall on all 4 edges (no sandy beach coves cutting into runway safety areas!)
+  landings: [
+    { edge: 'east', at: (AIRFIELD_BOUNDS.minZ + AIRFIELD_BOUNDS.maxZ) * 0.5, half: 10000 },
+    { edge: 'west', at: (AIRFIELD_BOUNDS.minZ + AIRFIELD_BOUNDS.maxZ) * 0.5, half: 10000 },
+    { edge: 'north', at: (AIRFIELD_BOUNDS.minX + AIRFIELD_BOUNDS.maxX) * 0.5, half: 10000 },
+    { edge: 'south', at: (AIRFIELD_BOUNDS.minX + AIRFIELD_BOUNDS.maxX) * 0.5, half: 10000 },
+  ],
+  skirts: { west: 0, east: 4, north: 0, south: 0 },
 };
 
 /** Signed clearance (meters, positive inside) to a peninsula's wavy edge. */
@@ -997,16 +1053,15 @@ function getBaseGroundHeight(x: number, z: number): number {
     return STARLIGHT_KEY_BOUNDS.baseY;
   }
 
-  // Sol Coast Airfield Executive Tarmac & Runway (smooth approach off Palmetto
-  // Expwy on the attached east edge; scalloped coves on the water edges)
+  // Sol Coast Executive Airport Tarmac, Apron & Runway (smooth transition ramp at x = -786..-778 along fence line!)
   if (
     x >= AIRFIELD_BOUNDS.minX &&
-    x <= AIRFIELD_BOUNDS.maxX + 2 &&
+    x <= AIRFIELD_BOUNDS.maxX + 6 &&
     z >= AIRFIELD_BOUNDS.minZ &&
     z <= AIRFIELD_BOUNDS.maxZ
   ) {
-    if (x > AIRFIELD_BOUNDS.maxX - 6) {
-      const t = clamp((AIRFIELD_BOUNDS.maxX + 2 - x) / 8, 0, 1);
+    if (x > AIRFIELD_BOUNDS.maxX - 2) {
+      const t = clamp((AIRFIELD_BOUNDS.maxX + 6 - x) / 8, 0, 1);
       return t * AIRFIELD_BOUNDS.baseY;
     }
     if (peninsulaClearance(AIRFIELD_PENINSULA, x, z) >= 0) {
@@ -1213,11 +1268,11 @@ export function isDeepWater(x: number, z: number): boolean {
     return false;
   }
 
-  // Peninsula approach ramps win over coves here exactly as in getBaseGroundHeight
+  // Peninsula approach ramps win over edges here exactly as in getBaseGroundHeight
   if (
     x >= AIRFIELD_BOUNDS.minX &&
-    x > AIRFIELD_BOUNDS.maxX - 6 &&
-    x <= AIRFIELD_BOUNDS.maxX + 2 &&
+    x > AIRFIELD_BOUNDS.maxX - 2 &&
+    x <= AIRFIELD_BOUNDS.maxX + 6 &&
     z >= AIRFIELD_BOUNDS.minZ &&
     z <= AIRFIELD_BOUNDS.maxZ
   ) {
@@ -1298,7 +1353,7 @@ export function getDistrictAt(x: number, z: number): DistrictInfo {
   if (getIslandClearance('starlight-key', x, z) >= -25) return DISTRICTS['starlight-key'];
   if (getIslandClearance('key-sol', x, z) >= -25) return DISTRICTS['key-sol'];
   if (x >= 216 && Math.abs(z - SOUTH_PIER.centerZ) <= 22) return DISTRICTS['south-pier'];
-  if (x <= -780 && z >= -570 && z <= -180) return DISTRICTS['sol-airfield'];
+  if (x <= -760 && z >= -605 && z <= -165) return DISTRICTS['sol-airfield'];
   if (z >= 190 && x >= PORT_SOL_BOUNDS.minX - 10 && x <= PORT_SOL_BOUNDS.maxX + 10) return DISTRICTS['port-sol'];
   if (z >= 168 && x < 216) return DISTRICTS['marina-cove'];
   if (x >= 152 && z > -186) return DISTRICTS['sol-beach'];
@@ -1333,11 +1388,22 @@ export function isOnRoad(x: number, z: number): boolean {
   for (const sz of STREET_ZS) {
     if (Math.abs(z - sz) <= half && x >= -748 && x <= 148) return true;
   }
-  // Sol Coast Airfield access taxiways & 320m Executive Runway
-  if (x >= -872 && x <= -740) {
+  // Sol Coast Executive Airport — Landside Terminal Boulevard, Flight-Line Gates, Parallel Taxiway Alpha & Runway 18/36
+  if (x >= -776 && x <= -740) {
     if (Math.abs(z - -470) <= half || Math.abs(z - -290) <= half) return true;
   }
-  if (Math.abs(x - -860) <= 13 && z >= -535 && z <= -205) return true;
+  if (Math.abs(x - AIRFIELD_LAYOUT.terminalRoadX) <= half && z >= -478 && z <= -282) return true;
+  // Airside security gate driveways (-814..-776 at z = -470 & -290)
+  if (x >= -814 && x <= -776) {
+    if (Math.abs(z - -470) <= 8 || Math.abs(z - -290) <= 8) return true;
+  }
+  // Runway 18/36 (-900) & Parallel Taxiway Alpha (-858)
+  if (Math.abs(x - AIRFIELD_LAYOUT.runway.centerX) <= AIRFIELD_LAYOUT.runway.width * 0.5 + 1.5 && z >= -592 && z <= -178) {
+    return true;
+  }
+  if (Math.abs(x - AIRFIELD_LAYOUT.taxiwayAlpha.centerX) <= AIRFIELD_LAYOUT.taxiwayAlpha.width * 0.5 + 1.0 && z >= -570 && z <= -200) {
+    return true;
+  }
 
   // Port Sol Cargo Terminal access roads & waterfront yard avenue
   if (z >= 160 && z <= 266) {
@@ -1449,10 +1515,10 @@ export function createCityBlueprint(): CityBlueprint {
   roads.push({ x1: -380, z1: 160, x2: -380, z2: 258, width: 15 });
   roads.push({ x1: -560, z1: 258, x2: -380, z2: 258, width: 15 });
 
-  // Sol Coast Airfield taxiways & 320m Executive Runway
-  roads.push({ x1: -740, z1: -470, x2: -860, z2: -470, width: 15 });
-  roads.push({ x1: -740, z1: -290, x2: -860, z2: -290, width: 15 });
-  roads.push({ x1: -860, z1: -530, x2: -860, z2: -210, width: 22 });
+  // Sol Coast Executive Airport Landside Terminal Boulevard (Arrivals / Departures Drop-Off Loop off Palmetto Expwy — keeps city traffic strictly LANDSIDE, never on the active runway!)
+  roads.push({ x1: -740, z1: -470, x2: AIRFIELD_LAYOUT.terminalRoadX, z2: -470, width: 15 });
+  roads.push({ x1: -740, z1: -290, x2: AIRFIELD_LAYOUT.terminalRoadX, z2: -290, width: 15 });
+  roads.push({ x1: AIRFIELD_LAYOUT.terminalRoadX, z1: -470, x2: AIRFIELD_LAYOUT.terminalRoadX, z2: -290, width: 15 });
 
   // Key Sol Causeway bridge & perimeter loop
   roads.push({ x1: 140, z1: -200, x2: 262, z2: -200, width: ROAD_WIDTH, isBridge: true });
@@ -2340,11 +2406,21 @@ export function createCityBlueprint(): CityBlueprint {
     colliders.push(collider);
   }
 
-  // 3b3. Sol Coast Airfield Executive Hangars & Control Tower
+  // 3b3. Sol Coast Executive Airport — ATC Control Tower, Barrel-Roof Aviation Hangars & Jet-A Fuel Farm
+  //      (Rendered via bespoke Blender aviation GLBs in cityBuilder.ts — never generic slum bodega kits!)
   const airfieldBuildings = [
-    { x: -910, z: -440, w: 26, d: 36, h: 12, wall: 0x364150, acc: 0xffcf5c },
-    { x: -910, z: -320, w: 26, d: 36, h: 12, wall: 0x2f3a48, acc: 0x2cf3ff },
-    { x: -808, z: -512, w: 16, d: 16, h: 24, wall: 0xdce4ee, acc: 0xff5e8e },
+    { id: 'airfield-atc-tower', ...AIRFIELD_LAYOUT.atcTower, wall: 0xdce4ee, acc: 0xffcf5c },
+    { id: 'airfield-fuel-farm', ...AIRFIELD_LAYOUT.fuelFarm, wall: 0xe6ecf2, acc: 0xe03a3a },
+    ...AIRFIELD_LAYOUT.hangars.map((h) => ({
+      id: h.id,
+      x: h.x,
+      z: h.z,
+      w: h.w,
+      d: h.d,
+      h: h.h,
+      wall: 0xc2cbd6,
+      acc: 0xffcf5c,
+    })),
   ];
   for (const ab of airfieldBuildings) {
     const collider: AABB = {
@@ -2356,7 +2432,7 @@ export function createCityBlueprint(): CityBlueprint {
       maxY: AIRFIELD_BOUNDS.baseY + ab.h,
     };
     buildings.push({
-      id: `airfield-${buildingIdx++}`,
+      id: ab.id,
       x: ab.x,
       z: ab.z,
       width: ab.w,
@@ -2371,6 +2447,45 @@ export function createCityBlueprint(): CityBlueprint {
     });
     colliders.push(collider);
   }
+
+  // Airside/Landside Airport Perimeter Security Fence colliders along X = -784
+  // (Wide 18m drive-through flight-line gates open at Z = -470 & Z = -290, plus 6m FBO walkway at Z = -352!)
+  const fenceSegs: [number, number][] = [
+    [-592, -479],
+    [-461, -391],
+    [-346, -299],
+    [-281, -178],
+  ];
+  for (const [z0, z1] of fenceSegs) {
+    colliders.push({
+      minX: AIRFIELD_LAYOUT.fenceX - 0.35,
+      maxX: AIRFIELD_LAYOUT.fenceX + 0.35,
+      minZ: z0,
+      maxZ: z1,
+      minY: AIRFIELD_BOUNDS.baseY,
+      maxY: AIRFIELD_BOUNDS.baseY + 3.4,
+    });
+  }
+  // Security Gate Guard Booth colliders beside the North & South Flight-Line Gates
+  for (const gz of AIRFIELD_LAYOUT.gateZs) {
+    colliders.push({
+      minX: AIRFIELD_LAYOUT.fenceX - 2.2,
+      maxX: AIRFIELD_LAYOUT.fenceX + 1.4,
+      minZ: gz - 12.2,
+      maxZ: gz - 9.4,
+      minY: AIRFIELD_BOUNDS.baseY,
+      maxY: AIRFIELD_BOUNDS.baseY + 3.2,
+    });
+  }
+
+  // Tight 2D OBB colliders for parked Business Jets, Coastal Turboprops, Fuel Truck, Boarding Stairs & Windsock
+  for (const ac of AIRFIELD_LAYOUT.parkedAircraft) {
+    propObbs.push({ cx: ac.x, cz: ac.z, halfW: ac.halfW, halfD: ac.halfD, rotY: 0 });
+  }
+  for (const gse of AIRFIELD_LAYOUT.groundSupport) {
+    propObbs.push({ cx: gse.x, cz: gse.z, halfW: gse.halfW, halfD: gse.halfD, rotY: 0 });
+  }
+  propObbs.push({ cx: AIRFIELD_LAYOUT.windsock.x, cz: AIRFIELD_LAYOUT.windsock.z, halfW: 0.45, halfD: 0.45, rotY: 0 });
 
   // 3c. Port Sol Industrial Harbor Cargo Warehouses & Shipping Containers
   const portBuildings = [
@@ -2890,14 +3005,14 @@ export function createCityBlueprint(): CityBlueprint {
   trafficNodes[baseIdx + 2].neighbors.push(keySolEastMid);
   trafficNodes[baseIdx + 3].neighbors.push(keySolEastMid);
 
-  // Connect Sol Coast Airfield Executive Runway loop off Palmetto Expwy
+  // Connect Sol Coast Executive Airport Landside Terminal Drop-Off Loop off Palmetto Expwy (keeps AI traffic off the runway!)
   const airBase = trafficNodes.length;
   const palmettoIdx = AVENUE_XS.indexOf(-740);
   const airNorthLink = gridNodeId(palmettoIdx, STREET_ZS.indexOf(-470));
   const airSouthLink = gridNodeId(palmettoIdx, STREET_ZS.indexOf(-290));
   trafficNodes.push(
-    { id: airBase + 0, x: -860, z: -470, neighbors: [airNorthLink, airBase + 1] },
-    { id: airBase + 1, x: -860, z: -290, neighbors: [airSouthLink, airBase + 0] },
+    { id: airBase + 0, x: AIRFIELD_LAYOUT.terminalRoadX, z: -470, neighbors: [airNorthLink, airBase + 1] },
+    { id: airBase + 1, x: AIRFIELD_LAYOUT.terminalRoadX, z: -290, neighbors: [airSouthLink, airBase + 0] },
   );
   trafficNodes[airNorthLink].neighbors.push(airBase + 0);
   trafficNodes[airSouthLink].neighbors.push(airBase + 1);
@@ -3208,6 +3323,11 @@ export function createCityBlueprint(): CityBlueprint {
     { x: 33.4, y: SIDEWALK_HEIGHT + 0.02, z: -53.0, yaw: Math.PI * 0.5, modelKind: 'coupe', paintHex: 0x9e845c },
     { x: 33.4, y: SIDEWALK_HEIGHT + 0.02, z: -45.0, yaw: Math.PI * 0.5, modelKind: 'ev', paintHex: 0xe8ecf0 },
     { x: 10.0, y: SIDEWALK_HEIGHT + 0.02, z: -93.6, yaw: Math.PI, modelKind: 'gt', paintHex: 0x1a382c },
+    // Sol Coast Executive Airport — Landside Terminal Arrivals Curb & Executive Valet Cars
+    { x: -757.5, y: 0.06, z: -418.0, yaw: 0, modelKind: 'ev', paintHex: 0xf4c430 },
+    { x: -757.5, y: 0.06, z: -396.0, yaw: 0, modelKind: 'suv', paintHex: 0x181e28 },
+    { x: -757.5, y: 0.06, z: -364.0, yaw: 0, modelKind: 'gt', paintHex: 0xe8ecf0 },
+    { x: -757.5, y: 0.06, z: -342.0, yaw: 0, modelKind: 'spyder', paintHex: 0x1e385c },
   ];
   // Parking lot floodlight poles & VIP Parking entrance arch columns
   for (const [lx, lz] of [

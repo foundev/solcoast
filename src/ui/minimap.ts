@@ -3,6 +3,7 @@ import type { TrafficCarState } from '../entities/traffic';
 import type { VehicleState } from '../entities/vehicle';
 import {
   AIRFIELD_BOUNDS,
+  AIRFIELD_LAYOUT,
   CAUSEWAY,
   EMERALD_CAUSEWAY,
   EMERALD_CAY_BOUNDS,
@@ -88,14 +89,56 @@ export class MinimapRenderer {
       (PORT_SOL_BOUNDS.maxZ - PORT_SOL_BOUNDS.minZ) * CACHE_SCALE,
     );
 
-    // Sol Coast Airfield Executive Tarmac
-    ctx.fillStyle = '#2c3340';
+    // Sol Coast Executive Airport (KSLC) — Coastal Turf, Apron, Parallel Taxiway Alpha, Connectors & Runway 18/36
+    ctx.fillStyle = '#254234';
     ctx.fillRect(
       px(AIRFIELD_BOUNDS.minX),
       pz(AIRFIELD_BOUNDS.minZ),
       (AIRFIELD_BOUNDS.maxX - AIRFIELD_BOUNDS.minX) * CACHE_SCALE,
       (AIRFIELD_BOUNDS.maxZ - AIRFIELD_BOUNDS.minZ) * CACHE_SCALE,
     );
+    const ap = AIRFIELD_LAYOUT.apron;
+    ctx.fillStyle = '#525d6d';
+    ctx.fillRect(
+      px(ap.minX),
+      pz(ap.minZ),
+      (AIRFIELD_BOUNDS.maxX - ap.minX) * CACHE_SCALE,
+      (ap.maxZ - ap.minZ) * CACHE_SCALE,
+    );
+    const tw = AIRFIELD_LAYOUT.taxiwayAlpha;
+    ctx.fillStyle = '#333b48';
+    ctx.fillRect(
+      px(tw.centerX - tw.width * 0.5),
+      pz(tw.startZ),
+      tw.width * CACHE_SCALE,
+      (tw.endZ - tw.startZ) * CACHE_SCALE,
+    );
+    for (const cz of AIRFIELD_LAYOUT.connectorZs) {
+      ctx.fillRect(px(-886), pz(cz - 7.5), 36 * CACHE_SCALE, 15 * CACHE_SCALE);
+    }
+    const rw = AIRFIELD_LAYOUT.runway;
+    ctx.fillStyle = '#1c212b';
+    ctx.fillRect(
+      px(rw.centerX - rw.width * 0.5),
+      pz(rw.startZ - rw.blastPadLen),
+      rw.width * CACHE_SCALE,
+      (rw.endZ - rw.startZ + rw.blastPadLen * 2) * CACHE_SCALE,
+    );
+    ctx.save();
+    ctx.strokeStyle = 'rgba(235, 240, 248, 0.85)';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(px(rw.centerX), pz(rw.startZ + 12));
+    ctx.lineTo(px(rw.centerX), pz(rw.endZ - 12));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = '#f2c138';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(px(AIRFIELD_LAYOUT.helipad.x), pz(AIRFIELD_LAYOUT.helipad.z), AIRFIELD_LAYOUT.helipad.radius * CACHE_SCALE, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
 
     ctx.fillStyle = '#a98e62';
     ctx.fillRect(px(165), pz(-184), 46 * CACHE_SCALE, 376 * CACHE_SCALE);

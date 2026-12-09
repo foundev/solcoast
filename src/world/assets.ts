@@ -125,7 +125,14 @@ export type InteriorPropKind =
   | 'prop_bike_rack'
   | 'prop_bus_shelter'
   | 'prop_parking_meter'
-  | 'prop_trash_bin';
+  | 'prop_trash_bin'
+  | 'aviation_atc_tower'
+  | 'aviation_hangar'
+  | 'aviation_bizjet'
+  | 'aviation_turboprop'
+  | 'aviation_fuel_truck'
+  | 'aviation_boarding_stairs'
+  | 'aviation_fuel_farm';
 
 export type NpcUniformKind =
   | 'concierge'
@@ -295,6 +302,13 @@ export const INTERIOR_PROP_KINDS: InteriorPropKind[] = [
   'prop_bus_shelter',
   'prop_parking_meter',
   'prop_trash_bin',
+  'aviation_atc_tower',
+  'aviation_hangar',
+  'aviation_bizjet',
+  'aviation_turboprop',
+  'aviation_fuel_truck',
+  'aviation_boarding_stairs',
+  'aviation_fuel_farm',
 ];
 
 export interface LoadedPbrTextures {

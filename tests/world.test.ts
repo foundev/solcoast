@@ -18,6 +18,7 @@ import { MISSIONS } from '../src/systems/missions';
 import { RESPRAY_BAYS } from '../src/systems/worldActivities';
 import {
   AIRFIELD_BOUNDS,
+  AIRFIELD_LAYOUT,
   AVENUE_XS,
   BOARDWALK_HEIGHT,
   CAUSEWAY,
@@ -50,6 +51,7 @@ import {
   isOnRoad,
   isPointOnRoad,
 } from '../src/world/cityData';
+import { AIRPORT_LANDMARK_BUILDING_IDS } from '../src/world/airportBuilder';
 import { UNIFIED_VENUE_BUILDING_IDS } from '../src/world/cityBuilder';
 import {
   INTERIORS,
@@ -693,6 +695,69 @@ describe('Sol Coast World Blueprint', () => {
     expect(jointNames.size).toBe(67);
     for (const bone of ['Hips', 'Spine2', 'Head', 'LeftForeArm', 'RightHand', 'LeftUpLeg', 'RightLeg']) {
       expect(jointNames.has(bone), `protagonist skeleton missing bone "${bone}"`).toBe(true);
+    }
+  });
+
+  it('builds Sol Coast Executive Airport (KSLC) with an unobstructed Runway 18/36, landside-only traffic, bespoke aviation GLBs, and parked aircraft', () => {
+    const rw = AIRFIELD_LAYOUT.runway;
+    const tw = AIRFIELD_LAYOUT.taxiwayAlpha;
+
+    // 1. ZERO AI traffic nodes on the active runway, taxiway, or airside apron (traffic stays strictly landside!)
+    for (const node of blueprint.trafficNodes) {
+      expect(
+        node.x < AIRFIELD_LAYOUT.fenceX + 2,
+        `traffic node ${node.id} (${node.x}, ${node.z}) must stay landside of airport perimeter fence`,
+      ).toBe(false);
+    }
+
+    // 2. Runway 18/36 is 100% clear of buildings, props, stunt ramps, and deep water along its full 380m length!
+    for (let z = rw.startZ; z <= rw.endZ; z += 15) {
+      expect(isDeepWater(rw.centerX, z), `runway water at z=${z}`).toBe(false);
+      expect(getGroundHeight(rw.centerX, z), `runway flat at z=${z}`).toBeCloseTo(AIRFIELD_BOUNDS.baseY, 3);
+      for (const box of blueprint.colliders) {
+        expect(resolveCircleAABB(rw.centerX, z, rw.width * 0.45, box).hit, `runway collider at z=${z}`).toBe(false);
+      }
+      for (const obb of blueprint.propObbs) {
+        expect(resolveCircleOBB(rw.centerX, z, rw.width * 0.45, obb).hit, `runway prop at z=${z}`).toBe(false);
+      }
+    }
+    for (const ramp of STUNT_RAMPS) {
+      const onRunway =
+        Math.abs(ramp.x - rw.centerX) <= rw.width * 0.5 + 4 && ramp.z >= rw.startZ - 20 && ramp.z <= rw.endZ + 20;
+      expect(onRunway, `stunt ramp ${ramp.id} must not obstruct active Runway 18/36`).toBe(false);
+    }
+
+    // 3. Parallel Taxiway Alpha is clear of colliders and aircraft
+    for (let z = tw.startZ; z <= tw.endZ; z += 20) {
+      expect(isDeepWater(tw.centerX, z)).toBe(false);
+      for (const box of blueprint.colliders) {
+        expect(resolveCircleAABB(tw.centerX, z, tw.width * 0.4, box).hit, `taxiway collider at z=${z}`).toBe(false);
+      }
+      for (const obb of blueprint.propObbs) {
+        expect(resolveCircleOBB(tw.centerX, z, tw.width * 0.35, obb).hit, `taxiway prop at z=${z}`).toBe(false);
+      }
+    }
+
+    // 4. All 4 aviation landmark buildings exist and are protected from generic slum building kits
+    for (const id of AIRPORT_LANDMARK_BUILDING_IDS) {
+      expect(blueprint.buildings.some((b) => b.id === id), `airport landmark "${id}" exists`).toBe(true);
+    }
+
+    // 5. All 7 bespoke Draco-compressed aviation GLBs ship cleanly on disk
+    const decoder = new TextDecoder('ascii');
+    for (const name of [
+      'aviation_atc_tower',
+      'aviation_hangar',
+      'aviation_bizjet',
+      'aviation_turboprop',
+      'aviation_fuel_truck',
+      'aviation_boarding_stairs',
+      'aviation_fuel_farm',
+    ]) {
+      const glbPath = path.resolve('public', 'assets', 'props', `${name}.glb`);
+      const buf = fs.readFileSync(glbPath);
+      expect(buf.byteLength, `${name}.glb non-empty`).toBeGreaterThan(5_000);
+      expect(decoder.decode(buf.subarray(0, 4)), `${name}.glb glTF magic`).toBe('glTF');
     }
   });
 });
