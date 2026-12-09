@@ -87,7 +87,7 @@ export const PORT_YARD_BLOCK_RECTS = [
   // port warehouse buildings (B1 x-507..-477, B2 x-442..-408, B3 x-601..-583):
   // stacks only stand on the rects below (south rows beside B1/B2 included).
   { minX: -571, maxX: -558.2, minZ: 220.9, maxZ: 248.4 }, // west bay -564.6
-  { minX: -520.2, maxX: -507.4, minZ: 236.5, maxZ: 248.4 }, // west bay -513.8 south rows
+  { minX: -596.5, maxX: -570.8, minZ: 245.4, maxZ: 248.4 }, // west end south-row stacks (-590/-577.3, row 246.9) past the B3 skip edge
   { minX: -459.4, maxX: -446.6, minZ: 220.9, maxZ: 248.4 }, // east bay -453
   { minX: -446.7, maxX: -395.8, minZ: 236.5, maxZ: 248.4 }, // east south rows beside B2
   { minX: -395.8, maxX: -370.4, minZ: 220.9, maxZ: 248.4 }, // east bays -389.5/-376.8

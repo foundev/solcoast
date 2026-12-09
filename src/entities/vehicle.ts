@@ -527,8 +527,17 @@ export function stepVehiclePhysics(
   dt: number,
   colliders: AABB[],
   propObbs: OBB2D[] = [],
+  isSubstep = false,
 ): void {
   const safeDt = clamp(dt, 0.001, 0.05);
+  // Anti-tunneling: at speed on a slow frame a single step can jump clean
+  // through thin stacks (reefer rows, rail wagons) — split into two half
+  // steps so SAT contact always registers before the far face.
+  if (!isSubstep && Math.hypot(v.vx, v.vz) * safeDt > 1.4) {
+    stepVehiclePhysics(v, input, safeDt / 2, colliders, propObbs, true);
+    stepVehiclePhysics(v, input, safeDt / 2, colliders, propObbs, true);
+    return;
+  }
   v.lastCollisionImpact = 0;
   v.lastHitPropObb = null;
   v.lastShiftKind = 'none';

@@ -74,7 +74,7 @@ import {
 } from '../src/entities/vehicle';
 import { RagdollPhysicsWorld } from '../src/systems/ragdollWorld';
 import { DRACO_DECODER_PATH, INTERIOR_PROP_KINDS, INTERIOR_TEXTURE_KEYS } from '../src/world/assets';
-import { createCityBlueprint, getGroundHeight, isDeepWater, isOnCityBlockSidewalk } from '../src/world/cityData';
+import { PORT_YARD_BLOCK_RECTS, createCityBlueprint, getGroundHeight, isDeepWater, isOnCityBlockSidewalk } from '../src/world/cityData';
 import {
   FLOOR_STRIDE_Y,
   INTERIOR_ORIGIN_Y,
@@ -179,6 +179,57 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     }
     expect(bike.pedaling).toBe(false);
     expect(Math.abs(bike.rollTilt)).toBeGreaterThan(1.0);
+  });
+
+  it('port container stacks are solid for the player, cars, and bicycles', () => {
+    const walk = (cameraYaw: number) => ({ forward: 1, right: 0, sprint: true, jump: false, cameraYaw });
+    const runInto = (sx: number, sz: number, cameraYaw: number, steps = 240) => {
+      const p = createInitialPlayerState(null);
+      p.x = sx; p.z = sz; p.y = getGroundHeight(sx, sz);
+      for (let i = 0; i < steps; i++) {
+        stepPlayerOnFoot(p, walk(cameraYaw), 1 / 60, blueprint.colliders, []);
+      }
+      return p;
+    };
+
+    // Every yard block rect has a solid collider: sprinting at each face stops.
+    // (approach points sit on open aprons/roads outside the rects)
+    const approaches: Array<{ rect: number; x: number; z: number; yaw: number; axis: 'x' | 'z'; face: number }> = [
+      { rect: 0, x: -575, z: 234, yaw: Math.PI / 2, axis: 'x', face: PORT_YARD_BLOCK_RECTS[0].minX }, // west bay
+      { rect: 1, x: -600, z: 246.9, yaw: Math.PI / 2, axis: 'x', face: PORT_YARD_BLOCK_RECTS[1].minX }, // west-end south row
+      { rect: 2, x: -463, z: 234, yaw: Math.PI / 2, axis: 'x', face: PORT_YARD_BLOCK_RECTS[2].minX }, // east bay -453
+      { rect: 3, x: -421, z: 252, yaw: 0, axis: 'z', face: PORT_YARD_BLOCK_RECTS[3].maxZ }, // east south rows (from south)
+      { rect: 4, x: -399, z: 234, yaw: Math.PI / 2, axis: 'x', face: PORT_YARD_BLOCK_RECTS[4].minX }, // east bays -389/-377
+    ];
+    for (const a of approaches) {
+      const p = runInto(a.x, a.z, a.yaw);
+      const pos = a.axis === 'x' ? p.x : p.z;
+      if (a.axis === 'x') {
+        expect(pos).toBeLessThan(a.face - 0.2);
+        expect(pos).toBeGreaterThan(a.face - 1.2);
+      } else {
+        expect(pos).toBeGreaterThan(a.face + 0.2);
+        expect(pos).toBeLessThan(a.face + 1.2);
+      }
+    }
+
+    // Reefer row + quay transfer stacks are solid too.
+    const reefer = runInto(-570, 213, Math.PI);
+    expect(reefer.z).toBeGreaterThan(216.9);
+    expect(reefer.z).toBeLessThan(217.3);
+
+    // A car and a bicycle are both stopped by the stacks (no drive-through).
+    const suv = createVehicleState(createVehicleConfigForModel('probe-suv', 'suv', -590, 234, Math.PI / 2));
+    for (let i = 0; i < 300; i++) {
+      stepVehiclePhysics(suv, { throttle: 1, steer: 0, handbrake: false }, 1 / 60, blueprint.colliders);
+    }
+    expect(suv.x).toBeLessThan(-572);
+
+    const bike = createVehicleState(createVehicleConfigForModel('probe-bike', 'bike_cruiser', -466, 234, Math.PI / 2));
+    for (let i = 0; i < 420; i++) {
+      stepVehiclePhysics(bike, { throttle: 1, steer: 0, handbrake: false }, 1 / 60, blueprint.colliders);
+    }
+    expect(bike.x).toBeLessThan(PORT_YARD_BLOCK_RECTS[2].minX - 0.4);
   });
 
   it('prevents vehicles from driving off into deep ocean water', () => {
