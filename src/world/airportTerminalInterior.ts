@@ -327,12 +327,15 @@ export const AIRPORT_TERMINAL_CONFIG: AirportTerminalConfig = {
     { floor: 0, axis: 'z', coord: 16, min: 5, max: 33, sillY: 0.45, topY: 4.1, frameColor: 0x1a283b, cols: 6 },
     { floor: 0, axis: 'z', coord: 16, min: 38, max: 58, sillY: 0.45, topY: 4.1, frameColor: 0x1a283b, cols: 4 },
     { floor: 0, axis: 'z', coord: 16, min: -58, max: -38, sillY: 0.45, topY: 4.1, frameColor: 0x1a283b, cols: 4 },
-    // Floor 0 West Tarmac Windows (split cleanly around Carousel 1 & 2 stainless baggage feed tunnels at x=25 & x=45!)
+    // Floor 0 West Tarmac & Baggage Handling Room Windows:
+    //  - 11..21 & 54..60: panoramic tarmac windows overlooking the airside ramp & 787s
+    //  - 31..42: interior observation window peeking straight into the lit Airside Baggage Handling & Sortation Room!
+    //  - 22..30 & 43..52: solid partition wall bays hosting the floor-level Carousel 1 & 2 Baggage Handling Portals!
     { floor: 0, axis: 'z', coord: -28, min: -56, max: -24, sillY: 0.7, topY: 4.0, frameColor: 0x1a283b, cols: 6 },
     { floor: 0, axis: 'z', coord: -28, min: -18, max: 4, sillY: 0.7, topY: 4.0, frameColor: 0x1a283b, cols: 5 },
-    { floor: 0, axis: 'z', coord: -28, min: 11, max: 21, sillY: 0.7, topY: 4.0, frameColor: 0x1a283b, cols: 3 },
-    { floor: 0, axis: 'z', coord: -28, min: 29, max: 41, sillY: 0.7, topY: 4.0, frameColor: 0x1a283b, cols: 3 },
-    { floor: 0, axis: 'z', coord: -28, min: 49, max: 59, sillY: 0.7, topY: 4.0, frameColor: 0x1a283b, cols: 3 },
+    { floor: 0, axis: 'z', coord: -28, min: 10, max: 20, sillY: 0.7, topY: 4.0, frameColor: 0x1a283b, cols: 3 },
+    { floor: 0, axis: 'z', coord: -28, min: 31, max: 42, sillY: 1.0, topY: 3.6, frameColor: 0x1a283b, cols: 3 },
+    { floor: 0, axis: 'z', coord: -28, min: 52, max: 60, sillY: 0.7, topY: 4.0, frameColor: 0x1a283b, cols: 2 },
     // Floor 0 North & South End Windows
     { floor: 0, axis: 'x', coord: 62, min: -24, max: -10, sillY: 0.6, topY: 4.0, frameColor: 0x1a283b, cols: 3 },
     { floor: 0, axis: 'x', coord: -62, min: -2, max: 12, sillY: 0.6, topY: 4.0, frameColor: 0x1a283b, cols: 3 },

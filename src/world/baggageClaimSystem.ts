@@ -91,16 +91,21 @@ interface LiveBeltCleat {
   mesh: THREE.Mesh;
   carouselIdx: number;
   offsetS: number;
+  isFeeder?: boolean;
 }
 
 interface LiveBaggageClaimer {
-  root: THREE.Group;
-  rig: HumanRigController;
+  /** Rotating pool of 3 distinct arriving traveler avatars so a new person arrives after each departure! */
+  avatars: { root: THREE.Group; rig: HumanRigController }[];
   carouselIdx: number;
   sideSign: 1 | -1; // +1 = east side of carousel, -1 = west side
   pickupZ: number;
   pickupS: number; // exact oval arc-length where this passenger stands to grab their bag!
-  bagPhase: number; // phase of the bag they claim
+  enterX: number;
+  enterZ: number;
+  exitX: number;
+  exitZ: number;
+  bagPhase: number;
 }
 
 export interface BaggageClaimSystem {
@@ -137,6 +142,8 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
   });
   const beaconGeo = new THREE.SphereGeometry(0.085, 10, 8);
 
+  const FEEDER_LEN = 7.0; // Straight floor-level feeder belt length from wall portal (cz - 10.2) -> oval entry (cz - 3.2)
+
   for (let ci = 0; ci < CAROUSEL_SPECS.length; ci++) {
     const spec = CAROUSEL_SPECS[ci];
     const cleatCount = 26;
@@ -149,6 +156,18 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
         offsetS: (k / cleatCount) * OVAL_PERIMETER,
       });
     }
+    // Moving cleats along the straight floor-level feeder belt emerging from the Baggage Handling Room!
+    const feedCleatCount = 9;
+    for (let k = 0; k < feedCleatCount; k++) {
+      const m = new THREE.Mesh(cleatGeo, cleatMat);
+      group.add(m);
+      cleats.push({
+        mesh: m,
+        carouselIdx: ci,
+        offsetS: (k / feedCleatCount) * FEEDER_LEN,
+        isFeeder: true,
+      });
+    }
     const bMat = new THREE.MeshBasicMaterial({ color: 0xffb21a });
     const bMesh = new THREE.Mesh(beaconGeo, bMat);
     // Aligns directly atop the carousel's overhead warning mast (local X = +1.15 -> -Z = cz - 1.15)
@@ -157,21 +176,26 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
     beacons.push(bMat);
   }
 
-  // Predefined claimer stations (2 per carousel — 4 live passengers actively pulling bags off the belts!)
+  // Predefined claimer stations (2 per carousel — each cycles across 3 different arriving travelers walking
+  // one-way from Customs/Arrivals -> Carousel Rail -> pulling bag off -> walking all the way out to Ticketing!)
   const claimerConfigs: {
     carouselIdx: number;
     sideSign: 1 | -1;
     pickupZ: number;
     pickupS: number;
+    enterX: number;
+    enterZ: number;
+    exitX: number;
+    exitZ: number;
     bagSlot: number;
-    pedVariant: number;
+    pedVariants: [number, number, number];
   }[] = [
-    // Carousel 1: West side (x = 22.5, z = -15.5) & East side (x = 27.5, z = -16.8)
-    { carouselIdx: 0, sideSign: -1, pickupZ: -15.5, pickupS: STRAIGHT_LEN + TURN_LEN + 1.2, bagSlot: 1, pedVariant: 3 },
-    { carouselIdx: 0, sideSign: 1,  pickupZ: -16.8, pickupS: 3.9,                           bagSlot: 7, pedVariant: 0 },
-    // Carousel 2: West side (x = 42.5, z = -16.0) & East side (x = 47.5, z = -16.2)
-    { carouselIdx: 1, sideSign: -1, pickupZ: -16.0, pickupS: STRAIGHT_LEN + TURN_LEN + 1.7, bagSlot: 2, pedVariant: 1 },
-    { carouselIdx: 1, sideSign: 1,  pickupZ: -16.2, pickupS: 4.5,                           bagSlot: 8, pedVariant: 4 },
+    // Carousel 1: West side (walks in from Customs doorway x=9 -> waits -> exits north-east doorway x=19, z=-3.5)
+    { carouselIdx: 0, sideSign: -1, pickupZ: -15.5, pickupS: STRAIGHT_LEN + TURN_LEN + 1.2, enterX: 9.0,  enterZ: -16.5, exitX: 19.0, exitZ: -3.2, bagSlot: 1, pedVariants: [3, 1, 5] },
+    { carouselIdx: 0, sideSign: 1,  pickupZ: -16.8, pickupS: 3.9,                           enterX: 33.5, enterZ: -19.5, exitX: 21.5, exitZ: -3.2, bagSlot: 7, pedVariants: [0, 4, 2] },
+    // Carousel 2: West & East sides (walks in from center corridor -> waits -> exits north doorway x=44, z=-3.2)
+    { carouselIdx: 1, sideSign: -1, pickupZ: -16.0, pickupS: STRAIGHT_LEN + TURN_LEN + 1.7, enterX: 35.5, enterZ: -18.5, exitX: 43.0, exitZ: -3.2, bagSlot: 2, pedVariants: [1, 5, 3] },
+    { carouselIdx: 1, sideSign: 1,  pickupZ: -16.2, pickupS: 4.5,                           enterX: 54.0, enterZ: -17.0, exitX: 45.5, exitZ: -3.2, bagSlot: 8, pedVariants: [4, 2, 0] },
   ];
 
   const attachProps = (propsMap: Map<InteriorPropKind, THREE.Group>) => {
@@ -204,26 +228,35 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
     for (let i = 0; i < claimerConfigs.length; i++) {
       const cfg = claimerConfigs[i];
       const spec = CAROUSEL_SPECS[cfg.carouselIdx];
-      const cloned = clonePedestrian(cfg.pedVariant);
-      if (!cloned) continue;
-      cloned.scene.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.castShadow = false;
-          obj.receiveShadow = false;
-        }
-      });
-      const pRoot = new THREE.Group();
-      pRoot.add(cloned.scene);
-      const rig = createHumanRigController(cloned.scene, cloned.animations);
-      rig.update(0.016, 0, false, true, i * 0.9);
-      group.add(pRoot);
+      const avatars: { root: THREE.Group; rig: HumanRigController }[] = [];
+      for (let v = 0; v < cfg.pedVariants.length; v++) {
+        const cloned = clonePedestrian(cfg.pedVariants[v]);
+        if (!cloned) continue;
+        cloned.scene.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.castShadow = false;
+            obj.receiveShadow = false;
+          }
+        });
+        const pRoot = new THREE.Group();
+        pRoot.add(cloned.scene);
+        pRoot.visible = false;
+        const rig = createHumanRigController(cloned.scene, cloned.animations);
+        rig.update(0.016, 0, false, true, (i * 3 + v) * 0.9);
+        group.add(pRoot);
+        avatars.push({ root: pRoot, rig });
+      }
+      if (avatars.length === 0) continue;
       claimers.push({
-        root: pRoot,
-        rig,
+        avatars,
         carouselIdx: cfg.carouselIdx,
         sideSign: cfg.sideSign,
         pickupZ: cfg.pickupZ,
         pickupS: cfg.pickupS,
+        enterX: cfg.enterX,
+        enterZ: cfg.enterZ,
+        exitX: cfg.exitX,
+        exitZ: cfg.exitZ,
         bagPhase: cfg.bagSlot / spec.bagCount,
       });
     }
@@ -241,125 +274,160 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
       beacons[i].color.setRGB(1.0 * pulse, 0.68 * pulse, 0.08 * pulse);
     }
 
-    // 2. Glide moving conveyor belt cleats continuously around both oval racetracks!
+    // 2. Glide moving conveyor belt cleats continuously along BOTH the floor-level feeder belt & oval racetrack!
     for (let i = 0; i < cleats.length; i++) {
       const c = cleats[i];
       const spec = CAROUSEL_SPECS[c.carouselIdx];
-      const s = c.offsetS + elapsed * spec.beltSpeed;
-      const pt = sampleOvalBelt(spec.cx, spec.cz, s);
-      c.mesh.position.set(pt.x, 0.558, pt.z);
-      c.mesh.rotation.y = pt.yaw;
+      if (c.isFeeder) {
+        const fs = (c.offsetS + elapsed * spec.beltSpeed) % FEEDER_LEN;
+        c.mesh.position.set(spec.cx + TRACK_RADIUS, 0.558, spec.cz - STRAIGHT_HALF - FEEDER_LEN + fs);
+        c.mesh.rotation.y = 0;
+      } else {
+        const s = c.offsetS + elapsed * spec.beltSpeed;
+        const pt = sampleOvalBelt(spec.cx, spec.cz, s);
+        c.mesh.position.set(pt.x, 0.558, pt.z);
+        c.mesh.rotation.y = pt.yaw;
+      }
     }
 
-    // 3. Animate all 24 live bags (Airside Tunnel -> Curtain Push -> Stainless Slide Chute -> 360° Oval Belt -> Passenger Pull!)
-    // Total cycle: ~38s per bag so bags flow steadily from the chute and ride 1.5+ laps around the carousel!
+    // 3. Animate all 24 live bags (Baggage Handling Room Wall Portal -> Vinyl Strip Curtains ->
+    //    Classic Floor-Level Feeder Belt -> Seamless Tangential Merge onto 360° Oval Belt -> Passenger Pull!)
+    // Total cycle: ~38s per bag so bags flow steadily out of the Baggage Handling Room at exact belt height!
     const cycleSec = 38.0;
-    const chuteEndU = 0.14; // 0..0.06 inside upper tunnel + curtain push, 0.06..0.14 sliding down stainless ramp
+    const feederEndU = FEEDER_LEN / (cycleSec * 0.90); // ~0.205 -> exact constant belt speed across feeder & oval!
 
     for (let i = 0; i < bags.length; i++) {
       const b = bags[i];
       const spec = CAROUSEL_SPECS[b.carouselIdx];
-      const u = ((elapsed / cycleSec) + b.phase) % 1.0;
+      const rawCycle = (elapsed / cycleSec) + b.phase;
+      const cycleIdx = Math.floor(rawCycle);
+      const u = rawCycle - cycleIdx;
 
-      // Determine if this bag is paired with a live passenger who pulls it off the belt!
+      // Determine if this bag is paired with a rotating pool of arriving travelers who claim it!
       const claimer = b.claimedByIdx >= 0 ? claimers[b.claimedByIdx] : undefined;
+      let activeAvatar: { root: THREE.Group; rig: HumanRigController } | undefined;
+      if (claimer && claimer.avatars.length > 0) {
+        const activeIdx = ((cycleIdx % claimer.avatars.length) + claimer.avatars.length) % claimer.avatars.length;
+        for (let ai = 0; ai < claimer.avatars.length; ai++) {
+          if (ai === activeIdx) activeAvatar = claimer.avatars[ai];
+          else claimer.avatars[ai].root.visible = false;
+        }
+      }
+
       // Compute the exact `u` when this bag arrives right in front of its claimer on lap 1
-      const totalBeltTravel = (1.0 - chuteEndU) * cycleSec * spec.beltSpeed;
+      const totalBeltTravel = (1.0 - feederEndU) * cycleSec * spec.beltSpeed;
       const pickupU = claimer
-        ? chuteEndU + (claimer.pickupS / totalBeltTravel) * (1.0 - chuteEndU)
+        ? feederEndU + (claimer.pickupS / totalBeltTravel) * (1.0 - feederEndU)
         : 2.0;
 
-      if (u < 0.06) {
-        // Stage 1: Emerging out of the airside back-of-house baggage tunnel & pushing through vinyl strip curtains!
-        const p = u / 0.06;
-        const z = spec.cz - 9.8 + p * 4.55; // z = cz - 9.8 -> cz - 5.25
-        const y = 1.84 - p * 0.36;
+      // Helper to face human GLB (-Z local nose) cleanly toward travel vector (dx, dz) — NEVER walks backwards!
+      const faceDir = (dx: number, dz: number) => Math.atan2(-dx, -dz);
+      const lookBeltYaw = claimer ? (claimer.sideSign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5) : 0;
+      const waitX = claimer ? spec.cx + claimer.sideSign * 2.42 : 0;
+
+      if (u < feederEndU) {
+        // Stage 1: Bag emerges at exact belt height from Baggage Handling Room through vinyl curtains!
+        const p = u / feederEndU;
+        const z = spec.cz - STRAIGHT_HALF - FEEDER_LEN + p * FEEDER_LEN;
         b.mesh.visible = true;
-        b.mesh.position.set(spec.cx, y, z);
+        b.mesh.position.set(spec.cx + TRACK_RADIUS, BELT_Y + (b.layFlat ? 0.13 : 0.0), z);
         b.mesh.rotation.set(b.layFlat ? Math.PI * 0.5 : 0, b.yawJitter, 0, 'YXZ');
-      } else if (u < chuteEndU) {
-        // Stage 2: Sliding down the angled brushed-stainless chute onto the moving oval conveyor belt!
-        const p = (u - 0.06) / (chuteEndU - 0.06);
-        const smoothX = p * p * (3 - 2 * p);
-        const x = spec.cx + smoothX * TRACK_RADIUS;
-        const z = spec.cz - 5.25 + p * (5.25 - STRAIGHT_HALF); // cz - 5.25 -> cz - 3.20
-        const y = 1.44 + (BELT_Y + (b.layFlat ? 0.14 : 0.0) - 1.44) * Math.pow(p, 0.85);
-        const pitch = (1 - p) * 0.32;
-        b.mesh.visible = true;
-        b.mesh.position.set(x, y, z);
-        b.mesh.rotation.set((b.layFlat ? Math.PI * 0.5 : 0) + pitch, b.yawJitter, 0, 'YXZ');
-      } else if (!claimer || u < pickupU) {
-        // Stage 3: Riding smoothly all the way around the 360° oval slatted conveyor belt!
-        const beltElapsed = (u - chuteEndU) * cycleSec;
+
+        // A FRESH arriving traveler walks forward from Customs/corridor right up to the carousel rail!
+        if (claimer && activeAvatar) {
+          const arriveP = Math.min(1, u / 0.15);
+          const px = claimer.enterX + (waitX - claimer.enterX) * arriveP;
+          const pz = claimer.enterZ + (claimer.pickupZ - claimer.enterZ) * arriveP;
+          activeAvatar.root.visible = true;
+          activeAvatar.root.position.set(px, 0, pz);
+          if (arriveP < 0.99) {
+            activeAvatar.root.rotation.y = faceDir(waitX - claimer.enterX, claimer.pickupZ - claimer.enterZ);
+            activeAvatar.rig.update(safeDt, 2.0, false, true, elapsed + b.claimedByIdx);
+          } else {
+            activeAvatar.root.rotation.y = lookBeltYaw + Math.sin(elapsed * 1.4 + b.claimedByIdx) * 0.22;
+            activeAvatar.rig.update(safeDt, 0, false, true, elapsed + b.claimedByIdx);
+          }
+        }
+      } else if (!claimer || !activeAvatar || u < pickupU) {
+        // Stage 2: Bag glides seamlessly around the 360° oval slatted conveyor racetrack!
+        const beltElapsed = (u - feederEndU) * cycleSec;
         const s = beltElapsed * spec.beltSpeed;
         const pt = sampleOvalBelt(spec.cx, spec.cz, s);
         b.mesh.visible = true;
         b.mesh.position.set(pt.x, BELT_Y + (b.layFlat ? 0.13 : 0.0), pt.z);
         b.mesh.rotation.set(b.layFlat ? Math.PI * 0.5 : 0, pt.yaw + b.yawJitter, 0, 'YXZ');
 
-        // Keep the paired passenger standing at the carousel rail watching the belt for their bag!
-        if (claimer) {
-          const waitX = spec.cx + claimer.sideSign * 2.42;
-          // Slightly before pickup, passenger leans in / turns to track their approaching bag
-          claimer.root.visible = true;
-          claimer.root.position.set(waitX, 0, claimer.pickupZ);
-          const lookBeltYaw = claimer.sideSign > 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
-          const glance = Math.sin(elapsed * 1.4 + b.claimedByIdx * 2.1) * 0.25;
-          claimer.root.rotation.y = lookBeltYaw + glance;
-          claimer.rig.update(safeDt, 0, false, true, elapsed + b.claimedByIdx);
+        if (claimer && activeAvatar) {
+          activeAvatar.root.visible = true;
+          activeAvatar.root.position.set(waitX, 0, claimer.pickupZ);
+          activeAvatar.root.rotation.y = lookBeltYaw + Math.sin(elapsed * 1.4 + b.claimedByIdx * 2.1) * 0.24;
+          activeAvatar.rig.update(safeDt, 0, false, true, elapsed + b.claimedByIdx);
         }
       } else {
-        // Stage 4: PASSENGER PHYSICALLY PULLS THEIR SUITCASE OFF THE MOVING BELT & ROLLS IT AWAY!
-        const grabDurU = 0.065; // ~2.5s lifting suitcase cleanly off the belt onto the floor
-        const leaveEndU = Math.min(0.95, pickupU + 0.32); // ~10s rolling suitcase away toward Arrivals exit
-        const waitX = spec.cx + claimer.sideSign * 2.42;
-        const exitZ = -8.6;
-
+        // Stage 3 & 4: Traveler pulls their suitcase off the belt and walks FORWARD all the way out of Baggage Claim!
+        const grabDurU = 0.065; // ~2.5s lifting suitcase off moving belt onto marble floor
         if (u < pickupU + grabDurU) {
-          // Lifting bag off the moving oval belt over the stainless bumper rail onto the marble floor!
           const gp = (u - pickupU) / grabDurU;
           const ease = gp * gp * (3 - 2 * gp);
           const beltPt = sampleOvalBelt(spec.cx, spec.cz, claimer.pickupS);
-          const floorX = waitX + claimer.sideSign * 0.32;
+          const floorX = waitX + claimer.sideSign * 0.34;
           const floorZ = claimer.pickupZ + 0.15;
           const bx = beltPt.x + (floorX - beltPt.x) * ease;
           const bz = beltPt.z + (floorZ - beltPt.z) * ease;
-          // Arc upward over the stainless lip, then set wheels cleanly on y = 0!
           const liftArc = Math.sin(gp * Math.PI) * 0.34;
           const by = (BELT_Y + 0.12) * (1 - ease) + liftArc;
           b.mesh.visible = true;
           b.mesh.position.set(bx, by, bz);
-          // Smoothly rotate suitcase from lying flat on belt -> upright on its spinner wheels!
           const rx = b.layFlat ? Math.PI * 0.5 * (1 - ease) : 0;
           b.mesh.rotation.set(rx, beltPt.yaw * (1 - ease), 0, 'YXZ');
 
-          claimer.root.visible = true;
-          claimer.root.position.set(waitX + claimer.sideSign * (ease * 0.2), 0, claimer.pickupZ);
-          claimer.root.rotation.y = claimer.sideSign > 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
-          claimer.rig.update(safeDt, 0.8, false, true, elapsed + b.claimedByIdx);
-        } else if (u < leaveEndU) {
-          // Passenger turns toward the Arrivals exit (+Z) and walks away rolling their freshly claimed suitcase!
-          const lp = (u - (pickupU + grabDurU)) / Math.max(0.01, leaveEndU - (pickupU + grabDurU));
-          const px = waitX + claimer.sideSign * 0.25;
-          const pz = claimer.pickupZ + (exitZ - claimer.pickupZ) * lp;
-          claimer.root.visible = true;
-          claimer.root.position.set(px, 0, pz);
-          claimer.root.rotation.y = 0; // Walking +Z toward Ticketing / Arrivals Exit!
-          claimer.rig.update(safeDt, 2.2, false, true, elapsed + b.claimedByIdx);
-
-          b.mesh.visible = true;
-          b.mesh.position.set(px + claimer.sideSign * 0.36, 0, pz - 0.28);
-          b.mesh.rotation.set(0, Math.PI * 0.5, 0, 'YXZ');
+          activeAvatar.root.visible = true;
+          activeAvatar.root.position.set(waitX + claimer.sideSign * (ease * 0.22), 0, claimer.pickupZ);
+          activeAvatar.root.rotation.y = lookBeltYaw;
+          activeAvatar.rig.update(safeDt, 0.8, false, true, elapsed + b.claimedByIdx);
         } else {
-          // Brief handoff: next arriving traveler walks back from the Arrivals entrance to the carousel rail!
-          const rp = (u - leaveEndU) / Math.max(0.01, 1.0 - leaveEndU);
-          const px = waitX + claimer.sideSign * 0.25;
-          const pz = exitZ + (claimer.pickupZ - exitZ) * rp;
-          claimer.root.visible = true;
-          claimer.root.position.set(px, 0, pz);
-          claimer.root.rotation.y = Math.PI; // Walking -Z back up to the carousel rail!
-          claimer.rig.update(safeDt, 2.0, false, true, elapsed + b.claimedByIdx);
-          b.mesh.visible = false; // Waiting for the next bag to emerge from the chute at u = 0!
+          // Traveler walks FORWARD all the way out through the open Arrivals Exit doorway WITH their suitcase!
+          const lp = (u - (pickupU + grabDurU)) / Math.max(0.01, 1.0 - (pickupU + grabDurU));
+          const startX = waitX + claimer.sideSign * 0.24;
+          const startZ = claimer.pickupZ;
+          // 2-leg natural walk: first straight +Z past the carousel end (z = -10.5), then cleanly out the open doorway!
+          const midZ = -10.5;
+          let px: number;
+          let pz: number;
+          let moveDx: number;
+          let moveDz: number;
+          if (lp < 0.45) {
+            const p1 = lp / 0.45;
+            px = startX;
+            pz = startZ + (midZ - startZ) * p1;
+            moveDx = 0;
+            moveDz = midZ - startZ;
+          } else {
+            const p2 = (lp - 0.45) / 0.55;
+            px = startX + (claimer.exitX - startX) * p2;
+            pz = midZ + (claimer.exitZ - midZ) * p2;
+            moveDx = claimer.exitX - startX;
+            moveDz = claimer.exitZ - midZ;
+          }
+          const heading = faceDir(moveDx, moveDz);
+          activeAvatar.root.visible = true;
+          activeAvatar.root.position.set(px, 0, pz);
+          activeAvatar.root.rotation.y = heading;
+          activeAvatar.rig.update(safeDt, 2.2, false, true, elapsed + b.claimedByIdx);
+
+          // Roll their claimed suitcase cleanly right beside/behind their hand the ENTIRE way out!
+          const len = Math.max(0.001, Math.hypot(moveDx, moveDz));
+          const fwdX = moveDx / len;
+          const fwdZ = moveDz / len;
+          const rightX = -fwdZ;
+          const rightZ = fwdX;
+          b.mesh.visible = true;
+          b.mesh.position.set(
+            px + rightX * 0.40 - fwdX * 0.30,
+            0,
+            pz + rightZ * 0.40 - fwdZ * 0.30,
+          );
+          b.mesh.rotation.set(0, heading + Math.PI * 0.5, 0, 'YXZ');
         }
       }
     }

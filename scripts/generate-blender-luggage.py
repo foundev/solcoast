@@ -400,40 +400,37 @@ def build_upgraded_baggage_carousel():
     add_cyl("BeaconBase", (1.15, 0, 3.22), 0.075, 0.08, steel_dark, verts=12)
     add_cyl("BeaconLens", (1.15, 0, 3.33), 0.068, 0.15, beacon_amber, verts=14)
 
-    # ── E. REAL BACK-OF-HOUSE BAGGAGE INFEED TUNNEL, STRIP CURTAINS & SLIDE CHUTE ──
-    # Extends along +X from X = +10.45m (flush into the West Airside Tarmac Wall!) down to X = +3.35m on the oval belt!
-    # 1. Wall-mounted stainless baggage handling portal frame bolted flush at X = +10.40m
-    add_box("WallCollar", (10.38, 0, 2.02), (0.28, 2.30, 1.66), steel_dark, bevel=0.03)
-    add_box("WallHazardTop", (10.22, 0, 2.74), (0.06, 2.10, 0.14), hazard_yel, bevel=0.01)
-    add_box("WallRecess", (10.30, 0, 1.98), (0.22, 1.80, 1.24), curtain_mat, bevel=0.01)
+    # ── E. CLASSIC FLOOR-LEVEL TANGENTIAL BAGGAGE INFEED CONVEYOR & WALL PORTAL ──
+    # Runs along the floor at exact belt height (Z = 0.55m) along Y = -1.36m (tangential to the carousel's
+    # east straight lane!) from the West Airside Wall (X = +10.45m) seamlessly into the oval belt (X = +3.20m)!
+    # Zero overhead obstruction — bags glide flat out through the wall strip curtains directly onto the racetrack!
+    fy = -1.36
+    feeder_x_mid = 6.82  # spans X = +3.20 .. +10.44 (length 7.24m)
+    feeder_len = 7.24
 
-    # 2. Enclosed brushed-stainless inclined infeed conveyor hood (X = +10.3 -> +5.25, sloping DOWNWARD from wall!)
-    # Note: In Blender right-handed coords, negative Y rotation lifts +X (wall) and lowers -X (carousel mouth)!
-    tilt_rad = math.radians(-5.2)
-    add_box("TunnelBed", (7.80, 0, 1.46), (5.30, 1.66, 0.14), rubber_slat, rot=(0, tilt_rad, 0), bevel=0.015)
-    add_box("TunnelRoof", (7.80, 0, 2.54), (5.35, 1.84, 0.12), steel, rot=(0, tilt_rad, 0), bevel=0.025)
-    for sy in (-0.86, 0.86):
-        add_box(f"TunnelWall_{sy}", (7.80, sy, 2.00), (5.32, 0.10, 1.06), steel, rot=(0, tilt_rad, 0), bevel=0.015)
-        add_box(f"TunnelTrim_{sy}", (7.80, sy * 1.06, 2.00), (5.26, 0.03, 0.16), navy_anod, rot=(0, tilt_rad, 0), bevel=0.006)
-    # Structural brushed-steel support legs anchoring the elevated baggage tunnel solidly to the floor!
-    for lx in (5.9, 8.9):
-        for ly in (-0.76, 0.76):
-            leg_h = 1.26 if lx < 7.5 else 1.54
-            add_cyl(f"TunnelLeg_{lx}_{ly}", (lx, ly, leg_h * 0.5), 0.065, leg_h, steel_dark, verts=10)
-            add_box(f"TunnelFoot_{lx}_{ly}", (lx, ly, 0.03), (0.22, 0.22, 0.06), steel_dark, bevel=0.008)
+    # 1. Floor-mounted brushed-stainless feeder chassis, recessed toe-kick & matching cyan LED accent strip
+    add_box("FeedKick", (feeder_x_mid, fy, 0.08), (feeder_len, 1.18, 0.16), steel_dark, bevel=0.015)
+    add_box("FeedLed", (feeder_x_mid, fy, 0.175), (feeder_len, 1.24, 0.03), led_cyan, bevel=0.005)
+    add_box("FeedSkirt", (feeder_x_mid, fy, 0.32), (feeder_len, 1.42, 0.26), steel, bevel=0.03)
+    # Flat black conveyor belt bed flush with the oval carousel track (Z = 0.50m, top at 0.55m!)
+    add_box("FeedBelt", (feeder_x_mid, fy, 0.50), (feeder_len, 1.22, 0.10), rubber_slat, bevel=0.015)
+    # Brushed-stainless low side bumper guardrails guiding bags cleanly onto the oval belt
+    for dy in (-0.67, 0.67):
+        add_box(f"FeedGuard_{dy}", (feeder_x_mid + 0.35, fy + dy, 0.58), (feeder_len - 0.70, 0.08, 0.18), steel, bevel=0.012)
+        add_cyl(f"FeedRail_{dy}", (feeder_x_mid + 0.35, fy + dy, 0.68), 0.024, feeder_len - 0.70, chrome, rot=(0, math.pi * 0.5, 0), verts=8)
 
-    # 3. Hanging split black heavy-duty vinyl strip curtains at the tunnel exit mouth (X = +5.20m)!
+    # 2. Classic Floor-Standing Airside Baggage Wall Portal Hood at X = +10.32m (flush against West Airside Wall!)
+    # Clear 1.18m vertical opening above the belt (Z = 0.56..1.74m) so even tall trunks & stacked bags clear easily!
+    add_box("PortalWallL", (10.20, fy - 0.96, 1.02), (0.68, 0.20, 2.04), steel_dark, bevel=0.02)
+    add_box("PortalWallR", (10.20, fy + 0.96, 1.02), (0.68, 0.20, 2.04), steel_dark, bevel=0.02)
+    add_box("PortalHeader", (10.20, fy, 1.92), (0.72, 2.12, 0.28), steel, bevel=0.025)
+    add_box("PortalHazard", (9.84, fy, 1.88), (0.04, 1.96, 0.12), hazard_yel, bevel=0.008)
+    add_box("PortalBackDark", (10.42, fy, 1.18), (0.12, 1.72, 1.26), curtain_mat, bevel=0.01)
+
+    # 3. 7 Hanging Split Heavy-Duty Black Vinyl Strip Curtains across the wall portal mouth (X = +9.90m)!
     for si in range(7):
-        cy = -0.66 + si * 0.22
-        add_box(f"CurtainStrip_{si}", (5.20, cy, 1.76), (0.028, 0.19, 0.92), curtain_mat, bevel=0.004)
-    add_box("MouthHazard", (5.20, 0, 2.26), (0.14, 1.84, 0.10), hazard_yel, bevel=0.01)
-
-    # 4. Angled Brushed-Stainless Baggage Slide Chute (X = +5.25 -> +3.05, sloping smoothly DOWNWARD y: 1.24 -> 0.56 onto belt!)
-    chute_tilt = math.radians(-17.5)
-    add_box("ChuteSlide", (4.15, 0, 0.90), (2.42, 1.54, 0.08), chrome, rot=(0, chute_tilt, 0), bevel=0.015)
-    for sy in (-0.78, 0.78):
-        add_box(f"ChuteGuard_{sy}", (4.15, sy, 1.08), (2.38, 0.07, 0.34), steel, rot=(0, chute_tilt, 0), bevel=0.012)
-        add_cyl(f"ChuteRail_{sy}", (4.15, sy, 1.26), 0.025, 2.34, chrome, rot=(0, math.pi * 0.5 + chute_tilt, 0), verts=8)
+        cy = fy - 0.66 + si * 0.22
+        add_box(f"CurtainStrip_{si}", (9.90, cy, 1.20), (0.028, 0.19, 1.14), curtain_mat, bevel=0.004)
 
     ground_and_export("airport_baggage_carousel.glb")
 

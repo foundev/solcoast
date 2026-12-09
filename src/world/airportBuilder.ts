@@ -1080,10 +1080,29 @@ export function buildAirportScene(
     phaseOffset: number;
     speed: number;
   }
+  interface BaggageHandlerUnit {
+    workerRoot: THREE.Group;
+    workerRig: HumanRigController;
+    bayZ: number;
+    movingBags: THREE.Group[];
+    carriedBag: THREE.Group | null;
+    phaseOffset: number;
+  }
+  interface TarmacBaggageTrain {
+    trainRoot: THREE.Group;
+    dollyBags: THREE.Group[];
+    planeX: number;
+    planeZ: number;
+    bayX: number;
+    bayZ: number;
+    phaseOffset: number;
+  }
 
   const curbDropoffs: CurbDropoffUnit[] = [];
   const jetbridgeBoarders: JetbridgeBoarder[] = [];
   const curbWalkers: CurbWalker[] = [];
+  const baggageHandlers: BaggageHandlerUnit[] = [];
+  const tarmacTrains: TarmacBaggageTrain[] = [];
   let lastAnimElapsed = -1;
 
   const attachProps = (propsMap: Map<InteriorPropKind, THREE.Group>) => {
@@ -1155,35 +1174,78 @@ export function buildAirportScene(
       placeModel(gse.kind, gse.x, Y + 0.03, gse.z, gse.yaw, 1.0, true);
     }
 
-    // 4b. Airside Baggage Make-Up Bay: Tarmac Baggage Tugs & Loaded Carts feeding Carousels 1 & 2 outside the West Wall!
-    // Directly behind Baggage Claim's two stainless baggage tunnels (local x=25 -> worldZ=-505, local x=45 -> worldZ=-525, wall X=-830)!
+    // 4b. ENCLOSED AIRSIDE BAGGAGE HANDLING & SORTATION ROOM (DIRECTLY BEHIND BAGGAGE CLAIM UNDER LEVEL 2!)
+    // Tucked cleanly underneath the Level 2 North Gate Pier (X = -842.0..-830.2, Z = -534.0..-498.0, H = 4.52m)
+    // so bags feeding through the floor-level wall curtains visibly originate from a REAL enclosed Baggage Sortation Room!
+    const bagRoomWallMat = new THREE.MeshStandardMaterial({ color: 0xd0d7e0, roughness: 0.72, metalness: 0.12 });
+    const bagRoomIntMat = new THREE.MeshStandardMaterial({ color: 0x3b4450, roughness: 0.78, metalness: 0.15 });
+    const bagRoomLightMat = new THREE.MeshBasicMaterial({ color: 0xf4f9ff });
+    const bagBeltMat = new THREE.MeshStandardMaterial({ color: 0x1a1e24, roughness: 0.82 });
+    const bagSteelMat = new THREE.MeshStandardMaterial({ color: 0x7c8692, roughness: 0.35, metalness: 0.75 });
+    const bagHazardMat = new THREE.MeshStandardMaterial({ color: 0xf2c138, roughness: 0.45 });
+
+    // North & South solid industrial walls enclosing the Baggage Handling Room (-534 & -498) + ceiling soffit (4.48m)
+    const bagWallN = new THREE.Mesh(new THREE.BoxGeometry(11.8, 4.48, 0.38), bagRoomWallMat);
+    bagWallN.position.set(-836.1, Y + 2.24, -534.0);
+    const bagWallS = new THREE.Mesh(new THREE.BoxGeometry(11.8, 4.48, 0.38), bagRoomWallMat);
+    bagWallS.position.set(-836.1, Y + 2.24, -498.0);
+    const bagCeiling = new THREE.Mesh(new THREE.BoxGeometry(11.8, 0.18, 36.0), bagRoomIntMat);
+    bagCeiling.position.set(-836.1, Y + 4.42, -516.0);
+    // West facade columns & upper header framing 2 wide open Airside Roll-Up Loading Bays (X = -842.0)
+    const bagWestHeader = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.08, 36.2), bagRoomWallMat);
+    bagWestHeader.position.set(-842.0, Y + 3.94, -516.0);
+    const bagMidPier = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.45, 5.2), bagRoomWallMat);
+    bagMidPier.position.set(-842.0, Y + 1.72, -516.0);
+    gltfRoot.add(bagWallN, bagWallS, bagCeiling, bagWestHeader, bagMidPier);
+
+    // Illuminated Overhead Industrial Fluorescent Strip Lights inside the Baggage Handling Room
+    for (const lz of [-526.0, -516.0, -506.0]) {
+      const strip = new THREE.Mesh(new THREE.PlaneGeometry(8.8, 0.42), bagRoomLightMat);
+      strip.rotation.x = Math.PI * 0.5;
+      strip.position.set(-836.0, Y + 4.30, lz);
+      gltfRoot.add(strip);
+    }
+
+    // Airside Baggage Make-Up Belt Feeders & Bay Structure inside BOTH bays (Carousel 1 & 2)!
+    // Aligned directly behind Carousel 1 feeder (local x=26.36 -> worldZ=-506.36) & Carousel 2 feeder (local x=46.36 -> worldZ=-526.36)!
     for (const [bi, bz] of [
-      [1, -505.0],
-      [2, -525.0],
+      [1, -506.36],
+      [2, -526.36],
     ] as const) {
-      placeModel('aviation_pushback_tug', -834.8, Y + 0.03, bz, Math.PI * 0.5, 0.82, true);
-      // Loaded tarmac baggage-cart platform stacked with varied real-life suitcases right at the infeed bay!
-      const cartDeck = new THREE.Mesh(
-        new THREE.BoxGeometry(2.6, 0.42, 1.5),
-        new THREE.MeshStandardMaterial({ color: 0x38424d, roughness: 0.55, metalness: 0.6 }),
-      );
-      cartDeck.position.set(-832.2, Y + 0.34, bz);
+      // Back-of-house Sortation Infeed Conveyor Line running straight through the Baggage Handling Room into the wall!
+      const sortBase = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.50, 1.38), bagSteelMat);
+      sortBase.position.set(-834.0, Y + 0.25, bz);
+      const sortBelt = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.08, 1.18), bagBeltMat);
+      sortBelt.position.set(-834.0, Y + 0.52, bz);
+      gltfRoot.add(sortBase, sortBelt);
+
+      // Yellow safety bollards flanking each open Airside Loading Bay
+      for (const dz of [-4.2, 4.2]) {
+        const bol = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 1.1, 8), bagHazardMat);
+        bol.position.set(-842.3, Y + 0.55, bz + dz);
+        gltfRoot.add(bol);
+      }
+
+      // Stationary staging dolly deck next to the sortation belt where ramp handlers lift bags onto the belt!
+      const cartDeck = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.42, 1.55), bagSteelMat);
+      cartDeck.position.set(-836.6, Y + 0.34, bz + 2.45);
       gltfRoot.add(cartDeck);
       for (let li = 0; li < 4; li++) {
-        const bag = createVariedLuggageMesh(propsMap, `tarmac-dolly-${bi}-${li}`, false);
+        const bag = createVariedLuggageMesh(propsMap, `tarmac-stage-${bi}-${li}`, false);
         if (!bag) continue;
-        bag.position.set(-833.0 + (li % 2) * 0.85, Y + 0.56, bz - 0.32 + Math.floor(li / 2) * 0.64);
-        bag.rotation.y = (li * 0.4) - 0.3;
+        bag.position.set(-837.5 + (li % 2) * 0.95, Y + 0.56, bz + 2.15 + Math.floor(li / 2) * 0.62);
+        bag.rotation.y = li * 0.45 - 0.3;
         gltfRoot.add(bag);
       }
-      // Illuminated Airside Baggage Infeed Door Frame on the exterior of the West Wall (-830.35)
-      const infeedTex = createAirfieldSignTexture(`BAGGAGE INFEED ${bi}`, '#141c28', '#ffffff', '#f2c138', 'ARRIVALS CAROUSEL BELT', 256, 80);
+
+      // Exterior Bay Header Sign above each Airside Baggage Handling Garage Bay (-842.26)
+      const infeedTex = createAirfieldSignTexture(`BAGGAGE HANDLING BAY ${bi}`, '#141c28', '#ffffff', '#f2c138', `SORTATION ROOM · CAROUSEL ${bi}`, 512, 96);
       const infeedSign = new THREE.Mesh(
-        new THREE.PlaneGeometry(2.6, 0.72),
+        new THREE.PlaneGeometry(5.2, 0.86),
         new THREE.MeshBasicMaterial({ map: infeedTex }),
       );
       infeedSign.rotation.y = -Math.PI * 0.5;
-      infeedSign.position.set(-830.38, Y + 3.15, bz);
+      infeedSign.position.set(-842.26, Y + 3.94, bz);
       gltfRoot.add(infeedSign);
     }
 
@@ -1364,6 +1426,86 @@ export function buildAirportScene(
       }
     }
 
+    // E. 2 LIVE RAMP BAGGAGE HANDLERS inside Baggage Handling Bays 1 & 2 lifting suitcases onto the moving
+    //    back-of-house sortation belts (feeding straight through the wall into Carousels 1 & 2!)
+    //    + 2 LIVE TARMAC BAGGAGE TRACTOR & LOADED DOLLY TRAINS hauling bags from the docked 787 cargo holds!
+    const tugSrc = loadedPropsMap?.get('aviation_pushback_tug') ?? null;
+    const dollySteelMat = new THREE.MeshStandardMaterial({ color: 0x5c6672, roughness: 0.45, metalness: 0.7 });
+    const bayDefs: { bi: number; bayZ: number; planeX: number; planeZ: number; phase: number }[] = [
+      { bi: 1, bayZ: -506.36, planeX: -878.0, planeZ: -492.0, phase: 0.08 },
+      { bi: 2, bayZ: -526.36, planeX: -882.0, planeZ: -535.0, phase: 0.54 },
+    ];
+    for (const bd of bayDefs) {
+      // 1. Live Ramp Baggage Handler standing between staging cart and back-of-house sortation conveyor!
+      const clonedWorker = clonePedestrian(bd.bi + 1, 'bellhop');
+      if (clonedWorker) {
+        const wRoot = new THREE.Group();
+        wRoot.add(clonedWorker.scene);
+        const wRig = createHumanRigController(clonedWorker.scene, clonedWorker.animations);
+        wRig.update(0.016, 0, false, true, bd.bi * 1.1);
+        activityRoot.add(wRoot);
+
+        const movingBags: THREE.Group[] = [];
+        if (loadedPropsMap) {
+          for (let mi = 0; mi < 4; mi++) {
+            const mb = createVariedLuggageMesh(loadedPropsMap, `handler-belt-${bd.bi}-${mi}`, false);
+            if (!mb) continue;
+            activityRoot.add(mb);
+            movingBags.push(mb);
+          }
+        }
+        const carriedBag = loadedPropsMap
+          ? createVariedLuggageMesh(loadedPropsMap, `handler-carry-${bd.bi}`, false)
+          : null;
+        if (carriedBag) activityRoot.add(carriedBag);
+
+        baggageHandlers.push({
+          workerRoot: wRoot,
+          workerRig: wRig,
+          bayZ: bd.bayZ,
+          movingBags,
+          carriedBag,
+          phaseOffset: bd.phase,
+        });
+      }
+
+      // 2. Live Tarmac Baggage Tractor + Loaded Luggage Dolly hauling bags from the docked 787 belly -> Handling Bay!
+      if (tugSrc) {
+        const trainRoot = new THREE.Group();
+        const tug = tugSrc.clone(true);
+        tug.scale.setScalar(0.76);
+        trainRoot.add(tug);
+        // Towed baggage dolly trailer trailing behind the tug (-Z is forward, so trailer sits at +Z = +3.6m!)
+        const trailer = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.42, 2.7), dollySteelMat);
+        trailer.position.set(0, 0.34, 3.6);
+        const hitch = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.10, 1.1), dollySteelMat);
+        hitch.position.set(0, 0.28, 1.9);
+        trainRoot.add(trailer, hitch);
+
+        const dollyBags: THREE.Group[] = [];
+        if (loadedPropsMap) {
+          for (let di = 0; di < 6; di++) {
+            const db = createVariedLuggageMesh(loadedPropsMap, `train-${bd.bi}-bag-${di}`, false);
+            if (!db) continue;
+            db.position.set(-0.34 + (di % 2) * 0.68, 0.56, 2.65 + Math.floor(di / 2) * 0.88);
+            db.rotation.y = di * 0.35 - 0.2;
+            trainRoot.add(db);
+            dollyBags.push(db);
+          }
+        }
+        activityRoot.add(trainRoot);
+        tarmacTrains.push({
+          trainRoot,
+          dollyBags,
+          planeX: bd.planeX,
+          planeZ: bd.planeZ,
+          bayX: -844.5,
+          bayZ: bd.bayZ + 1.4,
+          phaseOffset: bd.phase,
+        });
+      }
+    }
+
     // Immediately position every dynamic airport entity at elapsed=0 so initial screenshots show full activity!
     updateDynamicActivity(0, 0.016);
   };
@@ -1458,6 +1600,92 @@ export function buildAirportScene(
       b.root.position.set(bx, Y + 5.34, b.gateZ);
       b.root.rotation.y = Math.PI * 0.5; // Facing West (-X) straight into the wide-body 787!
       b.rig.update(safeDt, 2.1, false, true, elapsed + i * 0.8);
+    }
+
+    // 4. Update 2 Live Ramp Baggage Handlers lifting suitcases from the dolly onto the moving back-of-house belt!
+    const feedSpeed = 0.92;
+    const backBeltLen = 7.4; // -837.4 -> -830.0 (straight through the wall into Baggage Claim!)
+    for (let i = 0; i < baggageHandlers.length; i++) {
+      const h = baggageHandlers[i];
+      // Move the 4 back-of-house bags smoothly eastward into the Baggage Claim wall portal!
+      for (let bi = 0; bi < h.movingBags.length; bi++) {
+        const mb = h.movingBags[bi];
+        const bp = ((elapsed * feedSpeed) / backBeltLen + bi / h.movingBags.length + h.phaseOffset) % 1.0;
+        mb.position.set(-837.4 + bp * backBeltLen, Y + 0.66, h.bayZ);
+        mb.rotation.set(Math.PI * 0.5, 0.1 * (bi - 1), 0, 'YXZ');
+      }
+      // Worker cycles between staging cart (z = bayZ + 1.55) -> turning -> placing suitcase onto belt (z = bayZ + 0.85)!
+      const cycle = ((elapsed / 4.2) + h.phaseOffset) % 1.0;
+      const wx = -836.6;
+      if (cycle < 0.45) {
+        // Reaching/picking bag off staging cart (+Z) and stepping over to the conveyor (-Z)
+        const p = cycle / 0.45;
+        const wz = h.bayZ + 1.48 - p * 0.52;
+        h.workerRoot.position.set(wx, Y, wz);
+        h.workerRoot.rotation.y = p < 0.25 ? Math.PI : 0; // Face cart (+Z), then turn toward belt (-Z)
+        h.workerRig.update(safeDt, 1.4, false, true, elapsed + i);
+        if (h.carriedBag) {
+          h.carriedBag.visible = true;
+          const arcY = Y + 0.68 + Math.sin(p * Math.PI) * 0.32;
+          h.carriedBag.position.set(wx, arcY, h.bayZ + 1.95 - p * 1.95);
+          h.carriedBag.rotation.set(Math.PI * 0.5 * p, 0, 0, 'YXZ');
+        }
+      } else {
+        // Step back to cart to grab next suitcase
+        const p = (cycle - 0.45) / 0.55;
+        const wz = h.bayZ + 0.96 + p * 0.52;
+        h.workerRoot.position.set(wx, Y, wz);
+        h.workerRoot.rotation.y = Math.PI; // Walk +Z back to staging dolly
+        h.workerRig.update(safeDt, 1.3, false, true, elapsed + i);
+        if (h.carriedBag) h.carriedBag.visible = false;
+      }
+    }
+
+    // 5. Update 2 Live Tarmac Baggage Tractor Trains hauling loaded luggage dollies from the 787 belly -> Handling Bays!
+    const trainCycle = 28.0;
+    for (let i = 0; i < tarmacTrains.length; i++) {
+      const tr = tarmacTrains[i];
+      const t = ((elapsed / trainCycle) + tr.phaseOffset) % 1.0;
+      let tx = tr.planeX;
+      let tz = tr.planeZ;
+      let tyaw = -Math.PI * 0.5;
+      let bagsLoaded = true;
+
+      if (t < 0.16) {
+        // Parked alongside docked 787 cargo belly loading luggage
+        tx = tr.planeX;
+        tz = tr.planeZ;
+        tyaw = -Math.PI * 0.5;
+        bagsLoaded = t > 0.05;
+      } else if (t < 0.48) {
+        // Driving East from the 787 across the apron straight into Baggage Handling Bay!
+        const p = (t - 0.16) / 0.32;
+        const ease = p * p * (3 - 2 * p);
+        tx = tr.planeX + (tr.bayX - tr.planeX) * ease;
+        tz = tr.planeZ + (tr.bayZ - tr.planeZ) * ease;
+        tyaw = Math.atan2(-(tr.bayX - tr.planeX), -(tr.bayZ - tr.planeZ));
+        bagsLoaded = true;
+      } else if (t < 0.68) {
+        // Stopped at Baggage Handling Bay unloading suitcases for the ramp handlers!
+        tx = tr.bayX;
+        tz = tr.bayZ;
+        tyaw = -Math.PI * 0.5;
+        bagsLoaded = t < 0.60;
+      } else {
+        // Returning empty back to the wide-body 787 cargo hold for the next load!
+        const p = (t - 0.68) / 0.32;
+        const ease = p * p * (3 - 2 * p);
+        tx = tr.bayX + (tr.planeX - tr.bayX) * ease;
+        tz = tr.bayZ + (tr.planeZ - tr.bayZ) * ease;
+        tyaw = Math.atan2(-(tr.planeX - tr.bayX), -(tr.planeZ - tr.bayZ));
+        bagsLoaded = false;
+      }
+
+      tr.trainRoot.position.set(tx, Y + 0.03, tz);
+      tr.trainRoot.rotation.y = tyaw;
+      for (let di = 0; di < tr.dollyBags.length; di++) {
+        tr.dollyBags[di].visible = bagsLoaded;
+      }
     }
   };
 
