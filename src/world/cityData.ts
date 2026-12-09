@@ -77,6 +77,37 @@ export const PORT_SOL_BOUNDS = {
   baseY: 0.35,
 };
 
+/**
+ * Port Sol yard layout shared by cityBuilder visuals (section 5c) and the
+ * collision AABBs below. RTG container blocks sit BETWEEN the central gate
+ * road (x=-470) and the terminal edges — never on a road.
+ */
+export const PORT_YARD_BLOCK_RECTS = [
+  // West block is carved around the Maritime Exchange plaza and the three
+  // port warehouse buildings (B1 x-507..-477, B2 x-442..-408, B3 x-601..-583):
+  // stacks only stand on the rects below (south rows beside B1/B2 included).
+  { minX: -571, maxX: -558.2, minZ: 220.9, maxZ: 248.4 }, // west bay -564.6
+  { minX: -520.2, maxX: -507.4, minZ: 236.5, maxZ: 248.4 }, // west bay -513.8 south rows
+  { minX: -459.4, maxX: -446.6, minZ: 220.9, maxZ: 248.4 }, // east bay -453
+  { minX: -446.7, maxX: -395.8, minZ: 236.5, maxZ: 248.4 }, // east south rows beside B2
+  { minX: -395.8, maxX: -370.4, minZ: 220.9, maxZ: 248.4 }, // east bays -389.5/-376.8
+];
+
+/** Parked container chassis pool along the east fence (static visuals + colliders). */
+export const PORT_CHASSIS_POOL = [
+  { x: -362, z: 228 },
+  { x: -362, z: 240 },
+  { x: -362, z: 252 },
+  { x: -362, z: 264 },
+];
+
+/** Drivable yard-tractor parking spots along the west fence. */
+export const PORT_TRACTOR_SPOTS = [
+  { x: -608, z: 222, yaw: 0 },
+  { x: -608, z: 236, yaw: 0 },
+  { x: -608, z: 250, yaw: 0 },
+];
+
 export const STARLIGHT_KEY_BOUNDS = {
   minX: 246,
   maxX: 410,
@@ -1593,10 +1624,54 @@ export function createCityBlueprint(): CityBlueprint {
   for (const sz of STREET_ZS) {
     roads.push({ x1: -740, z1: sz, x2: 140, z2: sz, width: ROAD_WIDTH });
   }
-  // Port Sol Cargo Terminal waterfront access & container yard loop
-  roads.push({ x1: -560, z1: 160, x2: -560, z2: 258, width: 15 });
-  roads.push({ x1: -380, z1: 160, x2: -380, z2: 258, width: 15 });
+  // Port Sol Cargo Terminal: ONE central gate road (x=-470) from Marina Blvd
+  // to the quay connector, threading between the yard blocks & warehouses.
+  // (The old twin verticals at x=-560/-380 ran straight through the stacks.)
+  roads.push({ x1: -470, z1: 160, x2: -470, z2: 258, width: 15 });
   roads.push({ x1: -560, z1: 258, x2: -380, z2: 258, width: 15 });
+
+  // Port Sol solid colliders (cityBuilder 5c visuals): container blocks you
+  // cannot run/walk through, warehouses, rail wagons, chassis pool, STS
+  // crane legs, gate booth, floodlight masts and perimeter fences.
+  for (const r of PORT_YARD_BLOCK_RECTS) {
+    colliders.push({ minX: r.minX, maxX: r.maxX, minZ: r.minZ, maxZ: r.maxZ, minY: 0, maxY: 16 });
+  }
+  for (const rx of [-570, -556, -520]) {
+    colliders.push({ minX: rx - 6.3, maxX: rx + 6.3, minZ: 217.3, maxZ: 219.9, minY: 0, maxY: 6 });
+  }
+  colliders.push(
+    { minX: -578, maxX: -515, minZ: 202, maxZ: 216, minY: 0, maxY: 9 },
+    { minX: -400, maxX: -345, minZ: 202, maxZ: 216, minY: 0, maxY: 9 },
+  );
+  for (const wx of [-545, -505, -390]) {
+    colliders.push({ minX: wx - 6.7, maxX: wx + 6.7, minZ: 195.5, maxZ: 198.5, minY: 0, maxY: 3.4 });
+  }
+  for (const tx of [-565, -485, -405]) {
+    colliders.push({ minX: tx - 6.3, maxX: tx + 6.3, minZ: 268.6, maxZ: 271.4, minY: 0, maxY: 8 });
+  }
+  for (const spot of PORT_CHASSIS_POOL) {
+    colliders.push({ minX: spot.x - 1.5, maxX: spot.x + 1.5, minZ: spot.z - 6.4, maxZ: spot.z + 6.4, minY: 0, maxY: 4.2 });
+  }
+  for (const craneX of [-540, -470, -400]) {
+    for (const sx of [-7.8, 7.8]) {
+      for (const sz of [-6, 6]) {
+        colliders.push({
+          minX: craneX + sx - 0.85, maxX: craneX + sx + 0.85,
+          minZ: 282 + sz - 0.95, maxZ: 282 + sz + 0.95, minY: 0, maxY: 26,
+        });
+      }
+    }
+  }
+  colliders.push(
+    { minX: -353.8, maxX: -350.2, minZ: 233.2, maxZ: 236.8, minY: 0, maxY: 3.4 },
+  );
+  for (const [mx, mz] of [[-608, 240], [-352, 240], [-480, 207], [-480, 266]] as const) {
+    colliders.push({ minX: mx - 0.45, maxX: mx + 0.45, minZ: mz - 0.45, maxZ: mz + 0.45, minY: 0, maxY: 17 });
+  }
+  colliders.push(
+    { minX: -617.4, maxX: -616.6, minZ: 196, maxZ: 286, minY: 0, maxY: 2.6 },
+    { minX: -343.4, maxX: -342.6, minZ: 196, maxZ: 286, minY: 0, maxY: 2.6 },
+  );
 
   // Sol Coast International Airport Landside Terminal Boulevard (Arrivals / Departures Drop-Off Loop off Palmetto Expwy — keeps city traffic strictly LANDSIDE!)
   roads.push({ x1: -740, z1: AIRFIELD_LAYOUT.terminalRoadMinZ, x2: AIRFIELD_LAYOUT.terminalRoadX, z2: AIRFIELD_LAYOUT.terminalRoadMinZ, width: 15 });
@@ -3154,17 +3229,14 @@ export function createCityBlueprint(): CityBlueprint {
   trafficNodes[oceanNorthIdx].neighbors.push(baseIdx + 0);
   trafficNodes[oceanNorthBayIdx].neighbors.push(baseIdx + 5);
 
-  // Connect Port Sol Cargo Terminal loop into traffic network
+  // Connect Port Sol central gate road into traffic network (dead-end loop at the quay)
   const portBase = trafficNodes.length;
   const marinaStreetIdx = STREET_ZS.indexOf(160);
-  const sunsetMarinaIdx = gridNodeId(AVENUE_XS.indexOf(-560), marinaStreetIdx);
-  const coralMarinaIdx = gridNodeId(AVENUE_XS.indexOf(-380), marinaStreetIdx);
+  const centralMarinaIdx = gridNodeId(AVENUE_XS.indexOf(-470), marinaStreetIdx);
   trafficNodes.push(
-    { id: portBase + 0, x: -560, z: 258, neighbors: [sunsetMarinaIdx, portBase + 1] },
-    { id: portBase + 1, x: -380, z: 258, neighbors: [coralMarinaIdx, portBase + 0] },
+    { id: portBase + 0, x: -470, z: 258, neighbors: [centralMarinaIdx] },
   );
-  trafficNodes[sunsetMarinaIdx].neighbors.push(portBase + 0);
-  trafficNodes[coralMarinaIdx].neighbors.push(portBase + 1);
+  trafficNodes[centralMarinaIdx].neighbors.push(portBase + 0);
 
   // Connect Emerald Cay island loop (via Emerald Causeway from Key Sol east side!)
   const emBase = trafficNodes.length;

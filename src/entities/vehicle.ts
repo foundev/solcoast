@@ -47,6 +47,8 @@ export const DRIVER_SEAT_OFFSETS: Record<CarModelKind, { x: number; y: number; z
   ev: { x: -0.35, y: 0.54, z: 0.04 },
   taxi: { x: -0.35, y: 0.56, z: 0.02 },
   suv: { x: -0.37, y: 0.62, z: 0.04 },
+  // Yard tractor: high cab-over seat (hips anchor above the cushion).
+  yardtruck: { x: -0.38, y: 1.61, z: -1.72 },
 };
 
 export type VehicleBodyStyle = 'supercar' | 'sedan' | 'spyder' | 'coupe';
@@ -215,6 +217,23 @@ export const MODEL_SPEC_TABLE: Record<CarModelKind, ModelPerfPreset> = {
     shiftDuration: 0.22,
     torqueProfile: 'balanced',
     engineSound: 'commuter-i4',
+  },
+  // Port Sol terminal yard tractor: cab-over shunt truck, yard-limited ~34 mph,
+  // torquey low-end diesel grunt for hauling chassis around the container yard.
+  yardtruck: {
+    name: 'Port Yard Tractor',
+    style: 'sedan',
+    maxSpeed: 15,
+    accel: 5.2,
+    brakeDecel: 20,
+    turnRate: 1.7,
+    grip: 7.2,
+    driftBias: 0.95,
+    mass: 6800,
+    numGears: 3,
+    shiftDuration: 0.3,
+    torqueProfile: 'low-end',
+    engineSound: 'heavy-v8',
   },
   // Heavy luxury V8 SUV: 2.35-ton ramming tank, deep bassy rumble, ~105 mph top speed
   suv: {

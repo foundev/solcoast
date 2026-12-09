@@ -613,8 +613,8 @@ export const EXTRA_MISSIONS: MissionDef[] = [
       },
       {
         label: 'Snatch the smuggler transponder at Port Sol Quay [E]',
-        x: -560,
-        z: 244,
+        x: -552,
+        z: 238,
         radius: 13,
         requireInteract: true,
         interactPrompt: 'Seize Contraband Transponder (Wanted ★★★)',
@@ -1084,8 +1084,8 @@ export const EXTRA_MISSIONS: MissionDef[] = [
     category: 'SMUGGLER',
     difficulty: 2,
     description: 'Load off-manifest luxury watches at Port Sol East Quay under 2-Star patrol heat, clear stars, and drop them at Bayview Sky Lounge.',
-    startX: -364,
-    startZ: 242,
+    startX: -356,
+    startZ: 252,
     startRadius: 5.0,
     timeLimitSec: 210,
     rewardCash: 8800,
@@ -1110,8 +1110,8 @@ export const EXTRA_MISSIONS: MissionDef[] = [
     steps: [
       {
         label: 'Grab the Swiss watch crate on Port Sol West Quay [E]',
-        x: -560,
-        z: 244,
+        x: -552,
+        z: 238,
         radius: 13,
         requireInteract: true,
         interactPrompt: 'Load Off-Manifest Watch Crate (Wanted ★★)',

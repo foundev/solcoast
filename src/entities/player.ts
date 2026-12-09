@@ -1036,6 +1036,7 @@ export function applySeatedDrivingPose(
   avatarRoot: THREE.Object3D,
   restQuats: Map<string, THREE.Quaternion>,
   steerAngle: number,
+  truckPose = false,
 ): void {
   const bones = getAvatarBoneCache(avatarRoot);
 
@@ -1067,24 +1068,36 @@ export function applySeatedDrivingPose(
   const refObj = avatarRoot.parent ?? avatarRoot;
   refObj.getWorldQuaternion(_seatRefWorldQ);
 
+  // Legs: cars aim flat-forward to the pedals; the yard tractor's pedals sit
+  // low in the cab footwell, so shins drop much more steeply.
+  const thighY = truckPose ? -0.18 : -0.02;
+  const shinY = truckPose ? -0.82 : -0.68;
+  const shinZ = truckPose ? -0.55 : -0.73;
   if (lUpLeg && lLeg && lFoot) {
-    aimBoneInAvatarSpace(_seatRefWorldQ, lUpLeg, lLeg, _seatPos.set(-0.06, -0.02, -0.998));
-    aimBoneInAvatarSpace(_seatRefWorldQ, lLeg, lFoot, _seatPos.set(0, -0.68, -0.73));
+    aimBoneInAvatarSpace(_seatRefWorldQ, lUpLeg, lLeg, _seatPos.set(-0.06, thighY, -0.998));
+    aimBoneInAvatarSpace(_seatRefWorldQ, lLeg, lFoot, _seatPos.set(0, shinY, shinZ));
   }
   if (rUpLeg && rLeg && rFoot) {
-    aimBoneInAvatarSpace(_seatRefWorldQ, rUpLeg, rLeg, _seatPos.set(0.06, -0.02, -0.998));
-    aimBoneInAvatarSpace(_seatRefWorldQ, rLeg, rFoot, _seatPos.set(0, -0.68, -0.73));
+    aimBoneInAvatarSpace(_seatRefWorldQ, rUpLeg, rLeg, _seatPos.set(0.06, thighY, -0.998));
+    aimBoneInAvatarSpace(_seatRefWorldQ, rLeg, rFoot, _seatPos.set(0, shinY, shinZ));
   }
 
-  // Dynamic steering wheel hand motion: elbows tucked inside cabin bolsters while hands grip wheel at 10-and-2
+  // Dynamic steering wheel hand motion: elbows tucked inside cabin bolsters while hands grip wheel at 10-and-2.
+  // The yard tractor's big wheel sits high and close (cab-over), hands up at chest height.
   const steerShift = clamp(steerAngle * 0.48, -0.22, 0.22);
+  const elbowY = truckPose ? -0.55 : -0.46;
+  const elbowZ = truckPose ? -0.62 : -0.88;
+  const handY = truckPose ? 0.42 : 0.26;
+  const handZ = truckPose ? -0.48 : -0.95;
+  const handX = truckPose ? 0.05 : 0.14;
+  const handShiftAmt = truckPose ? 0.6 : 1.0;
   if (lArm && lFore && lHand) {
-    aimBoneInAvatarSpace(_seatRefWorldQ, lArm, lFore, _seatPos.set(-0.1, -0.46 + steerShift * 0.35, -0.88));
-    aimBoneInAvatarSpace(_seatRefWorldQ, lFore, lHand, _seatPos.set(0.14, 0.26 + steerShift, -0.95));
+    aimBoneInAvatarSpace(_seatRefWorldQ, lArm, lFore, _seatPos.set(-0.1, elbowY + steerShift * 0.35, elbowZ));
+    aimBoneInAvatarSpace(_seatRefWorldQ, lFore, lHand, _seatPos.set(handX, handY + steerShift * handShiftAmt, handZ));
   }
   if (rArm && rFore && rHand) {
-    aimBoneInAvatarSpace(_seatRefWorldQ, rArm, rFore, _seatPos.set(0.1, -0.46 - steerShift * 0.35, -0.88));
-    aimBoneInAvatarSpace(_seatRefWorldQ, rFore, rHand, _seatPos.set(-0.14, 0.26 - steerShift, -0.95));
+    aimBoneInAvatarSpace(_seatRefWorldQ, rArm, rFore, _seatPos.set(0.1, elbowY - steerShift * 0.35, elbowZ));
+    aimBoneInAvatarSpace(_seatRefWorldQ, rFore, rHand, _seatPos.set(-handX, handY - steerShift * handShiftAmt, handZ));
   }
 }
 
@@ -1421,7 +1434,12 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
       gltfAvatarRoot.position.y = 0;
       root.updateWorldMatrix(true, true);
 
-      applySeatedDrivingPose(gltfAvatarRoot, restBoneQuats, activeVehicle.steerAngle);
+      applySeatedDrivingPose(
+        gltfAvatarRoot,
+        restBoneQuats,
+        activeVehicle.steerAngle,
+        activeVehicle.config.modelKind === 'yardtruck',
+      );
       wasSeated = true;
       return;
     }

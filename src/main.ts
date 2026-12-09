@@ -108,6 +108,7 @@ import {
   getDistrictAt,
   getGroundHeight,
   isDeepWater,
+  PORT_TRACTOR_SPOTS,
 } from './world/cityData';
 import {
   BOOKABLE_FLIGHTS,
@@ -319,7 +320,20 @@ async function bootstrap(): Promise<void> {
       pc.paintHex,
     ),
   );
-  const vehicles: VehicleState[] = [...DEFAULT_VEHICLES, ...vipLotConfigs].map(createVehicleState);
+  // Drivable Port Sol yard tractors parked along the west fence.
+  const tractorConfigs = PORT_TRACTOR_SPOTS.map((spot, idx) =>
+    createVehicleConfigForModel(
+      `port-tractor-${idx + 1}`,
+      'yardtruck',
+      spot.x,
+      spot.z,
+      spot.yaw,
+      `Yard Tractor ${idx + 1}`,
+    ),
+  );
+  const vehicles: VehicleState[] = [...DEFAULT_VEHICLES, ...vipLotConfigs, ...tractorConfigs].map(
+    createVehicleState,
+  );
   const vehicleMeshes = new Map<string, VehicleMeshHandles>();
   for (const v of vehicles) {
     vehicleMeshes.set(v.id, createVehicleMesh(v, scene));
@@ -474,7 +488,10 @@ async function bootstrap(): Promise<void> {
   for (const v of vehicles) {
     const carModel = assets.cloneCarModel(v.config.modelKind);
     if (carModel) {
-      vehicleMeshes.get(v.id)?.attachGltfCar(carModel, v.config.modelKind === 'ferrari');
+      vehicleMeshes.get(v.id)?.attachGltfCar(
+        carModel,
+        v.config.modelKind === 'ferrari' || v.config.modelKind === 'yardtruck',
+      );
     }
   }
 
@@ -2811,7 +2828,7 @@ async function bootstrap(): Promise<void> {
         relocateTrafficCarAway(tc, blueprint.trafficNodes, player.x, player.z);
 
         // Keep at most 12 dynamically commandeered street cars alive so memory/draws stay bounded
-        const baseFleetCount = DEFAULT_VEHICLES.length + vipLotConfigs.length;
+        const baseFleetCount = DEFAULT_VEHICLES.length + vipLotConfigs.length + tractorConfigs.length;
         if (vehicles.length > baseFleetCount + 12) {
           const evictIdx = vehicles.findIndex(
             (v, idx) => idx >= baseFleetCount && v.id !== promoted.id && distXZ(v.x, v.z, player.x, player.z) > 60,

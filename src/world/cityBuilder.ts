@@ -27,6 +27,7 @@ import {
   PELICAN_CAUSEWAY,
   PELICAN_CAY_BOUNDS,
   PELICAN_EMERALD_BRIDGE,
+  PORT_CHASSIS_POOL,
   PORT_PENINSULA,
   PORT_SOL_BOUNDS,
   SEAWALL_HEIGHT,
@@ -2029,7 +2030,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     container: THREE.Mesh;
     phase: number;
   }[] = [];
-  const rtgAnims: { group: THREE.Group; baseX: number; phase: number }[] = [];
+  const rtgAnims: { group: THREE.Group; baseX: number; phase: number; travel: number }[] = [];
 
   // 5c. Port Sol Container Terminal — post-Panamax berth (PortMiami Dodge Island pattern):
   // concrete quay with crane rails/bollards/tire fenders, dense RTG container
@@ -2128,11 +2129,24 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     const yardY = (tier: number): number => baseY + 1.32 + tier * 2.64;
 
     // Dense RTG blocks: 9 rows x 7 bays, stacks 2-5 high with gaps.
+    // Stacks skip the Maritime Exchange plaza and the three port warehouse
+    // buildings (cityData portBuildings) so no container spawns through them.
+    const yardSkipRects = [
+      { minX: -558.4, maxX: -519.4, minZ: 212, maxZ: 248.4 }, // exchange plaza + west sidewalk
+      { minX: -507.4, maxX: -476.6, minZ: 212.6, maxZ: 235.4 }, // warehouse B1 (-492,224)
+      { minX: -442.4, maxX: -407.6, minZ: 212.6, maxZ: 235.4 }, // warehouse B2 (-425,224)
+      { minX: -601.4, maxX: -582.6, minZ: 212.6, maxZ: 247.4 }, // warehouse B3 (-592,230)
+    ];
     for (const blockCx of [-552, -415]) {
       for (let row = 0; row < 9; row++) {
         const rz = 222.5 + row * 3.05;
         for (let bay = 0; bay < 7; bay++) {
           const bx = blockCx - 38 + bay * 12.7;
+          if (
+            yardSkipRects.some(
+              (r) => bx + 6.1 > r.minX && bx - 6.1 < r.maxX && rz + 1.22 > r.minZ && rz - 1.22 < r.maxZ,
+            )
+          ) continue;
           if (prand() < 0.12) continue;
           const h = 2 + Math.floor(prand() * 4);
           for (let t = 0; t < h; t++) pushCont(bx, yardY(t), rz);
@@ -2140,7 +2154,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       }
     }
     // Reefer row (white plug-in boxes) along the warehouse fronts.
-    for (const rx of [-592, -556, -520]) {
+    for (const rx of [-570, -556, -520]) {
       pushCont(rx, yardY(0), 218.6, reeferWhite);
       pushCont(rx, yardY(1), 218.6, reeferWhite);
     }
@@ -2149,12 +2163,15 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       pushCont(tx, yardY(0), 270);
       if (prand() < 0.7) pushCont(tx, yardY(1), 270);
     }
-    // On-dock rail wagons + terminal-tractor chassis loads (filled below).
-    const wagonXs = [-520, -465, -410];
+    // On-dock rail wagons (clear of the central gate road) + chassis-pool loads.
+    const wagonXs = [-545, -505, -390];
     for (const wx of wagonXs) pushCont(wx, baseY + 2.48, 197);
-    const tractorXs = [-558, -498, -438, -378];
-    tractorXs.forEach((tx, i) => {
-      if (i < 3) pushCont(tx - 0.8, baseY + 2.45, 262);
+    PORT_CHASSIS_POOL.forEach((spot, i) => {
+      if (i === 3) return; // one empty chassis waiting in the pool
+      contXf.push({
+        x: spot.x, y: baseY + 2.72, z: spot.z, ry: Math.PI / 2,
+        c: contPalette[Math.floor(prand() * contPalette.length)],
+      });
     });
 
     // Slot markings: white bay/row lines merged into one mesh.
@@ -2165,7 +2182,9 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           markGeos.push(new THREE.BoxGeometry(92, 0.04, 0.22).translate(blockCx, baseY + 0.02, ez));
         }
         for (let bay = 0; bay <= 7; bay++) {
-          markGeos.push(new THREE.BoxGeometry(0.22, 0.04, 28).translate(blockCx - 44.3 + bay * 12.7, baseY + 0.02, 234.5));
+          const lx = blockCx - 44.3 + bay * 12.7;
+          if (blockCx === -552 && lx > -558.4 && lx < -519.4) continue; // exchange plaza
+          markGeos.push(new THREE.BoxGeometry(0.22, 0.04, 28).translate(lx, baseY + 0.02, 234.5));
         }
       }
       addMergedGroup(deckGroup, markGeos, new THREE.MeshStandardMaterial({ color: 0xd8dde2, roughness: 0.85 }), false, true);
@@ -2214,7 +2233,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     const rtgLegMat = new THREE.MeshStandardMaterial({ color: 0xb9c0c6, roughness: 0.55, metalness: 0.5 });
     const rtgTireMat = new THREE.MeshStandardMaterial({ color: 0x17191c, roughness: 0.92 });
     const spreaderYellowMat = new THREE.MeshStandardMaterial({ color: 0xd9a41f, roughness: 0.55, metalness: 0.4 });
-    const buildRTG = (cx: number, cz: number, phase: number): void => {
+    const buildRTG = (cx: number, cz: number, phase: number, travel = 16): void => {
       const g = new THREE.Group();
       g.position.set(cx, baseY, cz);
       deckGroup.add(g);
@@ -2247,10 +2266,12 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         g.add(cable);
       }
       addBox(6.4, 0.45, 2.5, 0, 6.4, -6, spreaderYellowMat);
-      rtgAnims.push({ group: g, baseX: cx, phase });
+      rtgAnims.push({ group: g, baseX: cx, phase, travel });
     };
-    buildRTG(-552, 235, 0);
-    buildRTG(-415, 235, 2.4);
+    // (West block has no RTG: its gantry legs would stand through the
+    // Maritime Exchange building/plaza. East RTG sits over the east bays,
+    // clear of warehouse B2, with reduced travel so its legs never reach it.)
+    buildRTG(-385, 235, 2.4, 12);
 
     // ── Ship-to-shore cranes (white post-Panamax) with animated hoists ──
     const craneSteelMat = new THREE.MeshStandardMaterial({ color: 0xd9dde0, roughness: 0.48, metalness: 0.55 });
@@ -2368,8 +2389,8 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       }
       addMergedGroup(deckGroup, doorGeos, shedDoorMat, false, true);
     };
-    buildShed(-600, -515, 202, 216);
-    buildShed(-430, -345, 202, 216);
+    buildShed(-578, -515, 202, 216);
+    buildShed(-400, -345, 202, 216);
 
     // ── On-dock rail spur along the north edge ──
     {
@@ -2420,44 +2441,47 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       }
     }
 
-    // ── Terminal tractors with chassis (parked load lane) ──
-    const tractorCols = [0xe8e8e6, 0xd9a41f, 0xe8e8e6, 0x2b5ea7];
-    tractorXs.forEach((tx, i) => {
+    // ── Container chassis pool (east fence lane; tractors are drivable vehicles) ──
+    const chassisWheelGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.34, 14);
+    chassisWheelGeo.rotateX(Math.PI / 2);
+    const chassisRimGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.37, 10);
+    chassisRimGeo.rotateX(Math.PI / 2);
+    for (const spot of PORT_CHASSIS_POOL) {
       const unit = new THREE.Group();
-      unit.position.set(tx, baseY, 262);
+      unit.position.set(spot.x, baseY, spot.z);
+      unit.rotation.y = Math.PI / 2;
       deckGroup.add(unit);
-      const cabMat = new THREE.MeshStandardMaterial({
-        color: tractorCols[i % tractorCols.length], roughness: 0.45, metalness: 0.35,
-      });
-      const chassis = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.4, 2.4), portDarkSteel);
-      chassis.position.set(-0.5, 0.95, 0);
-      chassis.castShadow = true;
-      unit.add(chassis);
-      const cab = new THREE.Mesh(new THREE.BoxGeometry(2.3, 2.0, 2.3), cabMat);
-      cab.position.set(4.6, 2.1, 0);
-      cab.castShadow = true;
-      unit.add(cab);
-      const cabGlass = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.8, 2.0), craneGlassMat);
-      cabGlass.position.set(5.78, 2.5, 0);
-      unit.add(cabGlass);
-      const fifth = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.18, 2.0), portDarkSteel);
-      fifth.position.set(1.8, 1.25, 0);
-      unit.add(fifth);
-      const wheelGeo = new THREE.CylinderGeometry(0.52, 0.52, 0.35, 12);
-      wheelGeo.rotateX(Math.PI / 2);
-      for (const [wx, wz] of [[4.4, 1.15], [4.4, -1.15], [-3.6, 1.15], [-3.6, -1.15], [-5.4, 1.15], [-5.4, -1.15]] as const) {
-        const wheel = new THREE.Mesh(wheelGeo, rtgTireMat);
-        wheel.position.set(wx, 0.52, wz);
-        unit.add(wheel);
+      const addChassisPart = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number): void => {
+        const mesh = new THREE.Mesh(geo, m);
+        mesh.position.set(x, y, z);
+        mesh.castShadow = true;
+        unit.add(mesh);
+      };
+      addChassisPart(new THREE.BoxGeometry(12.8, 0.34, 2.2), portDarkSteel, 0, 1.18, 0);
+      addChassisPart(new THREE.BoxGeometry(12.4, 0.09, 2.5), portSteelBright, 0, 1.38, 0);
+      addChassisPart(new THREE.BoxGeometry(2.2, 0.5, 2.3), portDarkSteel, -4.8, 0.72, 0);
+      for (const wz of [-1.12, 1.12]) {
+        // Landing gear (front) + tandem bogie wheels (rear)
+        addChassisPart(new THREE.BoxGeometry(0.16, 1.15, 0.16), portDarkSteel, 5.3, 0.58, wz);
+        addChassisPart(new THREE.BoxGeometry(0.5, 0.08, 0.4), portDarkSteel, 5.3, 0.04, wz);
+        for (const wx of [-4.0, -5.5]) {
+          addChassisPart(chassisWheelGeo, rtgTireMat, wx, 0.5, wz);
+          addChassisPart(chassisRimGeo, portSteelBright, wx, 0.5, wz);
+        }
       }
-    });
+      for (const lx of [-6.0, 6.0]) {
+        for (const lz of [-1.1, 1.1]) {
+          addChassisPart(new THREE.BoxGeometry(0.22, 0.18, 0.22), portDarkSteel, lx, 1.46, lz);
+        }
+      }
+    }
 
     // ── Floodlight masts, perimeter fence, gate booth ──
     const mastLampMat = new THREE.MeshStandardMaterial({
       color: 0xf5f2e4, emissive: 0xfff3cf, emissiveIntensity: 0.25, roughness: 0.4,
     });
     streetLampMaterials.push(mastLampMat);
-    for (const [mx, mz] of [[-608, 240], [-352, 240], [-480, 207], [-480, 271]] as const) {
+    for (const [mx, mz] of [[-608, 240], [-352, 240], [-480, 207], [-480, 266]] as const) {
       const mast = new THREE.Group();
       mast.position.set(mx, baseY, mz);
       deckGroup.add(mast);
@@ -3895,7 +3919,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       ca.container.visible = cont;
     }
     for (const rtg of rtgAnims) {
-      rtg.group.position.x = rtg.baseX + Math.sin(elapsed * 0.008 + rtg.phase) * 16;
+      rtg.group.position.x = rtg.baseX + Math.sin(elapsed * 0.008 + rtg.phase) * rtg.travel;
     }
 
     // Dynamic building distance & LOD culling (~80% fewer draw calls & shadow checks across the 9x9 metropolis!)

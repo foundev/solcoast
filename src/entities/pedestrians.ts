@@ -439,12 +439,12 @@ export const STROLL_ROUTES: { x: number; z: number }[][] = [
     { x: -729, z: -110 },
     { x: -729, z: 120 },
   ],
-  // 44. Port Sol Cargo Terminal Waterfront Promenade
+  // 44. Port Sol Cargo Terminal Waterfront Promenade (perimeter loop inside the fences)
   [
-    { x: -550, z: 196 },
-    { x: -550, z: 248 },
-    { x: -390, z: 248 },
-    { x: -390, z: 196 },
+    { x: -612, z: 200 },
+    { x: -612, z: 267 },
+    { x: -372, z: 267 },
+    { x: -372, z: 200 },
   ],
   // 45. Starlight Key — West Promenade
   [

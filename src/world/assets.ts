@@ -5,7 +5,7 @@ import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { captureAvatarRestPose } from '../entities/humanRig';
 
-export type CarModelKind = 'ferrari' | 'spyder' | 'gt' | 'ev' | 'suv' | 'taxi' | 'coupe' | 'jdm';
+export type CarModelKind = 'ferrari' | 'spyder' | 'gt' | 'ev' | 'suv' | 'taxi' | 'coupe' | 'jdm' | 'yardtruck';
 export type BoatModelKind =
   | 'speedboat'
   | 'cruiser'
@@ -1418,6 +1418,7 @@ export async function loadGameAssets(
     loadedKidGltfs,
     loadedExtraAdultGltfs,
     loadedPoliceGltfs,
+    yardtruckGltf,
   ] = await Promise.all([
     loadGltfSafe('/assets/models/ferrari.glb', 'Loading exotic vehicles…'),
     loadGltfSafe('/assets/models/car_spyder.glb', 'Loading exotic vehicles…'),
@@ -1493,6 +1494,7 @@ export async function loadGameAssets(
         loadGltfSafe(`/assets/models/${file}`, 'Outfitting Sol Coast Metro Police…'),
       ),
     ),
+    loadGltfSafe('/assets/models/yardtruck.glb', 'Fueling Port Sol yard tractors…'),
   ]);
 
   pmrem?.dispose();
@@ -1507,6 +1509,7 @@ export async function loadGameAssets(
   if (carTaxi) carGltfs.taxi = carTaxi;
   if (carCoupe) carGltfs.coupe = carCoupe;
   if (carJdm) carGltfs.jdm = carJdm;
+  if (yardtruckGltf) carGltfs.yardtruck = yardtruckGltf;
 
   const boatGltfs: Partial<Record<BoatModelKind, GLTF>> = {};
   if (boatSpeedboat) boatGltfs.speedboat = boatSpeedboat;

@@ -1377,10 +1377,11 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     expect(detectInteriorFootstepSurface('wood')).toBe('wood');
   });
 
-  it('gives all 8 car models distinct performance/sound profiles and simulates real upshifting & downshifting', () => {
+  it('gives all 9 vehicle models distinct performance/sound profiles and simulates real upshifting & downshifting', () => {
     const models = Object.values(MODEL_SPEC_TABLE);
-    expect(models.length).toBe(8);
-    // Every model class has its own distinct unified PeriodicWave + combustion-lope engine voicing
+    expect(models.length).toBe(9); // 8 cars + Port Sol yard tractor
+    // The 8 car classes each have a distinct PeriodicWave engine voicing;
+    // the yard tractor deliberately shares the SUV's heavy-V8 diesel voice.
     expect(new Set(models.map((m) => m.engineSound)).size).toBe(8);
     for (const m of models) {
       const voicing = ENGINE_SYNTH_PROFILES[m.engineSound];
@@ -1423,7 +1424,7 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     expect(formatVehicleGear(ev)).toBe('D');
   });
 
-  it('keeps the seated driver locked inside the cabin with zero 1-frame lag during high-speed turns across all 8 car models', async () => {
+  it('keeps the seated driver locked inside the cabin with zero 1-frame lag during high-speed turns across all vehicle models', async () => {
     (globalThis as unknown as { self: unknown; createImageBitmap: unknown }).self = globalThis;
     (globalThis as unknown as { createImageBitmap: unknown }).createImageBitmap = async () => ({
       width: 1,
@@ -1504,7 +1505,7 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
       expect(playerMesh.root.quaternion.angleTo(expectedQuat)).toBeLessThan(1e-4);
 
       // Verify every upper-body & leg bone stays cleanly inside the cabin envelope at full left & right lock
-      // across all 8 car models!
+      // across every vehicle model (cars + yard tractor)!
       const roofHeights: Record<keyof typeof DRIVER_SEAT_OFFSETS, number> = {
         ferrari: 1.24,
         spyder: 1.3,
@@ -1514,6 +1515,7 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
         ev: 1.56,
         taxi: 1.8,
         suv: 1.82,
+        yardtruck: 3.16,
       };
       const invBody = new THREE.Matrix4();
       const localBone = new THREE.Vector3();
