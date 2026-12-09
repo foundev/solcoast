@@ -901,10 +901,12 @@ describe('Sol Coast World Blueprint', () => {
       expect(b1BoardingPhases.has(bp), `Gate B1 reached ${bp}`).toBe(true);
     }
 
-    // 4. Solid baggage conveyor belt colliders (both indoors & outdoors) + bespoke airport ramp worker uniform GLB!
-    const rampGlb = fs.readFileSync(path.resolve(__dirname, '../public/assets/models/staff_ramp_worker_m.glb'));
-    expect(rampGlb.byteLength).toBeGreaterThan(100_000);
-    expect(new TextDecoder().decode(rampGlb.subarray(0, 4))).toBe('glTF');
+    // 4. Solid baggage conveyor belt colliders (both indoors & outdoors) + bespoke airport ramp worker & kid GLBs!
+    for (const modelFile of ['staff_ramp_worker_m.glb', 'kid_boy.glb', 'kid_girl.glb']) {
+      const mRaw = fs.readFileSync(path.resolve(__dirname, '../public/assets/models', modelFile));
+      expect(mRaw.byteLength, `${modelFile} non-empty`).toBeGreaterThan(100_000);
+      expect(new TextDecoder().decode(mRaw.subarray(0, 4))).toBe('glTF');
+    }
 
     const terminal = INTERIORS.find((v) => v.id === 'airport-terminal')!;
     // Indoor Carousel 1 & Carousel 2 floor-level feeder conveyors block walking through!

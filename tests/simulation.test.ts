@@ -28,6 +28,7 @@ import {
   applyPersonMannerismPose,
   applyPhoneDistractedPose,
   applySecurityGesturePose,
+  applyStrollerPushPose,
   captureAvatarRestPose,
   createHumanRigController,
   createPersonPersonality,
@@ -2554,10 +2555,18 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     expect(sawAnnoyedBehind).toBe(true);
     expect(qSim.agents.some((a) => a.cyclesCompleted >= 1)).toBe(true);
 
-    // Verify phone-distracted & annoyed-behind procedural poses produce finite bone rotations
+    // Verify phone-distracted, annoyed-behind, and 2-bone IK stroller push poses!
     applyPhoneDistractedPose(avatarRoot, 4.2, 0.0, false, false);
     applyPhoneDistractedPose(avatarRoot, 4.8, 0.9, true, true);
     applyAnnoyedBehindPose(avatarRoot, 5.1, false);
+    applyStrollerPushPose(avatarRoot, true, 2.5);
+    avatarRoot.updateMatrixWorld(true);
+    const lHandPos = lHand.getWorldPosition(new THREE.Vector3());
+    const rHandPos = rHand.getWorldPosition(new THREE.Vector3());
+    expect(lHandPos.y).toBeGreaterThan(0.84);
+    expect(lHandPos.y).toBeLessThan(1.12);
+    expect(rHandPos.y).toBeGreaterThan(0.84);
+    expect(rHandPos.y).toBeLessThan(1.12);
     avatarRoot.traverse((o) => {
       expect(Number.isFinite(o.rotation.x)).toBe(true);
       expect(Number.isFinite(o.rotation.y)).toBe(true);

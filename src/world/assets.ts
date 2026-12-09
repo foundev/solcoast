@@ -184,7 +184,9 @@ export type NpcUniformKind =
   | 'waiter'
   | 'security'
   | 'police'
-  | 'ramp';
+  | 'ramp'
+  | 'kid_boy'
+  | 'kid_girl';
 
 export type PoliceVehicleModelKind = 'suv' | 'interceptor';
 
@@ -946,6 +948,8 @@ function styleUniformedStaff(
     security: { top: 0x13161e, bottom: 0x10131a, shoe: 0x0f1014 },
     police: { top: 0x101f3d, bottom: 0x0c162c, shoe: 0x0f1014 },
     ramp: { top: 0x101c34, bottom: 0x1a1e26, shoe: 0x0d0e11 },
+    kid_boy: { top: 0x1a70c8, bottom: 0xb89e76, shoe: 0xd1282e },
+    kid_girl: { top: 0xf06b80, bottom: 0x3361a3, shoe: 0x47c7ad },
   };
   const pal = palette[uniform];
   const hairTints = [0x231b16, 0x5c3a24, 0x9c7244, 0x1c1c22, 0x6b3522, 0x3b281c];
@@ -1355,6 +1359,8 @@ export async function loadGameAssets(
     staffMaid,
     staffPolice,
     staffRamp,
+    kidBoyGltf,
+    kidGirlGltf,
     animIdle,
     animWalk,
     animWalk2,
@@ -1414,6 +1420,8 @@ export async function loadGameAssets(
     loadGltfSafe('/assets/models/staff_maid_f.glb', 'Tailoring hotel staff uniforms…'),
     loadGltfSafe('/assets/models/staff_police_m.glb', 'Outfitting Sol Coast Metro Police…'),
     loadGltfSafe('/assets/models/staff_ramp_worker_m.glb', 'Outfitting KSLC airport ramp crew…'),
+    loadGltfSafe('/assets/models/kid_boy.glb', 'Loading traveling families & kids…'),
+    loadGltfSafe('/assets/models/kid_girl.glb', 'Loading traveling families & kids…'),
     loadGltfSafe('/assets/animations/anim_idle.glb', 'Loading motion-capture animations…'),
     loadGltfSafe('/assets/animations/anim_walk.glb', 'Loading motion-capture animations…'),
     loadGltfSafe('/assets/animations/anim_walk2.glb', 'Loading motion-capture animations…'),
@@ -1473,6 +1481,8 @@ export async function loadGameAssets(
   if (staffMaid) staffGltfs.maid = staffMaid;
   if (staffPolice) staffGltfs.police = staffPolice;
   if (staffRamp) staffGltfs.ramp = staffRamp;
+  if (kidBoyGltf) staffGltfs.kid_boy = kidBoyGltf;
+  if (kidGirlGltf) staffGltfs.kid_girl = kidGirlGltf;
 
   const mocapClips: THREE.AnimationClip[] = [];
   const pushClip = (gltf: GLTF | null, canonicalName: string) => {
@@ -1524,21 +1534,46 @@ export async function loadGameAssets(
     if (isProtagonist) {
       polishProtagonistMaterials(cloned);
     } else if (isDedicatedStaffGltf) {
-      // Dedicated Blender-tailored hotel staff GLB already has sculpted suit/uniform & sleeves!
-      // Apply subtle natural hair-color & height variation so two concierges or maids aren't identical twins.
-      const hairTints = [0xffffff, 0x4b2e1e, 0x8a5e36, 0x242024, 0x6e3a24, 0xc9a36a];
-      const tint = hairTints[Math.abs(variantIndex) % hairTints.length];
-      if (tint !== 0xffffff) {
+      if (uniform === 'kid_boy' || uniform === 'kid_girl') {
+        // Dedicated child-proportioned rigged GLB: scale cleanly to real child stature (~1.10–1.20m)
+        // so mocap Hips.position scales proportionally & sneakers stay 100% locked to the floor!
+        const kidVar = Math.abs(variantIndex) % 4;
+        const baseScale = uniform === 'kid_boy' ? 0.65 : 0.62;
+        cloned.scale.setScalar(baseScale + kidVar * 0.015);
+        // Subtle kid-friendly hoodie/sweater color variation so siblings aren't identical twins
+        const topPalette =
+          uniform === 'kid_boy'
+            ? [0x1a70c8, 0x1ea37c, 0xe86b24, 0x5c52d6]
+            : [0xf06b80, 0x9b5de5, 0xf4a236, 0x2ec4b6];
+        const topHex = topPalette[kidVar];
         cloned.traverse((obj) => {
-          if (obj instanceof THREE.Mesh && /hair/i.test(obj.name) && obj.material instanceof THREE.MeshStandardMaterial) {
+          if (
+            obj instanceof THREE.Mesh &&
+            /hoodie|sweater/i.test(obj.name) &&
+            obj.material instanceof THREE.MeshStandardMaterial
+          ) {
             const m = obj.material.clone();
-            m.color.setHex(tint);
+            m.color.setHex(topHex);
             obj.material = m;
           }
         });
+      } else {
+        // Dedicated Blender-tailored hotel staff GLB already has sculpted suit/uniform & sleeves!
+        // Apply subtle natural hair-color & height variation so two concierges or maids aren't identical twins.
+        const hairTints = [0xffffff, 0x4b2e1e, 0x8a5e36, 0x242024, 0x6e3a24, 0xc9a36a];
+        const tint = hairTints[Math.abs(variantIndex) % hairTints.length];
+        if (tint !== 0xffffff) {
+          cloned.traverse((obj) => {
+            if (obj instanceof THREE.Mesh && /hair/i.test(obj.name) && obj.material instanceof THREE.MeshStandardMaterial) {
+              const m = obj.material.clone();
+              m.color.setHex(tint);
+              obj.material = m;
+            }
+          });
+        }
+        const hSeed = ((Math.abs(variantIndex) * 29) % 9) / 8;
+        cloned.scale.setScalar(0.96 + hSeed * 0.06);
       }
-      const hSeed = ((Math.abs(variantIndex) * 29) % 9) / 8;
-      cloned.scale.setScalar(0.96 + hSeed * 0.06);
     } else if (uniform) {
       styleUniformedStaff(cloned, uniform, variantIndex);
     } else {

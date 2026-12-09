@@ -852,7 +852,12 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
         const isKid = ag.behavior === 'kid';
         const isPhone = ag.behavior === 'phone_glued';
         const variant = isMom ? ([0, 2, 5][ai % 3]) : (seedBase + ai * 5) % 6;
-        const cloned = clonePedestrian(variant);
+        const kidKind: NpcUniformKind | undefined = isKid
+          ? (seedBase + ai) % 2 === 0
+            ? 'kid_boy'
+            : 'kid_girl'
+          : undefined;
+        const cloned = clonePedestrian(variant, kidKind);
         if (!cloned) continue;
         cloned.scene.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {
@@ -863,7 +868,7 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
 
         const baseP = createPersonPersonality(seedBase + ai * 29);
         const personality: PersonPersonalityProfile = isKid
-          ? { ...baseP, kind: ai % 2 === 0 ? 'curious_tourist' : 'impatient', heightScale: 0.67 + (ai % 2) * 0.04, speedMul: 1.24 }
+          ? { ...baseP, kind: 'curious_tourist', heightScale: 1.0, speedMul: 1.24 }
           : isPhone
             ? { ...baseP, kind: 'phone_scroll' }
             : ag.behavior === 'impatient'
@@ -873,7 +878,9 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
                 : baseP;
 
         const pRoot = new THREE.Group();
-        cloned.scene.scale.setScalar(personality.heightScale);
+        if (!isKid) {
+          cloned.scene.scale.setScalar(personality.heightScale);
+        }
         pRoot.add(cloned.scene);
 
         // Attach a glowing 3D smartphone directly into LeftHand for phone-glued travelers!
@@ -1231,11 +1238,10 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
         else passportBusy[1] = true;
       }
 
-      const kidBounce = qv.isKid && !atCounter ? Math.abs(Math.sin(elapsed * 5.2 + qv.phase)) * 0.05 : 0;
-      qv.root.position.set(ag.x, floor1Y + kidBounce, ag.z);
+      qv.root.position.set(ag.x, floor1Y, ag.z);
       qv.root.rotation.y = ag.yaw;
 
-      const animSpeed = moving ? Math.max(1.15, ag.speed * 1.45) : 0;
+      const animSpeed = moving ? ag.speed : 0;
       qv.rig.update(safeDt, animSpeed, false, true, elapsed + qv.phase);
 
       if (qv.phoneMesh) {

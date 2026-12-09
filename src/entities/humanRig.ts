@@ -88,10 +88,13 @@ export function createHumanRigController(
   const mixer = new THREE.AnimationMixer(model);
 
   const findByPattern = (re: RegExp) => clips.find((c) => re.test(c.name)) ?? null;
+  const normKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
   const idleClip = findByPattern(/^idle$/i) ?? findByPattern(/^(?!.*combat).*idle/i);
   const combatIdleClip = findByPattern(/^combatidle$/i) ?? findByPattern(/combat.*idle/i);
   const walkClip =
-    (preferredWalkClip ? clips.find((c) => c.name === preferredWalkClip) : null) ??
+    (preferredWalkClip
+      ? clips.find((c) => normKey(c.name) === normKey(preferredWalkClip))
+      : null) ??
     findByPattern(/^walk$/i) ??
     findByPattern(/walk(?!.*jump)/i);
   const runClip = findByPattern(/^run$/i) ?? findByPattern(/run|jog/i);
@@ -190,7 +193,11 @@ export function createHumanRigController(
       }
     }
     to.enabled = true;
-    to.reset();
+    // Only reset one-shot combat clips or actions that haven't started playing yet —
+    // preserving walk/idle stride phase eliminates stiff lockstep restarts in stop-and-go lines!
+    if (forceRestart || !to.isRunning()) {
+      to.reset();
+    }
     to.setEffectiveTimeScale(timeScale);
     to.setEffectiveWeight(1);
     to.play();
@@ -260,15 +267,18 @@ export function createHumanRigController(
                   activeMode === 'kick' ||
                   activeMode === 'hitReact'
                 ? 0.12
-                : 0.18;
+                : desired === 'run'
+                  ? 0.18
+                  : 0.22;
           transitionTo(desired, fade, false, desired === 'walk' || desired === 'run');
         }
       }
 
       if (walkAction && activeMode === 'walk') {
-        walkAction.timeScale = clamp(speed / 2.9, 0.72, 1.55);
+        // Calibrated to optical mocap walk stride (~1.65 m/s at 1.0x) so feet stay planted with zero moonwalk glide!
+        walkAction.timeScale = clamp(speed / 1.72, 0.56, 1.48);
       } else if (runAction && activeMode === 'run') {
-        runAction.timeScale = clamp(speed / 7.4, 0.85, 1.45);
+        runAction.timeScale = clamp(speed / 7.2, 0.85, 1.45);
       } else if (jumpAction && activeMode === 'jump') {
         jumpAction.timeScale = 1.0;
       } else if (combatIdleAction && activeMode === 'combatIdle') {
@@ -1386,8 +1396,8 @@ export type PersonPersonalityKind =
 
 export interface PersonPersonalityProfile {
   kind: PersonPersonalityKind;
-  /** Which of the 4 optical mocap walk clips this individual uses (`walk`, `walk2`, `walk_f`, `walk_f2`). */
-  walkClip: 'walk' | 'walk2' | 'walk_f' | 'walk_f2';
+  /** Which of the 4 optical mocap walk clips this individual uses (`Walk`, `Walk2`, `WalkF`, `WalkF2`). */
+  walkClip: 'Walk' | 'Walk2' | 'WalkF' | 'WalkF2';
   /** Individual natural walking cadence multiplier (0.78 = leisurely stroller .. 1.28 = brisk commuter). */
   speedMul: number;
   /** Subtle organic stature variation (0.94 .. 1.05). */
@@ -1411,11 +1421,11 @@ const PERSONALITY_KINDS: readonly PersonPersonalityKind[] = [
   'brisk_business',
 ];
 
-const MOCAP_WALK_CLIPS: readonly ('walk' | 'walk2' | 'walk_f' | 'walk_f2')[] = [
-  'walk',
-  'walk2',
-  'walk_f',
-  'walk_f2',
+const MOCAP_WALK_CLIPS: readonly ('Walk' | 'Walk2' | 'WalkF' | 'WalkF2')[] = [
+  'Walk',
+  'Walk2',
+  'WalkF',
+  'WalkF2',
 ];
 
 function pHash01(seed: number): number {
@@ -1485,10 +1495,27 @@ export function createPersonPersonality(seed: number): PersonPersonalityProfile 
   };
 }
 
+const _deltaEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _deltaQuat = new THREE.Quaternion();
+const _posePoleL = new THREE.Vector3();
+const _posePoleR = new THREE.Vector3();
+
 /**
- * Applies individualized real-life posture, gait lean, head-scanning, watch-checking, phone-scrolling,
- * and impatient/calm waiting mannerisms on top of the active mocap animation clip.
- * Never overrides the right arm when `rightHandBusy` is true (e.g., pulling a rolling suitcase).
+ * Applies a clean anatomical local-axis delta rotation (`pitchX` nod down/up, `yawY` turn left/right,
+ * `rollZ` subtle tilt) on top of the active optical mocap bone quaternion — NEVER breaking neck/spine
+ * axes into sideways ear-to-shoulder zombie tilts!
+ */
+function applyLocalBoneDelta(bone: THREE.Object3D | undefined, pitchX: number, yawY: number, rollZ = 0): void {
+  if (!bone) return;
+  _deltaEuler.set(pitchX, yawY, rollZ, 'YXZ');
+  _deltaQuat.setFromEuler(_deltaEuler);
+  bone.quaternion.multiply(_deltaQuat);
+}
+
+/**
+ * Applies natural, anatomically true upper-body posture, head-turning (true Y-axis yaw!),
+ * phone glances, watch-checking (2-bone arm IK), and temperament overlays cleanly on top of
+ * the optical mocap walk/idle clips without ever breaking neck or spine alignment!
  */
 export function applyPersonMannerismPose(
   avatarRoot: THREE.Object3D,
@@ -1501,99 +1528,72 @@ export function applyPersonMannerismPose(
   const bones = getAvatarBoneCache(avatarRoot);
   personRoot.updateMatrixWorld(true);
   personRoot.getWorldQuaternion(_lugRefQ);
+  _ikParentInv.copy(personRoot.matrixWorld).invert();
 
   const t = elapsed + profile.phase;
+  const scY = avatarRoot.scale.y || 1.0;
   const { spine1, spine2, neck, head, lArm, lFore, lHand, rArm, rFore, rHand } = bones;
 
   if (profile.kind === 'impatient') {
-    // Impatient traveler: cranes neck peeking left/right around queue, checks watch periodically, leans forward!
-    const peekCycle = Math.sin(t * 1.45);
-    const watchWindow = Math.sin(t * 0.62);
-    const checkingWatch = !isWalking && watchWindow > 0.42;
-    const watchW = checkingWatch ? clamp((watchWindow - 0.42) / 0.25, 0, 1) * 0.92 : 0;
+    const scanYaw = Math.sin(t * 1.15) * (isWalking ? 0.14 : 0.34);
+    const watchWindow = Math.sin(t * 0.58);
+    const watchW = !isWalking && watchWindow > 0.48 ? clamp((watchWindow - 0.48) / 0.24, 0, 1) * 0.90 : 0;
 
-    if (spine2 && neck) {
-      const leanX = !isWalking ? peekCycle * 0.14 : 0;
-      const leanZ = isWalking ? -0.18 : -0.10 - Math.abs(peekCycle) * 0.06;
-      aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(leanX, 0.96, leanZ), 0.55);
-    }
-    if (neck && head) {
-      const headX = checkingWatch ? -0.22 : peekCycle * 0.42;
-      const headY = checkingWatch ? 0.68 : 0.94;
-      const headZ = checkingWatch ? -0.68 : -0.18;
-      aimBoneInAvatarSpace(_lugRefQ, neck, head, _lugDir.set(headX, headY, headZ), 0.72);
-    }
-    if (watchW > 0.02 && lArm && lFore && lHand) {
-      // Lift left forearm across chest to glance sharply at wrist watch!
-      aimBoneInAvatarSpace(_lugRefQ, lArm, lFore, _lugDir.set(-0.22, -0.62, -0.75), watchW);
-      aimBoneInAvatarSpace(_lugRefQ, lFore, lHand, _lugDir.set(0.76, 0.34, -0.54), watchW);
+    applyLocalBoneDelta(spine2, isWalking ? 0.06 : 0.04, scanYaw * 0.22, 0);
+    applyLocalBoneDelta(neck, watchW > 0.2 ? 0.18 * watchW : 0.02, scanYaw * 0.45, 0);
+    applyLocalBoneDelta(head, watchW > 0.2 ? 0.22 * watchW : 0.0, scanYaw * 0.55, 0);
+
+    if (watchW > 0.05 && lArm && lFore && lHand) {
+      // Natural bent-elbow wristwatch glance via 2-bone IK!
+      _ikLeftTgt.set(-0.06 * scY, 1.18 * scY, -0.28 * scY);
+      _posePoleL.set(-0.52, -0.78, 0.32);
+      solveTwoBoneArmIK(personRoot, _lugRefQ, _ikParentInv, lArm, lFore, lHand, _ikLeftTgt, _posePoleL, watchW);
     }
   } else if (profile.kind === 'phone_scroll') {
-    // Phone scroller: left hand raised holding phone near chest, head pitched down reading screen!
-    const glanceUp = Math.sin(t * 0.48) > 0.72;
-    const phoneW = isWalking ? 0.72 : 0.90;
-    if (spine2 && neck) {
-      aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(0, 0.96, -0.14), 0.35);
-    }
-    if (neck && head) {
-      aimBoneInAvatarSpace(
-        _lugRefQ,
-        neck,
-        head,
-        _lugDir.set(Math.sin(t * 0.6) * 0.08, glanceUp ? 0.96 : 0.72, glanceUp ? -0.12 : -0.68),
-        0.74,
-      );
-    }
+    const glanceUp = Math.sin(t * 0.46) > 0.74;
+    const phoneW = isWalking ? 0.65 : 0.92;
+    applyLocalBoneDelta(spine2, 0.05, 0, 0);
+    applyLocalBoneDelta(neck, glanceUp ? 0.02 : 0.16, Math.sin(t * 0.55) * 0.06, 0);
+    applyLocalBoneDelta(head, glanceUp ? 0.0 : 0.22, Math.sin(t * 0.55) * 0.08, 0);
+
     if (lArm && lFore && lHand) {
-      aimBoneInAvatarSpace(_lugRefQ, lArm, lFore, _lugDir.set(-0.18, -0.68, -0.70), phoneW);
-      aimBoneInAvatarSpace(_lugRefQ, lFore, lHand, _lugDir.set(0.58, 0.24, -0.78), phoneW);
+      _ikLeftTgt.set(-0.07 * scY, 1.14 * scY, -0.29 * scY);
+      _posePoleL.set(-0.48, -0.82, 0.30);
+      solveTwoBoneArmIK(personRoot, _lugRefQ, _ikParentInv, lArm, lFore, lHand, _ikLeftTgt, _posePoleL, phoneW);
     }
   } else if (profile.kind === 'tired') {
-    // Tired / jet-lagged traveler: gently slouched shoulders & slightly drooping head
-    const breath = Math.sin(t * 0.85) * 0.03;
-    if (spine1 && spine2) {
-      aimBoneInAvatarSpace(_lugRefQ, spine1, spine2, _lugDir.set(0, 0.95, -0.22 + breath), 0.45);
-    }
-    if (spine2 && neck) {
-      aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(0, 0.93, -0.28 + breath), 0.50);
-    }
-    if (neck && head) {
-      aimBoneInAvatarSpace(_lugRefQ, neck, head, _lugDir.set(Math.sin(t * 0.35) * 0.14, 0.82, -0.52), 0.52);
-    }
+    const breath = Math.sin(t * 0.85) * 0.015;
+    applyLocalBoneDelta(spine1, 0.05 + breath, 0, 0);
+    applyLocalBoneDelta(spine2, 0.06 + breath, 0, 0);
+    applyLocalBoneDelta(neck, 0.08, Math.sin(t * 0.35) * 0.12, 0);
+    applyLocalBoneDelta(head, 0.09, Math.sin(t * 0.35) * 0.14, 0);
   } else if (profile.kind === 'curious_tourist') {
-    // Curious tourist: actively looks left, right, and UP at terminal architecture, planes, & signs!
-    const pan = Math.sin(t * profile.lookFreq) * 0.58;
-    const gazeUp = 0.22 + 0.18 * Math.sin(t * 0.42 + 1.1);
-    if (neck && head) {
-      aimBoneInAvatarSpace(_lugRefQ, neck, head, _lugDir.set(pan, 0.92, gazeUp), 0.70);
-    }
-    if (spine2 && neck && !isWalking) {
-      aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(pan * 0.18, 0.97, 0.06), 0.32);
-    }
+    // True Y-axis head turning left & right + gentle upward gaze at terminal signs & planes!
+    const panYaw = Math.sin(t * profile.lookFreq) * (isWalking ? 0.24 : 0.46);
+    const gazeUp = -(0.08 + 0.09 * Math.sin(t * 0.42 + 1.1));
+    applyLocalBoneDelta(spine2, -0.02, panYaw * 0.22, 0);
+    applyLocalBoneDelta(neck, gazeUp * 0.45, panYaw * 0.45, 0);
+    applyLocalBoneDelta(head, gazeUp * 0.55, panYaw * 0.55, 0);
   } else if (profile.kind === 'calm') {
-    // Calm frequent flyer: relaxed upright posture, gentle slow breathing & calm hands!
-    if (spine2 && neck) {
-      aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(Math.sin(t * 0.4) * 0.04, 0.99, 0.06), 0.35);
-    }
-    if (neck && head) {
-      aimBoneInAvatarSpace(_lugRefQ, neck, head, _lugDir.set(Math.sin(t * 0.38) * 0.22, 0.97, -0.05), 0.42);
-    }
+    const calmYaw = Math.sin(t * 0.38) * 0.18;
+    applyLocalBoneDelta(spine2, -0.02, calmYaw * 0.15, 0);
+    applyLocalBoneDelta(neck, 0, calmYaw * 0.45, 0);
+    applyLocalBoneDelta(head, 0, calmYaw * 0.55, 0);
     if (!isWalking && !rightHandBusy && lArm && lFore && lHand && rArm && rFore && rHand) {
-      // Relaxed clasped hands resting calmly in front of waist
-      aimBoneInAvatarSpace(_lugRefQ, lArm, lFore, _lugDir.set(-0.18, -0.92, -0.34), 0.58);
-      aimBoneInAvatarSpace(_lugRefQ, lFore, lHand, _lugDir.set(0.55, -0.68, -0.48), 0.58);
-      aimBoneInAvatarSpace(_lugRefQ, rArm, rFore, _lugDir.set(0.18, -0.92, -0.34), 0.58);
-      aimBoneInAvatarSpace(_lugRefQ, rFore, rHand, _lugDir.set(-0.55, -0.68, -0.48), 0.58);
+      // Relaxed clasped hands resting naturally in front of lower waist via IK
+      _ikLeftTgt.set(-0.07 * scY, 0.88 * scY, -0.18 * scY);
+      _posePoleL.set(-0.65, -0.72, 0.25);
+      _ikRightTgt.set(0.07 * scY, 0.88 * scY, -0.18 * scY);
+      _posePoleR.set(0.65, -0.72, 0.25);
+      solveTwoBoneArmIK(personRoot, _lugRefQ, _ikParentInv, lArm, lFore, lHand, _ikLeftTgt, _posePoleL, 0.65);
+      solveTwoBoneArmIK(personRoot, _lugRefQ, _ikParentInv, rArm, rFore, rHand, _ikRightTgt, _posePoleR, 0.65);
     }
   } else {
-    // brisk_business: crisp erect posture & sharp glances toward flight boards/gates
-    if (spine2 && neck) {
-      aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(0, 0.99, isWalking ? -0.10 : 0.04), 0.40);
-    }
-    if (neck && head) {
-      const sharpLook = Math.tanh(Math.sin(t * 0.72) * 2.4) * 0.34;
-      aimBoneInAvatarSpace(_lugRefQ, neck, head, _lugDir.set(sharpLook, 0.97, -0.08), 0.55);
-    }
+    // brisk_business: crisp erect posture & sharp natural horizontal glances
+    const sharpYaw = Math.tanh(Math.sin(t * 0.68) * 2.2) * (isWalking ? 0.16 : 0.30);
+    applyLocalBoneDelta(spine2, isWalking ? 0.03 : -0.02, sharpYaw * 0.18, 0);
+    applyLocalBoneDelta(neck, 0, sharpYaw * 0.45, 0);
+    applyLocalBoneDelta(head, 0, sharpYaw * 0.55, 0);
   }
 }
 
@@ -1680,8 +1680,9 @@ export function applySecurityGesturePose(
 }
 
 /**
- * Two-handed baby stroller pushing pose — parent grips the stroller push-bar at waist height
- * with subtle walking bounce and gentle glances down at the baby!
+ * Two-handed baby stroller pushing pose driven by exact 2-bone analytical arm IK —
+ * locks BOTH palms directly onto the foam stroller handlebar (`y = 0.96m, z = -0.33m, x = ±0.19m`)
+ * with relaxed bent elbows and natural glances down at the baby!
  */
 export function applyStrollerPushPose(
   avatarRoot: THREE.Object3D,
@@ -1692,30 +1693,25 @@ export function applyStrollerPushPose(
   const bones = getAvatarBoneCache(avatarRoot);
   personRoot.updateMatrixWorld(true);
   personRoot.getWorldQuaternion(_lugRefQ);
+  _ikParentInv.copy(personRoot.matrixWorld).invert();
 
   const { lArm, lFore, lHand, rArm, rFore, rHand, neck, head, spine2 } = bones;
-  const bob = isWalking ? Math.sin(elapsed * 6.0) * 0.035 : 0;
-  if (spine2 && neck) {
-    aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(0, 0.96, -0.14), 0.45);
-  }
-  if (neck && head) {
-    const checkBaby = Math.sin(elapsed * 0.85) > 0.55;
-    aimBoneInAvatarSpace(
-      _lugRefQ,
-      neck,
-      head,
-      _lugDir.set(Math.sin(elapsed * 0.55) * 0.14, checkBaby ? 0.78 : 0.94, checkBaby ? -0.58 : -0.16),
-      0.55,
-    );
-  }
-  // Both upper arms angle forward-down and forearms extend forward onto the stroller grip bar!
+  const bob = isWalking ? Math.sin(elapsed * 5.8) * 0.015 : 0;
+  const checkBaby = Math.sin(elapsed * 0.72) > 0.58;
+  applyLocalBoneDelta(spine2, isWalking ? 0.06 : 0.03, 0, 0);
+  applyLocalBoneDelta(neck, checkBaby ? 0.14 : 0.03, Math.sin(elapsed * 0.45) * 0.10, 0);
+  applyLocalBoneDelta(head, checkBaby ? 0.18 : 0.03, Math.sin(elapsed * 0.45) * 0.12, 0);
+
+  // Exact 2-bone IK onto the stroller's real foam push handlebar (y=0.96, z=-0.33, x=±0.19)!
   if (lArm && lFore && lHand) {
-    aimBoneInAvatarSpace(_lugRefQ, lArm, lFore, _lugDir.set(-0.08, -0.68 + bob, -0.72), 0.95);
-    aimBoneInAvatarSpace(_lugRefQ, lFore, lHand, _lugDir.set(0.06, -0.22 + bob, -0.96), 0.95);
+    _ikLeftTgt.set(-0.19, 0.96 + bob, -0.33);
+    _posePoleL.set(-0.46, -0.78, 0.42);
+    solveTwoBoneArmIK(personRoot, _lugRefQ, _ikParentInv, lArm, lFore, lHand, _ikLeftTgt, _posePoleL, 0.98);
   }
   if (rArm && rFore && rHand) {
-    aimBoneInAvatarSpace(_lugRefQ, rArm, rFore, _lugDir.set(0.08, -0.68 - bob, -0.72), 0.95);
-    aimBoneInAvatarSpace(_lugRefQ, rFore, rHand, _lugDir.set(-0.06, -0.22 - bob, -0.96), 0.95);
+    _ikRightTgt.set(0.19, 0.96 - bob, -0.33);
+    _posePoleR.set(0.46, -0.78, 0.42);
+    solveTwoBoneArmIK(personRoot, _lugRefQ, _ikParentInv, rArm, rFore, rHand, _ikRightTgt, _posePoleR, 0.98);
   }
 }
 
@@ -1729,31 +1725,27 @@ export function applyPoliceStopPose(avatarRoot: THREE.Object3D, weight = 1.0): v
   const bones = getAvatarBoneCache(avatarRoot);
   personRoot.updateMatrixWorld(true);
   personRoot.getWorldQuaternion(_lugRefQ);
+  _ikParentInv.copy(personRoot.matrixWorld).invert();
 
-  const { lArm, lFore, lHand, rArm, rFore, rHand, spine2, neck, head } = bones;
-  if (spine2 && neck) {
-    aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(0, 0.99, 0.04), weight * 0.75);
-  }
-  if (neck && head) {
-    aimBoneInAvatarSpace(_lugRefQ, neck, head, _lugDir.set(0, 0.98, -0.06), weight * 0.75);
-  }
-  // Right arm extended straight forward in commanding STOP gesture!
+  const { lArm, lFore, lHand, rArm, rFore, rHand, spine2 } = bones;
+  applyLocalBoneDelta(spine2, -0.03 * weight, 0, 0);
   if (rArm && rFore && rHand) {
-    aimBoneInAvatarSpace(_lugRefQ, rArm, rFore, _lugDir.set(0.06, 0.10, -0.99), weight);
-    aimBoneInAvatarSpace(_lugRefQ, rFore, rHand, _lugDir.set(-0.04, 0.22, -0.97), weight);
+    _ikRightTgt.set(0.22, 1.38, -0.56);
+    _posePoleR.set(0.55, -0.65, 0.35);
+    solveTwoBoneArmIK(personRoot, _lugRefQ, _ikParentInv, rArm, rFore, rHand, _ikRightTgt, _posePoleR, weight);
   }
-  // Left hand poised firmly on utility duty belt
   if (lArm && lFore && lHand) {
-    aimBoneInAvatarSpace(_lugRefQ, lArm, lFore, _lugDir.set(-0.36, -0.88, -0.22), weight * 0.85);
-    aimBoneInAvatarSpace(_lugRefQ, lFore, lHand, _lugDir.set(0.62, -0.58, -0.52), weight * 0.85);
+    _ikLeftTgt.set(-0.22, 0.94, -0.06);
+    _posePoleL.set(-0.85, -0.42, 0.25);
+    solveTwoBoneArmIK(personRoot, _lugRefQ, _ikParentInv, lArm, lFore, lHand, _ikLeftTgt, _posePoleL, weight * 0.85);
   }
 }
 
 /**
- * Oblivious smartphone-scroller in a queue:
- *  - Glued to screen (`startledLookUp ~ 0`): head pitched sharply down, left hand holding glowing phone
- *    at chest height, right hand occasionally tapping/scrolling the screen (unless pulling luggage).
- *  - Startled catch-up (`startledLookUp -> 1`): head snaps up looking ahead, lowering phone slightly!
+ * Oblivious smartphone-scroller in a queue using exact 2-bone arm IK + clean X-axis head pitch:
+ *  - Glued to screen (`startledLookUp ~ 0`): elbows tucked comfortably at sides, phone held naturally
+ *    in front of sternum while head looks cleanly down at the glowing screen.
+ *  - Startled catch-up (`startledLookUp -> 1`): head snaps upright, phone drops slightly as they hurry!
  */
 export function applyPhoneDistractedPose(
   avatarRoot: THREE.Object3D,
@@ -1766,35 +1758,33 @@ export function applyPhoneDistractedPose(
   const bones = getAvatarBoneCache(avatarRoot);
   personRoot.updateMatrixWorld(true);
   personRoot.getWorldQuaternion(_lugRefQ);
+  _ikParentInv.copy(personRoot.matrixWorld).invert();
 
+  const scY = avatarRoot.scale.y || 1.0;
   const { spine2, neck, head, lArm, lFore, lHand, rArm, rFore, rHand } = bones;
   const lookUp = clamp(startledLookUp, 0, 1);
-  const tap = Math.sin(elapsed * 5.2) * 0.04;
+  const tap = Math.sin(elapsed * 4.8) * 0.014;
 
-  if (spine2 && neck) {
-    aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(0, 0.94 + lookUp * 0.05, -0.20 + lookUp * 0.14), 0.55);
-  }
-  if (neck && head) {
-    // Deep downward stare at phone screen -> snaps upright sharply when realizing the line moved!
-    const headY = 0.58 + lookUp * 0.39;
-    const headZ = -0.81 + lookUp * 0.72;
-    aimBoneInAvatarSpace(_lugRefQ, neck, head, _lugDir.set(Math.sin(elapsed * 0.7) * 0.05, headY, headZ), 0.88);
-  }
+  applyLocalBoneDelta(spine2, (1 - lookUp) * 0.06, 0, 0);
+  applyLocalBoneDelta(neck, (1 - lookUp) * 0.16, Math.sin(elapsed * 0.6) * 0.04, 0);
+  applyLocalBoneDelta(head, (1 - lookUp) * 0.24, Math.sin(elapsed * 0.6) * 0.05, 0);
+
   if (lArm && lFore && lHand) {
-    const raise = 1 - lookUp * 0.55;
-    aimBoneInAvatarSpace(_lugRefQ, lArm, lFore, _lugDir.set(-0.18, -0.56 - lookUp * 0.25, -0.78), 0.95 * raise);
-    aimBoneInAvatarSpace(_lugRefQ, lFore, lHand, _lugDir.set(0.52, 0.30 - lookUp * 0.35, -0.80), 0.95 * raise);
+    const w = 0.95 * (1 - lookUp * 0.55);
+    _ikLeftTgt.set(-0.06 * scY, (1.16 - lookUp * 0.14) * scY, -0.29 * scY);
+    _posePoleL.set(-0.48, -0.82, 0.34);
+    solveTwoBoneArmIK(personRoot, _lugRefQ, _ikParentInv, lArm, lFore, lHand, _ikLeftTgt, _posePoleL, w);
   }
   if (!rightHandBusy && !isWalking && lookUp < 0.25 && rArm && rFore && rHand) {
-    // Right hand raised near phone tapping / thumb-scrolling!
-    aimBoneInAvatarSpace(_lugRefQ, rArm, rFore, _lugDir.set(0.22, -0.62, -0.75), 0.78);
-    aimBoneInAvatarSpace(_lugRefQ, rFore, rHand, _lugDir.set(-0.62, 0.22 + tap, -0.75), 0.78);
+    _ikRightTgt.set((0.02 + tap) * scY, (1.14 + tap * 0.5) * scY, -0.27 * scY);
+    _posePoleR.set(0.48, -0.82, 0.34);
+    solveTwoBoneArmIK(personRoot, _lugRefQ, _ikParentInv, rArm, rFore, rHand, _ikRightTgt, _posePoleR, 0.80);
   }
 }
 
 /**
  * Impatient traveler stuck right behind an oblivious phone-scroller who left a big gap:
- * leans torso sideways to peek past them, cranes neck forward, and checks wrist watch!
+ * turns head left/right peeking past them (clean Y-axis yaw!) and glances sharply at wristwatch!
  */
 export function applyAnnoyedBehindPose(
   avatarRoot: THREE.Object3D,
@@ -1805,25 +1795,24 @@ export function applyAnnoyedBehindPose(
   const bones = getAvatarBoneCache(avatarRoot);
   personRoot.updateMatrixWorld(true);
   personRoot.getWorldQuaternion(_lugRefQ);
+  _ikParentInv.copy(personRoot.matrixWorld).invert();
 
+  const scY = avatarRoot.scale.y || 1.0;
   const { spine2, neck, head, lArm, lFore, lHand, rArm, rFore, rHand } = bones;
-  const peekSide = Math.sin(elapsed * 1.15) >= 0 ? 1 : -1;
-  const leanAmt = 0.24 * Math.sin(elapsed * 1.15);
+  const peekYaw = Math.sin(elapsed * 1.1) * 0.38;
 
-  if (spine2 && neck) {
-    aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(leanAmt, 0.94, -0.18), 0.72);
-  }
-  if (neck && head) {
-    aimBoneInAvatarSpace(_lugRefQ, neck, head, _lugDir.set(peekSide * 0.34, 0.92, -0.26), 0.78);
-  }
+  applyLocalBoneDelta(spine2, 0.05, peekYaw * 0.28, 0);
+  applyLocalBoneDelta(neck, 0.04, peekYaw * 0.45, 0);
+  applyLocalBoneDelta(head, 0.05, peekYaw * 0.55, 0);
+
   if (lArm && lFore && lHand) {
-    // Check wristwatch annoyed!
-    aimBoneInAvatarSpace(_lugRefQ, lArm, lFore, _lugDir.set(-0.22, -0.58, -0.78), 0.85);
-    aimBoneInAvatarSpace(_lugRefQ, lFore, lHand, _lugDir.set(0.76, 0.34, -0.54), 0.85);
+    _ikLeftTgt.set(-0.06 * scY, 1.18 * scY, -0.28 * scY);
+    _posePoleL.set(-0.50, -0.80, 0.34);
+    solveTwoBoneArmIK(personRoot, _lugRefQ, _ikParentInv, lArm, lFore, lHand, _ikLeftTgt, _posePoleL, 0.88);
   }
   if (!rightHandBusy && rArm && rFore && rHand) {
-    // Hand on hip impatiently
-    aimBoneInAvatarSpace(_lugRefQ, rArm, rFore, _lugDir.set(0.56, -0.80, -0.10), 0.75);
-    aimBoneInAvatarSpace(_lugRefQ, rFore, rHand, _lugDir.set(-0.68, -0.72, -0.14), 0.75);
+    _ikRightTgt.set(0.22 * scY, 0.94 * scY, -0.05 * scY);
+    _posePoleR.set(0.85, -0.40, 0.25);
+    solveTwoBoneArmIK(personRoot, _lugRefQ, _ikParentInv, rArm, rFore, rHand, _ikRightTgt, _posePoleR, 0.80);
   }
 }
