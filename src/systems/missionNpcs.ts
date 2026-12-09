@@ -26,6 +26,7 @@ interface OutdoorGiverInstance {
 interface IndoorMarkerInstance {
   venueId: InteriorId;
   npcId: string;
+  floor: number;
   marker: THREE.Group;
   worldX: number;
   worldY: number;
@@ -54,6 +55,7 @@ export interface MissionNpcRenderer {
     missions: MissionManager,
     activeInterior: InteriorDef | null,
     hideNameplates?: boolean,
+    activeFloor?: number,
   ) => void;
 }
 
@@ -273,6 +275,7 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
       indoorMarkers.push({
         venueId: venue.id,
         npcId: npc.id,
+        floor: npc.floor ?? 0,
         marker,
         worldX: wp.x,
         worldY: wp.y,
@@ -347,7 +350,17 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
       }
     },
 
-    update(dt, elapsed, camera, playerWorldX, playerWorldZ, missions, activeInterior, hideNameplates = false) {
+    update(
+      dt,
+      elapsed,
+      camera,
+      playerWorldX,
+      playerWorldZ,
+      missions,
+      activeInterior,
+      hideNameplates = false,
+      activeFloor = 0,
+    ) {
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       let usedSlots = 0;
@@ -488,9 +501,9 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
         applyMarkerState(db.marker, bestState, elapsed, gy + 3.25);
       }
 
-      // 3. Update indoor overhead markers + floating nameplates for indoor NPCs when inside a venue!
+      // 3. Update indoor overhead markers + floating nameplates for indoor NPCs on the player's CURRENT floor!
       for (const im of indoorMarkers) {
-        if (!activeInterior || activeInterior.id !== im.venueId) {
+        if (!activeInterior || activeInterior.id !== im.venueId || im.floor !== activeFloor) {
           im.marker.visible = false;
           continue;
         }
@@ -500,10 +513,15 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
 
       if (activeInterior && !hideNameplates) {
         for (const npc of activeInterior.npcs) {
-          const wp = interiorLocalToWorld(activeInterior, npc.x, INTERIOR_ORIGIN_Y, npc.z, npc.floor ?? 0);
+          if (npc.knockedOut) continue;
+          // Strictly hide nameplates for NPCs on other floors (never bleed through floors/ceilings!)
+          if ((npc.floor ?? 0) !== activeFloor) continue;
+          const state = missions.getNpcQuestMarkerState(npc.id);
+          // Never show floating nameplates over random passengers / ambient crowd patrons unless quest-relevant!
+          if (npc.hideNameplate && state === 'none') continue;
+          const wp = interiorLocalToWorld(activeInterior, npc.x, INTERIOR_ORIGIN_Y, npc.z, activeFloor);
           const d = distXZ(playerWorldX, playerWorldZ, wp.x, wp.z);
           if (d > 14) continue;
-          const state = missions.getNpcQuestMarkerState(npc.id);
           const accent =
             state === 'available' || state === 'turn_in'
               ? '#ffcf5c'

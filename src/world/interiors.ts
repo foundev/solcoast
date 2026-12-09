@@ -21,6 +21,7 @@ import {
   type HumanRigController,
 } from '../entities/humanRig';
 import { AIRPORT_TERMINAL_CONFIG } from './airportTerminalInterior';
+import { applyLuggagePalette, createVariedLuggageMesh } from './luggageVariety';
 import type { FootMoveInput, PlayerState } from '../entities/player';
 import type {
   ClonedPerson,
@@ -165,6 +166,8 @@ export interface InteriorNpcDef {
   queueLoop?: boolean;
   /** When true, attaches a rolling carry-on suitcase trailing beside the NPC! */
   carryLuggage?: boolean;
+  /** When true, suppresses floating overhead nameplate (for random passengers / ambient crowd patrons) */
+  hideNameplate?: boolean;
   hp?: number;
   maxHp?: number;
   knockedOut?: boolean;
@@ -916,6 +919,18 @@ const PROP_FOOTPRINTS: Partial<Record<InteriorPropKind, [number, number]>> = {
   airport_charging_station: [2.25, 1.15],
   airport_trash_recycling: [1.46, 0.56],
   airport_rolling_suitcase: [0.46, 0.28],
+  luggage_hardshell_ribbed: [0.44, 0.26],
+  luggage_hardshell_checked: [0.52, 0.32],
+  luggage_softside_carryon: [0.42, 0.28],
+  luggage_softside_checked: [0.50, 0.32],
+  luggage_duffel_wheeled: [0.40, 0.30],
+  luggage_weekender_duffel: [0.56, 0.34],
+  luggage_trunk_vintage: [0.44, 0.38],
+  luggage_pilot_case: [0.50, 0.28],
+  luggage_backpack_roller: [0.40, 0.28],
+  luggage_garment_roller: [0.56, 0.22],
+  luggage_stacked_set: [0.44, 0.28],
+  luggage_compact_dome: [0.42, 0.28],
 };
 
 function buildPropColliders(props: InteriorPropPlacement[]): InteriorPropObb[] {
@@ -8904,20 +8919,21 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
           instance.rotation.y = p.rotY ?? 0;
           const sc = p.scale ?? 1.0;
           instance.scale.setScalar(sc);
+          if (p.kind.startsWith('luggage_') || p.kind === 'airport_rolling_suitcase') {
+            applyLuggagePalette(instance, Math.abs(Math.round(p.x * 11 + p.z * 17)));
+          }
           floorGroup.add(instance);
         }
 
-        // Attach rolling carry-on suitcases beside traveling / queuing / boarding airport NPCs!
-        const suitcaseSrc = propsMap.get('airport_rolling_suitcase');
-        if (suitcaseSrc) {
-          for (const handle of venue.npcs) {
-            if (!handle.def.carryLuggage) continue;
-            const bag = suitcaseSrc.clone(true);
-            bag.position.set(0.38, 0, -0.22);
-            bag.rotation.y = Math.PI * 0.5;
-            bag.scale.setScalar(0.95);
-            handle.root.add(bag);
-          }
+        // Attach realistic varied rolling luggage (11 distinct 3D silhouettes × 24 real-world palettes) beside travelers!
+        for (let ni = 0; ni < venue.npcs.length; ni++) {
+          const handle = venue.npcs[ni];
+          if (!handle.def.carryLuggage) continue;
+          const bag = createVariedLuggageMesh(propsMap, `${handle.def.id}:${ni}`, true);
+          if (!bag) continue;
+          bag.position.set(0.40, 0, -0.22);
+          bag.rotation.y = Math.PI * 0.5;
+          handle.root.add(bag);
         }
       }
 

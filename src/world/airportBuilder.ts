@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { CarModelKind, ClonedPerson, InteriorPropKind, NpcUniformKind } from './assets';
 import { createHumanRigController, type HumanRigController } from '../entities/humanRig';
 import { AIRFIELD_BOUNDS, AIRFIELD_LAYOUT } from './cityData';
+import { createVariedLuggageMesh } from './luggageVariety';
 
 export const AIRPORT_LANDMARK_BUILDING_IDS = new Set([
   'airfield-atc-tower',
@@ -1049,7 +1050,7 @@ export function buildAirportScene(
   const activityRoot = new THREE.Group();
   root.add(activityRoot);
   let ambientAirliner: THREE.Group | null = null;
-  let suitcaseTemplate: THREE.Group | null = null;
+  let loadedPropsMap: Map<InteriorPropKind, THREE.Group> | null = null;
   let luggageCartTemplate: THREE.Group | null = null;
 
   interface CurbDropoffUnit {
@@ -1086,7 +1087,7 @@ export function buildAirportScene(
   let lastAnimElapsed = -1;
 
   const attachProps = (propsMap: Map<InteriorPropKind, THREE.Group>) => {
-    suitcaseTemplate = propsMap.get('airport_rolling_suitcase') ?? null;
+    loadedPropsMap = propsMap;
     luggageCartTemplate = propsMap.get('hotel_luggage_cart') ?? null;
 
     const placeModel = (
@@ -1192,12 +1193,13 @@ export function buildAirportScene(
     cloneCar: (kind: CarModelKind) => THREE.Group | null,
     clonePedestrian: (variantIndex?: number, uniform?: NpcUniformKind) => ClonedPerson | null,
   ) => {
-    const addSuitcaseToPerson = (personRoot: THREE.Group) => {
-      if (!suitcaseTemplate) return;
-      const bag = suitcaseTemplate.clone(true);
-      bag.position.set(0.38, 0, -0.22);
+    let luggageSeq = 1;
+    const addSuitcaseToPerson = (personRoot: THREE.Group, seedKey: string) => {
+      if (!loadedPropsMap) return;
+      const bag = createVariedLuggageMesh(loadedPropsMap, `${seedKey}:${luggageSeq++}`, true);
+      if (!bag) return;
+      bag.position.set(0.40, 0, -0.22);
       bag.rotation.y = Math.PI * 0.5;
-      bag.scale.setScalar(0.95);
       personRoot.add(bag);
     };
 
@@ -1242,7 +1244,7 @@ export function buildAirportScene(
       if (clonedPed) {
         passenger = new THREE.Group();
         passenger.add(clonedPed.scene);
-        addSuitcaseToPerson(passenger);
+        addSuitcaseToPerson(passenger, `curb-dropoff-${i}`);
         passengerRig = createHumanRigController(clonedPed.scene, clonedPed.animations);
         passengerRig.update(0.016, 2.2, false, true, i * 0.7);
         activityRoot.add(passenger);
@@ -1292,7 +1294,7 @@ export function buildAirportScene(
       if (!clonedPed) continue;
       const pRoot = new THREE.Group();
       pRoot.add(clonedPed.scene);
-      if (!wsSpec.uniform) addSuitcaseToPerson(pRoot);
+      if (!wsSpec.uniform) addSuitcaseToPerson(pRoot, `curb-walker-${i}`);
       const rig = createHumanRigController(clonedPed.scene, clonedPed.animations);
       rig.update(0.016, 2.2, false, true, i * 0.9);
       activityRoot.add(pRoot);
@@ -1315,7 +1317,7 @@ export function buildAirportScene(
         if (!clonedPed) continue;
         const pRoot = new THREE.Group();
         pRoot.add(clonedPed.scene);
-        addSuitcaseToPerson(pRoot);
+        addSuitcaseToPerson(pRoot, `jetbridge-${gate.gateLabel}-${bi}`);
         const rig = createHumanRigController(clonedPed.scene, clonedPed.animations);
         rig.update(0.016, 2.1, false, true, (gi * 4 + bi) * 0.65);
         activityRoot.add(pRoot);

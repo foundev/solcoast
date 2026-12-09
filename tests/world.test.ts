@@ -785,6 +785,13 @@ describe('Sol Coast World Blueprint', () => {
     expect(terminal!.props.some((p) => p.kind === 'airport_foodcourt_table')).toBe(true);
     expect(terminal!.npcs.some((n) => n.carryLuggage)).toBe(true);
     expect(terminal!.npcs.some((n) => n.queueLoop)).toBe(true);
+    // Random airport passengers must suppress floating nameplates (only uniformed staff show nameplates!)
+    const passengers = terminal!.npcs.filter((n) => !n.uniform);
+    expect(passengers.length).toBeGreaterThanOrEqual(25);
+    expect(passengers.every((n) => n.hideNameplate === true)).toBe(true);
+    const staff = terminal!.npcs.filter((n) => Boolean(n.uniform));
+    expect(staff.length).toBeGreaterThanOrEqual(15);
+    expect(staff.every((n) => !n.hideNameplate)).toBe(true);
     expect(AIRFIELD_LAYOUT.commercialGates.length).toBe(3);
   });
 });

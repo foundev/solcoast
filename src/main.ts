@@ -1803,6 +1803,7 @@ async function bootstrap(): Promise<void> {
         missions,
         activeInterior,
         true,
+        activeInterior ? getFloorFromPlayerY(player.y, activeInterior) : 0,
       );
       renderFrame(lastNightFactor, 0);
       lastDrawCalls = renderer.info.render.calls;
@@ -2255,7 +2256,7 @@ async function bootstrap(): Promise<void> {
         playerMesh.root.position.set(pWorld.x, pWorld.y, pWorld.z);
         playerMesh.root.rotation.y = pWorld.rotY - player.yaw;
         cameraCtrl.update(camera, dt, player, null, activeInterior);
-        missionNpcRenderer.update(dt, elapsed, camera, pWorld.x, pWorld.z, missions, activeInterior, false);
+        missionNpcRenderer.update(dt, elapsed, camera, pWorld.x, pWorld.z, missions, activeInterior, false, updatedFloor);
         sound.updateDriving(false, 0, 0, 0, false);
 
         const outdoorDistrict = getDistrictAt(activeInterior.entranceX, activeInterior.entranceZ);

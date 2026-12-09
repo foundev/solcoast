@@ -152,7 +152,19 @@ export type InteriorPropKind =
   | 'airport_atm_kiosk'
   | 'airport_charging_station'
   | 'airport_trash_recycling'
-  | 'airport_rolling_suitcase';
+  | 'airport_rolling_suitcase'
+  | 'luggage_hardshell_ribbed'
+  | 'luggage_hardshell_checked'
+  | 'luggage_softside_carryon'
+  | 'luggage_softside_checked'
+  | 'luggage_duffel_wheeled'
+  | 'luggage_weekender_duffel'
+  | 'luggage_trunk_vintage'
+  | 'luggage_pilot_case'
+  | 'luggage_backpack_roller'
+  | 'luggage_garment_roller'
+  | 'luggage_stacked_set'
+  | 'luggage_compact_dome';
 
 export type NpcUniformKind =
   | 'concierge'
@@ -349,6 +361,18 @@ export const INTERIOR_PROP_KINDS: InteriorPropKind[] = [
   'airport_charging_station',
   'airport_trash_recycling',
   'airport_rolling_suitcase',
+  'luggage_hardshell_ribbed',
+  'luggage_hardshell_checked',
+  'luggage_softside_carryon',
+  'luggage_softside_checked',
+  'luggage_duffel_wheeled',
+  'luggage_weekender_duffel',
+  'luggage_trunk_vintage',
+  'luggage_pilot_case',
+  'luggage_backpack_roller',
+  'luggage_garment_roller',
+  'luggage_stacked_set',
+  'luggage_compact_dome',
 ];
 
 export interface LoadedPbrTextures {
