@@ -21,6 +21,7 @@ import {
   type HumanRigController,
 } from '../entities/humanRig';
 import { AIRPORT_TERMINAL_CONFIG } from './airportTerminalInterior';
+import { createBaggageClaimSystem, type BaggageClaimSystem } from './baggageClaimSystem';
 import { applyLuggagePalette, createVariedLuggageMesh } from './luggageVariety';
 import type { FootMoveInput, PlayerState } from '../entities/player';
 import type {
@@ -6601,6 +6602,7 @@ interface BuiltVenue {
   danceFloorMat?: THREE.MeshStandardMaterial;
   lasers?: THREE.Mesh[];
   monolithMats?: THREE.MeshStandardMaterial[];
+  baggageClaim?: BaggageClaimSystem;
   exitRing: THREE.Mesh;
   elevatorRings: THREE.Mesh[];
 }
@@ -8163,6 +8165,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
   let danceFloorMat: THREE.MeshStandardMaterial | undefined;
   let lasers: THREE.Mesh[] | undefined;
   let monolithMats: THREE.MeshStandardMaterial[] | undefined;
+  let baggageClaim: BaggageClaimSystem | undefined;
 
   const goldMat = getStdMat(0xe6b958, 0.22, 0.85);
   const darkWoodMat = getStdMat(0x422619, 0.42, 0.12);
@@ -8294,6 +8297,27 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
       strip.rotation.x = Math.PI * 0.5;
       strip.position.set(lx, ly, lz);
       staticArch.add(strip);
+    }
+
+    // Live Functioning Baggage Claim System (animated moving conveyor belts, 24 varied suitcases
+    // emerging through vinyl curtains from the airside feed tunnel + 4 travelers pulling bags off!)
+    baggageClaim = createBaggageClaimSystem();
+    group.add(baggageClaim.group);
+
+    // Crisp illuminated dual-sided Carousel Flight Display overlays on Carousel 1 & Carousel 2 monitors!
+    for (const [cx, title, sub] of [
+      [25.0, 'CAROUSEL 1 · SC-101', 'LONDON HEATHROW · BAGS ON BELT'],
+      [45.0, 'CAROUSEL 2 · SC-302', 'MADRID BARAJAS · BAGS ON BELT'],
+    ] as const) {
+      const cTex = createSignTexture(title, sub, '#0b1e36', '#ffffff', '#2cf3ff');
+      const cMat = new THREE.MeshBasicMaterial({ map: cTex });
+      const faceE = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 0.48), cMat);
+      faceE.position.set(cx + 0.11, 2.86, -17.5);
+      faceE.rotation.y = Math.PI * 0.5;
+      const faceW = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 0.48), cMat);
+      faceW.position.set(cx - 0.11, 2.86, -17.5);
+      faceW.rotation.y = -Math.PI * 0.5;
+      staticArch.add(faceE, faceW);
     }
 
     // Architectural brushed-steel airport concourse columns on Floor 0 & Floor 1 (cleanly away from walkways)
@@ -8808,6 +8832,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     danceFloorMat,
     lasers,
     monolithMats,
+    baggageClaim,
     exitRing,
     elevatorRings,
   };
@@ -8897,6 +8922,7 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
           rig.mixer.setTime((i * 0.85) % 2.0);
           handle.rig = rig;
         }
+        venue.baggageClaim?.attachNpcs(clonePedestrian);
       }
     },
 
@@ -8935,6 +8961,7 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
           bag.rotation.y = Math.PI * 0.5;
           handle.root.add(bag);
         }
+        venue.baggageClaim?.attachProps(propsMap);
       }
 
       // Also mount outdoor sidewalk storefront props (potted palms & café chalkboard!)
@@ -9075,6 +9102,7 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
             venue.fountainEffects[i].group.visible =
               gfxFountainsEnabled && (isActive ? venue.fountainFloors[i] === activeFloor : !outdoorGroundFloorOnly || venue.fountainFloors[i] === 0);
           }
+          venue.baggageClaim?.update(elapsed, dt, !isActive || activeFloor === 0);
         } else {
           for (let i = 0; i < venue.npcs.length; i++) {
             venue.npcs[i].root.visible = false;
@@ -9082,6 +9110,7 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
           for (let i = 0; i < venue.fountainEffects.length; i++) {
             venue.fountainEffects[i].group.visible = false;
           }
+          venue.baggageClaim?.update(elapsed, dt, false);
         }
 
         if (activeId === null && gfxWindowPeek !== 'inside-only' && distSq < closestOutdoorDist * closestOutdoorDist) {

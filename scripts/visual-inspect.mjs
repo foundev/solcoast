@@ -112,8 +112,8 @@ const SHOTS = [
   },
   {
     name: '15_terminal_1f_baggage_claim.png',
-    label: 'INSIDE Terminal 1F — North Baggage Claim Hall & Dual Oval Suitcase Carousels',
-    view: [-811.5, 2.8, -492.0, -818.5, 1.3, -514.0, 15.8],
+    label: 'INSIDE Terminal 1F — Functioning Baggage Claim Carousels, Feed Tunnels, Live Bags & Claimers',
+    view: [-811.8, 2.9, -490.0, -823.5, 1.35, -514.0, 15.8],
     interiorId: 'airport-terminal',
     interiorFloor: 0,
   },

@@ -1155,6 +1155,38 @@ export function buildAirportScene(
       placeModel(gse.kind, gse.x, Y + 0.03, gse.z, gse.yaw, 1.0, true);
     }
 
+    // 4b. Airside Baggage Make-Up Bay: Tarmac Baggage Tugs & Loaded Carts feeding Carousels 1 & 2 outside the West Wall!
+    // Directly behind Baggage Claim's two stainless baggage tunnels (local x=25 -> worldZ=-505, local x=45 -> worldZ=-525, wall X=-830)!
+    for (const [bi, bz] of [
+      [1, -505.0],
+      [2, -525.0],
+    ] as const) {
+      placeModel('aviation_pushback_tug', -834.8, Y + 0.03, bz, Math.PI * 0.5, 0.82, true);
+      // Loaded tarmac baggage-cart platform stacked with varied real-life suitcases right at the infeed bay!
+      const cartDeck = new THREE.Mesh(
+        new THREE.BoxGeometry(2.6, 0.42, 1.5),
+        new THREE.MeshStandardMaterial({ color: 0x38424d, roughness: 0.55, metalness: 0.6 }),
+      );
+      cartDeck.position.set(-832.2, Y + 0.34, bz);
+      gltfRoot.add(cartDeck);
+      for (let li = 0; li < 4; li++) {
+        const bag = createVariedLuggageMesh(propsMap, `tarmac-dolly-${bi}-${li}`, false);
+        if (!bag) continue;
+        bag.position.set(-833.0 + (li % 2) * 0.85, Y + 0.56, bz - 0.32 + Math.floor(li / 2) * 0.64);
+        bag.rotation.y = (li * 0.4) - 0.3;
+        gltfRoot.add(bag);
+      }
+      // Illuminated Airside Baggage Infeed Door Frame on the exterior of the West Wall (-830.35)
+      const infeedTex = createAirfieldSignTexture(`BAGGAGE INFEED ${bi}`, '#141c28', '#ffffff', '#f2c138', 'ARRIVALS CAROUSEL BELT', 256, 80);
+      const infeedSign = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.6, 0.72),
+        new THREE.MeshBasicMaterial({ map: infeedTex }),
+      );
+      infeedSign.rotation.y = -Math.PI * 0.5;
+      infeedSign.position.set(-830.38, Y + 3.15, bz);
+      gltfRoot.add(infeedSign);
+    }
+
     // 5. Outdoor Departures Curbside Luggage Carts & Rolling Suitcases under the canopy!
     if (luggageCartTemplate) {
       for (const [cx, cz, ry] of [

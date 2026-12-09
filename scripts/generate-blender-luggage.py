@@ -317,56 +317,123 @@ def build_12_compact_dome():
     ground_and_export("luggage_compact_dome.glb")
 
 
-# 13. Upgrade airport_baggage_carousel.glb with 10 Realistic Varied Luggage Pieces (Mixed Shapes & Colors!)
+# 13. Photorealistic Modern International Airport Inclined-Pallet Baggage Claim Carousel
+#     - ZERO baked static bags (all bags are live, individually varied 3D suitcases animated at runtime!)
+#     - Sleek brushed-stainless oval chassis, LED under-lip strip, sloped black ribbed pallet track,
+#       low streamlined center island, slender dual-post overhead flight status display, amber safety beacon,
+#       AND full enclosed airside Baggage Feed Tunnel + Split Rubber Strip Curtains + Sloped Slide Chute
+#       extending cleanly to local +X = +10.45m (bolting flush into the Baggage Claim West Airside Wall!).
 def build_upgraded_baggage_carousel():
     clear_scene()
-    steel = make_mat("Carousel_Steel", (0.76, 0.80, 0.84), roughness=0.28, metallic=0.82)
-    belt = make_mat("Carousel_Belt", (0.12, 0.14, 0.18), roughness=0.78, metallic=0.12)
-    navy = make_mat("Carousel_Navy", (0.11, 0.20, 0.34), roughness=0.38, metallic=0.25)
-    glow = make_mat("Carousel_SignGlow", (0.94, 0.97, 1.0), roughness=0.2, emission=(0.94, 0.97, 1.0), emission_strength=1.2)
-    trim = make_mat("Bag_Trim", (0.09, 0.10, 0.12), roughness=0.55, metallic=0.3)
+    steel = make_mat("Carousel_Steel", (0.78, 0.82, 0.86), roughness=0.24, metallic=0.86)
+    steel_dark = make_mat("Carousel_SteelDark", (0.28, 0.32, 0.38), roughness=0.34, metallic=0.78)
+    rubber_slat = make_mat("Carousel_Slat", (0.10, 0.11, 0.13), roughness=0.80, metallic=0.14)
+    curtain_mat = make_mat("Carousel_Curtain", (0.06, 0.07, 0.09), roughness=0.68, metallic=0.05)
+    navy_anod = make_mat("Carousel_AnodNavy", (0.09, 0.15, 0.24), roughness=0.32, metallic=0.55)
+    chrome = make_mat("Carousel_Chrome", (0.88, 0.90, 0.94), roughness=0.14, metallic=0.95)
+    led_cyan = make_mat("Carousel_LED", (0.18, 0.86, 0.98), roughness=0.2, emission=(0.18, 0.86, 0.98), emission_strength=1.35)
+    screen_glow = make_mat("Carousel_Screen", (0.12, 0.24, 0.42), roughness=0.2, emission=(0.24, 0.62, 0.95), emission_strength=1.15)
+    beacon_amber = make_mat("Carousel_Beacon", (0.98, 0.68, 0.10), roughness=0.2, emission=(0.98, 0.68, 0.10), emission_strength=1.8)
+    hazard_yel = make_mat("Carousel_Hazard", (0.94, 0.74, 0.12), roughness=0.40, metallic=0.10)
 
-    # 10m × 3.8m oval sloped carousel base + conveyor belt + center baggage drop-chute tower
-    add_box("StraightBase", (0, 0, 0.26), (6.4, 3.8, 0.52), steel, bevel=0.04)
-    add_box("StraightBelt", (0, 0, 0.55), (6.4, 3.55, 0.08), belt, bevel=0.02)
+    # ── A. OVAL BASE PLINTH, RECESSED LED STRIP & BRUSHED STAINLESS BUMPER RAIL ──
+    # Straight span X = -3.2..+3.2 (6.4m), End radius R = 1.92m -> total 10.24m × 3.84m
+    # Recessed dark toe-kick plinth
+    add_box("KickStraight", (0, 0, 0.08), (6.4, 3.52, 0.16), steel_dark, bevel=0.015)
     for sx in (-3.2, 3.2):
-        add_cyl(f"EndBase_{sx}", (sx, 0, 0.26), 1.9, 0.52, steel, verts=22)
-        add_cyl(f"EndBelt_{sx}", (sx, 0, 0.55), 1.78, 0.08, belt, verts=22)
-    # Inner stainless island + baggage chute hood + overhead carousel number display
-    add_box("IslandBase", (0, 0, 0.72), (5.6, 1.55, 0.34), steel, bevel=0.03)
-    for sx in (-2.8, 2.8):
-        add_cyl(f"IslandEnd_{sx}", (sx, 0, 0.72), 0.78, 0.34, steel, verts=16)
-    add_box("ChuteTower", (0, 0, 1.48), (2.2, 1.45, 1.32), navy, bevel=0.04)
-    add_cyl("SignPost", (0, 0, 2.48), 0.16, 0.78, steel, verts=12)
-    add_box("OverheadSign", (0, 0, 2.95), (2.8, 0.44, 0.44), navy, bevel=0.02)
-    add_box("SignFaceF", (0, -0.225, 2.95), (2.5, 0.02, 0.30), glow, bevel=0.003)
-    add_box("SignFaceB", (0, 0.225, 2.95), (2.5, 0.02, 0.30), glow, bevel=0.003)
+        add_cyl(f"KickEnd_{sx}", (sx, 0, 0.08), 1.76, 0.16, steel_dark, verts=28)
 
-    # 12 Realistic Varied Suitcases, Duffels, Trunks & Checked Bags riding around the belt!
-    real_bag_specs = [
-        # (x, y, rotZ, kind, dim, color)
-        (-3.6, -1.20, 0.45, "hardshell", (0.76, 0.50, 0.30), (0.11, 0.12, 0.14)),   # Matte Black Checked
-        (-1.8, -1.32, 0.08, "duffel",    (0.68, 0.34, 0.32), (0.24, 0.31, 0.21)),   # Olive Drab Duffel
-        ( 0.4, -1.30, -0.12,"hardshell", (0.64, 0.44, 0.26), (0.76, 0.79, 0.82)),   # Rimowa Silver
-        ( 2.4, -1.28, 0.18, "trunk",     (0.72, 0.44, 0.36), (0.48, 0.14, 0.18)),   # Burgundy Trunk
-        ( 4.1, -0.55, 1.15, "softside",  (0.68, 0.46, 0.28), (0.12, 0.20, 0.34)),   # Midnight Navy Softside
-        ( 4.0,  0.75, 2.15, "hardshell", (0.58, 0.40, 0.24), (0.78, 0.62, 0.44)),   # Camel Tan Carry-On
-        ( 2.2,  1.32, 3.02, "duffel",    (0.64, 0.32, 0.30), (0.34, 0.22, 0.14)),   # Espresso Leather Weekender
-        ( 0.2,  1.30, 3.22, "hardshell", (0.78, 0.52, 0.30), (0.20, 0.23, 0.27)),   # Charcoal Graphite Large
-        (-1.9,  1.32, 2.95, "hardshell", (0.62, 0.42, 0.25), (0.14, 0.42, 0.48)),   # Deep Coastal Teal
-        (-3.9,  0.85, 4.15, "softside",  (0.70, 0.46, 0.28), (0.68, 0.32, 0.18)),   # Terracotta Rust
-        (-4.3, -0.15, 4.85, "hardshell", (0.56, 0.38, 0.24), (0.88, 0.85, 0.78)),   # Warm Ivory Cream
-        ( 1.3, -1.25, 0.30, "hardshell", (0.54, 0.36, 0.22), (0.76, 0.46, 0.48)),   # Dusty Rose Carry-On
-    ]
-    for idx, (bx, by, brz, bkind, (bw, bd, bh), col) in enumerate(real_bag_specs):
-        mat = make_mat(f"CarouselBag_{idx}", col, roughness=0.65 if bkind in ("duffel", "softside") else 0.30, metallic=0.45 if idx == 2 else 0.08)
-        z_center = 0.60 + bh * 0.5
-        if bkind == "duffel":
-            add_cyl(f"CBag_{idx}", (bx, by, z_center), bh * 0.48, bw, mat, rot=(0, math.pi * 0.5, brz), verts=12)
-        else:
-            add_box(f"CBag_{idx}", (bx, by, z_center), (bw, bd, bh), mat, rot=(0, 0, brz), bevel=0.03)
-            # Subtle strap/handle detail
-            add_box(f"CStrap_{idx}", (bx, by, z_center), (bw * 0.16, bd + 0.02, bh + 0.015), trim, rot=(0, 0, brz), bevel=0.005)
+    # Glowing subtle cyan LED under-glow accent band around toe-kick
+    add_box("LedStraight", (0, 0, 0.175), (6.4, 3.60, 0.03), led_cyan, bevel=0.005)
+    for sx in (-3.2, 3.2):
+        add_cyl(f"LedEnd_{sx}", (sx, 0, 0.175), 1.80, 0.03, led_cyan, verts=28)
+
+    # Brushed stainless-steel sloped outer skirt + chrome baggage bumper lip (y: 0.19..0.46)
+    add_box("SkirtStraight", (0, 0, 0.32), (6.4, 3.80, 0.26), steel, bevel=0.035)
+    for sx in (-3.2, 3.2):
+        add_cyl(f"SkirtEnd_{sx}", (sx, 0, 0.32), 1.90, 0.26, steel, verts=32)
+
+    # Polished chrome rub-rail guarding the outer lip
+    for sy in (-1.92, 1.92):
+        add_cyl(f"BumperRail_{sy}", (0, sy, 0.43), 0.036, 6.4, chrome, rot=(0, math.pi * 0.5, 0), verts=10)
+
+    # ── B. INCLINED BLACK SLATTED CONVEYOR TRACK BED (y: 0.45..0.56) ──────────
+    add_box("TrackStraight", (0, 0, 0.50), (6.4, 3.66, 0.10), rubber_slat, bevel=0.02)
+    for sx in (-3.2, 3.2):
+        add_cyl(f"TrackEnd_{sx}", (sx, 0, 0.50), 1.83, 0.10, rubber_slat, verts=32)
+
+    # Sculpted raised ribbed conveyor pallet divider cleats all the way around the oval!
+    for ix in range(-10, 11):
+        cx = ix * 0.30
+        for sy in (-1.36, 1.36):
+            add_box(f"SlatS_{ix}_{sy}", (cx, sy, 0.56), (0.045, 0.94, 0.024), steel_dark, bevel=0.004)
+    for side_x in (-3.2, 3.2):
+        for step in range(9):
+            ang = (-math.pi * 0.5 + (step + 0.5) * (math.pi / 9.0)) if side_x > 0 else (math.pi * 0.5 + (step + 0.5) * (math.pi / 9.0))
+            rx = side_x + math.cos(ang) * 1.36
+            ry = math.sin(ang) * 1.36
+            add_box(f"SlatC_{side_x}_{step}", (rx, ry, 0.56), (0.92, 0.045, 0.024), steel_dark, rot=(0, 0, ang), bevel=0.004)
+
+    # ── C. SLEEK LOW STREAMLINED STAINLESS CENTER ISLAND & INNER SHROUD ──────
+    # Low brushed-stainless sloped dome shroud (smooth modern airport look — NO clunky giant blue box!)
+    add_box("InnerShroudS", (0, 0, 0.65), (6.1, 1.66, 0.24), steel, bevel=0.05)
+    for sx in (-3.05, 3.05):
+        add_cyl(f"InnerShroudE_{sx}", (sx, 0, 0.65), 0.83, 0.24, steel, verts=24)
+    # Dark slate recessed center cap deck with brushed chrome trim ring
+    add_box("InnerDeckS", (0, 0, 0.78), (5.8, 1.36, 0.04), steel_dark, bevel=0.015)
+    for sx in (-2.9, 2.9):
+        add_cyl(f"InnerDeckE_{sx}", (sx, 0, 0.78), 0.68, 0.04, steel_dark, verts=20)
+    # Slim stainless safety guard rail along center island
+    for sx in (-2.6, 0.0, 2.6):
+        add_cyl(f"CenterPost_{sx}", (sx, 0, 0.96), 0.032, 0.34, chrome, verts=10)
+    add_cyl("CenterRailTop", (0, 0, 1.12), 0.026, 5.4, chrome, rot=(0, math.pi * 0.5, 0), verts=10)
+
+    # ── D. SLENDER DUAL-POST OVERHEAD FLIGHT DISPLAY & AMBER WARNING BEACON ──
+    for px in (-1.15, 1.15):
+        add_cyl(f"DispMast_{px}", (px, 0, 1.82), 0.052, 2.08, chrome, verts=12)
+        add_cyl(f"DispFoot_{px}", (px, 0, 0.82), 0.11, 0.06, steel_dark, verts=12)
+    # Ultra-slim anodized dual-sided flight status display monitor housing
+    add_box("DispFrame", (0, 0, 2.86), (2.78, 0.18, 0.66), navy_anod, bevel=0.02)
+    add_box("DispScreenF", (0, -0.095, 2.86), (2.56, 0.018, 0.50), screen_glow, bevel=0.004)
+    add_box("DispScreenB", (0,  0.095, 2.86), (2.56, 0.018, 0.50), screen_glow, bevel=0.004)
+    # Amber carousel startup/running safety beacon perched atop north-west mast
+    add_cyl("BeaconBase", (1.15, 0, 3.22), 0.075, 0.08, steel_dark, verts=12)
+    add_cyl("BeaconLens", (1.15, 0, 3.33), 0.068, 0.15, beacon_amber, verts=14)
+
+    # ── E. REAL BACK-OF-HOUSE BAGGAGE INFEED TUNNEL, STRIP CURTAINS & SLIDE CHUTE ──
+    # Extends along +X from X = +10.45m (flush into the West Airside Tarmac Wall!) down to X = +3.35m on the oval belt!
+    # 1. Wall-mounted stainless baggage handling portal frame bolted flush at X = +10.40m
+    add_box("WallCollar", (10.38, 0, 2.02), (0.28, 2.30, 1.66), steel_dark, bevel=0.03)
+    add_box("WallHazardTop", (10.22, 0, 2.74), (0.06, 2.10, 0.14), hazard_yel, bevel=0.01)
+    add_box("WallRecess", (10.30, 0, 1.98), (0.22, 1.80, 1.24), curtain_mat, bevel=0.01)
+
+    # 2. Enclosed brushed-stainless inclined infeed conveyor hood (X = +10.3 -> +5.25, sloping DOWNWARD from wall!)
+    # Note: In Blender right-handed coords, negative Y rotation lifts +X (wall) and lowers -X (carousel mouth)!
+    tilt_rad = math.radians(-5.2)
+    add_box("TunnelBed", (7.80, 0, 1.46), (5.30, 1.66, 0.14), rubber_slat, rot=(0, tilt_rad, 0), bevel=0.015)
+    add_box("TunnelRoof", (7.80, 0, 2.54), (5.35, 1.84, 0.12), steel, rot=(0, tilt_rad, 0), bevel=0.025)
+    for sy in (-0.86, 0.86):
+        add_box(f"TunnelWall_{sy}", (7.80, sy, 2.00), (5.32, 0.10, 1.06), steel, rot=(0, tilt_rad, 0), bevel=0.015)
+        add_box(f"TunnelTrim_{sy}", (7.80, sy * 1.06, 2.00), (5.26, 0.03, 0.16), navy_anod, rot=(0, tilt_rad, 0), bevel=0.006)
+    # Structural brushed-steel support legs anchoring the elevated baggage tunnel solidly to the floor!
+    for lx in (5.9, 8.9):
+        for ly in (-0.76, 0.76):
+            leg_h = 1.26 if lx < 7.5 else 1.54
+            add_cyl(f"TunnelLeg_{lx}_{ly}", (lx, ly, leg_h * 0.5), 0.065, leg_h, steel_dark, verts=10)
+            add_box(f"TunnelFoot_{lx}_{ly}", (lx, ly, 0.03), (0.22, 0.22, 0.06), steel_dark, bevel=0.008)
+
+    # 3. Hanging split black heavy-duty vinyl strip curtains at the tunnel exit mouth (X = +5.20m)!
+    for si in range(7):
+        cy = -0.66 + si * 0.22
+        add_box(f"CurtainStrip_{si}", (5.20, cy, 1.76), (0.028, 0.19, 0.92), curtain_mat, bevel=0.004)
+    add_box("MouthHazard", (5.20, 0, 2.26), (0.14, 1.84, 0.10), hazard_yel, bevel=0.01)
+
+    # 4. Angled Brushed-Stainless Baggage Slide Chute (X = +5.25 -> +3.05, sloping smoothly DOWNWARD y: 1.24 -> 0.56 onto belt!)
+    chute_tilt = math.radians(-17.5)
+    add_box("ChuteSlide", (4.15, 0, 0.90), (2.42, 1.54, 0.08), chrome, rot=(0, chute_tilt, 0), bevel=0.015)
+    for sy in (-0.78, 0.78):
+        add_box(f"ChuteGuard_{sy}", (4.15, sy, 1.08), (2.38, 0.07, 0.34), steel, rot=(0, chute_tilt, 0), bevel=0.012)
+        add_cyl(f"ChuteRail_{sy}", (4.15, sy, 1.26), 0.025, 2.34, chrome, rot=(0, math.pi * 0.5 + chute_tilt, 0), verts=8)
 
     ground_and_export("airport_baggage_carousel.glb")
 
