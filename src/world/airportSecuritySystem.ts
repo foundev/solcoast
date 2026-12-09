@@ -378,6 +378,8 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
   // Realistic human mixes: attentive flyers, impatient commuters right behind phone-glued scrollers,
   // moms pushing baby strollers, and kids staying right beside their parent!
   const buildTsaQueueRoster = (baseSeed: number): QueueAgentConfig[] => {
+    // Halved line length (8 primary travelers + 3 kids, down from 16 + 5): same
+    // front-to-back behaviour mix over a shorter serpentine.
     const behaviors: QueueBehaviorKind[] = [
       'attentive',
       'impatient',
@@ -386,31 +388,22 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
       'family_stroller',  // Mom pushing baby stroller!
       'calm',
       'phone_glued',      // Second phone-glued scroller further back!
-      'impatient',        // Annoyed behind 2nd phone scroller!
       'attentive',
-      'calm',
-      'family_stroller',  // Second Mom with baby stroller!
-      'phone_glued',      // Third phone scroller near back row!
-      'attentive',
-      'impatient',
-      'calm',
-      'phone_glued',      // Fourth phone scroller entering line!
     ];
     const cfgs: QueueAgentConfig[] = behaviors.map((behavior, idx) => ({
       id: idx,
       behavior,
       seed: baseSeed + idx * 19,
     }));
-    // Add 5 kids of varied ages (toddlers, young boys/girls, preteens) traveling with parents & families!
+    // 3 kids of varied ages traveling with parents & families!
     cfgs.push({ id: 100, behavior: 'kid', parentId: 1, lateralOffset: 0.34, seed: baseSeed + 501 });
     cfgs.push({ id: 101, behavior: 'kid', parentId: 4, lateralOffset: 0.36, seed: baseSeed + 502 });
-    cfgs.push({ id: 102, behavior: 'kid', parentId: 8, lateralOffset: -0.34, seed: baseSeed + 503 });
-    cfgs.push({ id: 103, behavior: 'kid', parentId: 10, lateralOffset: -0.36, seed: baseSeed + 504 });
-    cfgs.push({ id: 104, behavior: 'kid', parentId: 14, lateralOffset: 0.35, seed: baseSeed + 505 });
+    cfgs.push({ id: 102, behavior: 'kid', parentId: 6, lateralOffset: -0.34, seed: baseSeed + 503 });
     return cfgs;
   };
 
   const buildPassportQueueRoster = (): QueueAgentConfig[] => {
+    // Halved line length (6 primary travelers + 2 kids, down from 11 + 3).
     const behaviors: QueueBehaviorKind[] = [
       'attentive',
       'calm',
@@ -418,21 +411,15 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
       'impatient',        // Stuck right behind phone-scroller!
       'family_stroller',  // Mom with baby stroller!
       'attentive',
-      'phone_glued',      // Second phone scroller!
-      'impatient',
-      'calm',
-      'attentive',
-      'phone_glued',
     ];
     const cfgs: QueueAgentConfig[] = behaviors.map((behavior, idx) => ({
       id: idx,
       behavior,
       seed: 2200 + idx * 23,
     }));
-    // 3 kids of different ages queuing with families for International Concourse B!
+    // 2 kids of different ages queuing with families for International Concourse B!
     cfgs.push({ id: 200, behavior: 'kid', parentId: 1, lateralOffset: -0.34, seed: 2501 });
     cfgs.push({ id: 201, behavior: 'kid', parentId: 4, lateralOffset: 0.34, seed: 2502 });
-    cfgs.push({ id: 202, behavior: 'kid', parentId: 8, lateralOffset: 0.32, seed: 2503 });
     return cfgs;
   };
 
