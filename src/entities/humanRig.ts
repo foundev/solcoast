@@ -1748,3 +1748,82 @@ export function applyPoliceStopPose(avatarRoot: THREE.Object3D, weight = 1.0): v
     aimBoneInAvatarSpace(_lugRefQ, lFore, lHand, _lugDir.set(0.62, -0.58, -0.52), weight * 0.85);
   }
 }
+
+/**
+ * Oblivious smartphone-scroller in a queue:
+ *  - Glued to screen (`startledLookUp ~ 0`): head pitched sharply down, left hand holding glowing phone
+ *    at chest height, right hand occasionally tapping/scrolling the screen (unless pulling luggage).
+ *  - Startled catch-up (`startledLookUp -> 1`): head snaps up looking ahead, lowering phone slightly!
+ */
+export function applyPhoneDistractedPose(
+  avatarRoot: THREE.Object3D,
+  elapsed: number,
+  startledLookUp: number,
+  isWalking: boolean,
+  rightHandBusy: boolean,
+): void {
+  const personRoot = avatarRoot.parent ?? avatarRoot;
+  const bones = getAvatarBoneCache(avatarRoot);
+  personRoot.updateMatrixWorld(true);
+  personRoot.getWorldQuaternion(_lugRefQ);
+
+  const { spine2, neck, head, lArm, lFore, lHand, rArm, rFore, rHand } = bones;
+  const lookUp = clamp(startledLookUp, 0, 1);
+  const tap = Math.sin(elapsed * 5.2) * 0.04;
+
+  if (spine2 && neck) {
+    aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(0, 0.94 + lookUp * 0.05, -0.20 + lookUp * 0.14), 0.55);
+  }
+  if (neck && head) {
+    // Deep downward stare at phone screen -> snaps upright sharply when realizing the line moved!
+    const headY = 0.58 + lookUp * 0.39;
+    const headZ = -0.81 + lookUp * 0.72;
+    aimBoneInAvatarSpace(_lugRefQ, neck, head, _lugDir.set(Math.sin(elapsed * 0.7) * 0.05, headY, headZ), 0.88);
+  }
+  if (lArm && lFore && lHand) {
+    const raise = 1 - lookUp * 0.55;
+    aimBoneInAvatarSpace(_lugRefQ, lArm, lFore, _lugDir.set(-0.18, -0.56 - lookUp * 0.25, -0.78), 0.95 * raise);
+    aimBoneInAvatarSpace(_lugRefQ, lFore, lHand, _lugDir.set(0.52, 0.30 - lookUp * 0.35, -0.80), 0.95 * raise);
+  }
+  if (!rightHandBusy && !isWalking && lookUp < 0.25 && rArm && rFore && rHand) {
+    // Right hand raised near phone tapping / thumb-scrolling!
+    aimBoneInAvatarSpace(_lugRefQ, rArm, rFore, _lugDir.set(0.22, -0.62, -0.75), 0.78);
+    aimBoneInAvatarSpace(_lugRefQ, rFore, rHand, _lugDir.set(-0.62, 0.22 + tap, -0.75), 0.78);
+  }
+}
+
+/**
+ * Impatient traveler stuck right behind an oblivious phone-scroller who left a big gap:
+ * leans torso sideways to peek past them, cranes neck forward, and checks wrist watch!
+ */
+export function applyAnnoyedBehindPose(
+  avatarRoot: THREE.Object3D,
+  elapsed: number,
+  rightHandBusy: boolean,
+): void {
+  const personRoot = avatarRoot.parent ?? avatarRoot;
+  const bones = getAvatarBoneCache(avatarRoot);
+  personRoot.updateMatrixWorld(true);
+  personRoot.getWorldQuaternion(_lugRefQ);
+
+  const { spine2, neck, head, lArm, lFore, lHand, rArm, rFore, rHand } = bones;
+  const peekSide = Math.sin(elapsed * 1.15) >= 0 ? 1 : -1;
+  const leanAmt = 0.24 * Math.sin(elapsed * 1.15);
+
+  if (spine2 && neck) {
+    aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(leanAmt, 0.94, -0.18), 0.72);
+  }
+  if (neck && head) {
+    aimBoneInAvatarSpace(_lugRefQ, neck, head, _lugDir.set(peekSide * 0.34, 0.92, -0.26), 0.78);
+  }
+  if (lArm && lFore && lHand) {
+    // Check wristwatch annoyed!
+    aimBoneInAvatarSpace(_lugRefQ, lArm, lFore, _lugDir.set(-0.22, -0.58, -0.78), 0.85);
+    aimBoneInAvatarSpace(_lugRefQ, lFore, lHand, _lugDir.set(0.76, 0.34, -0.54), 0.85);
+  }
+  if (!rightHandBusy && rArm && rFore && rHand) {
+    // Hand on hip impatiently
+    aimBoneInAvatarSpace(_lugRefQ, rArm, rFore, _lugDir.set(0.56, -0.80, -0.10), 0.75);
+    aimBoneInAvatarSpace(_lugRefQ, rFore, rHand, _lugDir.set(-0.68, -0.72, -0.14), 0.75);
+  }
+}

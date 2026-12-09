@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import type { ClonedPerson, InteriorPropKind, NpcUniformKind } from './assets';
 import {
+  applyAnnoyedBehindPose,
   applyBodyScannerPose,
   applyLuggagePullPose,
   applyLuggageTransferPose,
   applyPersonMannerismPose,
+  applyPhoneDistractedPose,
   applyPoliceStopPose,
   applySecurityGesturePose,
   applyStrollerPushPose,
@@ -15,6 +17,12 @@ import {
 } from '../entities/humanRig';
 import { createVariedLuggageMesh } from './luggageVariety';
 import type { PlayerFlightTicket } from './airportSimulation';
+import {
+  buildQueuePath,
+  PedestrianQueueSim,
+  type QueueAgentConfig,
+  type QueueBehaviorKind,
+} from './queueSimulation';
 
 export interface DynamicSolidCircle {
   x: number;
@@ -166,35 +174,19 @@ interface SecurityTraveler {
   phaseOffset: number;
 }
 
-interface SerpentineQueueAgent {
-  corralSide: -1 | 1;
-  rowIdx: number; // 0 = z=12.9, 1 = z=11.1, 2 = z=9.3
+interface QueuedPersonVisual {
+  simKind: 'south_tsa' | 'north_tsa' | 'intl_passport';
+  agentIdx: number;
   root: THREE.Group;
   avatarRoot: THREE.Object3D;
   rig: HumanRigController;
   personality: PersonPersonalityProfile;
   bag: THREE.Group | null;
   stroller: THREE.Group | null;
+  phoneMesh: THREE.Group | null;
   isMomWithStroller: boolean;
   isKid: boolean;
-  baseX: number;
-  baseZ: number;
-  dirSign: 1 | -1;
   phase: number;
-}
-
-interface PassportTraveler {
-  boothIdx: number;
-  slotIdx: number;
-  root: THREE.Group;
-  avatarRoot: THREE.Object3D;
-  rig: HumanRigController;
-  personality: PersonPersonalityProfile;
-  bag: THREE.Group | null;
-  stroller: THREE.Group | null;
-  isMomWithStroller: boolean;
-  isKid: boolean;
-  phaseOffset: number;
 }
 
 interface SecurityOfficer {
@@ -336,13 +328,119 @@ function makePlaqueMesh(
 export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySystem {
   const group = new THREE.Group();
   const travelers: SecurityTraveler[] = [];
-  const queueAgents: SerpentineQueueAgent[] = [];
-  const passportTravelers: PassportTraveler[] = [];
+  const queuedVisuals: QueuedPersonVisual[] = [];
   const officers: SecurityOfficer[] = [];
   const bodyScannerFx: BodyScannerFx[] = [];
   const metalDetectorFx: MetalDetectorFx[] = [];
   const solidCircles: DynamicSolidCircle[] = [];
   let loadedPropsMap: Map<InteriorPropKind, THREE.Group> | null = null;
+
+  // ── REAL HUMAN STOP-AND-GO SERPENTINE QUEUE PHYSICS SIMULATORS ──
+  // Exact zig-zag polylines winding cleanly down every rope aisle & smoothly rounding every stanchion post!
+  const southTsaPath = buildQueuePath(
+    [
+      { x: -6.1, z: 14.8 },
+      { x: -6.1, z: 12.9 },
+      { x: -23.9, z: 12.9 },
+      { x: -23.9, z: 11.1 },
+      { x: -6.1, z: 11.1 },
+      { x: -6.1, z: 9.3 },
+      { x: -13.5, z: 9.3 },
+      { x: -13.5, z: 8.92 },
+    ],
+    0.58,
+  );
+  const northTsaPath = buildQueuePath(
+    [
+      { x: 6.1, z: 14.8 },
+      { x: 6.1, z: 12.9 },
+      { x: 23.9, z: 12.9 },
+      { x: 23.9, z: 11.1 },
+      { x: 6.1, z: 11.1 },
+      { x: 6.1, z: 9.3 },
+      { x: 13.5, z: 9.3 },
+      { x: 13.5, z: 8.92 },
+    ],
+    0.58,
+  );
+  const intlPassportPath = buildQueuePath(
+    [
+      { x: -19.4, z: -23.2 },
+      { x: -19.4, z: -25.8 },
+      { x: -32.4, z: -25.8 },
+      { x: -32.4, z: -27.9 },
+      { x: -25.1, z: -27.9 },
+      { x: -25.1, z: -29.25 },
+    ],
+    0.55,
+  );
+
+  // Realistic human mixes: attentive flyers, impatient commuters right behind phone-glued scrollers,
+  // moms pushing baby strollers, and kids staying right beside their parent!
+  const buildTsaQueueRoster = (baseSeed: number): QueueAgentConfig[] => {
+    const behaviors: QueueBehaviorKind[] = [
+      'attentive',
+      'impatient',
+      'phone_glued',      // Distracted on phone -> opens realistic gap!
+      'impatient',        // Right behind phone-scroller -> leans out & checks watch annoyed!
+      'family_stroller',  // Mom pushing baby stroller!
+      'calm',
+      'phone_glued',      // Second phone-glued scroller further back!
+      'impatient',        // Annoyed behind 2nd phone scroller!
+      'attentive',
+      'calm',
+      'family_stroller',  // Second Mom with baby stroller!
+      'phone_glued',      // Third phone scroller near back row!
+      'attentive',
+      'impatient',
+      'calm',
+      'phone_glued',      // Fourth phone scroller entering line!
+    ];
+    const cfgs: QueueAgentConfig[] = behaviors.map((behavior, idx) => ({
+      id: idx,
+      behavior,
+      seed: baseSeed + idx * 19,
+    }));
+    // Add 2 kids tethered right beside the two moms pushing baby strollers!
+    cfgs.push({ id: 100, behavior: 'kid', parentId: 4, lateralOffset: 0.36, seed: baseSeed + 501 });
+    cfgs.push({ id: 101, behavior: 'kid', parentId: 10, lateralOffset: -0.36, seed: baseSeed + 502 });
+    return cfgs;
+  };
+
+  const buildPassportQueueRoster = (): QueueAgentConfig[] => {
+    const behaviors: QueueBehaviorKind[] = [
+      'attentive',
+      'calm',
+      'phone_glued',      // Distracted on phone in Passport Control line!
+      'impatient',        // Stuck right behind phone-scroller!
+      'family_stroller',  // Mom with baby stroller!
+      'attentive',
+      'phone_glued',      // Second phone scroller!
+      'impatient',
+      'calm',
+      'attentive',
+      'phone_glued',
+    ];
+    const cfgs: QueueAgentConfig[] = behaviors.map((behavior, idx) => ({
+      id: idx,
+      behavior,
+      seed: 2200 + idx * 23,
+    }));
+    cfgs.push({ id: 200, behavior: 'kid', parentId: 4, lateralOffset: 0.34, seed: 2501 });
+    return cfgs;
+  };
+
+  const southQueueSim = new PedestrianQueueSim(southTsaPath, buildTsaQueueRoster(1100));
+  const northQueueSim = new PedestrianQueueSim(northTsaPath, buildTsaQueueRoster(1500));
+  const passportQueueSim = new PedestrianQueueSim(intlPassportPath, buildPassportQueueRoster());
+
+  // Pre-warm all 3 real queue simulations by ~16s so genuine stop-and-go compression waves &
+  // phone-distraction gaps are already happening organically the very moment you arrive on Level 2!
+  for (let w = 0; w < 320; w++) {
+    southQueueSim.step(0.05);
+    northQueueSim.step(0.05);
+    passportQueueSim.step(0.05);
+  }
 
   // ── 1. ARCHITECTURAL FROSTED-GLASS BARRIERS + RETRACTABLE ROPE STANCHION CORRALS ──
   const postMat = new THREE.MeshStandardMaterial({ color: 0xc2ccd6, roughness: 0.24, metalness: 0.86 });
@@ -588,33 +686,18 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
         tr.tray = tray;
       }
     }
-    for (let qi = 0; qi < queueAgents.length; qi++) {
-      const qa = queueAgents[qi];
-      if (qa.isMomWithStroller && !qa.stroller && strollerSrc) {
+    for (let qi = 0; qi < queuedVisuals.length; qi++) {
+      const qv = queuedVisuals[qi];
+      if (qv.isMomWithStroller && !qv.stroller && strollerSrc) {
         const st = strollerSrc.clone(true);
         st.position.set(0, 0, -0.78);
-        qa.root.add(st);
-        qa.stroller = st;
-      } else if (!qa.isMomWithStroller && !qa.isKid && !qa.bag && qi % 4 !== 3) {
-        const bag = createVariedLuggageMesh(propsMap, `tsa-queue-${qi}`, true);
+        qv.root.add(st);
+        qv.stroller = st;
+      } else if (!qv.isMomWithStroller && !qv.isKid && !qv.bag && qi % 4 !== 3) {
+        const bag = createVariedLuggageMesh(propsMap, `queue-real-${qv.simKind}-${qv.agentIdx}`, true);
         if (bag) {
-          qa.root.add(bag);
-          qa.bag = bag;
-        }
-      }
-    }
-    for (let pi = 0; pi < passportTravelers.length; pi++) {
-      const pt = passportTravelers[pi];
-      if (pt.isMomWithStroller && !pt.stroller && strollerSrc) {
-        const st = strollerSrc.clone(true);
-        st.position.set(0, 0, -0.78);
-        pt.root.add(st);
-        pt.stroller = st;
-      } else if (!pt.isMomWithStroller && !pt.isKid && !pt.bag && pi % 3 !== 2) {
-        const bag = createVariedLuggageMesh(propsMap, `intl-passport-${pi}`, true);
-        if (bag) {
-          pt.root.add(bag);
-          pt.bag = bag;
+          qv.root.add(bag);
+          qv.bag = bag;
         }
       }
     }
@@ -751,116 +834,24 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
       }
     }
 
-    // C. Spawn 28 Bustling Serpentine Queue People — Including 3 Moms with Baby Strollers & 5 Kids!
-    //    Packed organically across all 3 switchback rows inside BOTH South & North rope corrals!
-    const queueRowDefs: {
-      side: -1 | 1;
-      rowIdx: number;
-      x: number;
-      z: number;
-      dir: 1 | -1;
-      mom?: boolean;
-      kid?: boolean;
-    }[] = [
-      // South Corral Row 0 (z = 12.9, moving West/South toward left turn)
-      { side: -1, rowIdx: 0, x: -7.8,  z: 12.9, dir: -1 },
-      { side: -1, rowIdx: 0, x: -10.8, z: 12.85, dir: -1, mom: true },
-      { side: -1, rowIdx: 0, x: -12.0, z: 13.05, dir: -1, kid: true }, // Kid walking right beside Mom & stroller!
-      { side: -1, rowIdx: 0, x: -14.8, z: 12.9, dir: -1 },
-      { side: -1, rowIdx: 0, x: -17.6, z: 12.85, dir: -1 },
-      { side: -1, rowIdx: 0, x: -20.8, z: 12.95, dir: -1 },
-      // South Corral Row 1 (z = 11.1, moving back East/North toward right turn)
-      { side: -1, rowIdx: 1, x: -21.8, z: 11.1, dir: 1 },
-      { side: -1, rowIdx: 1, x: -18.5, z: 11.05, dir: 1 },
-      { side: -1, rowIdx: 1, x: -15.4, z: 11.15, dir: 1 },
-      { side: -1, rowIdx: 1, x: -14.3, z: 10.95, dir: 1, kid: true }, // Family kid in queue!
-      { side: -1, rowIdx: 1, x: -11.4, z: 11.1, dir: 1 },
-      { side: -1, rowIdx: 1, x: -8.2,  z: 11.1, dir: 1 },
-      // South Corral Row 2 (z = 9.3, funneling directly to South TDC Podium at x = -13.5!)
-      { side: -1, rowIdx: 2, x: -8.8,  z: 9.3,  dir: -1, mom: true },
-      { side: -1, rowIdx: 2, x: -17.2, z: 9.3,  dir: 1 },
-      { side: -1, rowIdx: 2, x: -21.0, z: 9.3,  dir: 1 },
+    // C. Spawn 48 Real-Physics Serpentine Queue People across South TSA (18), North TSA (18) & Passport Control (12)!
+    //    Includes Moms with Baby Strollers, Kids tethered beside parents, and Phone-Glued scrollers holding glowing 3D smartphones!
+    const phoneBodyGeo = new THREE.BoxGeometry(0.072, 0.145, 0.012);
+    const phoneBodyMat = new THREE.MeshStandardMaterial({ color: 0x11141a, roughness: 0.35, metalness: 0.7 });
+    const phoneScreenGeo = new THREE.PlaneGeometry(0.062, 0.130);
+    const phoneScreenMat = new THREE.MeshBasicMaterial({ color: 0x8be4ff });
 
-      // North Corral Row 0 (z = 12.9, moving North toward right turn)
-      { side: 1, rowIdx: 0, x: 8.2,   z: 12.9, dir: 1 },
-      { side: 1, rowIdx: 0, x: 11.4,  z: 12.85, dir: 1 },
-      { side: 1, rowIdx: 0, x: 12.5,  z: 13.05, dir: 1, kid: true },
-      { side: 1, rowIdx: 0, x: 15.4,  z: 12.9, dir: 1, mom: true },
-      { side: 1, rowIdx: 0, x: 19.2,  z: 12.9, dir: 1 },
-      { side: 1, rowIdx: 0, x: 22.0,  z: 12.9, dir: 1 },
-      // North Corral Row 1 (z = 11.1, returning South toward left turn)
-      { side: 1, rowIdx: 1, x: 21.4,  z: 11.1, dir: -1 },
-      { side: 1, rowIdx: 1, x: 18.0,  z: 11.1, dir: -1 },
-      { side: 1, rowIdx: 1, x: 14.8,  z: 11.05, dir: -1 },
-      { side: 1, rowIdx: 1, x: 13.7,  z: 11.25, dir: -1, kid: true },
-      { side: 1, rowIdx: 1, x: 10.6,  z: 11.1, dir: -1 },
-      // North Corral Row 2 (z = 9.3, funneling into North TDC Podium at x = +13.5!)
-      { side: 1, rowIdx: 2, x: 8.8,   z: 9.3,  dir: 1 },
-      { side: 1, rowIdx: 2, x: 18.2,  z: 9.3,  dir: -1, kid: true },
-    ];
-
-    for (let qi = 0; qi < queueRowDefs.length; qi++) {
-      const qd = queueRowDefs[qi];
-      // Moms use female variants (0, 2, 5); kids use scaled-down lively avatars (0.66–0.73× height!)
-      const variant = qd.mom ? ([0, 2, 5][qi % 3]) : (qi * 5 + 1) % 6;
-      const cloned = clonePedestrian(variant);
-      if (!cloned) continue;
-      cloned.scene.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.castShadow = false;
-          obj.receiveShadow = false;
-        }
-      });
-      const baseP = createPersonPersonality(800 + qi * 23);
-      const personality: PersonPersonalityProfile = qd.kid
-        ? { ...baseP, kind: qi % 2 === 0 ? 'curious_tourist' : 'impatient', heightScale: 0.66 + (qi % 3) * 0.035, speedMul: 1.24 }
-        : baseP;
-
-      const pRoot = new THREE.Group();
-      cloned.scene.scale.setScalar(personality.heightScale);
-      pRoot.add(cloned.scene);
-
-      let stroller: THREE.Group | null = null;
-      let bag: THREE.Group | null = null;
-      if (qd.mom && strollerSrc) {
-        stroller = strollerSrc.clone(true);
-        stroller.position.set(0, 0, -0.78);
-        pRoot.add(stroller);
-      } else if (!qd.mom && !qd.kid && loadedPropsMap && qi % 4 !== 3) {
-        bag = createVariedLuggageMesh(loadedPropsMap, `tsa-queue-${qi}`, true);
-        if (bag) pRoot.add(bag);
-      }
-
-      const rig = createHumanRigController(cloned.scene, cloned.animations, personality.walkClip);
-      rig.update(0.016, 0, false, true, qi * 0.7);
-      group.add(pRoot);
-
-      queueAgents.push({
-        corralSide: qd.side,
-        rowIdx: qd.rowIdx,
-        root: pRoot,
-        avatarRoot: cloned.scene,
-        rig,
-        personality,
-        bag,
-        stroller,
-        isMomWithStroller: Boolean(qd.mom),
-        isKid: Boolean(qd.kid),
-        baseX: qd.x,
-        baseZ: qd.z,
-        dirSign: qd.dir,
-        phase: qi * 1.17,
-      });
-    }
-
-    // D. Spawn 12 International Travelers Queuing & Clearing PASSPORT CONTROL into International Concourse B!
-    //    Includes 1 Mom pushing a Baby Stroller + 1 Kid!
-    for (let bi = 0; bi < 3; bi++) {
-      for (let si = 0; si < 4; si++) {
-        const idx = bi * 4 + si;
-        const isMom = bi === 1 && si === 1;
-        const isKid = bi === 1 && si === 2;
-        const variant = isMom ? 2 : (idx * 2 + 1) % 6;
+    const spawnQueueVisuals = (
+      simKind: QueuedPersonVisual['simKind'],
+      sim: PedestrianQueueSim,
+      seedBase: number,
+    ) => {
+      for (let ai = 0; ai < sim.agents.length; ai++) {
+        const ag = sim.agents[ai];
+        const isMom = ag.behavior === 'family_stroller';
+        const isKid = ag.behavior === 'kid';
+        const isPhone = ag.behavior === 'phone_glued';
+        const variant = isMom ? ([0, 2, 5][ai % 3]) : (seedBase + ai * 5) % 6;
         const cloned = clonePedestrian(variant);
         if (!cloned) continue;
         cloned.scene.traverse((obj) => {
@@ -869,13 +860,37 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
             obj.receiveShadow = false;
           }
         });
-        const baseP = createPersonPersonality(1200 + idx * 17);
+
+        const baseP = createPersonPersonality(seedBase + ai * 29);
         const personality: PersonPersonalityProfile = isKid
-          ? { ...baseP, kind: 'curious_tourist', heightScale: 0.69, speedMul: 1.22 }
-          : baseP;
+          ? { ...baseP, kind: ai % 2 === 0 ? 'curious_tourist' : 'impatient', heightScale: 0.67 + (ai % 2) * 0.04, speedMul: 1.24 }
+          : isPhone
+            ? { ...baseP, kind: 'phone_scroll' }
+            : ag.behavior === 'impatient'
+              ? { ...baseP, kind: 'impatient' }
+              : ag.behavior === 'calm'
+                ? { ...baseP, kind: 'calm' }
+                : baseP;
+
         const pRoot = new THREE.Group();
         cloned.scene.scale.setScalar(personality.heightScale);
         pRoot.add(cloned.scene);
+
+        // Attach a glowing 3D smartphone directly into LeftHand for phone-glued travelers!
+        let phoneMesh: THREE.Group | null = null;
+        if (isPhone) {
+          const lHand = cloned.scene.getObjectByName('LeftHand');
+          if (lHand) {
+            phoneMesh = new THREE.Group();
+            const body = new THREE.Mesh(phoneBodyGeo, phoneBodyMat);
+            const screen = new THREE.Mesh(phoneScreenGeo, phoneScreenMat);
+            screen.position.set(0, 0, 0.007);
+            phoneMesh.add(body, screen);
+            phoneMesh.position.set(0.02, 0.09, 0.04);
+            phoneMesh.rotation.set(-0.45, 0.25, 0.15);
+            lHand.add(phoneMesh);
+          }
+        }
 
         let stroller: THREE.Group | null = null;
         let bag: THREE.Group | null = null;
@@ -883,30 +898,35 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
           stroller = strollerSrc.clone(true);
           stroller.position.set(0, 0, -0.78);
           pRoot.add(stroller);
-        } else if (!isMom && !isKid && loadedPropsMap && idx % 3 !== 2) {
-          bag = createVariedLuggageMesh(loadedPropsMap, `intl-passport-${idx}`, true);
+        } else if (!isMom && !isKid && loadedPropsMap && ai % 4 !== 3) {
+          bag = createVariedLuggageMesh(loadedPropsMap, `queue-real-${simKind}-${ai}`, true);
           if (bag) pRoot.add(bag);
         }
 
         const rig = createHumanRigController(cloned.scene, cloned.animations, personality.walkClip);
-        rig.update(0.016, 0, false, true, idx * 0.6);
+        rig.update(0.016, 0, false, true, (seedBase + ai) * 0.4);
         group.add(pRoot);
 
-        passportTravelers.push({
-          boothIdx: bi,
-          slotIdx: si,
+        queuedVisuals.push({
+          simKind,
+          agentIdx: ai,
           root: pRoot,
           avatarRoot: cloned.scene,
           rig,
           personality,
           bag,
           stroller,
+          phoneMesh,
           isMomWithStroller: isMom,
           isKid,
-          phaseOffset: (si / 4.0 + bi * 0.19) % 1.0,
+          phase: (seedBase + ai) * 0.87,
         });
       }
-    }
+    };
+
+    spawnQueueVisuals('south_tsa', southQueueSim, 900);
+    spawnQueueVisuals('north_tsa', northQueueSim, 1300);
+    spawnQueueVisuals('intl_passport', passportQueueSim, 1700);
 
     update(0, 0.016, true);
   };
@@ -914,7 +934,6 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
   const faceDir = (dx: number, dz: number) => Math.atan2(-dx, -dz);
   const _xferFrom = new THREE.Vector3();
   const _xferTo = new THREE.Vector3();
-  const passportBoothXs = [-30.5, -26.0, -21.5] as const;
 
   const update = (elapsed: number, dt: number, visible: boolean, playerCtx?: SecurityPlayerContext) => {
     group.visible = visible;
@@ -957,60 +976,40 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
       const seed = tr.laneIdx * 13 + tr.slotIdx;
       const p = tr.personality;
 
-      if (u < 0.22) {
-        const q = u / 0.22;
-        const laneMidX = lane.tdcX + (tr.laneIdx % 2 === 0 ? -1.1 : 1.1);
-        const startX = laneMidX + (tr.slotIdx % 2 === 0 ? -0.6 : 0.6);
-        const startZ = 9.65;
-        const endX = lane.tdcX + (lane.laneIdx % 2 === 0 ? -0.35 : 0.35);
-        const endZ = 8.95;
-        const stopGo = Math.sin(q * Math.PI * 4 + seed);
-        const moving = stopGo > -0.20;
-        const px = startX + (endX - startX) * q;
-        const pz = startZ + (endZ - startZ) * q;
+      if (u < 0.30) {
+        // Post-TDC approach & short pause waiting for an open divestiture spot at the X-Ray intake rollers!
+        const q = u / 0.30;
+        const loadSideSign = lane.portalX > lane.xrayX ? 1 : -1;
+        const startX = lane.tdcX + (lane.laneIdx % 2 === 0 ? -1.15 : 1.15);
+        const startZ = 7.65;
+        const waitX = lane.xrayX + loadSideSign * 1.15;
+        const waitZ = 6.75;
+        const walking = q < 0.55;
+        const moveP = Math.min(1, q / 0.55);
+        const px = startX + (waitX - startX) * moveP;
+        const pz = startZ + (waitZ - startZ) * moveP;
 
         tr.root.position.set(px, floor1Y, pz);
-        tr.root.rotation.y = faceDir(endX - startX, endZ - startZ);
-        tr.rig.update(safeDt, moving ? 1.15 * p.speedMul : 0, false, true, elapsed + seed);
-        applyPersonMannerismPose(tr.avatarRoot, p, moving, elapsed, true);
+        tr.root.rotation.y = walking ? faceDir(waitX - startX, waitZ - startZ) : 0;
+        tr.rig.update(safeDt, walking ? 1.55 * p.speedMul : 0, false, true, elapsed + seed);
+        applyPersonMannerismPose(tr.avatarRoot, p, walking, elapsed, true);
         if (tr.bag) {
           tr.bag.visible = true;
-          applyLuggagePullPose(tr.avatarRoot, tr.bag, moving, elapsed + seed, true);
-        }
-        if (tr.tray) tr.tray.visible = false;
-      } else if (u < 0.30) {
-        const idP = (u - 0.22) / 0.08;
-        const tx = lane.tdcX + (lane.laneIdx % 2 === 0 ? -0.35 : 0.35);
-        const tz = 8.95;
-        tdcBusy[lane.tdcX < 0 ? 0 : 1] = true;
-
-        tr.root.position.set(tx, floor1Y, tz);
-        tr.root.rotation.y = 0;
-        tr.rig.update(safeDt, 0, false, true, elapsed + seed);
-        if (idP > 0.15 && idP < 0.85) {
-          applySecurityGesturePose(tr.avatarRoot, 'present_id', elapsed, Math.sin(((idP - 0.15) / 0.70) * Math.PI));
-        } else {
-          applyPersonMannerismPose(tr.avatarRoot, p, false, elapsed, true);
-        }
-        if (tr.bag) {
-          tr.bag.visible = true;
-          applyLuggagePullPose(tr.avatarRoot, tr.bag, false, elapsed + seed, true);
+          applyLuggagePullPose(tr.avatarRoot, tr.bag, walking, elapsed + seed, true);
         }
         if (tr.tray) tr.tray.visible = false;
       } else if (u < 0.42) {
         const divP = (u - 0.30) / 0.12;
-        const fromX = lane.tdcX + (lane.laneIdx % 2 === 0 ? -0.35 : 0.35);
         const loadSideSign = lane.portalX > lane.xrayX ? 1 : -1;
         const standX = lane.xrayX + loadSideSign * 1.15;
         const standZ = 5.65;
 
         if (divP < 0.45) {
           const w = divP / 0.45;
-          const px = fromX + (standX - fromX) * w;
-          const pz = 8.95 + (standZ - 8.95) * w;
-          tr.root.position.set(px, floor1Y, pz);
-          tr.root.rotation.y = faceDir(standX - fromX, standZ - 8.95);
-          tr.rig.update(safeDt, 1.85 * p.speedMul, false, true, elapsed + seed);
+          const pz = 6.75 + (standZ - 6.75) * w;
+          tr.root.position.set(standX, floor1Y, pz);
+          tr.root.rotation.y = 0;
+          tr.rig.update(safeDt, 1.55 * p.speedMul, false, true, elapsed + seed);
           applyPersonMannerismPose(tr.avatarRoot, p, true, elapsed, true);
           if (tr.bag) {
             tr.bag.visible = true;
@@ -1208,89 +1207,67 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
       solidCircles.push({ x: tr.root.position.x, z: tr.root.position.z, radius: 0.34 });
     }
 
-    // ── 2. ANIMATE 28 DENSE SERPENTINE QUEUE PEOPLE (Moms with Baby Strollers, Kids & Travelers!) ──
-    for (let qi = 0; qi < queueAgents.length; qi++) {
-      const qa = queueAgents[qi];
-      // Organic stop-and-go inching forward along each serpentine rope aisle!
-      const wave = Math.sin(elapsed * 0.42 + qa.phase);
-      const inchOffset = Math.sin(elapsed * 0.22 + qa.rowIdx * 1.4 + qa.corralSide) * 0.65;
-      const shuffling = Math.cos(elapsed * 0.22 + qa.rowIdx * 1.4 + qa.corralSide) > 0.55;
-      const kidBounce = qa.isKid ? Math.abs(Math.sin(elapsed * 5.2 + qa.phase)) * 0.055 : 0;
-      const px = qa.baseX + qa.dirSign * inchOffset;
-      const pz = qa.baseZ + (qa.isKid ? Math.sin(elapsed * 1.6 + qa.phase) * 0.14 : wave * 0.05);
+    // ── 2. STEP & ANIMATE ALL 3 REAL HUMAN STOP-AND-GO SERPENTINE QUEUES (TSA South, TSA North & Int'l Passport!) ──
+    southQueueSim.step(safeDt);
+    northQueueSim.step(safeDt);
+    passportQueueSim.step(safeDt);
 
-      qa.root.position.set(px, floor1Y + kidBounce, pz);
-      qa.root.rotation.y = faceDir(qa.dirSign, 0) + (qa.isKid ? Math.sin(elapsed * 1.4 + qa.phase) * 0.45 : Math.sin(elapsed * 0.5 + qa.phase) * 0.12);
-      qa.rig.update(safeDt, shuffling ? 1.15 * qa.personality.speedMul : 0, false, true, elapsed + qa.phase);
+    for (let qi = 0; qi < queuedVisuals.length; qi++) {
+      const qv = queuedVisuals[qi];
+      const sim =
+        qv.simKind === 'south_tsa'
+          ? southQueueSim
+          : qv.simKind === 'north_tsa'
+            ? northQueueSim
+            : passportQueueSim;
+      const ag = sim.agents[qv.agentIdx];
+      if (!ag) continue;
 
-      if (qa.isMomWithStroller) {
-        applyStrollerPushPose(qa.avatarRoot, shuffling, elapsed + qa.phase);
-        // Solid circles for BOTH Mom AND Baby Stroller in front of her!
-        solidCircles.push({ x: px, z: pz, radius: 0.36 });
-        solidCircles.push({ x: px + qa.dirSign * 0.74, z: pz, radius: 0.36 });
-      } else {
-        applyPersonMannerismPose(qa.avatarRoot, qa.personality, shuffling, elapsed + qa.phase, Boolean(qa.bag));
-        if (qa.bag) {
-          applyLuggagePullPose(qa.avatarRoot, qa.bag, shuffling, elapsed + qa.phase, false);
-        }
-        solidCircles.push({ x: px, z: pz, radius: qa.isKid ? 0.26 : 0.34 });
-      }
-    }
-
-    // ── 3. ANIMATE 12 INTERNATIONAL TERMINAL PASSPORT CONTROL TRAVELERS ──
-    for (let pi = 0; pi < passportTravelers.length; pi++) {
-      const pt = passportTravelers[pi];
-      const bx = passportBoothXs[pt.boothIdx];
-      const slotX = bx + 0.95; // Walk-through inspection slot right beside the glass Passport Booth!
-      const u = ((elapsed / 38.0) + pt.phaseOffset) % 1.0;
-      const seed = 300 + pi * 11;
-
-      let px = slotX;
-      let pz = -26.0;
-      let moving = true;
-      let presenting = false;
-
-      if (u < 0.42) {
-        // Queuing inside the International Passport Control stanchion corral (z = -24.0 -> -28.6)
-        const q = u / 0.42;
-        const stopGo = Math.sin(q * Math.PI * 4 + seed);
-        moving = stopGo > -0.25;
-        px = slotX + Math.sin(q * Math.PI * 2 + seed) * 0.25;
-        pz = -25.4 + (-28.8 - -25.4) * q;
-        pt.root.rotation.y = 0; // Face -Z toward Passport Booth
-      } else if (u < 0.64) {
-        // Standing directly at CBP Passport Control window presenting passport & boarding pass!
-        px = slotX;
-        pz = -29.35;
-        moving = false;
-        presenting = true;
-        passportBusy[pt.boothIdx] = true;
-        pt.root.rotation.y = Math.PI * 0.35; // Turn slightly toward Passport Officer window
-      } else {
-        // Cleared International Border! Walk straight into International Concourse B (Gate B1 & Sky Club)!
-        const ep = (u - 0.64) / 0.36;
-        px = slotX + Math.sin(ep * Math.PI + seed) * 0.8;
-        pz = -29.35 + (-36.5 - -29.35) * ep;
-        pt.root.rotation.y = 0;
+      const moving = ag.speed > 0.12;
+      const atCounter = ag.state === 'at_counter';
+      if (atCounter) {
+        if (qv.simKind === 'south_tsa') tdcBusy[0] = true;
+        else if (qv.simKind === 'north_tsa') tdcBusy[1] = true;
+        else passportBusy[1] = true;
       }
 
-      const kidHop = pt.isKid ? Math.abs(Math.sin(elapsed * 5.0 + seed)) * 0.05 : 0;
-      pt.root.position.set(px, floor1Y + kidHop, pz);
-      pt.rig.update(safeDt, moving ? 1.55 * pt.personality.speedMul : 0, false, true, elapsed + seed);
-      if (pt.isMomWithStroller) {
-        applyStrollerPushPose(pt.avatarRoot, moving, elapsed + seed);
-        solidCircles.push({ x: px, z: pz, radius: 0.36 });
-        solidCircles.push({ x: px, z: pz - 0.74, radius: 0.36 });
+      const kidBounce = qv.isKid && !atCounter ? Math.abs(Math.sin(elapsed * 5.2 + qv.phase)) * 0.05 : 0;
+      qv.root.position.set(ag.x, floor1Y + kidBounce, ag.z);
+      qv.root.rotation.y = ag.yaw;
+
+      const animSpeed = moving ? Math.max(1.15, ag.speed * 1.45) : 0;
+      qv.rig.update(safeDt, animSpeed, false, true, elapsed + qv.phase);
+
+      if (qv.phoneMesh) {
+        qv.phoneMesh.visible = ag.holdingPhone || ag.phoneAlertLookUp > 0.05;
+      }
+
+      if (qv.isMomWithStroller) {
+        applyStrollerPushPose(qv.avatarRoot, moving, elapsed + qv.phase);
+        solidCircles.push({ x: ag.x, z: ag.z, radius: 0.36 });
+        const fwdX = -Math.sin(ag.yaw);
+        const fwdZ = -Math.cos(ag.yaw);
+        solidCircles.push({ x: ag.x + fwdX * 0.74, z: ag.z + fwdZ * 0.74, radius: 0.36 });
       } else {
-        if (presenting) {
-          applySecurityGesturePose(pt.avatarRoot, 'present_id', elapsed, 0.92);
+        if (atCounter) {
+          applySecurityGesturePose(qv.avatarRoot, 'present_id', elapsed, 0.92);
+        } else if (ag.behavior === 'phone_glued' && (ag.holdingPhone || ag.phoneAlertLookUp > 0.05)) {
+          applyPhoneDistractedPose(
+            qv.avatarRoot,
+            elapsed + qv.phase,
+            ag.phoneAlertLookUp,
+            moving,
+            Boolean(qv.bag),
+          );
+        } else if (ag.annoyedAtAhead && !moving) {
+          applyAnnoyedBehindPose(qv.avatarRoot, elapsed + qv.phase, Boolean(qv.bag));
         } else {
-          applyPersonMannerismPose(pt.avatarRoot, pt.personality, moving, elapsed + seed, Boolean(pt.bag));
+          applyPersonMannerismPose(qv.avatarRoot, qv.personality, moving, elapsed + qv.phase, Boolean(qv.bag));
         }
-        if (pt.bag) {
-          applyLuggagePullPose(pt.avatarRoot, pt.bag, moving, elapsed + seed, false);
+        if (qv.bag) {
+          applyLuggagePullPose(qv.avatarRoot, qv.bag, moving, elapsed + qv.phase, false);
         }
-        solidCircles.push({ x: px, z: pz, radius: pt.isKid ? 0.26 : 0.34 });
+        solidCircles.push({ x: ag.x, z: ag.z, radius: qv.isKid ? 0.26 : 0.34 });
       }
     }
 

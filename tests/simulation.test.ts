@@ -22,14 +22,17 @@ import {
 import { createCoastalBoatFleet, stepBoats } from '../src/entities/boats';
 import { createSculptedCarBodyGeometry, createSculptedCabinGeometry } from '../src/entities/carGeometry';
 import {
+  applyAnnoyedBehindPose,
   applyBodyScannerPose,
   applyLuggageTransferPose,
   applyPersonMannerismPose,
+  applyPhoneDistractedPose,
   applySecurityGesturePose,
   captureAvatarRestPose,
   createHumanRigController,
   createPersonPersonality,
 } from '../src/entities/humanRig';
+import { buildQueuePath, PedestrianQueueSim } from '../src/world/queueSimulation';
 import {
   PED_RENDER_DIST,
   STROLL_ROUTES,
@@ -2477,5 +2480,88 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     }
     expect(passClearEv).toBe('passport_verified');
     expect(p.z).toBeLessThan(-31.2);
+
+    // 4. Real Human Stop-and-Go Serpentine Queue Physics (Discrete Steps, Phone Distraction Gaps & Annoyed Neighbors!)
+    const qPath = buildQueuePath(
+      [
+        { x: -6.1, z: 14.8 },
+        { x: -6.1, z: 12.9 },
+        { x: -23.9, z: 12.9 },
+        { x: -23.9, z: 11.1 },
+        { x: -6.1, z: 11.1 },
+        { x: -6.1, z: 9.3 },
+        { x: -13.5, z: 9.3 },
+        { x: -13.5, z: 8.92 },
+      ],
+      0.58,
+    );
+    expect(qPath.totalLength).toBeGreaterThan(45);
+
+    const qSim = new PedestrianQueueSim(qPath, [
+      { id: 0, behavior: 'attentive', seed: 10 },
+      { id: 1, behavior: 'impatient', seed: 20 },
+      { id: 2, behavior: 'phone_glued', seed: 30 },
+      { id: 3, behavior: 'impatient', seed: 40 },
+      { id: 4, behavior: 'family_stroller', seed: 50 },
+      { id: 5, behavior: 'calm', seed: 60 },
+      { id: 100, behavior: 'kid', parentId: 4, lateralOffset: 0.35, seed: 70 },
+    ]);
+
+    const prevS = qSim.agents.map((a) => a.s);
+    const prevCycles = qSim.agents.map((a) => a.cyclesCompleted);
+    let sawStopped = false;
+    let sawStepping = false;
+    let sawPhoneBigGap = false;
+    let sawPhoneCatchUp = false;
+    let sawAnnoyedBehind = false;
+
+    for (let step = 0; step < 900; step++) {
+      qSim.step(0.05); // 45 simulated seconds
+      for (let ai = 0; ai < qSim.agents.length; ai++) {
+        const ag = qSim.agents[ai];
+        // Strictly monotonic forward progression (NEVER oscillating backward!)
+        if (ag.parentId === undefined && ag.cyclesCompleted === prevCycles[ai]) {
+          expect(ag.s, `agent ${ag.id} must never walk backward in queue`).toBeGreaterThanOrEqual(prevS[ai] - 1e-6);
+        }
+        prevS[ai] = ag.s;
+        prevCycles[ai] = ag.cyclesCompleted;
+
+        if (ag.speed === 0) sawStopped = true;
+        if (ag.state === 'stepping' && ag.speed > 0.8) sawStepping = true;
+        if (ag.state === 'catching_up' && ag.phoneAlertLookUp > 0.4) sawPhoneCatchUp = true;
+        if (ag.annoyedAtAhead) sawAnnoyedBehind = true;
+      }
+
+      // Check phone-distracted agent #2 opening a genuine >1.8m awkward gap ahead while staring at phone!
+      const phoneAg = qSim.agents.find((a) => a.id === 2)!;
+      const aheadList = qSim.agents.filter((a) => a.parentId === undefined && a.s > phoneAg.s);
+      if (phoneAg.state === 'phone_distracted' && aheadList.length > 0) {
+        const nearestAhead = aheadList.reduce((best, cur) => (cur.s < best.s ? cur : best));
+        const gap = nearestAhead.s - phoneAg.s - phoneAg.personalSpace;
+        if (gap > 1.8) sawPhoneBigGap = true;
+      }
+
+      // Tethered kid always stays close alongside parent #4!
+      const parentAg = qSim.agents.find((a) => a.id === 4)!;
+      const kidAg = qSim.agents.find((a) => a.id === 100)!;
+      expect(Math.abs(parentAg.s - kidAg.s)).toBeLessThan(1.5);
+    }
+
+    expect(sawStopped).toBe(true);
+    expect(sawStepping).toBe(true);
+    expect(sawPhoneBigGap).toBe(true);
+    expect(sawPhoneCatchUp).toBe(true);
+    expect(sawAnnoyedBehind).toBe(true);
+    expect(qSim.agents.some((a) => a.cyclesCompleted >= 1)).toBe(true);
+
+    // Verify phone-distracted & annoyed-behind procedural poses produce finite bone rotations
+    applyPhoneDistractedPose(avatarRoot, 4.2, 0.0, false, false);
+    applyPhoneDistractedPose(avatarRoot, 4.8, 0.9, true, true);
+    applyAnnoyedBehindPose(avatarRoot, 5.1, false);
+    avatarRoot.traverse((o) => {
+      expect(Number.isFinite(o.rotation.x)).toBe(true);
+      expect(Number.isFinite(o.rotation.y)).toBe(true);
+      expect(Number.isFinite(o.rotation.z)).toBe(true);
+    });
   });
 });

@@ -190,6 +190,13 @@ const SHOTS = [
     interiorId: 'airport-terminal',
     interiorFloor: 1,
   },
+  {
+    name: '27_tsa_queue_phone_gap.png',
+    label: 'CLOSE-UP 2F TSA Serpentine Queue — Real Stop-and-Go Line, Phone-Distracted Travelers w/ Glowing Phones, Stroller & Kids!',
+    view: [-787.2, 7.3, -472.5, -791.2, 6.1, -464.0, 15.8],
+    interiorId: 'airport-terminal',
+    interiorFloor: 1,
+  },
 ];
 
 async function waitForServer(url, timeoutMs = 15000) {
