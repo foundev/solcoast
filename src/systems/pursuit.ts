@@ -74,6 +74,8 @@ export interface PursuitCruiser {
   stuckTimer: number;
   patrolWpIndex: number;
   officerDeployed: boolean;
+  /** Officer id deployed from this cruiser (-1 = none). The cruiser parks driverless while deployed. */
+  deployedOfficerId: number;
   /** Whether THIS unit currently has line-of-sight visual lock on the player */
   hasVisual: boolean;
   /** Vision cone reach in meters */
@@ -733,6 +735,7 @@ export class PursuitManager {
         stuckTimer: 0,
         patrolWpIndex: 0,
         officerDeployed: false,
+        deployedOfficerId: -1,
         hasVisual: false,
         visionRange: 82,
         visionHalfAngle: 1.06,
@@ -772,6 +775,7 @@ export class PursuitManager {
         stuckTimer: 0,
         patrolWpIndex: 1,
         officerDeployed: false,
+        deployedOfficerId: -1,
         hasVisual: false,
         visionRange: 74,
         visionHalfAngle: 1.04,
@@ -926,6 +930,7 @@ export class PursuitManager {
         c.active = false;
         c.speed = 0;
         c.officerDeployed = false;
+        c.deployedOfficerId = -1;
         c.hasVisual = false;
         c.routeNodeIds = [];
       }
@@ -1097,6 +1102,7 @@ export class PursuitManager {
       }
       for (const pc of this.patrolCruisers) {
         pc.officerDeployed = false;
+        pc.deployedOfficerId = -1;
         pc.hasVisual = false;
         pc.routeNodeIds = [];
       }
@@ -1527,6 +1533,7 @@ export class PursuitManager {
     c.stuckTimer = 0;
     c.reverseTimer = 0;
     c.officerDeployed = false;
+    c.deployedOfficerId = -1;
     c.hasVisual = false;
     c.routeNodeIds = [];
     c.repathTimer = (slotIdx % 4) * 0.2;
@@ -1624,6 +1631,7 @@ export class PursuitManager {
     if (!foundSpot) return;
 
     c.officerDeployed = true;
+    c.deployedOfficerId = slot.id;
     slot.active = true;
     slot.x = chosenX;
     slot.z = chosenZ;
@@ -1644,6 +1652,51 @@ export class PursuitManager {
     if (distXZ(chosenX, chosenZ, targetX, targetZ) < 3.5) {
       slot.doorExitTimer = 0.2;
     }
+  }
+
+  /**
+   * Finds a driverless pursuit cruiser the player can commandeer: parked with
+   * its officer deployed AND that officer downed (knocked out) or lured away
+   * from the car. Returns the cruiser + distance, or null.
+   */
+  public findStealableCruiser(
+    x: number,
+    z: number,
+    maxDist = 5.8,
+  ): { cruiser: PursuitCruiser; dist: number } | null {
+    let best: PursuitCruiser | null = null;
+    let bestDist = maxDist;
+    for (const c of this.cruisers) {
+      if (!c.active || !c.officerDeployed || Math.abs(c.speed) > 1.5) continue;
+      const off = this.officers.find((o) => o.id === c.deployedOfficerId);
+      const officerDown = !!off && off.active && off.downedTimer > 0;
+      const officerAway = !!off && off.active && distXZ(off.x, off.z, c.x, c.z) > 9;
+      if (!officerDown && !officerAway) continue;
+      const d = distXZ(x, z, c.x, c.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = c;
+      }
+    }
+    return best ? { cruiser: best, dist: bestDist } : null;
+  }
+
+  /**
+   * Hands a cruiser over to the player as a drivable vehicle: the pursuit
+   * slot deactivates (its mesh hides) and a fresh unit can respawn later via
+   * the normal level scaling. The deployed officer keeps his foot pursuit.
+   */
+  public takeCruiser(c: PursuitCruiser): boolean {
+    if (!c.active) return false;
+    c.active = false;
+    c.speed = 0;
+    c.vx = 0;
+    c.vz = 0;
+    c.hasVisual = false;
+    c.routeNodeIds = [];
+    c.officerDeployed = false;
+    c.deployedOfficerId = -1;
+    return true;
   }
 
   private updateCruiserSuspension(c: PursuitCruiser, dt: number): void {
@@ -2392,6 +2445,15 @@ export class PursuitManager {
       if (distToPlayer < nearestCruiserDist) {
         nearestCruiserDist = distToPlayer;
         nearestCruiserRef = { x: c.x, z: c.z, dist: distToPlayer };
+      }
+
+      // Driver is on foot: the cruiser rolls to a stop and stays parked
+      // (never ghost-chases the player with nobody at the wheel).
+      if (c.officerDeployed) {
+        const fwdX = Math.sin(c.yaw);
+        const fwdZ = -Math.cos(c.yaw);
+        this.driveCruiserToward(c, dt, c.x + fwdX * 6, c.z + fwdZ * 6, 0, nodes, colliders, false);
+        continue;
       }
 
       if (this.phase === 'chase' && !inInterior && distToPlayer > 290) {

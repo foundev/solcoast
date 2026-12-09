@@ -389,4 +389,45 @@ describe('Sol Coast Metro Police — Realistic LOS, Escape & Hospital Clearance'
       expect(buf.byteLength).toBeGreaterThan(2_000);
     }
   });
+
+  it('parks the cruiser when its officer deploys and lets the player steal it once the officer is down', () => {
+    const bp = createCityBlueprint();
+    const pursuit = new PursuitManager();
+    pursuit.setHeat(2, bp.trafficNodes, 140, 20);
+
+    const c = pursuit.cruisers[0];
+    const off = pursuit.officers.find((o) => o.role === 'pursuit')!;
+    for (const cc of pursuit.cruisers) cc.active = cc === c;
+    c.x = 140; c.z = 8; c.yaw = Math.PI; c.speed = 0; c.vx = 0; c.vz = 0;
+    c.officerDeployed = true;
+    c.deployedOfficerId = off.id;
+    off.active = true;
+    off.x = 142; off.z = 10; off.downedTimer = 0;
+
+    // Officer standing guard: cruiser is NOT stealable yet.
+    expect(pursuit.findStealableCruiser(140, 10)).toBeNull();
+
+    // Officer knocked down: cruiser becomes commandeerable.
+    off.downedTimer = 5;
+    expect(pursuit.findStealableCruiser(140, 10)?.cruiser).toBe(c);
+
+    // While deployed the cruiser must stay parked — no ghost chase after the
+    // player even as the player moves away.
+    const parkX = c.x;
+    const parkZ = c.z;
+    for (let i = 0; i < 30; i++) {
+      pursuit.update(0.1, 140 + i * 0.4, 20, bp.trafficNodes, bp.colliders, false, {
+        inVehicle: false,
+        playerSpeedMps: 4,
+      });
+    }
+    expect(Math.abs(c.speed)).toBeLessThan(1.5);
+    expect(Math.hypot(c.x - parkX, c.z - parkZ)).toBeLessThan(2.5);
+    expect(c.active).toBe(true);
+
+    // Stealing hands the cruiser over and frees the pursuit slot.
+    expect(pursuit.takeCruiser(c)).toBe(true);
+    expect(c.active).toBe(false);
+    expect(pursuit.findStealableCruiser(140, 10)).toBeNull();
+  });
 });

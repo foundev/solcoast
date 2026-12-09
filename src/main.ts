@@ -2630,6 +2630,13 @@ async function bootstrap(): Promise<void> {
     const usableTraffic = nearbyTraffic && !nearbyTraffic.car.wrecked ? nearbyTraffic : null;
     const preferTraffic =
       usableTraffic !== null && (nearbyCar === null || usableTraffic.dist < nearbyCar.dist);
+    // Driverless SCPD cruiser (officer downed or lured away) can be commandeered.
+    const nearbyCruiser =
+      activeVehicle || player.koTimer > 0 ? null : pursuit.findStealableCruiser(player.x, player.z);
+    const preferCruiser =
+      nearbyCruiser !== null &&
+      nearbyCar === null &&
+      (usableTraffic === null || nearbyCruiser.dist < usableTraffic.dist);
 
     let promptText: string | null = null;
     if (outdoorMissionPrompt) {
@@ -2651,6 +2658,8 @@ async function bootstrap(): Promise<void> {
       promptText = indoorQuest
         ? `Enter ${nearbyEntrance.name} — [!] ${indoorQuest.giver.name} (${indoorQuest.title})`
         : `Enter ${nearbyEntrance.name}`;
+    } else if (!activeVehicle && preferCruiser && nearbyCruiser) {
+      promptText = `Take SCPD Cruiser`;
     } else if (!activeVehicle && preferTraffic && usableTraffic) {
       promptText = `Take ${getModelDisplayName(usableTraffic.car.modelKind)}`;
     } else if (!activeVehicle && nearbyCar) {
@@ -2828,6 +2837,49 @@ async function bootstrap(): Promise<void> {
         } else {
           hud.showToast('Slow down to exit the vehicle!', 'warn');
         }
+      } else if (preferCruiser && nearbyCruiser && !player.rapierControlled) {
+        // Commandeer the driverless SCPD cruiser into a full drivable VehicleState!
+        const sc = nearbyCruiser.cruiser;
+        const cruiserId = `stolen-cruiser-${++commandeeredCounter}`;
+        const cfg = createVehicleConfigForModel(
+          cruiserId,
+          sc.modelKind,
+          sc.x,
+          sc.z,
+          sc.yaw,
+          'SCPD Cruiser',
+        );
+        const promoted = createVehicleState(cfg);
+        promoted.y = sc.y;
+        promoted.speed = 0;
+        const meshHandle = createVehicleMesh(promoted, scene);
+        const policeModel = assets.clonePoliceCar(sc.modelKind === 'suv' ? 'suv' : 'interceptor');
+        if (policeModel) {
+          meshHandle.attachGltfCar(policeModel, false);
+        } else {
+          const civilianModel = assets.cloneCarModel(sc.modelKind);
+          if (civilianModel) meshHandle.attachGltfCar(civilianModel, false);
+        }
+        const curDrawProf = DRAW_DISTANCE_PROFILES[graphicsSettings.drawDistance];
+        meshHandle.applyGraphicsOptions({
+          renderDist: curDrawProf.vehicleRenderDist,
+          shadows: graphicsSettings.shadows,
+          reflections: graphicsSettings.reflections,
+          particlesAndSkids: graphicsSettings.particlesAndSkids,
+        });
+        pursuit.takeCruiser(sc);
+        vehicles.push(promoted);
+        vehicleMeshes.set(promoted.id, meshHandle);
+        player.vehicleId = promoted.id;
+        player.x = promoted.x;
+        player.y = promoted.y;
+        player.z = promoted.z;
+        player.yaw = promoted.yaw;
+        activeVehicle = promoted;
+        sound.playDoorLatch('car');
+        hud.showToast('You commandeered an SCPD cruiser — drive!', 'info');
+        reportLawOffense('car-theft');
+        persistNow(false);
       } else if (preferTraffic && usableTraffic && !player.rapierControlled) {
         // Commandeer any roaming AI traffic car seamlessly into a full drivable VehicleState!
         const tc = usableTraffic.car;
