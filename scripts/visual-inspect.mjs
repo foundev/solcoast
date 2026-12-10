@@ -253,6 +253,12 @@ const SHOTS = [
     bikeKind: 'bike_road',
   },
   {
+    name: '42_bike_theft_lockpick.png',
+    label: 'Bike Theft — Rack-Locked Bike: Player Mid-Lockpick With Progress Prompt',
+    view: [0, 1.6, 0, 0, 0.8, 0, 16.6],
+    bikeTheft: true,
+  },
+  {
     name: '27_tsa_queue_phone_gap.png',
     label: 'CLOSE-UP 2F TSA Serpentine Queue — Real Stop-and-Go Line, Phone-Distracted Travelers w/ Glowing Phones, Stroller & Kids!',
     view: [-787.2, 7.3, -472.5, -791.2, 6.1, -464.0, 15.8],
@@ -311,8 +317,10 @@ try {
   for (const shot of activeShots) {
     const stats = await page.evaluate(
       (s) =>
-        s.bikeKind
-          ? window.__solcoastInspect.setBikeView(s.bikeKind, s.view[6])
+        s.bikeTheft
+          ? window.__solcoastInspect.setBikeTheftView(s.view[6])
+          : s.bikeKind
+            ? window.__solcoastInspect.setBikeView(s.bikeKind, s.view[6])
           : window.__solcoastInspect.setView(
           s.view[0],
           s.view[1],

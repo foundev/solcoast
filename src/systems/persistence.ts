@@ -57,6 +57,8 @@ export interface WorldSaveData {
   hotelKeycards?: string[];
   collectedStashes?: string[];
   completedRamps?: string[];
+  /** Owned lockpick tool tier index (0 = bare hands, omitted when 0). */
+  lockpickTier?: number;
 }
 
 export interface StorageLike {
@@ -92,6 +94,7 @@ export function serializeWorldState(params: {
   hotelKeycards?: Set<string>;
   collectedStashes?: Set<string>;
   completedRamps?: Set<string>;
+  lockpickTier?: number;
 }): WorldSaveData {
   const bestTimes: Record<string, number> = {};
   for (const [key, val] of Object.entries(params.missions.bestTimes)) {
@@ -129,6 +132,11 @@ export function serializeWorldState(params: {
     hotelKeycards: params.hotelKeycards ? Array.from(params.hotelKeycards) : [],
     collectedStashes: params.collectedStashes ? Array.from(params.collectedStashes) : [],
     completedRamps: params.completedRamps ? Array.from(params.completedRamps) : [],
+    ...(params.lockpickTier !== undefined &&
+    Number.isFinite(params.lockpickTier) &&
+    Math.floor(params.lockpickTier) > 0
+      ? { lockpickTier: Math.min(2, Math.floor(params.lockpickTier)) }
+      : {}),
   };
 }
 
@@ -288,6 +296,9 @@ export function parseAndValidateSaveData(raw: string): WorldSaveData | null {
     playerSave.hp = playerHp;
   }
 
+  const lockpickTierRaw = asFiniteNumber(parsed.lockpickTier, 0, 2);
+  const lockpickTier = lockpickTierRaw === null ? undefined : Math.floor(lockpickTierRaw);
+
   return {
     version: SAVE_VERSION,
     savedAt,
@@ -301,6 +312,7 @@ export function parseAndValidateSaveData(raw: string): WorldSaveData | null {
     hotelKeycards,
     collectedStashes,
     completedRamps,
+    ...(lockpickTier !== undefined && lockpickTier > 0 ? { lockpickTier } : {}),
   };
 }
 

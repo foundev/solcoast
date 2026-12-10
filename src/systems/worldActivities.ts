@@ -44,7 +44,7 @@ export interface SpeedTrapSpec {
   rewardCash: number;
 }
 
-export type WorldStationKind = 'atm' | 'hoops' | 'kiosk' | 'ferry';
+export type WorldStationKind = 'atm' | 'hoops' | 'kiosk' | 'ferry' | 'tools';
 
 export interface WorldStationSpec {
   id: string;
@@ -256,6 +256,19 @@ export const WORLD_STATIONS: WorldStationSpec[] = [
   },
 ];
 
+// Lockpick tool counters at every respray garage (dynamic prompt/price in main).
+for (const g of RESPRAY_GARAGES) {
+  WORLD_STATIONS.push({
+    id: `tools-${g.id}`,
+    kind: 'tools',
+    label: `${RESPRAY_BAY_NAMES[g.id] ?? g.id} Tool Counter`,
+    prompt: 'Tool Counter',
+    x: g.x,
+    z: g.z,
+    cost: 0,
+  });
+}
+
 export const VALID_CASH_STASH_IDS = CASH_STASHES.map((s) => s.id);
 export const VALID_STUNT_RAMP_IDS = STUNT_RAMPS.map((r) => r.id);
 
@@ -452,6 +465,10 @@ export class WorldActivityManager {
         sprintBoostSec: 20,
         message: `${st.label}: Refreshed (-$${st.cost}) — 20s Coastal Sprint Boost active!`,
       };
+    }
+    if (st.kind === 'tools') {
+      // Handled in main (needs the player's lockpick tier); fallback message only.
+      return { type: 'station', message: `${st.label}: lockpick tools sold here.` };
     }
     if (st.kind === 'ferry' && st.ferryDest) {
       this.stationCooldowns.set(st.id, 5);
@@ -698,7 +715,9 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
           ? 0x2cf3ff
           : st.kind === 'hoops'
             ? 0xff8a3d
-            : 0xffcf5c;
+            : st.kind === 'tools'
+              ? 0xff9f43
+              : 0xffcf5c;
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(1.1, 1.48, 24),
       new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.72, side: THREE.DoubleSide }),

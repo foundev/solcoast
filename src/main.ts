@@ -86,6 +86,16 @@ import {
   type LawOffenseKind,
 } from './systems/pursuit';
 import { WorldActivityManager, createWorldActivityVisuals } from './systems/worldActivities';
+import {
+  lockpickTierAt,
+  nextLockpickTier,
+  purchaseLockpick,
+  startTheft,
+  stealDurationSec,
+  stepTheft,
+  theftProgress01,
+  type TheftChannel,
+} from './systems/bikeTheft';
 // Type-only: the real module (and its 4.3 MB Rapier3D WASM chunk) is
 // dynamic-imported lazily in bootstrap() — see ensureRagdollWorld().
 import type { RagdollPhysicsWorld } from './systems/ragdollWorld';
@@ -342,28 +352,29 @@ async function bootstrap(): Promise<void> {
   const bikeSpots: Array<{ x: number; z: number; yaw: number }> = blueprint.bikeRacks
     .filter((_, i) => i % 2 === 0)
     .map((rack) => ({ x: rack.x, z: rack.z + 2.1, yaw: rack.yaw }));
+  const rackSpotCount = bikeSpots.length; // rack spots are locked; bespoke spots below are free
   bikeSpots.push(
     { x: 152.5, z: 34, yaw: Math.PI * 0.5 },
     { x: 152.5, z: 52, yaw: Math.PI * 0.5 },
     { x: -352, z: 258, yaw: 0 },
     { x: -608, z: 264, yaw: 0 },
   );
-  for (const spot of bikeSpots) {
+  for (const [spotIdx, spot] of bikeSpots.entries()) {
     if (DEFAULT_VEHICLES.length + vipLotConfigs.length + tractorConfigs.length + bikeConfigs.length >= 56) break;
     if (isDeepWater(spot.x, spot.z)) continue;
     const idx = bikeConfigs.length;
-    bikeConfigs.push(
-      createVehicleConfigForModel(
-        `bike-${idx + 1}`,
-        bikeKinds[idx % bikeKinds.length],
-        spot.x,
-        spot.z,
-        spot.yaw,
-        undefined,
-        undefined,
-        idx % 4,
-      ),
+    const cfg = createVehicleConfigForModel(
+      `bike-${idx + 1}`,
+      bikeKinds[idx % bikeKinds.length],
+      spot.x,
+      spot.z,
+      spot.yaw,
+      undefined,
+      undefined,
+      idx % 4,
     );
+    if (spotIdx < rackSpotCount) cfg.locked = true;
+    bikeConfigs.push(cfg);
   }
   // Parked cars in the north-plains town driveways (estates + trailer park).
   const townCarConfigs: VehicleConfig[] = [];
@@ -415,6 +426,8 @@ async function bootstrap(): Promise<void> {
   const pursuit = new PursuitManager();
   let sprintBoostTimer = 0;
   let cash = 1500;
+  let lockpickTier = 0;
+  let bikeTheft: TheftChannel | null = null;
   let timeOfDayHours = TIME_PRESETS[0].hour;
   let timePresetIdx = 0;
   const discoveredDistricts = new Set<DistrictId>(['ocean-drive']);
@@ -429,6 +442,7 @@ async function bootstrap(): Promise<void> {
   if (saved) {
     restoredSave = true;
     cash = saved.cash;
+    lockpickTier = saved.lockpickTier ?? 0;
     timeOfDayHours = saved.timeOfDayHours;
     for (const sv of saved.vehicles) {
       const target = vehicles.find((v) => v.id === sv.id);
@@ -972,6 +986,7 @@ async function bootstrap(): Promise<void> {
       hotelKeycards: ownedKeycards,
       collectedStashes: worldActivities.collectedStashes,
       completedRamps: worldActivities.completedRamps,
+      lockpickTier,
     });
     if (saveWorld(payload) && showBadge) {
       hud.flashSaved();
@@ -1059,6 +1074,7 @@ async function bootstrap(): Promise<void> {
       missions,
       discoveredDistricts,
       hotelKeycards: ownedKeycards,
+      lockpickTier,
     });
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -2672,8 +2688,39 @@ async function bootstrap(): Promise<void> {
       nearbyCar === null &&
       (usableTraffic === null || nearbyCruiser.dist < usableTraffic.dist);
 
+    // Bike theft channel: lockpicking a rack-locked bicycle while staying close.
+    const theftBike = bikeTheft ? (vehicles.find((v) => v.id === bikeTheft!.vehicleId) ?? null) : null;
+    if (bikeTheft && !theftBike) bikeTheft = null;
+    if (bikeTheft && theftBike) {
+      if (activeVehicle || !theftBike.locked) {
+        bikeTheft = null;
+      } else {
+        const dx = theftBike.x - player.x;
+        const dz = theftBike.z - player.z;
+        player.yaw = Math.atan2(-dx, -dz);
+        const outcome = stepTheft(bikeTheft, dt, Math.hypot(dx, dz));
+        if (outcome === 'complete') {
+          theftBike.locked = false;
+          player.vehicleId = theftBike.id;
+          player.x = theftBike.x;
+          player.y = theftBike.y;
+          player.z = theftBike.z;
+          player.yaw = theftBike.yaw;
+          bikeTheft = null;
+          sound.playDoorLatch('car');
+          hud.showToast(`Stolen ${theftBike.name}!`, 'success');
+          persistNow(false);
+        } else if (outcome === 'cancelled') {
+          bikeTheft = null;
+          hud.showToast('Lockpicking interrupted — stay close to the bike.', 'warn');
+        }
+      }
+    }
+
     let promptText: string | null = null;
-    if (outdoorMissionPrompt) {
+    if (bikeTheft && theftBike) {
+      promptText = `Picking lock on ${theftBike.name}… ${Math.round(theftProgress01(bikeTheft) * 100)}% — stay close`;
+    } else if (outdoorMissionPrompt) {
       promptText = outdoorMissionPrompt;
     } else if (nearbyOutdoorGiver) {
       const doneTag = missions.completedIds.has(nearbyOutdoorGiver.id) ? ' (Replay)' : '';
@@ -2682,7 +2729,14 @@ async function bootstrap(): Promise<void> {
     } else if (nearbyResprayBay) {
       promptText = `${nearbyResprayBay.name} — Respray & Clear Heat ($${nearbyResprayBay.cost})`;
     } else if (nearbyStation) {
-      promptText = nearbyStation.prompt;
+      if (nearbyStation.kind === 'tools') {
+        const next = nextLockpickTier(lockpickTier);
+        promptText = next
+          ? `Buy ${next.name} ($${next.price}) — ${lockpickTierAt(lockpickTier).name} → steal in ${next.stealSec}s`
+          : `${lockpickTierAt(lockpickTier).name} — top-tier lockpicks owned`;
+      } else {
+        promptText = nearbyStation.prompt;
+      }
     } else if (nearbyEntrance) {
       const indoorQuest = missions.active
         ? null
@@ -2699,9 +2753,11 @@ async function bootstrap(): Promise<void> {
     } else if (!activeVehicle && nearbyCar) {
       promptText = nearbyCar.vehicle.wrecked
         ? `Repair ${nearbyCar.vehicle.name} (${cash >= 100 ? '$100' : 'Free'})`
-        : nearbyCar.vehicle.style === 'bicycle'
-          ? `Ride ${nearbyCar.vehicle.name}`
-          : `Enter ${nearbyCar.vehicle.name}`;
+        : nearbyCar.vehicle.locked
+          ? `Steal ${nearbyCar.vehicle.name} (locked) — pick lock (${stealDurationSec(lockpickTier)}s)`
+          : nearbyCar.vehicle.style === 'bicycle'
+            ? `Ride ${nearbyCar.vehicle.name}`
+            : `Enter ${nearbyCar.vehicle.name}`;
     } else if (
       activeVehicle &&
       Math.abs(activeVehicle.speed) < (activeVehicle.style === 'bicycle' ? 1.2 : 3.5)
@@ -2747,6 +2803,18 @@ async function bootstrap(): Promise<void> {
         }
       } else if (nearbyStation) {
         interactConsumed = true;
+        if (nearbyStation.kind === 'tools') {
+          const buy = purchaseLockpick(cash, lockpickTier);
+          if (buy.ok) {
+            cash -= buy.cost;
+            lockpickTier = buy.tier;
+            sound.playChime('complete');
+            persistNow(false);
+          } else {
+            sound.playChime('fail');
+          }
+          hud.showToast(buy.message, buy.ok ? 'success' : 'warn');
+        } else {
         const ev = worldActivities.interactStation(nearbyStation, cash);
         if (ev.costCash) cash -= ev.costCash;
         if (ev.rewardCash) cash += ev.rewardCash;
@@ -2762,6 +2830,7 @@ async function bootstrap(): Promise<void> {
         sound.playChime(ev.rewardCash || ev.costCash ? 'complete' : 'checkpoint');
         hud.showToast(ev.message, ev.rewardCash || ev.costCash ? 'success' : 'info');
         persistNow(false);
+        }
       } else if (nearbyEntrance && interiorTransitionCooldown <= 0) {
         // Stepping inside Key Sol Villa Safehouse or Biscayne Coastal Medical drops active City Heat!
         if (nearbyEntrance.id === 'keysol-safehouse' && pursuit.heatLevel > 0) {
@@ -2997,14 +3066,20 @@ async function bootstrap(): Promise<void> {
         );
         persistNow(false);
       } else if (nearbyCar && !player.rapierControlled) {
-        player.vehicleId = nearbyCar.vehicle.id;
-        player.x = nearbyCar.vehicle.x;
-        player.y = nearbyCar.vehicle.y;
-        player.z = nearbyCar.vehicle.z;
-        player.yaw = nearbyCar.vehicle.yaw;
-        activeVehicle = nearbyCar.vehicle;
-        sound.playDoorLatch('car');
-        persistNow(false);
+        if (nearbyCar.vehicle.locked) {
+          // Rack-locked bike: start the lockpick channel instead of mounting.
+          bikeTheft = startTheft(nearbyCar.vehicle.id, lockpickTier);
+          interactConsumed = true;
+        } else {
+          player.vehicleId = nearbyCar.vehicle.id;
+          player.x = nearbyCar.vehicle.x;
+          player.y = nearbyCar.vehicle.y;
+          player.z = nearbyCar.vehicle.z;
+          player.yaw = nearbyCar.vehicle.yaw;
+          activeVehicle = nearbyCar.vehicle;
+          sound.playDoorLatch('car');
+          persistNow(false);
+        }
       }
     }
 
@@ -3919,6 +3994,37 @@ async function bootstrap(): Promise<void> {
           bike.z,
           todHours,
         );
+      },
+      // Stage a mid-lockpick theft (player beside a rack-locked bike) for screenshots.
+      setBikeTheftView(todHours = 16.6) {
+        const bike =
+          vehicles.find((v) => v.style === 'bicycle' && v.locked) ?? vehicles.find((v) => v.style === 'bicycle');
+        if (!bike) return inspectApi.setView(0, 10, 40, 0, 1, 0, todHours);
+        bike.locked = true;
+        bike.x = -320;
+        bike.z = TOWN.boulevardZ;
+        bike.yaw = -Math.PI / 2;
+        bike.vx = 0;
+        bike.vz = 0;
+        bike.yawRate = 0;
+        bike.speed = 0;
+        player.vehicleId = null;
+        player.x = bike.x;
+        player.z = bike.z + 1.15;
+        player.y = getGroundHeight(player.x, player.z);
+        player.yaw = 0;
+        bikeTheft = startTheft(bike.id, lockpickTier);
+        for (let i = 0; i < 30; i++) stepTheft(bikeTheft, 0.1, 1.15); // ~half-way through the channel
+        vehicleMeshes.get(bike.id)?.syncFromState(bike, 0, 1 / 60, false, bike.x, bike.z);
+        playerMesh.syncFromState(player, 0, 1 / 60, null, null, false);
+        const stats = inspectApi.setView(bike.x + 3.4, bike.y + 1.5, bike.z + 0.9, bike.x, bike.y + 0.75, bike.z, todHours);
+        // setView hides the HUD; put the prompt back for this staging shot.
+        if (hudEl) hudEl.style.display = '';
+        document.getElementById('interact-prompt')?.classList.remove('hidden');
+        const it = document.getElementById('interact-text');
+        if (it) it.textContent = `Picking lock on ${bike.name}… ${Math.round(theftProgress01(bikeTheft) * 100)}% — stay close`;
+        renderFrame(0);
+        return stats;
       },
     };
     w.__solcoastInspect = inspectApi;

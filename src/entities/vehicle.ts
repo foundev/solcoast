@@ -100,6 +100,8 @@ export interface VehicleConfig {
   /** Collision footprint half-extents (meters); cars default to 1.06 x 2.28 in physics. */
   halfWidth?: number;
   halfLength?: number;
+  /** Rack-parked bikes: must be lockpicked (timed theft) before mounting. */
+  locked?: boolean;
 }
 
 interface ModelPerfPreset {
@@ -407,6 +409,8 @@ export interface VehicleState {
   headlightsOn: boolean;
   paintIndex: number;
   odometerMeters: number;
+  /** Rack-locked bike: lockpick channel required before mounting. */
+  locked: boolean;
   mass: number;
   /** Active gear (-1 = R, 0 = N, 1..numGears = forward gears; EV uses 1 = D) */
   gear: number;
@@ -488,6 +492,7 @@ export function createVehicleState(cfg: VehicleConfig): VehicleState {
     headlightsOn: true,
     paintIndex: cfg.defaultPaintIndex,
     odometerMeters: 0,
+    locked: cfg.locked ?? false,
     mass: cfg.mass,
     gear: 0,
     rpm: cfg.numGears <= 1 ? 0.05 : 0.14,
