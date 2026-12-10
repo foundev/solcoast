@@ -152,6 +152,7 @@ import {
   FENCE_PAYOUT_RATE,
   FENCE_SPEC,
   PORT_TRACTOR_SPOTS,
+  PRECINCT_YARD,
   TOWN,
   TRAILER_LOTS,
   setEstateDoorColliderOpen,
@@ -722,6 +723,7 @@ async function bootstrap(): Promise<void> {
   pursuitRenderer.attachGltfCars((kind) => assets.clonePoliceCar(kind));
   pursuitRenderer.attachGltfHelicopter(() => assets.clonePoliceHelicopter());
   cityHandles.attachParkedLotCars((kind) => assets.cloneCarModel(kind));
+  cityHandles.attachPrecinctLotCars((kind) => assets.clonePoliceCar(kind));
   boatMeshes.attachGltfBoats((kind) => assets.cloneBoatModel(kind));
 
   const playerPerson = assets.cloneProtagonist();
@@ -3935,6 +3937,29 @@ async function bootstrap(): Promise<void> {
         playerVz: activeVehicle ? activeVehicle.vz : player.vz,
       },
     );
+
+    // Metro Precinct yard gate: slides open for dispatching cruisers rolling out of the
+    // secure lot (and courteously for the player's own vehicle approaching the gate).
+    {
+      const gateX = PRECINCT_YARD.gate.centerX;
+      const gateZ = PRECINCT_YARD.gate.z;
+      let gateOpen = false;
+      for (const c of pursuit.cruisers) {
+        if (!c.active) continue;
+        const dx = c.x - gateX;
+        const dz = c.z - gateZ;
+        if (dx * dx + dz * dz < 55 * 55) {
+          gateOpen = true;
+          break;
+        }
+      }
+      if (!gateOpen && activeVehicle) {
+        const dx = activeVehicle.x - gateX;
+        const dz = activeVehicle.z - gateZ;
+        gateOpen = dx * dx + dz * dz < 20 * 20;
+      }
+      cityHandles.setPrecinctGateOpen(gateOpen);
+    }
 
     // Post-pursuit solid hull pass: prevent moving police cruisers from overlapping a stationary
     // or running player, and keep cruisers from phasing through parked fleet vehicles!

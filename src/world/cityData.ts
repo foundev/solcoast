@@ -1237,6 +1237,63 @@ export const RESPRAY_GARAGES: ResprayGarageSpec[] = [
   { id: 'bay-airfield-hangar', district: 'sol-airfield', x: -818, z: -268, yaw: 0 },
 ];
 
+/**
+ * Sol Coast Metro Precinct secure rear yard (west of the precinct building on the
+ * Biscayne Civic block, avenues -290/-200 × streets -200/-110). Chain-link fenced
+ * patrol parking yard with a sliding south gate, sally-port bays along the building's
+ * west wall, static parked interceptors, and the Air-1 ground helipad in the NW corner.
+ * Shared by visuals (cityBuilder), pursuit dispatch (pursuit.ts), and colliders (below).
+ */
+export const PRECINCT_YARD = {
+  fenceMinX: -275.5,
+  fenceMaxX: -244,
+  fenceMinZ: -186,
+  fenceMaxZ: -120,
+  gate: { minX: -270, maxX: -258, z: -186, centerX: -264 },
+  booth: { x: -252, z: -182.5 },
+  sallyPortZ: -155,
+  helipad: { x: -262, z: -129, radius: 8.5 },
+  floodPoles: [
+    { x: -276, z: -123 },
+    { x: -276, z: -183 },
+    { x: -246.5, z: -183 },
+    { x: -246, z: -171 },
+  ],
+};
+
+/** Dispatch bays along the precinct west wall (cars parked facing west, ready to roll). Bays 0-1 are live pursuit spawns. */
+export const PRECINCT_DISPATCH_BAYS = [-162, -154, -146, -138].map((z) => ({
+  x: -248.5,
+  z,
+  yaw: -Math.PI * 0.5,
+}));
+
+/** Fixed egress route from a dispatch bay: pull into the yard aisle, south through the gate, onto Wynwood Blvd (street z=-200). */
+export function precinctEgressWaypoints(bayZ: number): { x: number; z: number }[] {
+  return [
+    { x: -260, z: bayZ },
+    { x: -260, z: -178 },
+    { x: -263, z: -188 },
+    { x: -264, z: -196 },
+    { x: -264, z: -201 },
+  ];
+}
+
+/** Static parked SCPD interceptors dressing the secure yard (visual clones + AABB colliders). Bays 2-3 host the last two dispatch-bay cars. */
+export const PRECINCT_PARKED_CARS: { x: number; z: number; yaw: number; kind: 'suv' | 'interceptor' }[] = [
+  // West row, nose-in facing east into the aisle
+  { x: -272.0, z: -172, yaw: Math.PI * 0.5, kind: 'suv' },
+  { x: -272.0, z: -165, yaw: Math.PI * 0.5, kind: 'interceptor' },
+  { x: -272.0, z: -158, yaw: Math.PI * 0.5, kind: 'suv' },
+  { x: -272.0, z: -151, yaw: Math.PI * 0.5, kind: 'interceptor' },
+  { x: -272.0, z: -144, yaw: Math.PI * 0.5, kind: 'suv' },
+  // Dispatch bays 2-3 (bays 0-1 are left empty for live pursuit spawns)
+  { x: -248.5, z: -146, yaw: -Math.PI * 0.5, kind: 'interceptor' },
+  { x: -248.5, z: -138, yaw: -Math.PI * 0.5, kind: 'suv' },
+  // North row beside the helipad shed, facing south
+  { x: -250, z: -124.5, yaw: Math.PI, kind: 'suv' },
+];
+
 /** Garage shell dimensions shared by collision (here) and visuals (worldActivities). */
 export const RESPRAY_GARAGE_WIDTH = 14;
 export const RESPRAY_GARAGE_DEPTH = 12;
@@ -3501,6 +3558,47 @@ export function createCityBlueprint(): CityBlueprint {
     precinctMainCol,
     { minX: -242.0, maxX: -228.0, minZ: -165.0, maxZ: -145.0, minY: 0, maxY: 6.4 },
     { minX: -240.0, maxX: -224.0, minZ: -175.0, maxZ: -165.0, minY: 0, maxY: 5.4 },
+    // Precinct secure yard: chain-link fence runs (gap at the south sliding gate, x -270..-258),
+    // guard booth, helipad shed/drums, windsock pole, floodlight poles, gate posts & sally-port bollards.
+    // (East fence meets the building's west wall; short connectors close the 2 m jogs at z=-165/-145.)
+    { minX: -275.8, maxX: -275.2, minZ: -186.0, maxZ: -120.0, minY: 0, maxY: 2.4 },
+    { minX: -275.5, maxX: -244.0, minZ: -120.3, maxZ: -119.7, minY: 0, maxY: 2.4 },
+    { minX: -244.3, maxX: -243.7, minZ: -186.0, maxZ: -165.0, minY: 0, maxY: 2.4 },
+    { minX: -244.3, maxX: -243.7, minZ: -145.0, maxZ: -120.0, minY: 0, maxY: 2.4 },
+    { minX: -244.0, maxX: -242.0, minZ: -165.3, maxZ: -164.7, minY: 0, maxY: 2.4 },
+    { minX: -244.0, maxX: -242.0, minZ: -145.3, maxZ: -144.7, minY: 0, maxY: 2.4 },
+    { minX: -275.5, maxX: -270.0, minZ: -186.3, maxZ: -185.7, minY: 0, maxY: 2.4 },
+    { minX: -258.0, maxX: -244.0, minZ: -186.3, maxZ: -185.7, minY: 0, maxY: 2.4 },
+    { minX: -253.2, maxX: -250.8, minZ: -183.7, maxZ: -181.3, minY: 0, maxY: 2.9 },
+    { minX: -250.0, maxX: -246.0, minZ: -134.5, maxZ: -131.5, minY: 0, maxY: 3.1 },
+    { minX: -246.9, maxX: -245.1, minZ: -128.9, maxZ: -127.1, minY: 0, maxY: 1.1 },
+    { minX: -253.8, maxX: -253.2, minZ: -121.8, maxZ: -121.2, minY: 0, maxY: 5.0 },
+    { minX: -270.3, maxX: -269.7, minZ: -186.3, maxZ: -185.7, minY: 0, maxY: 2.6 },
+    { minX: -258.3, maxX: -257.7, minZ: -186.3, maxZ: -185.7, minY: 0, maxY: 2.6 },
+    { minX: -244.6, maxX: -244.2, minZ: -152.2, maxZ: -151.8, minY: 0, maxY: 1.0 },
+    { minX: -244.6, maxX: -244.2, minZ: -158.2, maxZ: -157.8, minY: 0, maxY: 1.0 },
+    { minX: -214.1, maxX: -213.5, minZ: -140.8, maxZ: -140.2, minY: 0, maxY: 9.0 },
+    ...PRECINCT_YARD.floodPoles.map((p) => ({
+      minX: p.x - 0.25,
+      maxX: p.x + 0.25,
+      minZ: p.z - 0.25,
+      maxZ: p.z + 0.25,
+      minY: 0,
+      maxY: 7.2,
+    })),
+    ...PRECINCT_PARKED_CARS.map((car) => {
+      const alongX = Math.abs(Math.sin(car.yaw)) > 0.5; // facing ±X: length runs along X
+      const halfW = alongX ? 2.7 : 1.15;
+      const halfD = alongX ? 1.15 : 2.7;
+      return {
+        minX: car.x - halfW,
+        maxX: car.x + halfW,
+        minZ: car.z - halfD,
+        maxZ: car.z + halfD,
+        minY: 0,
+        maxY: 1.6,
+      };
+    }),
     // Biscayne Coastal Medical Center (Biscayne Civic): Emergency Reception, Trauma Wing & Pharmacy Lab
     medicalMainCol,
     { minX: -242.0, maxX: -228.0, minZ: -75.0, maxZ: -55.0, minY: 0, maxY: 6.2 },
@@ -4727,9 +4825,11 @@ export function createCityBlueprint(): CityBlueprint {
     // The Emerald Royale Casino (wallX: 486.0, centerZ: -200.0, facing -X)
     { cx: 484.4, cz: -203.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
     { cx: 484.4, cz: -196.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    // Sol Coast Metro Precinct (wallX: -218.0, centerZ: -155.0, facing +X)
-    { cx: -216.4, cz: -158.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    { cx: -216.4, cz: -151.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+    // Sol Coast Metro Precinct (wallX: -218.0, centerZ: -155.0, facing +X): door bollards, bench, bike rack
+    { cx: -215.8, cz: -152.7, halfW: 0.16, halfD: 0.16, rotY: 0 },
+    { cx: -215.8, cz: -157.3, halfW: 0.16, halfD: 0.16, rotY: 0 },
+    { cx: -216.1, cz: -159.4, halfW: 0.95, halfD: 0.32, rotY: Math.PI * 0.5 },
+    { cx: -216.1, cz: -150.6, halfW: 0.8, halfD: 0.25, rotY: Math.PI * 0.5 },
     // Biscayne Coastal Medical Center (wallX: -218.0, centerZ: -65.0, facing +X)
     { cx: -216.4, cz: -68.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
     { cx: -216.4, cz: -61.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
@@ -5038,6 +5138,20 @@ export function createCityBlueprint(): CityBlueprint {
           propObbs.push({ cx: bx, cz: bz, halfW: 0.34, halfD: 1.05, rotY: 0 });
         }
       }
+    }
+  }
+
+  // Keep the precinct secure yard clear of procedurally scattered palms (patrol
+  // parking, the egress aisle, and rotor clearance over the Air-1 pad).
+  for (let i = palms.length - 1; i >= 0; i--) {
+    const p = palms[i];
+    if (
+      p.x > PRECINCT_YARD.fenceMinX - 1 &&
+      p.x < PRECINCT_YARD.fenceMaxX + 1 &&
+      p.z > PRECINCT_YARD.fenceMinZ - 1 &&
+      p.z < PRECINCT_YARD.fenceMaxZ + 1
+    ) {
+      palms.splice(i, 1);
     }
   }
 

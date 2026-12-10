@@ -901,6 +901,10 @@ const PROP_FOOTPRINTS: Partial<Record<InteriorPropKind, [number, number]>> = {
   medical_monitor_cart: [0.72, 0.58],
   police_dispatch_desk: [2.72, 1.02],
   holding_cell_bars: [2.88, 0.90],
+  prop_trash_bin: [0.55, 0.55],
+  prop_bollard: [0.3, 0.3],
+  prop_park_bench: [1.9, 0.65],
+  prop_bike_rack: [1.6, 0.5],
   cinema_projector_rig: [0.70, 0.88],
   recording_mixing_desk: [2.36, 1.04],
   surfboard_rack: [1.72, 0.68],
@@ -4179,7 +4183,7 @@ export const INTERIORS: InteriorDef[] = [
     id: 'sol-precinct',
     name: 'Sol Coast Metro Precinct',
     districtLabel: 'Biscayne Civic & Medical',
-    accentColor: 0x2cf3ff,
+    accentColor: 0x51779e,
     entranceX: -215.5,
     entranceZ: -155.0,
     outdoorExitYaw: Math.PI * 0.5,
@@ -4187,8 +4191,8 @@ export const INTERIORS: InteriorDef[] = [
       wallX: -218.0,
       centerZ: -155.0,
       facingSignX: 1,
-      signText: 'METRO PRECINCT HQ',
-      subtitle: 'PUBLIC DESK · DISPATCH · HOLDING',
+      signText: 'SOL COAST POLICE',
+      subtitle: 'METRO PRECINCT · PUBLIC ENTRANCE',
       style: 'metro-precinct',
     },
     spawnX: 0,
@@ -4199,8 +4203,8 @@ export const INTERIORS: InteriorDef[] = [
     rooms: [
       {
         id: 'desk-lobby',
-        name: 'Precinct Public Desk Lobby',
-        shortLabel: 'PUBLIC DESK',
+        name: 'Precinct Front Desk',
+        shortLabel: 'FRONT DESK',
         minX: -10,
         maxX: 10,
         minZ: 0,
@@ -4220,12 +4224,12 @@ export const INTERIORS: InteriorDef[] = [
         wallPbr: 'plaster',
         wallTint: 0xe8edf4,
         wainscotColor: 0x1a2c44,
-        crownColor: 0x2cf3ff,
+        crownColor: 0x3d5a76,
         ceilingStyle: 'gallery-track',
       },
       {
         id: 'dispatch-ops',
-        name: 'Tactical Dispatch Command',
+        name: 'Dispatch & Radio Operations',
         shortLabel: 'DISPATCH',
         minX: -10,
         maxX: 10,
@@ -4245,12 +4249,12 @@ export const INTERIORS: InteriorDef[] = [
         floorTint: 0x4f5a6c,
         wallPbr: 'concrete',
         wallTint: 0x38455a,
-        crownColor: 0x2cf3ff,
+        crownColor: 0x36536e,
         ceilingStyle: 'trusses',
       },
       {
         id: 'holding-cells',
-        name: 'Detention & Holding Wing',
+        name: 'Booking & Holding',
         shortLabel: 'HOLDING',
         minX: 10,
         maxX: 20,
@@ -4275,7 +4279,7 @@ export const INTERIORS: InteriorDef[] = [
       },
     ],
     doorways: [
-      { axis: 'z', coord: 0, min: -3.0, max: 3.0, height: 3.5, frameColor: 0x1a2c44, accentNeon: 0x2cf3ff },
+      { axis: 'z', coord: 0, min: -3.0, max: 3.0, height: 3.5, frameColor: 0x1a2c44, accentNeon: 0x51779e },
       { axis: 'x', coord: 10, min: -7.5, max: -2.5, height: 3.4, frameColor: 0x26303d },
     ],
     windows: [
@@ -4285,17 +4289,19 @@ export const INTERIORS: InteriorDef[] = [
     ],
     colliders: [],
     props: [
-      // Public Desk Lobby
-      { kind: 'hotel_reception_desk', x: 0, z: 3.6, rotY: 0, scale: 0.95 },
+      // Front Desk Lobby: duty counter, public waiting benches, records/forms shelving
+      { kind: 'police_dispatch_desk', x: 0, z: 3.6, rotY: 0, scale: 1.0 },
+      { kind: 'dining_chair', x: -1.7, z: 5.4, rotY: Math.PI, scale: 1.05 },
+      { kind: 'dining_chair', x: 1.7, z: 5.4, rotY: Math.PI, scale: 1.05 },
       { kind: 'gallery_bench', x: -6.8, z: 6.4, rotY: Math.PI * 0.5, scale: 1.2 },
       { kind: 'gallery_bench', x: 6.8, z: 6.4, rotY: -Math.PI * 0.5, scale: 1.2 },
-      { kind: 'atm_terminal', x: -8.6, z: 1.4, rotY: Math.PI * 0.5, scale: 1.0 },
-      { kind: 'display_shelves', x: 8.8, z: 2.5, rotY: -Math.PI * 0.5, scale: 1.15 },
+      { kind: 'prop_trash_bin', x: -8.6, z: 1.4, rotY: 0, scale: 1.0 },
+      { kind: 'metal_shelves', x: 8.8, z: 2.5, rotY: -Math.PI * 0.5, scale: 1.0 },
+      { kind: 'cabinet', x: -8.8, z: 5.2, rotY: Math.PI * 0.5, scale: 1.0 },
       { kind: 'potted_plant_1', x: -8.8, z: 8.8, scale: 1.2 },
-      { kind: 'potted_plant_1', x: 8.8, z: 8.8, scale: 1.2 },
       { kind: 'pendant_lamp', x: -4.5, y: 4.8, z: 5.0, scale: 1.2, hangFromCeiling: true },
       { kind: 'pendant_lamp', x: 4.5, y: 4.8, z: 5.0, scale: 1.2, hangFromCeiling: true },
-      // Tactical Dispatch Command
+      // Dispatch & Radio Operations: console desks, radio bench, evidence shelving
       { kind: 'police_dispatch_desk', x: 0, z: -11.2, rotY: 0, scale: 1.1 },
       { kind: 'police_dispatch_desk', x: -6.2, z: -5.8, rotY: Math.PI * 0.5, scale: 0.92 },
       { kind: 'police_dispatch_desk', x: 6.2, z: -5.8, rotY: -Math.PI * 0.5, scale: 0.92 },
@@ -4303,16 +4309,18 @@ export const INTERIORS: InteriorDef[] = [
       { kind: 'metal_shelves', x: -8.8, z: -12.6, rotY: 0, scale: 1.0 },
       { kind: 'metal_shelves', x: 8.8, z: -12.6, rotY: 0, scale: 1.0 },
       { kind: 'dining_chair', x: 0, z: -9.4, rotY: Math.PI, scale: 1.05 },
+      { kind: 'dining_chair', x: -6.2, z: -7.7, rotY: Math.PI, scale: 1.05 },
+      { kind: 'dining_chair', x: 6.2, z: -7.7, rotY: Math.PI, scale: 1.05 },
       { kind: 'pendant_lamp', x: 0, y: 4.6, z: -7.5, scale: 1.3, hangFromCeiling: true },
-      // Holding Cells Wing
+      // Booking & Holding: barred cells, steel bench inside, booking counter & property cabinet
       { kind: 'holding_cell_bars', x: 16.2, z: -9.8, rotY: 0, scale: 1.0 },
       { kind: 'holding_cell_bars', x: 16.2, z: -4.2, rotY: 0, scale: 1.0 },
       { kind: 'holding_cell_bars', x: 16.2, z: 1.6, rotY: 0, scale: 1.0 },
-      { kind: 'console_table', x: 11.4, z: 2.2, rotY: Math.PI * 0.5, scale: 1.1 },
+      { kind: 'gallery_bench', x: 18.4, z: -7.0, rotY: Math.PI * 0.5, scale: 1.15 },
+      { kind: 'cabinet', x: 11.4, z: 2.2, rotY: Math.PI * 0.5, scale: 1.1 },
       { kind: 'cabinet', x: 11.4, z: -10.8, rotY: Math.PI * 0.5, scale: 1.0 },
       { kind: 'pendant_lamp', x: 15.0, y: 4.4, z: -4.2, scale: 1.2, hangFromCeiling: true },
       { kind: 'pendant_lamp', x: 15.0, y: 4.4, z: 1.4, scale: 1.1, hangFromCeiling: true },
-      { kind: 'potted_plant_2', x: -8.6, z: -1.4, scale: 1.1 },
     ],
     npcs: [
       {
@@ -4323,7 +4331,7 @@ export const INTERIORS: InteriorDef[] = [
         z: -5.4,
         yaw: 0.4,
         variantIndex: 10,
-        uniform: 'security',
+        uniform: 'police',
         lines: [
           'Detective Morales: "Our dispatch grid watches all 3 causeways and the Airfield runway."',
           'Detective Morales: "Keep your record clean — or help us track down missing evidence."',
@@ -4337,7 +4345,7 @@ export const INTERIORS: InteriorDef[] = [
         z: -9.8,
         yaw: Math.PI,
         variantIndex: 23,
-        uniform: 'security',
+        uniform: 'police',
         lines: ['Sgt. Harper: "All patrol sectors quiet across Ocean Drive and Key Sol."'],
       },
       {
@@ -4345,10 +4353,10 @@ export const INTERIORS: InteriorDef[] = [
         name: 'Officer Vance',
         role: 'Front Desk',
         x: 0,
-        z: 1.8,
+        z: 2.15,
         yaw: 0,
         variantIndex: 16,
-        uniform: 'concierge',
+        uniform: 'police',
         lines: ['Officer Vance: "Welcome to Sol Coast Metro Precinct. Need to file a report?"'],
       },
       {
@@ -4359,7 +4367,7 @@ export const INTERIORS: InteriorDef[] = [
         z: -4.2,
         yaw: Math.PI * 0.5,
         variantIndex: 32,
-        uniform: 'security',
+        uniform: 'police',
         lines: ['Guard Reyes: "All cells clear on tonight’s shift."'],
       },
     ],
@@ -6555,42 +6563,124 @@ function buildArchitecturalStorefront(def: InteriorDef, index: number): OutdoorS
     metalness: sf.style === 'cuban-cafe' ? 0.15 : 0.72,
   });
 
-  // Projecting 3D architectural entrance canopy + illuminated marquee sign mounted flush onto the real unified building front wall (z = 0.26)!
-  const canopyW =
-    sf.style === 'neon-club' || sf.style === 'retro-arcade'
-      ? 6.8
-      : sf.style === 'modern-gallery' || sf.style === 'reserve-bank' || sf.style === 'auto-customs'
-        ? 6.4
-        : 5.8;
-  const canopyD = 1.72;
-  const canopyY = 3.22;
-  const canopySlab = new THREE.Mesh(
-    new THREE.BoxGeometry(canopyW, 0.22, canopyD),
-    frameMat,
-  );
-  canopySlab.position.set(0, canopyY, 0.26 + canopyD * 0.5);
-  const canopyGlow = new THREE.Mesh(
-    new THREE.BoxGeometry(canopyW + 0.08, 0.07, canopyD + 0.06),
-    new THREE.MeshBasicMaterial({ color: def.accentColor }),
-  );
-  canopyGlow.position.set(0, canopyY - 0.13, 0.26 + canopyD * 0.5);
-  group.add(canopySlab, canopyGlow);
+  if (sf.style === 'metro-precinct') {
+    // Discreet civic entrance: stone surround, steel-and-glass double doors with push bars,
+    // frosted POLICE transom lettering, and one small wall plaque beside the door.
+    // Real precincts do not project a glowing marquee over the sidewalk — no canopy, no big sign.
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x8f8a82, roughness: 0.8, metalness: 0.05 });
+    for (const s of [-1, 1]) {
+      const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.4, 3.7, 0.55), stoneMat);
+      jamb.position.set(s * 1.85, 1.85, 0.42);
+      group.add(jamb);
+    }
+    const header = new THREE.Mesh(new THREE.BoxGeometry(4.1, 0.55, 0.55), stoneMat);
+    header.position.set(0, 3.85, 0.42);
+    const step = new THREE.Mesh(new THREE.BoxGeometry(4.1, 0.14, 1.5), stoneMat);
+    step.position.set(0, 0.07, 0.95);
+    group.add(header, step);
+    const doorGlassMat = new THREE.MeshPhysicalMaterial({
+      color: 0x9fc4d8,
+      roughness: 0.08,
+      metalness: 0,
+      transparent: true,
+      opacity: 0.42,
+    });
+    for (const s of [-1, 1]) {
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(1.5, 3.1, 0.07), doorGlassMat);
+      leaf.position.set(s * 0.78, 1.62, 0.3);
+      group.add(leaf);
+      const barGeo = new THREE.CylinderGeometry(0.035, 0.035, 1.15, 8);
+      barGeo.rotateZ(Math.PI / 2);
+      const bar = new THREE.Mesh(barGeo, frameMat);
+      bar.position.set(s * 0.78, 1.05, 0.42);
+      group.add(bar);
+      const stile = new THREE.Mesh(new THREE.BoxGeometry(0.1, 3.1, 0.1), frameMat);
+      stile.position.set(s * 1.5, 1.62, 0.31);
+      group.add(stile);
+    }
+    const transomCanvas = document.createElement('canvas');
+    transomCanvas.width = 512;
+    transomCanvas.height = 112;
+    const tCtx = transomCanvas.getContext('2d')!;
+    tCtx.clearRect(0, 0, 512, 112);
+    tCtx.fillStyle = 'rgba(216, 198, 160, 0.95)';
+    tCtx.font = '700 64px Georgia, "Times New Roman", serif';
+    tCtx.textAlign = 'center';
+    tCtx.textBaseline = 'middle';
+    tCtx.fillText('P O L I C E', 256, 58);
+    const transomTex = new THREE.CanvasTexture(transomCanvas);
+    transomTex.colorSpace = THREE.SRGBColorSpace;
+    const transom = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.4, 0.52),
+      new THREE.MeshBasicMaterial({ map: transomTex, transparent: true }),
+    );
+    transom.position.set(0, 3.3, 0.34);
+    group.add(transom);
+    const plaqueBack = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.72, 0.1), frameMat);
+    plaqueBack.position.set(-2.85, 1.75, 0.3);
+    const plaque = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.8, 0.6),
+      new THREE.MeshBasicMaterial({ map: signTex }),
+    );
+    plaque.position.set(-2.85, 1.75, 0.36);
+    group.add(plaqueBack, plaque);
+    const lanternMat = new THREE.MeshStandardMaterial({
+      color: 0xdfeaf5,
+      emissive: 0xcfe2f2,
+      emissiveIntensity: 0.9,
+      roughness: 0.4,
+    });
+    for (const s of [-1, 1]) {
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.3, 0.14), lanternMat);
+      lamp.position.set(s * 2.35, 2.95, 0.38);
+      group.add(lamp);
+    }
+  } else {
+    // Projecting 3D architectural entrance canopy + illuminated marquee sign mounted flush onto the real unified building front wall (z = 0.26)!
+    const canopyW =
+      sf.style === 'neon-club' || sf.style === 'retro-arcade'
+        ? 6.8
+        : sf.style === 'modern-gallery' || sf.style === 'reserve-bank' || sf.style === 'auto-customs'
+          ? 6.4
+          : 5.8;
+    const canopyD = 1.72;
+    const canopyY = 3.22;
+    const canopySlab = new THREE.Mesh(
+      new THREE.BoxGeometry(canopyW, 0.22, canopyD),
+      frameMat,
+    );
+    canopySlab.position.set(0, canopyY, 0.26 + canopyD * 0.5);
+    const canopyGlow = new THREE.Mesh(
+      new THREE.BoxGeometry(canopyW + 0.08, 0.07, canopyD + 0.06),
+      new THREE.MeshBasicMaterial({ color: def.accentColor }),
+    );
+    canopyGlow.position.set(0, canopyY - 0.13, 0.26 + canopyD * 0.5);
+    group.add(canopySlab, canopyGlow);
 
-  const signW = sf.style === 'neon-club' ? 6.6 : sf.style === 'modern-gallery' ? 6.2 : 5.6;
-  const signH = 1.15;
-  const signY = canopyY + 0.72;
-  const signZ = 0.26 + canopyD;
-  const signBack = new THREE.Mesh(new THREE.BoxGeometry(signW + 0.24, signH + 0.18, 0.22), frameMat);
-  signBack.position.set(0, signY, signZ - 0.12);
-  const signMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(signW, signH),
-    new THREE.MeshBasicMaterial({ map: signTex }),
-  );
-  signMesh.position.set(0, signY, signZ + 0.01);
-  group.add(signBack, signMesh);
+    const signW = sf.style === 'neon-club' ? 6.6 : sf.style === 'modern-gallery' ? 6.2 : 5.6;
+    const signH = 1.15;
+    const signY = canopyY + 0.72;
+    const signZ = 0.26 + canopyD;
+    const signBack = new THREE.Mesh(new THREE.BoxGeometry(signW + 0.24, signH + 0.18, 0.22), frameMat);
+    signBack.position.set(0, signY, signZ - 0.12);
+    const signMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(signW, signH),
+      new THREE.MeshBasicMaterial({ map: signTex }),
+    );
+    signMesh.position.set(0, signY, signZ + 0.01);
+    group.add(signBack, signMesh);
+  }
 
   // Real Poly Haven 3D sidewalk accents framing each bespoke Blender showcase entrance!
-  if (sf.style === 'art-deco-hotel') {
+  if (sf.style === 'metro-precinct') {
+    // Bollards guarding the doors (vehicle barrier), waiting bench, bicycle rack
+    propMountSlots.push(
+      { kind: 'prop_bollard', pos: new THREE.Vector3(-2.3, 0, 2.2), rotY: 0, scale: 1.0 },
+      { kind: 'prop_bollard', pos: new THREE.Vector3(2.3, 0, 2.2), rotY: 0, scale: 1.0 },
+      { kind: 'prop_park_bench', pos: new THREE.Vector3(4.4, 0, 1.9), rotY: 0, scale: 1.0 },
+      { kind: 'prop_bike_rack', pos: new THREE.Vector3(-4.4, 0, 1.9), rotY: 0, scale: 1.0 },
+    );
+  } else if (sf.style === 'art-deco-hotel') {
     propMountSlots.push(
       { kind: 'potted_plant_1', pos: new THREE.Vector3(-2.1, 0, 1.8), rotY: 0, scale: 1.35 },
       { kind: 'potted_plant_1', pos: new THREE.Vector3(2.1, 0, 1.8), rotY: 0.9, scale: 1.35 },
@@ -7058,7 +7148,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
       return { pbr: 'marble', tint: 0x1b302a, trimHex: 0x9c8250, plinthHex: 0x12201c };
     }
     if (def.id === 'sol-precinct') {
-      return { pbr: 'concrete', tint: 0x3b4450, trimHex: 0x6c7a8a, plinthHex: 0x262d36 };
+      return { pbr: 'concrete', tint: 0xb9bcb4, trimHex: 0x4a5a68, plinthHex: 0x39424c };
     }
     if (def.id === 'biscayne-med') {
       return { pbr: 'plaster', tint: 0xe6eaec, trimHex: 0x4b7485, plinthHex: 0xbec9cf };
@@ -7112,8 +7202,10 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
               ? 0x163854
               : def.id === 'grove-conservatory'
                 ? 0x265442
-                : def.id === 'sol-customs'
-                  ? 0x232934
+                : def.id === 'sol-precinct'
+                  ? 0x8f8a82
+                  : def.id === 'sol-customs'
+                    ? 0x232934
                   : def.id === 'bayview-penthouse'
                     ? 0x1f1b2c
                     : 0x262a35,

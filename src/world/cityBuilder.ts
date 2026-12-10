@@ -11,6 +11,7 @@ import type {
   InteriorTextureMap,
   LoadedGameAssets,
   NpcUniformKind,
+  PoliceVehicleModelKind,
 } from './assets';
 import { AIRPORT_LANDMARK_BUILDING_IDS, buildAirportScene } from './airportBuilder';
 import {
@@ -36,6 +37,9 @@ import {
   PORT_CHASSIS_POOL,
   PORT_PENINSULA,
   PORT_SOL_BOUNDS,
+  PRECINCT_DISPATCH_BAYS,
+  PRECINCT_PARKED_CARS,
+  PRECINCT_YARD,
   SEAWALL_HEIGHT,
   SIDEWALK_HEIGHT,
   SOUTH_PIER,
@@ -124,6 +128,12 @@ export interface CitySceneHandles {
     clonePedestrian: (variantIndex?: number, uniform?: NpcUniformKind) => ClonedPerson | null,
   ) => void;
   attachParkedLotCars: (cloneCar: (kind: CarModelKind) => THREE.Group | null) => void;
+  /** Pose static parked SCPD interceptors in the Metro Precinct secure yard. */
+  attachPrecinctLotCars: (
+    clonePoliceCar: (kind: PoliceVehicleModelKind) => THREE.Group | null,
+  ) => void;
+  /** Open/close the precinct yard sliding gate (animated sliding panels + barrier arm). */
+  setPrecinctGateOpen: (open: boolean) => void;
   applyShowcaseTextures: (texMap: InteriorTextureMap) => void;
   setActiveInteriorBuilding: (interiorId: string | null) => void;
   /** Toggle a Palmetto Estates front/garage door leaf (animated). */
@@ -1767,6 +1777,15 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   const palmCrowns: { group: THREE.Group; phase: number }[] = [];
   // Palmetto Estates animated doors + stealable loot meshes (toggled from main)
   const estateDoorAnims = new Map<string, { t: number; target: number; apply: (t: number) => void }>();
+  // Metro Precinct secure-yard sliding gate + front-plaza flag (built in the precinct compound below).
+  const precinctGateAnim = {
+    t: 0,
+    target: 0,
+    panelW: null as THREE.Group | null,
+    panelE: null as THREE.Group | null,
+    barrier: null as THREE.Group | null,
+    flag: null as THREE.Group | null,
+  };
   const estateLootMeshes = new Map<string, THREE.Object3D>();
   const estateAlarmLamps = new Map<number, { mat: THREE.MeshStandardMaterial; state: string }>();
 
@@ -5676,6 +5695,25 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       }
     }
 
+    // Metro Precinct yard gate: panels slide open along the fence, barrier arm rises;
+    // the front-plaza flag sways gently in the coastal breeze.
+    if (precinctGateAnim.panelW && precinctGateAnim.panelE) {
+      if (Math.abs(precinctGateAnim.t - precinctGateAnim.target) > 0.0005) {
+        precinctGateAnim.t += (precinctGateAnim.target - precinctGateAnim.t) * 0.09;
+        if (Math.abs(precinctGateAnim.t - precinctGateAnim.target) <= 0.0005) {
+          precinctGateAnim.t = precinctGateAnim.target;
+        }
+      }
+      const gt = precinctGateAnim.t;
+      precinctGateAnim.panelW.position.x = -267.0 - 6.0 * gt;
+      precinctGateAnim.panelE.position.x = -261.0 + 6.0 * gt;
+      if (precinctGateAnim.barrier) precinctGateAnim.barrier.rotation.z = -1.25 * gt;
+    }
+    if (precinctGateAnim.flag) {
+      precinctGateAnim.flag.rotation.y = Math.sin(elapsed * 0.7) * 0.09;
+      precinctGateAnim.flag.rotation.z = Math.sin(elapsed * 1.7) * 0.02;
+    }
+
     // STS crane load/discharge cycles (16 s): pick from the berthed ship,
     // trolley landside, set down on the yard, return empty. Parked when no
     // ship is berthed. RTGs creep slowly along their blocks.
@@ -6635,6 +6673,541 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   lotGroup.add(parkedLotCarsRoot);
   root.add(lotGroup);
 
+  // 13c. Sol Coast Metro Precinct Secure Yard (rear patrol parking lot: asphalt + painted
+  //      bays, chain-link fence, sliding south gate with guard booth & barrier arm, sally-port
+  //      roll door on the building's west wall, Air-1 ground helipad with windsock, floodlights,
+  //      and the front-plaza flagpole). Pursuit slots 0-1 dispatch out of the sally-port bays.
+  const precinctGroup = new THREE.Group();
+  const precinctParkedRoot = new THREE.Group();
+  precinctGroup.add(precinctParkedRoot);
+  root.add(precinctGroup);
+  const pYard = PRECINCT_YARD;
+  const pGroundY = SIDEWALK_HEIGHT;
+  const pLotY = SIDEWALK_HEIGHT + 0.02;
+  const pAsphaltMat = new THREE.MeshStandardMaterial({
+    color: 0x252a31,
+    roughness: 0.9,
+    metalness: 0.04,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const pConcreteMat = new THREE.MeshStandardMaterial({
+    color: 0x9aa0a6,
+    roughness: 0.85,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const pStripeMat = new THREE.MeshBasicMaterial({
+    color: 0xd8dee6,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const pSteelMat = new THREE.MeshStandardMaterial({ color: 0x6b7278, roughness: 0.45, metalness: 0.7 });
+  const pDarkSteelMat = new THREE.MeshStandardMaterial({ color: 0x2c333c, roughness: 0.55, metalness: 0.6 });
+  const pBlockMat = new THREE.MeshStandardMaterial({ color: 0xb9bdc2, roughness: 0.85 });
+  const pGlassMat = new THREE.MeshStandardMaterial({
+    color: 0x1c2c3c,
+    roughness: 0.12,
+    metalness: 0.4,
+    transparent: true,
+    opacity: 0.82,
+  });
+  const makeTextPlane = (
+    w: number,
+    h: number,
+    draw: (ctx: CanvasRenderingContext2D, cw: number, ch: number) => void,
+    cw = 512,
+    ch = 128,
+    transparent = false,
+    opts?: { tint?: number; polygonOffset?: boolean },
+  ): THREE.Mesh => {
+    const canvas = document.createElement('canvas');
+    canvas.width = cw;
+    canvas.height = ch;
+    draw(canvas.getContext('2d')!, cw, ch);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent,
+      side: THREE.DoubleSide,
+      polygonOffset: opts?.polygonOffset ?? false,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    if (opts?.tint !== undefined) mat.color.setHex(opts.tint);
+    return new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+  };
+
+  // Yard asphalt + south driveway apron to Wynwood Blvd + front entrance plaza slab
+  const pAsphaltGeos: THREE.BufferGeometry[] = [];
+  for (const [w, d, cx, cz] of [
+    [31.5, 66.0, -259.75, -153.0],
+    [12.0, 10.0, -264.0, -191.0],
+  ] as const) {
+    const g = new THREE.PlaneGeometry(w, d);
+    g.rotateX(-Math.PI * 0.5);
+    g.translate(cx, pLotY, cz);
+    pAsphaltGeos.push(g);
+  }
+  addMergedGroup(precinctGroup, pAsphaltGeos, pAsphaltMat, false, true);
+  const pPlaza = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.08, 34.0), pConcreteMat);
+  pPlaza.position.set(-214.75, pGroundY + 0.02, -155.0);
+  pPlaza.receiveShadow = true;
+  precinctGroup.add(pPlaza);
+
+  // Painted bays (dispatch row along the sally port, west row, north row) + aisle dashes + wheel stops
+  const pStripeGeos: THREE.BufferGeometry[] = [];
+  const pStopGeos: THREE.BufferGeometry[] = [];
+  const bayStripe = (cx: number, cz: number, alongX: boolean, stopX: number, stopZ: number) => {
+    for (const off of [-2.6, 2.6]) {
+      const g = alongX ? new THREE.PlaneGeometry(6.0, 0.12) : new THREE.PlaneGeometry(0.12, 6.0);
+      g.rotateX(-Math.PI * 0.5);
+      g.translate(alongX ? cx : cx + off, pLotY + 0.012, alongX ? cz + off : cz);
+      pStripeGeos.push(g);
+    }
+    pushMergedBox(pStopGeos, alongX ? 0.24 : 2.4, 0.14, alongX ? 2.4 : 0.24, stopX, pGroundY + 0.07, stopZ);
+  };
+  for (const bay of PRECINCT_DISPATCH_BAYS) bayStripe(bay.x, bay.z, true, -246.1, bay.z);
+  for (const car of PRECINCT_PARKED_CARS) {
+    if (Math.abs(car.x + 272.0) < 0.01) bayStripe(car.x, car.z, true, -268.8, car.z);
+    else if (Math.abs(car.z + 124.5) < 0.01) bayStripe(car.x, car.z, false, car.x, -121.6);
+  }
+  for (let dz = -180; dz <= -126; dz += 6) {
+    const g = new THREE.PlaneGeometry(0.14, 3.0);
+    g.rotateX(-Math.PI * 0.5);
+    g.translate(-261.0, pLotY + 0.012, dz);
+    pStripeGeos.push(g);
+  }
+  addMergedGroup(precinctGroup, pStripeGeos, pStripeMat);
+  addMergedGroup(precinctGroup, pStopGeos, pBlockMat, false, true);
+
+  // Asphalt stencils: aisle legend + sally-port keep-clear hatch
+  const pStencil = makeTextPlane(
+    9.0,
+    2.2,
+    (ctx, cw, ch) => {
+      ctx.fillStyle = 'rgba(232, 238, 245, 0.9)';
+      ctx.font = 'bold 58px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('POLICE VEHICLES ONLY', cw / 2, ch / 2);
+    },
+    1024,
+    256,
+    true,
+  );
+  pStencil.rotation.x = -Math.PI * 0.5;
+  pStencil.rotation.z = Math.PI * 0.5;
+  pStencil.position.set(-261.0, pLotY + 0.03, -170.0);
+  precinctGroup.add(pStencil);
+  const pHatch = makeTextPlane(
+    6.4,
+    8.4,
+    (ctx, cw, ch) => {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+      ctx.lineWidth = 16;
+      ctx.strokeRect(14, 14, cw - 28, ch - 28);
+      ctx.lineWidth = 11;
+      for (let x = -ch; x < cw + ch; x += 64) {
+        ctx.beginPath();
+        ctx.moveTo(x, ch - 20);
+        ctx.lineTo(x + ch * 0.55, 20);
+        ctx.stroke();
+      }
+    },
+    384,
+    512,
+    true,
+    { tint: 0xd8a832, polygonOffset: true },
+  );
+  pHatch.rotation.x = -Math.PI * 0.5;
+  pHatch.position.set(-247.6, pLotY + 0.028, pYard.sallyPortZ);
+  precinctGroup.add(pHatch);
+
+  // Chain-link perimeter fence (posts + rails + scaled mesh panels, gap at the south gate)
+  const pFencePostGeos: THREE.BufferGeometry[] = [];
+  const pFenceRailGeos: THREE.BufferGeometry[] = [];
+  const pFencePanelGeos: THREE.BufferGeometry[] = [];
+  const runPrecinctFence = (x1: number, z1: number, x2: number, z2: number): void => {
+    const len = Math.hypot(x2 - x1, z2 - z1);
+    const horiz = Math.abs(x2 - x1) > Math.abs(z2 - z1);
+    const mx = (x1 + x2) / 2;
+    const mz = (z1 + z2) / 2;
+    pushMergedBox(pFencePanelGeos, horiz ? len : 0.05, 1.9, horiz ? 0.05 : len, mx, pGroundY + 1.2, mz);
+    pushMergedBox(pFenceRailGeos, horiz ? len : 0.09, 0.09, horiz ? 0.09 : len, mx, pGroundY + 2.18, mz);
+    pushMergedBox(pFenceRailGeos, horiz ? len : 0.07, 0.07, horiz ? 0.07 : len, mx, pGroundY + 0.28, mz);
+    const steps = Math.max(1, Math.round(len / 6));
+    for (let i = 0; i <= steps; i++) {
+      const postGeo = new THREE.CylinderGeometry(0.06, 0.06, 2.3, 6);
+      postGeo.translate(x1 + ((x2 - x1) * i) / steps, pGroundY + 1.15, z1 + ((z2 - z1) * i) / steps);
+      pFencePostGeos.push(postGeo);
+    }
+    const panel = pFencePanelGeos[pFencePanelGeos.length - 1];
+    const uv = panel.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * len) / 1.1, uv.getY(i) * 1.7);
+  };
+  const gx0 = pYard.gate.minX;
+  const gx1 = pYard.gate.maxX;
+  const gz = pYard.gate.z;
+  runPrecinctFence(pYard.fenceMinX, pYard.fenceMinZ, pYard.fenceMinX, pYard.fenceMaxZ);
+  runPrecinctFence(pYard.fenceMinX, pYard.fenceMaxZ, pYard.fenceMaxX, pYard.fenceMaxZ);
+  runPrecinctFence(pYard.fenceMaxX, pYard.fenceMinZ, pYard.fenceMaxX, -165.0);
+  runPrecinctFence(pYard.fenceMaxX, -165.0, -242.0, -165.0);
+  runPrecinctFence(pYard.fenceMaxX, -145.0, pYard.fenceMaxX, pYard.fenceMaxZ);
+  runPrecinctFence(pYard.fenceMaxX, -145.0, -242.0, -145.0);
+  runPrecinctFence(pYard.fenceMinX, pYard.fenceMinZ, gx0, gz);
+  runPrecinctFence(gx1, gz, pYard.fenceMaxX, pYard.fenceMinZ);
+  addMergedGroup(precinctGroup, pFencePostGeos, pSteelMat, true, false);
+  addMergedGroup(precinctGroup, pFenceRailGeos, pSteelMat, false, false);
+  const pChainLinkMat = new THREE.MeshStandardMaterial({
+    map: createChainLinkTexture(1, 1),
+    color: 0xd6dde3,
+    roughness: 0.4,
+    metalness: 0.7,
+    transparent: true,
+    alphaTest: 0.18,
+    side: THREE.DoubleSide,
+  });
+  addMergedGroup(precinctGroup, pFencePanelGeos, pChainLinkMat, false, false);
+
+  // Sliding south gate: two chain-link panels on posts with motor boxes; slides open along the fence.
+  const gatePostGeos: THREE.BufferGeometry[] = [];
+  for (const px of [gx0, gx1]) {
+    const postGeo = new THREE.CylinderGeometry(0.17, 0.19, 2.6, 10);
+    postGeo.translate(px, pGroundY + 1.3, gz);
+    gatePostGeos.push(postGeo);
+    pushMergedBox(gatePostGeos, 0.55, 0.8, 0.45, px, pGroundY + 0.4, gz + 0.45);
+  }
+  addMergedGroup(precinctGroup, gatePostGeos, pDarkSteelMat, true, false);
+  const makeGatePanel = (centerX: number, withSign: boolean): THREE.Group => {
+    const panel = new THREE.Group();
+    panel.position.set(centerX, pGroundY, gz);
+    const meshGeo = new THREE.BoxGeometry(5.9, 1.9, 0.05);
+    const uv = meshGeo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * 5.9) / 1.1, uv.getY(i) * 1.7);
+    const mesh = new THREE.Mesh(meshGeo, pChainLinkMat);
+    mesh.position.y = 1.2;
+    panel.add(mesh);
+    const railGeos: THREE.BufferGeometry[] = [];
+    pushMergedBox(railGeos, 6.0, 0.1, 0.1, 0, 2.18, 0);
+    pushMergedBox(railGeos, 6.0, 0.1, 0.1, 0, 0.28, 0);
+    pushMergedBox(railGeos, 0.1, 1.95, 0.1, -2.95, 1.22, 0);
+    pushMergedBox(railGeos, 0.1, 1.95, 0.1, 2.95, 1.22, 0);
+    addMergedGroup(panel, railGeos, pSteelMat, false, false);
+    if (withSign) {
+      const sign = makeTextPlane(
+        3.6,
+        0.95,
+        (ctx, cw, ch) => {
+          ctx.fillStyle = '#14273c';
+          ctx.fillRect(0, 0, cw, ch);
+          ctx.strokeStyle = '#d8dee6';
+          ctx.lineWidth = 6;
+          ctx.strokeRect(8, 8, cw - 16, ch - 16);
+          ctx.fillStyle = '#ffffff';
+          ctx.textAlign = 'center';
+          ctx.font = 'bold 52px system-ui, sans-serif';
+          ctx.fillText('RESTRICTED AREA', cw / 2, 62);
+          ctx.font = 'bold 34px system-ui, sans-serif';
+          ctx.fillText('POLICE VEHICLES ONLY', cw / 2, 108);
+        },
+        640,
+        168,
+      );
+      sign.position.set(0, 1.45, -0.09);
+      sign.rotation.y = Math.PI;
+      panel.add(sign);
+    }
+    precinctGroup.add(panel);
+    return panel;
+  };
+  precinctGateAnim.panelW = makeGatePanel((gx0 + pYard.gate.centerX) / 2 + -0.05, false);
+  precinctGateAnim.panelE = makeGatePanel((gx1 + pYard.gate.centerX) / 2 + 0.05, true);
+  precinctGateAnim.panelW.position.x = -267.0;
+  precinctGateAnim.panelE.position.x = -261.0;
+
+  // Guard booth + barrier arm inside the gate (arm raises with the sliding gate)
+  const boothGroup = new THREE.Group();
+  boothGroup.position.set(pYard.booth.x, pGroundY, pYard.booth.z);
+  const boothBase = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.9, 2.4), pBlockMat);
+  boothBase.position.y = 1.45;
+  boothBase.castShadow = true;
+  const boothGlass = new THREE.Mesh(new THREE.BoxGeometry(2.52, 0.85, 2.52), pGlassMat);
+  boothGlass.position.y = 2.05;
+  const boothRoof = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.18, 2.85), pDarkSteelMat);
+  boothRoof.position.y = 3.0;
+  boothRoof.castShadow = true;
+  const boothDoor = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.1, 0.08), pDarkSteelMat);
+  boothDoor.position.set(0.5, 1.05, -1.22);
+  const boothSign = makeTextPlane(
+    1.9,
+    0.42,
+    (ctx, cw, ch) => {
+      ctx.fillStyle = '#14273c';
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 62px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('SECURITY', cw / 2, ch / 2 + 2);
+    },
+    384,
+    84,
+  );
+  boothSign.position.set(0, 2.62, -1.28);
+  boothSign.rotation.y = Math.PI;
+  boothGroup.add(boothBase, boothGlass, boothRoof, boothDoor, boothSign);
+  precinctGroup.add(boothGroup);
+  const barrierPivot = new THREE.Group();
+  barrierPivot.position.set(-258.4, pGroundY + 1.05, gz + 1.5);
+  const barrierPost = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.15, 0.42), pDarkSteelMat);
+  barrierPost.position.copy(barrierPivot.position);
+  barrierPost.position.y = pGroundY + 0.57;
+  barrierPost.castShadow = true;
+  precinctGroup.add(barrierPost);
+  const barrierRedGeos: THREE.BufferGeometry[] = [];
+  const barrierWhiteGeos: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 6; i++) {
+    const g = new THREE.BoxGeometry(0.92, 0.14, 0.1);
+    g.translate(-0.55 - i * 0.94, 0, 0);
+    (i % 2 === 0 ? barrierRedGeos : barrierWhiteGeos).push(g);
+  }
+  addMergedGroup(
+    barrierPivot,
+    barrierRedGeos,
+    new THREE.MeshStandardMaterial({ color: 0xc22e2e, roughness: 0.5 }),
+    false,
+    false,
+  );
+  addMergedGroup(
+    barrierPivot,
+    barrierWhiteGeos,
+    new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.5 }),
+    false,
+    false,
+  );
+  precinctGroup.add(barrierPivot);
+  precinctGateAnim.barrier = barrierPivot;
+
+  // Sally port: steel roll-up door in a concrete surround on the building's west wall, canopy + bollards
+  const sallyGeos: THREE.BufferGeometry[] = [];
+  pushMergedBox(sallyGeos, 0.55, 4.7, 0.75, -242.45, pGroundY + 2.35, pYard.sallyPortZ - 3.25);
+  pushMergedBox(sallyGeos, 0.55, 4.7, 0.75, -242.45, pGroundY + 2.35, pYard.sallyPortZ + 3.25);
+  pushMergedBox(sallyGeos, 0.6, 0.75, 7.3, -242.45, pGroundY + 4.65, pYard.sallyPortZ);
+  pushMergedBox(sallyGeos, 1.7, 0.18, 6.6, -243.3, pGroundY + 5.02, pYard.sallyPortZ);
+  addMergedGroup(precinctGroup, sallyGeos, pBlockMat, true, false);
+  const rollDoorGeos: THREE.BufferGeometry[] = [];
+  pushMergedBox(rollDoorGeos, 0.16, 4.3, 5.7, -242.62, pGroundY + 2.15, pYard.sallyPortZ);
+  addMergedGroup(precinctGroup, rollDoorGeos, pDarkSteelMat, false, false);
+  const slatGeos: THREE.BufferGeometry[] = [];
+  for (let sy = 0.55; sy < 4.15; sy += 0.55) {
+    pushMergedBox(slatGeos, 0.06, 0.09, 5.7, -242.73, pGroundY + sy, pYard.sallyPortZ);
+  }
+  addMergedGroup(precinctGroup, slatGeos, pSteelMat, false, false);
+  const sallySign = makeTextPlane(
+    4.8,
+    0.6,
+    (ctx, cw, ch) => {
+      ctx.fillStyle = '#14273c';
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 42px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('SALLY PORT · AUTHORIZED VEHICLES ONLY', cw / 2, ch / 2 + 2);
+    },
+    1024,
+    128,
+  );
+  sallySign.position.set(-242.82, pGroundY + 4.65, pYard.sallyPortZ);
+  sallySign.rotation.y = -Math.PI * 0.5;
+  precinctGroup.add(sallySign);
+  const bollardGeos: THREE.BufferGeometry[] = [];
+  for (const bz of [pYard.sallyPortZ - 3.0, pYard.sallyPortZ + 3.0]) {
+    const bGeo = new THREE.CylinderGeometry(0.16, 0.16, 0.95, 10);
+    bGeo.translate(-244.4, pGroundY + 0.48, bz);
+    bollardGeos.push(bGeo);
+  }
+  addMergedGroup(precinctGroup, bollardGeos, new THREE.MeshStandardMaterial({ color: 0xd8a832, roughness: 0.55, metalness: 0.3 }), true, false);
+
+  // Air-1 ground helipad (NW corner of the yard): concrete disc, painted H marking,
+  // green perimeter lights, windsock, fuel shed & drums.
+  const pad = pYard.helipad;
+  const padDisc = new THREE.Mesh(
+    new THREE.CylinderGeometry(pad.radius, pad.radius + 0.4, 0.18, 36),
+    new THREE.MeshStandardMaterial({ color: 0x3a4048, roughness: 0.85 }),
+  );
+  padDisc.position.set(pad.x, pGroundY + 0.09, pad.z);
+  padDisc.receiveShadow = true;
+  precinctGroup.add(padDisc);
+  const padMarking = makeTextPlane(pad.radius * 2 - 0.4, pad.radius * 2 - 0.4, (ctx, cw, ch) => {
+    ctx.fillStyle = '#2e333b';
+    ctx.fillRect(0, 0, cw, ch);
+    ctx.strokeStyle = '#e8edf2';
+    ctx.lineWidth = 14;
+    ctx.beginPath();
+    ctx.arc(cw / 2, ch / 2, cw / 2 - 24, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.arc(cw / 2, ch / 2, cw * 0.27, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#e8edf2';
+    ctx.font = `bold ${Math.round(ch * 0.42)}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('H', cw / 2, ch / 2 + 8);
+    ctx.font = 'bold 44px system-ui, sans-serif';
+    ctx.fillText('AIR-1', cw / 2, ch * 0.82);
+  }, 512, 512, false, { polygonOffset: true });
+  padMarking.rotation.x = -Math.PI * 0.5;
+  padMarking.rotation.z = Math.PI;
+  padMarking.position.set(pad.x, pGroundY + 0.19, pad.z);
+  precinctGroup.add(padMarking);
+  const padLightMat = new THREE.MeshStandardMaterial({
+    color: 0x1d5c33,
+    emissive: 0x2aff7a,
+    emissiveIntensity: 1.6,
+    roughness: 0.4,
+  });
+  streetLampMaterials.push(padLightMat);
+  const padLightGeos: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 8; i++) {
+    const ang = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    const sGeo = new THREE.SphereGeometry(0.1, 8, 6);
+    sGeo.translate(pad.x + Math.cos(ang) * (pad.radius + 0.5), pGroundY + 0.22, pad.z + Math.sin(ang) * (pad.radius + 0.5));
+    padLightGeos.push(sGeo);
+  }
+  addMergedGroup(precinctGroup, padLightGeos, padLightMat, false, false);
+  // Windsock on the pad's NE corner
+  const sockGroup = new THREE.Group();
+  sockGroup.position.set(-253.5, pGroundY, -121.5);
+  const sockPole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 5.0, 8), pSteelMat);
+  sockPole.position.y = 2.5;
+  sockPole.castShadow = true;
+  const sockCone = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.13, 0.44, 2.3, 10, 1, true),
+    new THREE.MeshStandardMaterial({ color: 0xe8641e, roughness: 0.8, side: THREE.DoubleSide }),
+  );
+  sockCone.rotation.z = Math.PI / 2 - 0.18;
+  sockCone.position.set(1.25, 4.72, 0);
+  const sockBand = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.3, 0.37, 0.7, 10, 1, true),
+    new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.8, side: THREE.DoubleSide }),
+  );
+  sockBand.rotation.z = Math.PI / 2 - 0.18;
+  sockBand.position.set(0.75, 4.8, 0);
+  sockGroup.add(sockPole, sockCone, sockBand);
+  sockGroup.rotation.y = 0.7;
+  precinctGroup.add(sockGroup);
+  // Fuel shed + drums by the pad
+  const shedGroup = new THREE.Group();
+  shedGroup.position.set(-248.0, pGroundY, -133.0);
+  const shedBody = new THREE.Mesh(
+    new THREE.BoxGeometry(4.0, 3.1, 3.0),
+    new THREE.MeshStandardMaterial({ color: 0x5b6672, roughness: 0.6, metalness: 0.4 }),
+  );
+  shedBody.position.y = 1.55;
+  shedBody.castShadow = true;
+  const shedRoof = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.16, 3.4), pDarkSteelMat);
+  shedRoof.position.y = 3.18;
+  const shedDoor = new THREE.Mesh(new THREE.BoxGeometry(1.9, 2.3, 0.1), pDarkSteelMat);
+  shedDoor.position.set(-0.6, 1.15, 1.53);
+  shedGroup.add(shedBody, shedRoof, shedDoor);
+  precinctGroup.add(shedGroup);
+  const drumGeos: THREE.BufferGeometry[] = [];
+  for (const [dx, dz] of [
+    [-246.3, -128.3],
+    [-245.7, -127.6],
+    [-246.6, -127.4],
+  ] as const) {
+    const dGeo = new THREE.CylinderGeometry(0.31, 0.31, 0.92, 10);
+    dGeo.translate(dx, pGroundY + 0.46, dz);
+    drumGeos.push(dGeo);
+  }
+  addMergedGroup(
+    precinctGroup,
+    drumGeos,
+    new THREE.MeshStandardMaterial({ color: 0x8c4a26, roughness: 0.65, metalness: 0.35 }),
+    true,
+    false,
+  );
+
+  // Yard floodlight poles (same twin-head language as the Club Neon lot, minus the neon)
+  const pFloodMat = new THREE.MeshStandardMaterial({
+    color: 0xfff2dc,
+    emissive: 0xffe4b8,
+    emissiveIntensity: 1.3,
+    roughness: 0.3,
+  });
+  streetLampMaterials.push(pFloodMat);
+  for (const pole of pYard.floodPoles) {
+    const poleGeos: THREE.BufferGeometry[] = [];
+    const baseGeo = new THREE.CylinderGeometry(0.26, 0.32, 0.7, 10);
+    baseGeo.translate(pole.x, pGroundY + 0.35, pole.z);
+    poleGeos.push(baseGeo);
+    const shaftGeo = new THREE.CylinderGeometry(0.1, 0.15, 6.8, 8);
+    shaftGeo.translate(pole.x, pGroundY + 3.9, pole.z);
+    poleGeos.push(shaftGeo);
+    pushMergedBox(poleGeos, 2.2, 0.13, 0.15, pole.x, pGroundY + 7.25, pole.z);
+    const headGeos: THREE.BufferGeometry[] = [];
+    for (const dx of [-0.95, 0.95]) {
+      pushMergedBox(poleGeos, 0.5, 0.12, 0.3, pole.x + dx, pGroundY + 7.22, pole.z);
+      pushMergedBox(headGeos, 0.42, 0.06, 0.24, pole.x + dx, pGroundY + 7.14, pole.z);
+    }
+    addMergedGroup(precinctGroup, poleGeos, pDarkSteelMat, true, false);
+    addMergedGroup(precinctGroup, headGeos, pFloodMat, false, false);
+  }
+
+  // Front-plaza flagpole (north end of the entrance plaza) with a gently swaying SCPD flag
+  const flagGroup = new THREE.Group();
+  flagGroup.position.set(-213.8, pGroundY, -140.5);
+  const flagBase = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.7, 0.5, 12), pBlockMat);
+  flagBase.position.y = 0.25;
+  const flagPole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 9.0, 10), pSteelMat);
+  flagPole.position.y = 4.5;
+  flagPole.castShadow = true;
+  const flagFinial = new THREE.Mesh(
+    new THREE.SphereGeometry(0.14, 10, 8),
+    new THREE.MeshStandardMaterial({ color: 0xd8a832, roughness: 0.3, metalness: 0.85 }),
+  );
+  flagFinial.position.y = 9.08;
+  flagGroup.add(flagBase, flagPole, flagFinial);
+  const flagFly = new THREE.Group();
+  flagFly.position.set(0, 8.35, 0);
+  const flagCanvasTex = makeTextPlane(
+    2.3,
+    1.25,
+    (ctx, cw, ch) => {
+      ctx.fillStyle = '#16283e';
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.fillStyle = '#e8edf2';
+      ctx.fillRect(0, ch * 0.82, cw, ch * 0.18);
+      ctx.strokeStyle = '#d8a832';
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.arc(cw / 2, ch * 0.44, ch * 0.3, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#d8a832';
+      ctx.font = `bold ${Math.round(ch * 0.44)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('★', cw / 2, ch * 0.46);
+    },
+    460,
+    250,
+  );
+  flagCanvasTex.geometry.translate(1.15, 0, 0);
+  flagFly.add(flagCanvasTex);
+  flagGroup.add(flagFly);
+  precinctGroup.add(flagGroup);
+  precinctGateAnim.flag = flagFly;
+
   const attachAirportActivity = (
     cloneCar: (kind: CarModelKind) => THREE.Group | null,
     clonePedestrian: (variantIndex?: number, uniform?: NpcUniformKind) => ClonedPerson | null,
@@ -6644,6 +7217,30 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
 
   const attachParkedLotCars = (_cloneCar: (kind: CarModelKind) => THREE.Group | null) => {
     // All 7 Club Neon VIP Parking Lot cars are now spawned as real drivable VehicleStates in main.ts!
+  };
+
+  const attachPrecinctLotCars = (
+    clonePoliceCar: (kind: PoliceVehicleModelKind) => THREE.Group | null,
+  ) => {
+    // Static parked SCPD interceptors dressing the secure yard (dispatch bays 0-1 stay
+    // empty for live pursuit spawns). Colliders live in cityData (PRECINCT_PARKED_CARS).
+    for (const car of PRECINCT_PARKED_CARS) {
+      const clone = clonePoliceCar(car.kind);
+      if (!clone) continue;
+      clone.position.set(car.x, SIDEWALK_HEIGHT + 0.02, car.z);
+      clone.rotation.y = car.yaw;
+      clone.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.castShadow = true;
+          obj.receiveShadow = true;
+        }
+      });
+      precinctParkedRoot.add(clone);
+    }
+  };
+
+  const setPrecinctGateOpen = (open: boolean) => {
+    precinctGateAnim.target = open ? 1 : 0;
   };
 
   const setActiveInteriorBuilding = (_interiorId: string | null) => {
@@ -6697,6 +7294,8 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     attachWorldProps,
     attachAirportActivity,
     attachParkedLotCars,
+    attachPrecinctLotCars,
+    setPrecinctGateOpen,
     applyShowcaseTextures,
     setActiveInteriorBuilding,
     setEstateDoorOpen,

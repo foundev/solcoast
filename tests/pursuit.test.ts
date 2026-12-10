@@ -13,7 +13,11 @@ import {
   getDistrictPoliceProfile,
   hasLineOfSight,
 } from '../src/systems/pursuit';
-import { createCityBlueprint } from '../src/world/cityData';
+import {
+  PRECINCT_DISPATCH_BAYS,
+  PRECINCT_YARD,
+  createCityBlueprint,
+} from '../src/world/cityData';
 
 describe('Sol Coast Metro Police — Realistic LOS, Escape & Hospital Clearance', () => {
   it('occludes police vision cleanly behind tall buildings while keeping open roads clear', () => {
@@ -291,6 +295,13 @@ describe('Sol Coast Metro Police — Realistic LOS, Escape & Hospital Clearance'
     );
     expect(ev?.type).toBe('helicopter-deployed');
     expect(pursuit.helicopter.rotorAngle).toBeGreaterThan(startRotor);
+    // Air-1 spools up on the Metro Precinct helipad and climbs to patrol altitude
+    for (let i = 0; i < 20; i++) {
+      pursuit.update(0.1, 120, 40, bp.trafficNodes, bp.colliders, false, {
+        inVehicle: true,
+        playerSpeedMps: 15,
+      });
+    }
     expect(pursuit.helicopter.y).toBeGreaterThan(30);
     // Realistic tightly-bounded searchlight ground cone (no oversized 34m flat blob!)
     expect(pursuit.helicopter.spotRadius).toBeGreaterThanOrEqual(7);
@@ -429,5 +440,60 @@ describe('Sol Coast Metro Police — Realistic LOS, Escape & Hospital Clearance'
     expect(pursuit.takeCruiser(c)).toBe(true);
     expect(c.active).toBe(false);
     expect(pursuit.findStealableCruiser(140, 10)).toBeNull();
+  });
+
+  it('dispatches primary cruisers out of the precinct sally-port bays through the south gate', () => {
+    const bp = createCityBlueprint();
+    const pursuit = new PursuitManager();
+
+    // Wynwood Blvd call site, well within the precinct dispatch radius (and clear of beat posts)
+    pursuit.setHeat(1, bp.trafficNodes, -200, -110);
+    const c0 = pursuit.cruisers[0];
+    expect(c0.active).toBe(true);
+    expect(c0.x).toBeCloseTo(PRECINCT_DISPATCH_BAYS[0].x, 1);
+    expect(c0.z).toBeCloseTo(PRECINCT_DISPATCH_BAYS[0].z, 1);
+    expect(c0.egressWaypoints.length).toBeGreaterThan(0);
+
+    let crossedGate = false;
+    let prevZ = c0.z;
+    for (let i = 0; i < 250; i++) {
+      pursuit.update(0.1, -200, -110, bp.trafficNodes, bp.colliders, false, {
+        inVehicle: true,
+        playerSpeedMps: 0,
+      });
+      if (prevZ > PRECINCT_YARD.gate.z && c0.z <= PRECINCT_YARD.gate.z) {
+        crossedGate = true;
+        expect(c0.x).toBeGreaterThanOrEqual(PRECINCT_YARD.gate.minX - 2);
+        expect(c0.x).toBeLessThanOrEqual(PRECINCT_YARD.gate.maxX + 2);
+      }
+      prevZ = c0.z;
+      // While still inside the yard (north of the gate line) the cruiser must
+      // never pass through the west fence line. Once out on the street it may
+      // of course travel west along Wynwood Blvd toward the -290 avenue.
+      if (c0.z > PRECINCT_YARD.gate.z) {
+        expect(c0.x).toBeGreaterThan(PRECINCT_YARD.fenceMinX - 1.5);
+      }
+    }
+    expect(crossedGate).toBe(true);
+    expect(c0.egressWaypoints.length).toBe(0);
+  });
+
+  it('launches Air-1 from the precinct helipad at 5 stars', () => {
+    const bp = createCityBlueprint();
+    const pursuit = new PursuitManager();
+    pursuit.setHeat(5, bp.trafficNodes, -200, -110);
+    expect(pursuit.helicopter.active).toBe(true);
+    expect(pursuit.helicopter.x).toBeCloseTo(PRECINCT_YARD.helipad.x, 0);
+    expect(pursuit.helicopter.z).toBeCloseTo(PRECINCT_YARD.helipad.z, 0);
+    const startY = pursuit.helicopter.y;
+    for (let i = 0; i < 50; i++) {
+      pursuit.update(0.1, -200, -110, bp.trafficNodes, bp.colliders, false, {
+        inVehicle: true,
+        playerSpeedMps: 0,
+      });
+    }
+    // Air-1 climbs off the pad and heads for the pursuit.
+    expect(pursuit.helicopter.y).toBeGreaterThan(startY);
+    expect(pursuit.helicopter.active).toBe(true);
   });
 });

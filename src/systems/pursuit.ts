@@ -18,7 +18,14 @@ import type {
   NpcUniformKind,
   PoliceVehicleModelKind,
 } from '../world/assets';
-import { getDistrictAt, getGroundHeight, isDeepWater } from '../world/cityData';
+import {
+  getDistrictAt,
+  getGroundHeight,
+  isDeepWater,
+  PRECINCT_DISPATCH_BAYS,
+  PRECINCT_YARD,
+  precinctEgressWaypoints,
+} from '../world/cityData';
 import { createContactShadowTexture } from '../world/textures';
 import type { DistrictId, TrafficNode } from '../world/types';
 
@@ -84,6 +91,8 @@ export interface PursuitCruiser {
   visionHalfAngle: number;
   /** Active road-graph navigation waypoint node IDs */
   routeNodeIds: number[];
+  /** Precinct-yard egress waypoints (bay -> aisle -> south gate -> street) while rolling out of the secure lot; empty once on the road graph */
+  egressWaypoints: { x: number; z: number }[];
   repathTimer: number;
   reverseTimer: number;
   reverseSteerDir: number;
@@ -742,6 +751,7 @@ export class PursuitManager {
         visionRange: 82,
         visionHalfAngle: 1.06,
         routeNodeIds: [],
+        egressWaypoints: [],
         repathTimer: 0,
         reverseTimer: 0,
         reverseSteerDir: 1,
@@ -782,6 +792,7 @@ export class PursuitManager {
         visionRange: 74,
         visionHalfAngle: 1.04,
         routeNodeIds: [],
+        egressWaypoints: [],
         repathTimer: 0,
         reverseTimer: 0,
         reverseSteerDir: 1,
@@ -935,6 +946,7 @@ export class PursuitManager {
         c.deployedOfficerId = -1;
         c.hasVisual = false;
         c.routeNodeIds = [];
+        c.egressWaypoints = [];
       }
     }
 
@@ -956,23 +968,24 @@ export class PursuitManager {
 
   private deployHelicopter(refX: number, refZ: number): void {
     const h = this.helicopter;
-    const approachAngle = 0.7;
-    const sx = refX + Math.cos(approachAngle) * 185;
-    const sz = refZ + Math.sin(approachAngle) * 185;
-    const groundY = getGroundHeight(refX, refZ);
+    // Air-1 is based at the Metro Precinct helipad: it spools up on the pad in the
+    // secure yard, lifts, and flies out to join the pursuit (stepHelicopter climbs
+    // it to patrol altitude and steers it onto the orbit around the player).
+    const pad = PRECINCT_YARD.helipad;
+    const groundY = getGroundHeight(pad.x, pad.z);
     h.active = true;
-    h.x = sx;
-    h.z = sz;
-    h.y = groundY + 46;
+    h.x = pad.x;
+    h.z = pad.z;
+    h.y = groundY + 10;
     h.vx = 0;
     h.vz = 0;
-    h.yaw = yawFromDir(refX - sx, refZ - sz);
+    h.yaw = yawFromDir(refX - pad.x, refZ - pad.z);
     h.pitchTilt = -0.1;
     h.rollTilt = 0;
-    h.orbitAngle = approachAngle;
+    h.orbitAngle = Math.atan2(pad.z - refZ, pad.x - refX);
     h.spotX = refX;
     h.spotZ = refZ;
-    h.spotY = groundY;
+    h.spotY = getGroundHeight(refX, refZ);
     h.hasVisual = false;
     this.helicopterAnnounced = false;
   }
@@ -1500,6 +1513,41 @@ export class PursuitManager {
     refZ: number,
     slotIdx: number,
   ): void {
+    // Primary dispatch: slots 0-1 roll out of the Metro Precinct secure yard —
+    // parked in the sally-port dispatch bays, they pull into the yard aisle and
+    // exit through the south sliding gate onto the street (see egress steering
+    // in driveCruiserToward), then join the road graph toward the call. For calls
+    // far across the city the slots instead ring-spawn as units already in the
+    // field (this also keeps the >290 m reposition-respawn below from looping
+    // a precinct unit straight back into its bay).
+    if (slotIdx < 2 && distXZ(PRECINCT_DISPATCH_BAYS[slotIdx].x, PRECINCT_DISPATCH_BAYS[slotIdx].z, refX, refZ) < 250) {
+      const bay = PRECINCT_DISPATCH_BAYS[slotIdx];
+      c.active = true;
+      c.x = bay.x;
+      c.z = bay.z;
+      c.y = getGroundHeight(bay.x, bay.z);
+      c.yaw = bay.yaw;
+      c.prevYaw = bay.yaw;
+      c.speed = 0;
+      c.prevSpeed = 0;
+      c.pitchTilt = 0;
+      c.rollTilt = 0;
+      c.braking = false;
+      c.vx = 0;
+      c.vz = 0;
+      c.stuckTimer = 0;
+      c.reverseTimer = 0;
+      c.officerDeployed = false;
+      c.deployedOfficerId = -1;
+      c.hasVisual = false;
+      c.routeNodeIds = [];
+      c.egressWaypoints = precinctEgressWaypoints(bay.z);
+      c.repathTimer = (slotIdx % 4) * 0.2;
+      c.searchTargetX = refX;
+      c.searchTargetZ = refZ;
+      c.searchHoldTimer = 0;
+      return;
+    }
     let best: TrafficNode | null = null;
     let bestScore = Infinity;
     const desiredDist = 115 + slotIdx * 18;
@@ -1538,6 +1586,7 @@ export class PursuitManager {
     c.deployedOfficerId = -1;
     c.hasVisual = false;
     c.routeNodeIds = [];
+    c.egressWaypoints = [];
     c.repathTimer = (slotIdx % 4) * 0.2;
     c.searchTargetX = refX;
     c.searchTargetZ = refZ;
@@ -1760,7 +1809,30 @@ export class PursuitManager {
     const useDirect =
       directLosOk && distGoal < 54 && hasLineOfSight(c.x, c.z, goalX, goalZ, colliders);
 
-    if (!useDirect && nodes.length > 0) {
+    // Precinct egress: roll out of the secure yard through the south gate first.
+    // The road graph only knows intersections, so without these fixed waypoints the
+    // cruiser would cut diagonally across the lot and fence line. A waypoint queue
+    // mysteriously far away (unit relocated by hand) is dropped instead of obeyed.
+    if (c.egressWaypoints.length > 0) {
+      if (c.officerDeployed) {
+        c.egressWaypoints = [];
+      } else if (distXZ(c.x, c.z, c.egressWaypoints[0].x, c.egressWaypoints[0].z) > 120) {
+        c.egressWaypoints = [];
+      } else {
+        while (
+          c.egressWaypoints.length > 0 &&
+          distXZ(c.x, c.z, c.egressWaypoints[0].x, c.egressWaypoints[0].z) < 4.5
+        ) {
+          c.egressWaypoints.shift();
+        }
+        if (c.egressWaypoints.length > 0) {
+          steerX = c.egressWaypoints[0].x;
+          steerZ = c.egressWaypoints[0].z;
+        }
+      }
+    }
+
+    if (!useDirect && nodes.length > 0 && c.egressWaypoints.length === 0) {
       c.repathTimer -= dt;
       const { byId } = getRoadGraphIndex(nodes);
       while (c.routeNodeIds.length > 0) {
@@ -1792,7 +1864,10 @@ export class PursuitManager {
 
     // Realistic cornering brake-down so cruisers must slow down for 90-degree city intersections
     const cornerFactor = clamp(1.0 - Math.abs(yawDiff) * 0.58, 0.3, 1.0);
-    const desiredSpeed = desiredBaseSpeed * cornerFactor;
+    // Slow, controlled roll-out inside the secure yard; normal pace once through the gate.
+    const egressSpeedCap =
+      c.egressWaypoints.length > 0 ? (c.z < -190 ? 13 : 8.5) : desiredBaseSpeed;
+    const desiredSpeed = Math.min(desiredBaseSpeed, egressSpeedCap) * cornerFactor;
     c.speed += clamp(desiredSpeed - c.speed, -maxDecel * dt, maxAccel * dt);
 
     const fwd = forwardFromYaw(c.yaw);
