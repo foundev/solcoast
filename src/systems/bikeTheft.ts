@@ -19,8 +19,12 @@ export const LOCKPICK_TIERS: LockpickTier[] = [
   { id: 'pro', name: 'Pro Torque Tool', price: 1800, stealSec: 1.2 },
 ];
 
-/** Theft is cancelled once the player strays farther than this from the bike. */
-export const THEFT_CANCEL_DIST = 2.8;
+/**
+ * Theft is cancelled once the player strays farther than this from the bike.
+ * Must exceed the prompt radius (4.2m in main): pressing E the moment the
+ * prompt appears must never instantly cancel on distance alone.
+ */
+export const THEFT_CANCEL_DIST = 4.5;
 
 export function clampLockpickTier(tier: number): number {
   if (!Number.isFinite(tier)) return 0;

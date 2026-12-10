@@ -1464,6 +1464,8 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
   let gltfWheelBaseRotX = 0;
   let bikeSteer: THREE.Object3D | null = null;
   let bikeCrank: THREE.Object3D | null = null;
+  let bikeKickstand: THREE.Object3D | null = null;
+  let kickstandAngle = 0;
 
   for (const wp of wheelPositions) {
     const pivot = new THREE.Group();
@@ -1677,6 +1679,15 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
       // (rotation.x decreases as crankAngle increases) — positive would
       // pedal backwards while travelling forwards.
       if (bikeCrank) bikeCrank.rotation.x = -s.crankAngle;
+      if (bikeKickstand) {
+        // Flip the stand up once rolling/pedalling; settle it back down at
+        // a standstill (parked, or mounted with a foot down).
+        const raised = Math.abs(s.speed) > 0.4 || s.crankOmega > 0.5;
+        const target = raised ? -2.18 : 0;
+        const maxStep = 7 * dt;
+        kickstandAngle += clamp(target - kickstandAngle, -maxStep, maxStep);
+        bikeKickstand.rotation.z = kickstandAngle;
+      }
     }
 
     const duskFade = Math.max(0, Math.min(1, (nightFactor - 0.28) / 0.45));
@@ -1934,6 +1945,7 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
       if (wheelR) wheelMeshes.push(wheelR);
       bikeSteer = carRoot.getObjectByName('Steer') ?? null;
       bikeCrank = carRoot.getObjectByName('Crank') ?? null;
+      bikeKickstand = carRoot.getObjectByName('Kickstand') ?? null;
       for (const sp of headGlowSprites) sp.visible = false;
       for (const sp of tailGlowSprites) sp.visible = false;
     }

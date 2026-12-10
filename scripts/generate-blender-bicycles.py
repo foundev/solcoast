@@ -202,7 +202,11 @@ def build_bike(cfg):
         tube(frame, (sx * 0.02, st[1] + 0.03, st[2] - 0.05), (sx * 0.045, RH[1], RH[2]), 0.011)  # seat stays
         tube(frame, (sx * 0.04, bb[1], bb[2]), (sx * 0.045, RH[1], RH[2]), 0.012)               # chain stays
     if cfg.get("kickstand"):
-        tube(frame, (-0.05, -0.30, 0.30), (-0.24, -0.40, 0.015), 0.011)
+        # Separate pivot node so the game can flip the stand up while riding.
+        stand = empty_obj("Kickstand", (-0.05, -0.30, 0.30))
+        kv2, kf2 = [], []
+        tube_into(kv2, kf2, (-0.05, -0.30, 0.30), (-0.24, -0.40, 0.015), 0.011)
+        mesh_obj("KickstandLeg", kv2, kf2, M_DARKMETAL, parent=stand)
     fv, ff = [], []
     for v, f in frame:
         off = len(fv); fv += v; ff += [tuple(i + off for i in t) for t in f]

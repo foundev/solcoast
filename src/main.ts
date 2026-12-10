@@ -4521,7 +4521,7 @@ async function bootstrap(): Promise<void> {
       },
       // Stage the player beside the locked bike nearest (x,z) in the LIVE
       // loop and report every vehicle within 7m (prompt-shadowing diagnosis).
-      diagnoseBikeAt(x: number, z: number) {
+      diagnoseBikeAt(x: number, z: number, dist = 1.15) {
         let bike: (typeof vehicles)[number] | null = null;
         let best = Infinity;
         for (const v of vehicles) {
@@ -4536,7 +4536,7 @@ async function bootstrap(): Promise<void> {
         bikeTheft = null;
         player.vehicleId = null;
         player.x = bike.x;
-        player.z = bike.z + 1.15;
+        player.z = bike.z + dist;
         player.y = getGroundHeight(player.x, player.z);
         player.yaw = 0;
         if (hudEl) hudEl.style.display = '';

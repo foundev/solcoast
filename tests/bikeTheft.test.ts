@@ -77,10 +77,12 @@ describe('bike theft channel', () => {
     const ch = startTheft('bike-2', 1);
     expect(stepTheft(ch, 1, 1)).toBe('progress');
     const before = ch.elapsed;
-    expect(stepTheft(ch, 1, 3.5)).toBe('cancelled');
+    expect(stepTheft(ch, 1, 5)).toBe('cancelled');
     expect(ch.elapsed).toBe(before);
-    // Exactly at the cancel boundary the channel still progresses.
-    expect(stepTheft(ch, 0.25, 2.8)).toBe('progress');
+    // At the prompt's outer edge (4.2m) the channel must still progress:
+    // pressing E the moment the prompt appears never self-cancels.
+    expect(stepTheft(ch, 0.25, 4.2)).toBe('progress');
+    expect(stepTheft(ch, 0.25, 4.5)).toBe('progress');
   });
 });
 
