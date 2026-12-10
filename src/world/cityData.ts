@@ -368,7 +368,26 @@ export interface EstateHouseLayout {
   furniture: EstateFurniture[];
   wallDecor: Array<{ kind: 'mirror'; x: number; z: number; axis: 'x' | 'z'; y: number; w: number; h: number }>;
   doors: EstateDoorLocal[];
+  /** Alarm keypad spot inside the foyer beside the front door (local). */
+  alarmPanel: { x: number; z: number };
+  /** Where the owners scribbled the (silly) alarm code down (local).
+   * Every house hides it somewhere different — see buildEstateHouseLayout. */
+  alarmNote: { x: number; z: number; y: number; kind: AlarmNoteKind };
 }
+
+export type AlarmNoteKind =
+  | 'foyerConsole' | 'sofaCushion' | 'pianoBench' | 'bookshelfTop' | 'behindTv'
+  | 'coffeeTableUnder' | 'diningSideboard' | 'diningTable' | 'kitchenCounter'
+  | 'fridgeDoor' | 'kitchenIsland' | 'garageWorkbench' | 'garageToolCabinet'
+  | 'foyerBench' | 'denDesk' | 'safeTop' | 'denSideTable' | 'wingNightstand'
+  | 'wingDresser' | 'vestibuleBench' | 'livingSideTable';
+
+/** The ridiculous-but-real alarm PIN for each lot, in ESTATE_LOTS order.
+ * Owners keep writing them down instead of memorizing them. */
+export const ESTATE_ALARM_CODES: string[] = [
+  '1234', '0420', '6969', '8008', '1111', '3141', '7777', '0000', '4321',
+  '2468', '1357', '9999', '4242', '2718', '1007', '2026', '5555', '1337',
+];
 
 interface WallOpening {
   c: number;
@@ -620,8 +639,47 @@ function buildEstateHouseLayout(lot: EstateLot, lotIndex: number): EstateHouseLa
   add('shelfUnit', gx0 + 0.62, gz0 + 1.9, 0.6, 1.5, 'z', 1, 0x8a8f96);
   add('surfboard', gx0 + 0.48, gz1 - 1.5, 0.4, 0.62, 'z', 1, tier === 2 ? 0xd94f3a : 0x3f7a9c);
 
+  // The alarm-code note: hidden somewhere different in every single house,
+  // tucked into furniture the player has to go looking through. The pool is
+  // shuffled per lot so neighbouring houses never share a hiding place.
+  const alarmNote = ((): { x: number; z: number; y: number; kind: AlarmNoteKind } => {
+    const spots: Array<{ x: number; z: number; y: number; kind: AlarmNoteKind }> = [
+      { kind: 'foyerConsole', x: M.x + 2.32, z: mz1 - 3.1, y: F + 0.88 },
+      { kind: 'sofaCushion', x: M.x - 5.95, z: mz1 - 2.2, y: F + 0.68 },
+      { kind: 'pianoBench', x: M.x - 5.9, z: splitZ + 2.24, y: F + 0.54 },
+      { kind: 'bookshelfTop', x: mx0 + 0.45, z: mz1 - 3.4, y: F + 1.66 },
+      { kind: 'behindTv', x: M.x - 3.1, z: mz1 - 1.95, y: F + 0.58 },
+      { kind: 'coffeeTableUnder', x: M.x - 4.5, z: mz1 - 2.55, y: F + 0.17 },
+      { kind: 'diningSideboard', x: mx0 + 0.42, z: tableZ - 0.7, y: F + 0.94 },
+      { kind: 'diningTable', x: tableX + 0.85, z: tableZ + 0.2, y: F + 0.8 },
+      { kind: 'kitchenCounter', x: M.x + 2.1, z: mz0 + 0.55, y: F + 0.98 },
+      { kind: 'fridgeDoor', x: mx1 - 0.96, z: mz0 + 1.75, y: F + 1.3 },
+      { kind: 'kitchenIsland', x: M.x + 3.7, z: splitZ - 2.5, y: F + 0.98 },
+      { kind: 'garageWorkbench', x: gx0 + 2.7, z: gz0 + 0.55, y: F + 0.99 },
+      { kind: 'garageToolCabinet', x: gx1 - 0.75, z: gz0 + 0.52, y: F + 1.16 },
+      { kind: 'foyerBench', x: M.x + 1.0, z: mz1 - 1.15, y: F + 0.54 },
+      { kind: 'livingSideTable', x: M.x - 5.7, z: mz1 - 1.32, y: F + 0.66 },
+    ];
+    if (tier >= 1) {
+      spots.push({ kind: 'denDesk', x: M.x + 4.1, z: mz1 - 0.95, y: F + 0.82 });
+      spots.push({ kind: 'safeTop', x: mx1 - 1.0, z: mz1 - 1.15, y: F + 1.03 });
+    } else {
+      spots.push({ kind: 'denSideTable', x: M.x + 4.4, z: mz1 - 0.8, y: F + 0.66 });
+    }
+    if (lot.variant !== 2) {
+      const bedZ = W.z - W.d / 2 + 1.3;
+      spots.push({ kind: 'wingNightstand', x: W.x - 1.4, z: bedZ - 0.55, y: F + 0.58 });
+      spots.push({ kind: 'wingDresser', x: W.x + W.w / 2 - 0.48, z: W.z - 1.6, y: F + 0.93 });
+    } else {
+      spots.push({ kind: 'vestibuleBench', x: W.x - 1.9, z: W.z + W.d / 2 - 0.85, y: F + 0.54 });
+    }
+    return spots[lotIndex % spots.length];
+  })();
+
   const streetName = lot.streetZ === -1165 ? 'Palmetto Ln' : 'Sunset Ridge Dr';
+  const frontDoorCx = lot.variant === 2 ? W.x : M.x;
   const frontZ = lot.variant === 2 ? W.z + W.d / 2 : mz1;
+  const alarmPanel = { x: frontDoorCx + 1.55, z: frontZ - 0.2 };
   const doors: EstateDoorLocal[] = [
     { id: `estate-${lotIndex}-front`, kind: 'front', label: 'Front Door', cx: lot.variant === 2 ? W.x : M.x, cz: frontZ, w: 1.9 },
     { id: `estate-${lotIndex}-garage`, kind: 'garage', label: 'Garage Door', cx: G.x, cz: gz1, w: 9.4 },
@@ -641,6 +699,8 @@ function buildEstateHouseLayout(lot: EstateLot, lotIndex: number): EstateHouseLa
       { kind: 'mirror', x: M.x + 2.48, z: mz1 - 3.1, axis: 'z', y: F + 1.45, w: 1.3, h: 1.1 },
     ],
     doors,
+    alarmPanel,
+    alarmNote,
   };
 }
 

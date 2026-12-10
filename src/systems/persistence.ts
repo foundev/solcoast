@@ -64,6 +64,10 @@ export interface WorldSaveData {
   stolenEstateLoot?: string[];
   /** Estate loot ids currently in the duffle (subset of stolenEstateLoot). */
   duffleLoot?: string[];
+  /** Index-aligned alarm states per estate lot ('armed'|'disabled'|'tripped'|'off'|null). */
+  estateAlarms?: (string | null)[];
+  /** Index-aligned flags: alarm code for that lot has been found written down in the house. */
+  estateKnownCodes?: boolean[];
 }
 
 export interface StorageLike {
@@ -102,6 +106,8 @@ export function serializeWorldState(params: {
   lockpickTier?: number;
   stolenEstateLoot?: readonly string[];
   duffleLoot?: readonly string[];
+  estateAlarms?: readonly (string | null)[];
+  estateKnownCodes?: readonly boolean[];
 }): WorldSaveData {
   const bestTimes: Record<string, number> = {};
   for (const [key, val] of Object.entries(params.missions.bestTimes)) {
@@ -146,6 +152,8 @@ export function serializeWorldState(params: {
       : {}),
     stolenEstateLoot: params.stolenEstateLoot ? [...params.stolenEstateLoot] : [],
     duffleLoot: params.duffleLoot ? [...params.duffleLoot] : [],
+    estateAlarms: params.estateAlarms ? [...params.estateAlarms] : [],
+    estateKnownCodes: params.estateKnownCodes ? [...params.estateKnownCodes] : [],
   };
 }
 
@@ -301,6 +309,18 @@ export function parseAndValidateSaveData(raw: string): WorldSaveData | null {
     }
     return out;
   };
+  const parseEstateAlarms = (value: unknown): (string | null)[] => {
+    const valid = new Set(['armed', 'disabled', 'tripped', 'off']);
+    if (!Array.isArray(value)) return [];
+    return value.slice(0, 18).map((v) => (typeof v === 'string' && valid.has(v) ? v : null));
+  };
+  const parseKnownCodes = (value: unknown): boolean[] => {
+    if (!Array.isArray(value)) return [];
+    return value.slice(0, 18).map((v) => v === true);
+  };
+  const estateAlarms = parseEstateAlarms(parsed.estateAlarms);
+  const estateKnownCodes = parseKnownCodes(parsed.estateKnownCodes);
+
   const stolenEstateLoot = parseLootIds(parsed.stolenEstateLoot);
   const stolenSet = new Set(stolenEstateLoot);
   const duffleLoot = parseLootIds(parsed.duffleLoot).filter((id) => stolenSet.has(id));
@@ -339,6 +359,8 @@ export function parseAndValidateSaveData(raw: string): WorldSaveData | null {
     ...(lockpickTier !== undefined && lockpickTier > 0 ? { lockpickTier } : {}),
     stolenEstateLoot,
     duffleLoot,
+    estateAlarms,
+    estateKnownCodes,
   };
 }
 

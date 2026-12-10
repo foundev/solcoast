@@ -36,6 +36,7 @@ export class HudController {
   private readonly modeEl = document.getElementById('hud-mode')!;
   private readonly heatEl = document.getElementById('hud-heat');
   private readonly duffleEl = document.getElementById('hud-duffle');
+  private readonly alarmEl = document.getElementById('hud-alarm');
   private readonly hpFillEl = document.getElementById('hp-bar-fill')!;
   private readonly hpValueEl = document.getElementById('hp-value')!;
   private readonly progressEl = document.getElementById('hud-progress')!;
@@ -503,6 +504,7 @@ export class HudController {
     targetInfo?: CombatTargetInfo | null;
     duffleCount?: number;
     dufflePayout?: number;
+    alarmCountdownSec?: number | null;
   }): void {
     const {
       timeLabel,
@@ -555,6 +557,13 @@ export class HudController {
       this.setHidden(this.heatEl, heatLevel <= 0);
       if (heatLevel > 0) {
         this.setText(this.heatEl, `WANTED ${'★'.repeat(Math.min(5, heatLevel))}`);
+      }
+    }
+    if (this.alarmEl) {
+      const alarmSecs = params.alarmCountdownSec ?? null;
+      this.setHidden(this.alarmEl, alarmSecs === null);
+      if (alarmSecs !== null) {
+        this.setText(this.alarmEl, `ALARM ${Math.ceil(alarmSecs)}s`);
       }
     }
     if (this.duffleEl) {

@@ -105,6 +105,20 @@ import {
   sellDuffleToFence,
   stealEstateLoot,
 } from './systems/duffle';
+import {
+  clearEstateEntryDelays,
+  createEstateSecurity,
+  estateAlarmNoteText,
+  resetTrippedEstateAlarms,
+  residentReachedPanel,
+  restoreEstateAlarmStates,
+  tickEstateSecurity,
+  tryEstateDisarm,
+  tryEstateTakedown,
+  witnessEstateSteal,
+  type EstateSecurityEvent,
+} from './systems/estateSecurity';
+import { EstateResidents } from './systems/estateResidents';
 // Type-only: the real module (and its 4.3 MB Rapier3D WASM chunk) is
 // dynamic-imported lazily in bootstrap() — see ensureRagdollWorld().
 import type { RagdollPhysicsWorld } from './systems/ragdollWorld';
@@ -133,6 +147,8 @@ import {
   ESTATE_HOUSES,
   ESTATE_LOOT,
   ESTATE_LOTS,
+  ESTATE_VARIANT_BLOCKS,
+  estateLocalToWorld,
   FENCE_PAYOUT_RATE,
   FENCE_SPEC,
   PORT_TRACTOR_SPOTS,
@@ -453,6 +469,10 @@ async function bootstrap(): Promise<void> {
   // Palmetto Estates burglary: duffle of stolen loot + working house doors
   const duffle = createDuffleState();
   const openEstateDoorIds = new Set<string>();
+  // Mansion security: residents, armed alarms, entry delays, code notes
+  const estateSecurity = createEstateSecurity();
+  const estateKnownCodes = new Set<number>();
+  const estateResidents = new EstateResidents(scene, blueprint.colliders);
   let playerFlightTicket: PlayerFlightTicket | null = null;
   let securityAlertCooldown = 0;
   let player: PlayerState = createInitialPlayerState(vehicles[0]);
@@ -517,9 +537,16 @@ async function bootstrap(): Promise<void> {
 
   const playerMesh = createPlayerMesh(scene);
   if (saved) {
+    restoreEstateAlarmStates(estateSecurity, saved.estateAlarms);
+    (saved.estateKnownCodes ?? []).forEach((known, i) => {
+      if (known) estateKnownCodes.add(i);
+    });
     restoreDuffleState(duffle, saved.stolenEstateLoot ?? [], saved.duffleLoot ?? []);
     for (const id of duffle.takenIds) cityHandles.setEstateLootVisible(id, false);
     playerMesh.setDuffleVisible(duffle.carriedIds.length > 0);
+  }
+  for (const sec of estateSecurity) {
+    cityHandles.setEstateAlarmState(sec.lotIndex, sec.alarm);
   }
 
   const toggleEstateDoor = (door: EstateDoorSpec): boolean => {
@@ -532,18 +559,66 @@ async function bootstrap(): Promise<void> {
     return open;
   };
 
+  const applyEstateSecurityEvents = (events: readonly EstateSecurityEvent[]) => {
+    for (const ev of events) {
+      const sec = estateSecurity[ev.lotIndex];
+      const addr = ESTATE_HOUSES[ev.lotIndex].address;
+      if (ev.type === 'entry-started') {
+        sound.playChime('fail');
+        hud.showToast(`ALARM ARMED at ${addr} — foyer keypad, ${20}s to disarm!`, 'warn');
+      } else if (ev.type === 'entry-warning') {
+        sound.playChime('fail');
+        hud.showToast('ALARM: 5 seconds left!', 'warn');
+      } else if (ev.type === 'alarm-tripped') {
+        estateResidents.setMode(ev.lotIndex, 'hiding');
+        pursuit.reportOffense('heist-alarm', blueprint.trafficNodes, player.x, player.z, blueprint.colliders);
+        cityHandles.setEstateAlarmState(ev.lotIndex, 'tripped');
+        sound.playChime('fail');
+        hud.showToast(`ALARM TRIPPED at ${addr} — SCPD Priority 1 responding!`, 'warn');
+        persistNow(false);
+      } else if (ev.type === 'resident-alerting') {
+        estateResidents.setMode(ev.lotIndex, 'toPanel');
+        hud.showToast(`The resident at ${addr} spotted you — stop them before they hit the alarm panel!`, 'warn');
+      } else if (ev.type === 'resident-calmed') {
+        estateResidents.setMode(ev.lotIndex, 'wander');
+        hud.showToast(`Resident at ${addr} lost sight of you… for now.`, 'info');
+      } else if (ev.type === 'resident-woke') {
+        estateResidents.setMode(ev.lotIndex, 'wander');
+        hud.showToast(`The resident at ${addr} is waking up!`, 'warn');
+      }
+      void sec;
+    }
+  };
+
+  const resetEstateAlarmsAfterDowned = () => {
+    clearEstateEntryDelays(estateSecurity);
+    const hadTripped = estateSecurity.some((sec) => sec.alarm === 'tripped');
+    resetTrippedEstateAlarms(estateSecurity);
+    for (const sec of estateSecurity) cityHandles.setEstateAlarmState(sec.lotIndex, sec.alarm);
+    if (hadTripped) persistNow(false);
+  };
+
   const stealEstateItem = (item: EstateLootItem) => {
     const stolen = stealEstateLoot(duffle, item);
     if (!stolen) return;
     cityHandles.setEstateLootVisible(item.id, false);
     playerMesh.setDuffleVisible(true);
     sound.playChime('complete');
-    // Breaking & entering: first grab with a clean sheet draws 1-star heat
+    const sec = estateSecurity[item.lotIndex];
     let heatNote = '';
-    if (pursuit.heatLevel === 0) {
-      pursuit.raiseHeat(1, blueprint.trafficNodes, player.x, player.z);
-      heatNote = ' — WANTED ★ Breaking & Entering!';
+    // Seen by the resident? They sprint for the panel — or panic-trip it.
+    const witnessed =
+      sec.occupied &&
+      (sec.resident === 'home' || sec.resident === 'suspicious') &&
+      estateResidents.seesPlayer(item.lotIndex, player.x, player.z);
+    if (witnessed) {
+      applyEstateSecurityEvents(witnessEstateSteal(sec));
+      heatNote = ' — THE RESIDENT SAW YOU!';
+    } else if (sec.alarm === 'tripped') {
+      const report = pursuit.reportOffense('heist-alarm', blueprint.trafficNodes, player.x, player.z, blueprint.colliders);
+      if (report) heatNote = ' — alarm already tripped, SCPD is coming!';
     }
+    // Clean steal (alarm disabled/off, unseen): no heat at all. Preparation pays.
     hud.showToast(
       `Stole ${item.label} ($${item.value.toLocaleString()} at Marlowe's) — duffle now $${duffleFaceValue(duffle).toLocaleString()}${heatNote}`,
       'success',
@@ -661,6 +736,7 @@ async function bootstrap(): Promise<void> {
     pedestrianMeshes.attachGltfPeople((idx) => assets.clonePedestrian(idx));
     interiorSystem.attachGltfNpcs((idx, uniform) => assets.clonePedestrian(idx, uniform));
     missionNpcRenderer.attachGltfPeople((idx, uniform) => assets.clonePedestrian(idx, uniform));
+    estateResidents.attachGltfPeople((idx) => assets.clonePedestrian(idx));
     pursuitRenderer.attachGltfOfficers((idx, uniform) => assets.clonePedestrian(idx, uniform));
   }
 
@@ -1053,6 +1129,8 @@ async function bootstrap(): Promise<void> {
       lockpickTier,
       stolenEstateLoot: Array.from(duffle.takenIds),
       duffleLoot: duffle.carriedIds,
+      estateAlarms: estateSecurity.map((sec) => sec.alarm),
+      estateKnownCodes: ESTATE_LOTS.map((_, i) => estateKnownCodes.has(i)),
     });
     if (saveWorld(payload) && showBadge) {
       hud.flashSaved();
@@ -1143,6 +1221,8 @@ async function bootstrap(): Promise<void> {
       lockpickTier,
       stolenEstateLoot: Array.from(duffle.takenIds),
       duffleLoot: duffle.carriedIds,
+      estateAlarms: estateSecurity.map((sec) => sec.alarm),
+      estateKnownCodes: ESTATE_LOTS.map((_, i) => estateKnownCodes.has(i)),
     });
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -1427,6 +1507,8 @@ async function bootstrap(): Promise<void> {
           const paid = sellDuffleToFence(duffle);
           cash += paid;
           playerMesh.setDuffleVisible(false);
+          resetTrippedEstateAlarms(estateSecurity);
+          for (const sec of estateSecurity) cityHandles.setEstateAlarmState(sec.lotIndex, sec.alarm);
           npcDialogue.close();
           sound.playChime('complete');
           hud.showToast(`Marlowe paid $${paid.toLocaleString()} for the duffle — clean hands!`, 'success');
@@ -2215,6 +2297,7 @@ async function bootstrap(): Promise<void> {
           sky.setInteriorMode(false);
           respawnKnockedOutPlayer(player, HOSPITAL_RELEASE.x, HOSPITAL_RELEASE.z, HOSPITAL_RELEASE.yaw);
           const lostDuffleValue = loseDuffleOnDowned();
+          resetEstateAlarmsAfterDowned();
           cameraCtrl.yaw = HOSPITAL_RELEASE.yaw;
           cameraCtrl.snap();
           camera.far = DRAW_DISTANCE_PROFILES[graphicsSettings.drawDistance].cameraFar;
@@ -2711,6 +2794,8 @@ async function bootstrap(): Promise<void> {
           targetInfo: activeTargetInfo,
           duffleCount: duffle.carriedIds.length,
           dufflePayout: dufflePayout(duffle),
+          alarmCountdownSec:
+            estateSecurity.find((sec) => sec.entryDelayLeftSec !== null)?.entryDelayLeftSec ?? null,
         });
         touchControls.syncState({
           driving: false,
@@ -2764,6 +2849,7 @@ async function bootstrap(): Promise<void> {
         sound.updatePoliceSiren(false, elapsed, 0, 0, 0);
         respawnKnockedOutPlayer(player, HOSPITAL_RELEASE.x, HOSPITAL_RELEASE.z, HOSPITAL_RELEASE.yaw);
         const lostDuffleValue = loseDuffleOnDowned();
+        resetEstateAlarmsAfterDowned();
         cameraCtrl.yaw = HOSPITAL_RELEASE.yaw;
         cameraCtrl.snap();
         sound.playChime('checkpoint');
@@ -2844,6 +2930,37 @@ async function bootstrap(): Promise<void> {
         }
       }
     }
+    // Mansion security contacts: resident takedown / code note / alarm panel
+    let nearbyTakedownLot = -1;
+    let nearbyAlarmNoteLot = -1;
+    let nearbyAlarmPanelLot = -1;
+    if (!activeVehicle && !player.rapierControlled && player.koTimer <= 0 && inEstateArea) {
+      for (const sec of estateSecurity) {
+        const lot = ESTATE_LOTS[sec.lotIndex];
+        if (distXZ(player.x, player.z, lot.x, lot.z) > 42) continue;
+        const house = ESTATE_HOUSES[sec.lotIndex];
+        if (
+          sec.occupied &&
+          (sec.resident === 'home' || sec.resident === 'suspicious' || sec.resident === 'alerting')
+        ) {
+          const rpos = estateResidents.getPos(sec.lotIndex);
+          if (rpos && distXZ(player.x, player.z, rpos.x, rpos.z) <= 2.1) {
+            nearbyTakedownLot = sec.lotIndex;
+          }
+        }
+        const noteW = estateLocalToWorld(lot, house.alarmNote.x, house.alarmNote.z);
+        if (distXZ(player.x, player.z, noteW.x, noteW.z) <= 1.7) {
+          nearbyAlarmNoteLot = sec.lotIndex;
+        }
+        if (sec.alarm === 'armed') {
+          const panelW = estateLocalToWorld(lot, house.alarmPanel.x, house.alarmPanel.z);
+          if (distXZ(player.x, player.z, panelW.x, panelW.z) <= 2.4) {
+            nearbyAlarmPanelLot = sec.lotIndex;
+          }
+        }
+        if (nearbyTakedownLot >= 0 && nearbyAlarmNoteLot >= 0 && nearbyAlarmPanelLot >= 0) break;
+      }
+    }
     let nearbyEstateDoor: EstateDoorSpec | null = null;
     if (!player.rapierControlled && player.koTimer <= 0 && inEstateArea) {
       let bestD = Infinity;
@@ -2902,6 +3019,22 @@ async function bootstrap(): Promise<void> {
       }
     }
 
+    // Nearest-wins: a known-code note or the keypad must not shadow loot
+    // sitting right next to it (e.g. foyer console / living side table).
+    if (nearbyEstateLoot && (nearbyAlarmNoteLot >= 0 || nearbyAlarmPanelLot >= 0)) {
+      const lootDist = distXZ(player.x, player.z, nearbyEstateLoot.x, nearbyEstateLoot.z);
+      if (nearbyAlarmNoteLot >= 0) {
+        const lot = ESTATE_LOTS[nearbyAlarmNoteLot];
+        const noteW = estateLocalToWorld(lot, ESTATE_HOUSES[nearbyAlarmNoteLot].alarmNote.x, ESTATE_HOUSES[nearbyAlarmNoteLot].alarmNote.z);
+        if (lootDist <= distXZ(player.x, player.z, noteW.x, noteW.z)) nearbyAlarmNoteLot = -1;
+      }
+      if (nearbyAlarmPanelLot >= 0) {
+        const lot = ESTATE_LOTS[nearbyAlarmPanelLot];
+        const panelW = estateLocalToWorld(lot, ESTATE_HOUSES[nearbyAlarmPanelLot].alarmPanel.x, ESTATE_HOUSES[nearbyAlarmPanelLot].alarmPanel.z);
+        if (lootDist <= distXZ(player.x, player.z, panelW.x, panelW.z)) nearbyAlarmPanelLot = -1;
+      }
+    }
+
     let promptText: string | null = null;
     if (bikeTheft && theftBike) {
       promptText = `Picking lock on ${theftBike.name}… ${Math.round(theftProgress01(bikeTheft) * 100)}% — stay close`;
@@ -2931,6 +3064,20 @@ async function bootstrap(): Promise<void> {
       promptText = indoorQuest
         ? `Enter ${nearbyEntrance.name} — [!] ${indoorQuest.giver.name} (${indoorQuest.title})`
         : `Enter ${nearbyEntrance.name}`;
+    } else if (nearbyTakedownLot >= 0) {
+      promptText = estateSecurity[nearbyTakedownLot].resident === 'alerting'
+        ? 'Take down the resident — NOW, before the panel!'
+        : 'Take down the resident (silent)';
+    } else if (nearbyAlarmNoteLot >= 0) {
+      promptText = estateKnownCodes.has(nearbyAlarmNoteLot)
+        ? 'Re-read the scribbled note'
+        : 'Read the scribbled note';
+    } else if (nearbyAlarmPanelLot >= 0) {
+      const sec = estateSecurity[nearbyAlarmPanelLot];
+      const countdown = sec.entryDelayLeftSec !== null ? ` (${Math.ceil(sec.entryDelayLeftSec)}s!)` : '';
+      promptText = estateKnownCodes.has(nearbyAlarmPanelLot)
+        ? `Disarm the alarm — enter the code${countdown}`
+        : 'Alarm keypad — you need the code (find it written down in here!)';
     } else if (nearbyFence) {
       promptText = `Talk to ${nearbyFence.name} (${nearbyFence.role})`;
     } else if (nearbyEstateLoot) {
@@ -3023,6 +3170,48 @@ async function bootstrap(): Promise<void> {
         sound.playChime(ev.rewardCash || ev.costCash ? 'complete' : 'checkpoint');
         hud.showToast(ev.message, ev.rewardCash || ev.costCash ? 'success' : 'info');
         persistNow(false);
+        }
+      } else if (nearbyTakedownLot >= 0) {
+        interactConsumed = true;
+        const sec = estateSecurity[nearbyTakedownLot];
+        if (tryEstateTakedown(sec)) {
+          estateResidents.setMode(nearbyTakedownLot, 'downed');
+          sound.playImpact('body', 0.35);
+          hud.showToast(
+            `Resident down at ${ESTATE_HOUSES[nearbyTakedownLot].address} — quiet… but they'll wake in about two minutes.`,
+            'success',
+          );
+        }
+      } else if (nearbyAlarmNoteLot >= 0) {
+        interactConsumed = true;
+        const firstFind = !estateKnownCodes.has(nearbyAlarmNoteLot);
+        estateKnownCodes.add(nearbyAlarmNoteLot);
+        sound.playChime('checkpoint');
+        hud.showToast(
+          estateAlarmNoteText(nearbyAlarmNoteLot) +
+            (firstFind ? ' Code memorized — the foyer keypad will take it.' : ''),
+          'success',
+        );
+        persistNow(false);
+      } else if (nearbyAlarmPanelLot >= 0) {
+        interactConsumed = true;
+        const sec = estateSecurity[nearbyAlarmPanelLot];
+        if (!estateKnownCodes.has(nearbyAlarmPanelLot)) {
+          sound.playChime('fail');
+          const gags = [
+            'The keypad beeps angrily: ENTER CODE. You do not know it. The owners wrote it down SOMEWHERE in this house…',
+            'KEYPAD: "INVALID". The code is written down in here somewhere — go exploring, quietly.',
+            'The keypad flashes CODE REQUIRED. Somewhere in this house, a sticky note is living its best life.',
+          ];
+          hud.showToast(gags[nearbyAlarmPanelLot % gags.length], 'warn');
+        } else if (tryEstateDisarm(sec, true)) {
+          cityHandles.setEstateAlarmState(nearbyAlarmPanelLot, 'disabled');
+          sound.playChime('complete');
+          hud.showToast(
+            `*beep-beep* Alarm disarmed at ${ESTATE_HOUSES[nearbyAlarmPanelLot].address}. Sleep tight, Palmetto.`,
+            'success',
+          );
+          persistNow(false);
         }
       } else if (nearbyFence) {
         interactConsumed = true;
@@ -3895,6 +4084,30 @@ async function bootstrap(): Promise<void> {
 
     cameraCtrl.update(camera, dt, player, activeVehicle);
     missionNpcRenderer.update(dt, elapsed, camera, player.x, player.z, missions, null, false);
+    estateResidents.update(dt, elapsed, player.x, player.z, estateSecurity, null);
+    if (player.z < -900 && player.z > -1420 && player.x > -560 && player.x < 160) {
+      for (const sec of estateSecurity) {
+        const lot = ESTATE_LOTS[sec.lotIndex];
+        if (distXZ(player.x, player.z, lot.x, lot.z) > 48) continue;
+        const lx = (player.x - lot.x) * lot.facing;
+        const lz = (player.z - lot.z) * lot.facing;
+        const main = ESTATE_VARIANT_BLOCKS[lot.variant][0];
+        const playerInside =
+          Math.abs(lx - main.x) <= main.w / 2 && Math.abs(lz - main.z) <= main.d / 2;
+        const sees =
+          sec.occupied &&
+          (sec.resident === 'home' || sec.resident === 'suspicious' || sec.resident === 'alerting') &&
+          estateResidents.seesPlayer(sec.lotIndex, player.x, player.z);
+        const events = tickEstateSecurity(sec, dt, {
+          playerInside: Boolean(playerInside),
+          residentSeesPlayer: sees,
+        });
+        if (events.length > 0) applyEstateSecurityEvents(events);
+        if (sec.resident === 'alerting' && estateResidents.consumePanelReached(sec.lotIndex)) {
+          applyEstateSecurityEvents(residentReachedPanel(sec));
+        }
+      }
+    }
 
     if (inspectOverride) {
       camera.position.set(inspectOverride.cx, inspectOverride.cy, inspectOverride.cz);
@@ -4013,6 +4226,8 @@ async function bootstrap(): Promise<void> {
       targetInfo: activeTargetInfo,
       duffleCount: duffle.carriedIds.length,
       dufflePayout: dufflePayout(duffle),
+      alarmCountdownSec:
+        estateSecurity.find((sec) => sec.entryDelayLeftSec !== null)?.entryDelayLeftSec ?? null,
     });
     touchControls.syncState({
       driving: Boolean(activeVehicle),

@@ -130,6 +130,8 @@ export interface CitySceneHandles {
   setEstateDoorOpen: (doorId: string, open: boolean) => void;
   /** Show/hide one stealable estate loot mesh (after stealing or returning it). */
   setEstateLootVisible: (lootId: string, visible: boolean) => void;
+  /** Set a mansion alarm keypad lamp: 'armed' (blinking red) | 'disabled' (green) | 'tripped' (steady red) | 'off' (dim). */
+  setEstateAlarmState: (lotIndex: number, state: 'armed' | 'disabled' | 'tripped' | 'off') => void;
   hideFallbackYachts: () => void;
   applyGraphicsOptions: (opts: CityGraphicsOptions) => void;
   updateAnimation: (
@@ -1766,6 +1768,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   // Palmetto Estates animated doors + stealable loot meshes (toggled from main)
   const estateDoorAnims = new Map<string, { t: number; target: number; apply: (t: number) => void }>();
   const estateLootMeshes = new Map<string, THREE.Object3D>();
+  const estateAlarmLamps = new Map<number, { mat: THREE.MeshStandardMaterial; state: string }>();
 
   const asphaltPbr = createAsphaltPbrSet();
   const sidewalkPbr = createSidewalkPbrSet();
@@ -3448,6 +3451,48 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           );
           mirror.position.set(dec.x, dec.y, dec.z);
           g.add(mirror);
+        }
+
+        // ── Alarm keypad by the front door + the hidden code note ──
+        {
+          const panel = house.alarmPanel;
+          const panelMat = std(0x2c3138, 0.5, 0.4);
+          const keypad = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.46, 0.1), panelMat);
+          keypad.position.set(panel.x, ESTATE_FLOOR_Y + 1.42, panel.z);
+          keypad.castShadow = true;
+          g.add(keypad);
+          const lampMat = new THREE.MeshStandardMaterial({
+            color: 0x331111, emissive: 0xff2a2a, emissiveIntensity: 0.2, roughness: 0.4,
+          });
+          const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), lampMat);
+          lamp.position.set(panel.x, ESTATE_FLOOR_Y + 1.58, panel.z - 0.06);
+          g.add(lamp);
+          estateAlarmLamps.set(house.lotIndex, { mat: lampMat, state: 'off' });
+          for (let r = 0; r < 3; r++) {
+            for (let c = 0; c < 3; c++) {
+              const btn = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.055, 0.02), std(0xb9bdc0, 0.4, 0.6));
+              btn.position.set(panel.x - 0.085 + c * 0.085, ESTATE_FLOOR_Y + 1.32 - r * 0.1, panel.z - 0.055);
+              g.add(btn);
+            }
+          }
+          // Exterior siren box over the garage doors (via furniture merge lists)
+          fb(0x2c3138, 0.36, 0.2, 0.14, gar.x, gar.h - 0.3, gar.z + gar.d / 2 + 0.18, 0.5, 0.4);
+          fb(0xa32a22, 0.2, 0.09, 0.1, gar.x, gar.h - 0.15, gar.z + gar.d / 2 + 0.18, 0.4);
+          // The scribbled code note, hidden wherever the owners stashed it
+          const note = house.alarmNote;
+          const noteMat = new THREE.MeshStandardMaterial({
+            color: 0xf5e98a, emissive: 0x8a7a30, emissiveIntensity: 0.38, roughness: 0.9,
+          });
+          if (note.kind === 'fridgeDoor') {
+            const noteMesh = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.22, 0.16), noteMat);
+            noteMesh.position.set(note.x, note.y, note.z);
+            g.add(noteMesh);
+          } else {
+            const noteMesh = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.015, 0.13), noteMat);
+            noteMesh.position.set(note.x, note.y, note.z);
+            noteMesh.rotation.y = (house.lotIndex * 0.7) % Math.PI;
+            g.add(noteMesh);
+          }
         }
 
         // ── Working doors: front leaf (hinged) + garage sectional panels ──
@@ -5570,6 +5615,21 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     waterUniforms.uFogColor.value.copy(fogColor);
     waterUniforms.uNightFactor.value = nightFactor;
 
+    // Palmetto Estates alarm lamps: armed blink, disabled green, tripped steady
+    for (const lamp of estateAlarmLamps.values()) {
+      if (lamp.state === 'armed') {
+        lamp.mat.emissiveIntensity = elapsed % 1 < 0.55 ? 2.4 : 0.15;
+      } else if (lamp.state === 'tripped') {
+        lamp.mat.emissive.setHex(0xff2a2a);
+        lamp.mat.emissiveIntensity = 2.2;
+      } else if (lamp.state === 'disabled') {
+        lamp.mat.emissive.setHex(0x2aff7a);
+        lamp.mat.emissiveIntensity = 0.9;
+      } else {
+        lamp.mat.emissiveIntensity = 0.12;
+      }
+    }
+
     // Palmetto Estates doors ease toward their open/closed targets
     for (const anim of estateDoorAnims.values()) {
       if (Math.abs(anim.t - anim.target) > 0.0005) {
@@ -6563,6 +6623,20 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     if (mesh) mesh.visible = visible;
   };
 
+  const setEstateAlarmState = (
+    lotIndex: number,
+    state: 'armed' | 'disabled' | 'tripped' | 'off',
+  ) => {
+    const lamp = estateAlarmLamps.get(lotIndex);
+    if (!lamp) return;
+    lamp.state = state;
+    if (state === 'disabled') lamp.mat.emissive.setHex(0x2aff7a);
+    else lamp.mat.emissive.setHex(0xff2a2a);
+    if (state === 'off') lamp.mat.emissiveIntensity = 0.12;
+    else if (state === 'disabled') lamp.mat.emissiveIntensity = 0.9;
+    else if (state === 'tripped') lamp.mat.emissiveIntensity = 2.2;
+  };
+
   const hideFallbackYachts = () => {
     for (const y of yachts) {
       disposeSubtree(y.group);
@@ -6590,6 +6664,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     setActiveInteriorBuilding,
     setEstateDoorOpen,
     setEstateLootVisible,
+    setEstateAlarmState,
     hideFallbackYachts,
     applyGraphicsOptions,
     updateAnimation,
