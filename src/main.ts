@@ -393,7 +393,9 @@ async function bootstrap(): Promise<void> {
     { x: -608, z: 264, yaw: 0 },
   );
   for (const [spotIdx, spot] of bikeSpots.entries()) {
-    if (DEFAULT_VEHICLES.length + vipLotConfigs.length + tractorConfigs.length + bikeConfigs.length >= 56) break;
+    // Cap raised from 56: every rack spot must get its locked bike (the old
+    // cap silently left the later avenues' racks empty).
+    if (DEFAULT_VEHICLES.length + vipLotConfigs.length + tractorConfigs.length + bikeConfigs.length >= 72) break;
     if (isDeepWater(spot.x, spot.z)) continue;
     const idx = bikeConfigs.length;
     const cfg = createVehicleConfigForModel(
@@ -3034,6 +3036,10 @@ async function bootstrap(): Promise<void> {
         if (lootDist <= distXZ(player.x, player.z, panelW.x, panelW.z)) nearbyAlarmPanelLot = -1;
       }
     }
+    // A locked bike within arm's reach outranks entrance/station prompts
+    // (racks sit beside shopfronts whose prompts otherwise shadow stealing).
+    const lockedBikeNear =
+      !activeVehicle && nearbyCar && nearbyCar.vehicle.locked && nearbyCar.dist <= 3.2 ? nearbyCar : null;
 
     let promptText: string | null = null;
     if (bikeTheft && theftBike) {
@@ -3044,6 +3050,8 @@ async function bootstrap(): Promise<void> {
       const doneTag = missions.completedIds.has(nearbyOutdoorGiver.id) ? ' (Replay)' : '';
       const activeTag = missions.active?.def.id === nearbyOutdoorGiver.id ? ' [In Progress]' : '';
       promptText = `Talk to ${nearbyOutdoorGiver.giver.name} (${nearbyOutdoorGiver.giver.role}) — ${nearbyOutdoorGiver.title}${doneTag}${activeTag}`;
+    } else if (lockedBikeNear) {
+      promptText = `Steal ${lockedBikeNear.vehicle.name} (locked) — pick lock (${stealDurationSec(lockpickTier)}s)`;
     } else if (nearbyResprayBay) {
       promptText = `${nearbyResprayBay.name} — Respray & Clear Heat ($${nearbyResprayBay.cost})`;
     } else if (nearbyStation) {
@@ -3122,6 +3130,9 @@ async function bootstrap(): Promise<void> {
       } else if (nearbyOutdoorGiver) {
         interactConsumed = true;
         openOutdoorGiverDialogue(nearbyOutdoorGiver);
+      } else if (lockedBikeNear) {
+        interactConsumed = true;
+        bikeTheft = startTheft(lockedBikeNear.vehicle.id, lockpickTier);
       } else if (nearbyResprayBay && activeVehicle) {
         interactConsumed = true;
         const ev = worldActivities.interactResprayBay(nearbyResprayBay, cash);
@@ -4445,6 +4456,31 @@ async function bootstrap(): Promise<void> {
         if (it) it.textContent = `Picking lock on ${bike.name}… ${Math.round(theftProgress01(bikeTheft) * 100)}% — stay close`;
         renderFrame(0);
         return stats;
+      },
+      // Like setBikeTheftView but resumes the LIVE loop (chase cam, real
+      // prompts/interact) so theft can be driven end-to-end by automation.
+      setBikeTheftLive() {
+        const bike =
+          vehicles.find((v) => v.style === 'bicycle' && v.locked) ?? vehicles.find((v) => v.style === 'bicycle');
+        if (!bike) return { ok: false };
+        bike.locked = true;
+        bike.x = -320;
+        bike.z = TOWN.boulevardZ;
+        bike.yaw = -Math.PI / 2;
+        bike.vx = 0;
+        bike.vz = 0;
+        bike.yawRate = 0;
+        bike.speed = 0;
+        bikeTheft = null;
+        player.vehicleId = null;
+        player.x = bike.x;
+        player.z = bike.z + 1.15;
+        player.y = getGroundHeight(player.x, player.z);
+        player.yaw = 0;
+        if (hudEl) hudEl.style.display = '';
+        inspectOverride = null;
+        paused = false;
+        return { ok: true, bikeName: bike.name, bikeId: bike.id };
       },
     };
     w.__solcoastInspect = inspectApi;
