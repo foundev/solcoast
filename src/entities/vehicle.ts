@@ -1668,7 +1668,10 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
           -s.steerAngle,
         );
       }
-      if (bikeCrank) bikeCrank.rotation.x = s.crankAngle;
+      // Cranks turn the SAME sense as the wheels when pedalling forward
+      // (rotation.x decreases as crankAngle increases) — positive would
+      // pedal backwards while travelling forwards.
+      if (bikeCrank) bikeCrank.rotation.x = -s.crankAngle;
     }
 
     const duskFade = Math.max(0, Math.min(1, (nightFactor - 0.28) / 0.45));

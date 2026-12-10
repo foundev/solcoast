@@ -1206,8 +1206,13 @@ export function applyCyclingPose(
 
   const pedalAmt = v.pedaling ? clamp(v.crankOmega / 3, 0, 1) : 0;
   const standT = v.bikeStandBlend;
-  const swayX = Math.sin(v.crankAngle) * 0.016 * pedalAmt;
-  const swayY = Math.sin(v.crankAngle * 2) * 0.007 * pedalAmt;
+  // Forward pedalling: crankAngle INCREASES with crankOmega, but the crank
+  // circle is traversed in the wheels' sense (rotation.x = -crankAngle), so
+  // leg phase runs backwards through the sin/cos pedal circle below. Using
+  // +crankAngle here pedalled the rider backwards while moving forwards.
+  const crankPhase = -v.crankAngle;
+  const swayX = Math.sin(crankPhase) * 0.016 * pedalAmt;
+  const swayY = Math.sin(crankPhase * 2) * 0.007 * pedalAmt;
 
   if (hipsPosOverride) {
     hips.position.copy(hipsPosOverride);
@@ -1217,7 +1222,7 @@ export function applyCyclingPose(
   const rollCounter = -v.rollTilt * 0.3;
   // Torso pitches FORWARD over the bars: in this rig's bind frame +X rotation
   // leans the chest forward (-Z world), -X reclines it (the car-seat sign).
-  _bikeEuler.set(fit.torsoLean * 0.45, Math.sin(v.crankAngle) * 0.05 * pedalAmt, rollCounter);
+  _bikeEuler.set(fit.torsoLean * 0.45, Math.sin(crankPhase) * 0.05 * pedalAmt, rollCounter);
   _bikeQ.setFromEuler(_bikeEuler);
   hips.quaternion.multiply(_bikeQ);
   if (spine1) {
@@ -1248,8 +1253,8 @@ export function applyCyclingPose(
   const legs: Array<{
     upLeg: typeof lUpLeg; leg: typeof lLeg; foot: typeof lFoot; side: number; phase: number;
   }> = [
-    { upLeg: rUpLeg, leg: rLeg, foot: rFoot, side: 1, phase: v.crankAngle },
-    { upLeg: lUpLeg, leg: lLeg, foot: lFoot, side: -1, phase: v.crankAngle + Math.PI },
+    { upLeg: rUpLeg, leg: rLeg, foot: rFoot, side: 1, phase: crankPhase },
+    { upLeg: lUpLeg, leg: lLeg, foot: lFoot, side: -1, phase: crankPhase + Math.PI },
   ];
   for (const L of legs) {
     if (!L.upLeg || !L.leg || !L.foot) continue;

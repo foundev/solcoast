@@ -398,8 +398,9 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
             crankAngle, crankOmega: 6, steerAngle: 0.15, pedaling: true, bikeStandBlend: 0, bikeStandSide: 1, rollTilt: 0,
           }, 1);
           root.updateMatrixWorld(true);
-          const expR = new THREE.Vector3(0.155, fit.crank.y + Math.sin(crankAngle) * 0.17 + 0.045, fit.crank.z - Math.cos(crankAngle) * 0.17 + 0.05);
-          const expL = new THREE.Vector3(-0.155, fit.crank.y + Math.sin(crankAngle + Math.PI) * 0.17 + 0.045, fit.crank.z - Math.cos(crankAngle + Math.PI) * 0.17 + 0.05);
+          const phase = -crankAngle; // forward pedalling traverses the circle wheels-sense
+          const expR = new THREE.Vector3(0.155, fit.crank.y + Math.sin(phase) * 0.17 + 0.045, fit.crank.z - Math.cos(phase) * 0.17 + 0.05);
+          const expL = new THREE.Vector3(-0.155, fit.crank.y + Math.sin(phase + Math.PI) * 0.17 + 0.045, fit.crank.z - Math.cos(phase + Math.PI) * 0.17 + 0.05);
           expect(wp('RightFoot').distanceTo(expR), `${kind}@${crankAngle} right foot on pedal`).toBeLessThan(0.07);
           expect(wp('LeftFoot').distanceTo(expL), `${kind}@${crankAngle} left foot on pedal`).toBeLessThan(0.07);
           expect(wp('RightHand').distanceTo(new THREE.Vector3(fit.grip.x, fit.grip.y, fit.grip.z)), `${kind} right hand on grip`).toBeLessThan(0.16);
@@ -410,6 +411,23 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
           expect(toe, `${kind} toe exists`).toBeDefined();
           expect(toe!.z, `${kind} toe points forward`).toBeLessThan(rFoot.z - 0.05);
         }
+        // Direction: as crankAngle increases (forward pedalling), the right
+        // foot at the FRONT of the circle must drive DOWN (power stroke) and
+        // at the TOP must move FORWARD (-Z). Backwards pedalling fails both.
+        const sweep: THREE.Vector3[] = [];
+        for (let i = 0; i < 24; i++) {
+          applyCyclingPose(avatar, rest.quats, fit, {
+            crankAngle: (i * Math.PI) / 12, crankOmega: 6, steerAngle: 0, pedaling: true, bikeStandBlend: 0, bikeStandSide: 1, rollTilt: 0,
+          }, 1);
+          root.updateMatrixWorld(true);
+          sweep.push(wp('RightFoot'));
+        }
+        let frontIdx = 0;
+        for (let i = 1; i < sweep.length; i++) if (sweep[i].z < sweep[frontIdx].z) frontIdx = i;
+        expect(sweep[(frontIdx + 1) % sweep.length].y, `${kind} front foot drives down`).toBeLessThan(sweep[frontIdx].y);
+        let topIdx = 0;
+        for (let i = 1; i < sweep.length; i++) if (sweep[i].y > sweep[topIdx].y) topIdx = i;
+        expect(sweep[(topIdx + 1) % sweep.length].z, `${kind} top foot moves forward`).toBeLessThan(sweep[topIdx].z);
         // Standstill: down-side foot plants on the ground beside the bike.
         applyCyclingPose(avatar, rest.quats, fit, {
           crankAngle: 0, crankOmega: 0, steerAngle: 0, pedaling: false, bikeStandBlend: 1, bikeStandSide: 1, rollTilt: 0,
