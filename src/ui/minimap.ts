@@ -8,6 +8,7 @@ import {
   EMERALD_CAUSEWAY,
   EMERALD_CAY_BOUNDS,
   ISLAND_LINK_BRIDGE,
+  JUNK_YARD,
   KEY_SOL_BOUNDS,
   MAINLAND_BOUNDS,
   NORTH_CAUSEWAY,
@@ -293,6 +294,7 @@ export class MinimapRenderer {
       lastKnownZ: number;
       helicopter?: PursuitHelicopter;
     },
+    towTruckPos?: { x: number; z: number; active: boolean } | null,
   ): void {
     if (this.mode === 'off') return;
     // Throttle 2D minimap redraws (live = every 2nd frame ~30Hz, throttled = every 5th frame ~12Hz)
@@ -579,6 +581,33 @@ export class MinimapRenderer {
         ctx.fill();
         ctx.stroke();
         ctx.restore();
+      }
+    }
+
+    // Everglade Junkyard marker (rust square) + live tow-truck dot while it works a job
+    {
+      const jx = (JUNK_YARD.fenceMinX + JUNK_YARD.fenceMaxX) * 0.5;
+      const jz = (JUNK_YARD.fenceMinZ + JUNK_YARD.fenceMaxZ) * 0.5;
+      const mx = half + (jx - px0) * scale;
+      const my = half + (jz - pz0) * scale;
+      if (mx >= clipLo && mx <= clipHi && my >= clipLo && my <= clipHi) {
+        ctx.fillStyle = '#b06a35';
+        ctx.fillRect(mx - 4, my - 4, 8, 8);
+        ctx.strokeStyle = '#ffd9a8';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(mx - 4, my - 4, 8, 8);
+      }
+      if (towTruckPos && towTruckPos.active) {
+        const tx = half + (towTruckPos.x - px0) * scale;
+        const ty = half + (towTruckPos.z - pz0) * scale;
+        if (tx >= clipLo && tx <= clipHi && ty >= clipLo && ty <= clipHi) {
+          ctx.fillStyle = '#ffb020';
+          ctx.beginPath();
+          ctx.arc(tx, ty, 3.4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#090e1c';
+          ctx.stroke();
+        }
       }
     }
 

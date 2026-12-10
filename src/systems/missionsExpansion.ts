@@ -1311,7 +1311,7 @@ export const EXPANSION_MISSIONS: MissionDef[] = [
       {
         label: 'Clear all City Heat near Port Sol Harbor Garage',
         x: -470,
-        z: 268,
+        z: 275,
         radius: 18,
         requireInCar: true,
         requireZeroHeat: true,

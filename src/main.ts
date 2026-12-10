@@ -85,7 +85,8 @@ import {
   createPursuitRenderer,
   type LawOffenseKind,
 } from './systems/pursuit';
-import { WorldActivityManager, createWorldActivityVisuals } from './systems/worldActivities';
+import { RESPRAY_BAYS, WorldActivityManager, createWorldActivityVisuals } from './systems/worldActivities';
+import { TowSystem, createTowTruckMesh, type TowEvent } from './systems/towTruck';
 import {
   lockpickTierAt,
   nextLockpickTier,
@@ -155,7 +156,9 @@ import {
   PRECINCT_YARD,
   TOWN,
   TRAILER_LOTS,
+  isInJunkYard,
   setEstateDoorColliderOpen,
+  setResprayDoorColliderOpen,
   type EstateDoorSpec,
   type EstateLootItem,
 } from './world/cityData';
@@ -201,7 +204,8 @@ async function bootstrap(): Promise<void> {
     'Tip: Look for glowing golden [!] markers above sidewalk & indoor contacts — press [E] to talk, ask for intel, and accept contracts!',
     'Tip: Press [J] anytime to open your full Mission Journal, inspect all 50 contracts, and lock GPS directly onto any contact.',
     'Tip: On foot, tap Left-Click (or [G]) for a 3-hit melee combo (Jab → Cross → Power Kick KO) and hold [Q] or Right-Click to guard!',
-    'Tip: Drive into any orange Respray Garage bay (follow the minimap square) and press [E] to swap paint and clear City Heat.',
+    'Tip: Drive into any orange Respray Garage (follow the minimap square) — the door opens, closes behind you, and reopens when the respray is done. Press [E] inside for paint, repair & heat clear.',
+    'Tip: Wrecked cars get towed to the Everglade Junkyard on the west edge — reclaim yours there, or steal a junker and limp it to a garage for a full rebuild.',
   ];
   if (loadingTip) {
     loadingTip.textContent = tips[Math.floor(Math.random() * tips.length)];
@@ -507,6 +511,10 @@ async function bootstrap(): Promise<void> {
             target.headlightsOn = false;
           }
         }
+        if (sv.junker === true) {
+          target.junker = true;
+        }
+        target.inJunkyard = isInJunkYard(target.x, target.z);
         if (target.config.customColorHex === undefined || target.paintIndex !== target.config.defaultPaintIndex) {
           vehicleMeshes.get(target.id)?.applyPaint(target.paintIndex);
         }
@@ -645,6 +653,109 @@ async function bootstrap(): Promise<void> {
   const pedPoolSize = isIPhoneHost ? 64 : 216;
   const trafficCars = createTrafficCars(blueprint.trafficNodes, trafficPoolSize);
   const trafficMeshes = createTrafficMeshes(trafficCars, scene);
+
+  // City tow service + Everglade Junkyard: settled wrecks get winched to the yard,
+  // where traffic wrecks become stealable junkers and fleet wrecks await reclaim.
+  const towSystem = new TowSystem(laneGraph);
+  const towTruckMesh = createTowTruckMesh(scene);
+  let junkerCounter = 0;
+  let resprayPending: { bayId: string; vehicleId: string } | null = null;
+
+  const spawnJunkerFromTraffic = (tc: (typeof trafficCars)[number]): VehicleState => {
+    const newId = `junker-${++junkerCounter}`;
+    const cfg = createVehicleConfigForModel(
+      newId,
+      tc.modelKind,
+      tc.x,
+      tc.z,
+      tc.yaw,
+      `${getModelDisplayName(tc.modelKind)} (Junker)`,
+      tc.color,
+    );
+    const junker = createVehicleState(cfg);
+    junker.y = tc.y;
+    junker.hp = Math.max(10, Math.round(junker.maxHp * 0.22));
+    junker.wrecked = false;
+    junker.headlightsOn = false;
+    junker.junker = true;
+    junker.inJunkyard = true;
+    const meshHandle = createVehicleMesh(junker, scene);
+    const carModel = assets.cloneCarModel(tc.modelKind);
+    if (carModel) {
+      meshHandle.attachGltfCar(carModel, tc.modelKind === 'ferrari');
+    }
+    const curDrawProf = DRAW_DISTANCE_PROFILES[graphicsSettings.drawDistance];
+    meshHandle.applyGraphicsOptions({
+      renderDist: curDrawProf.vehicleRenderDist,
+      shadows: graphicsSettings.shadows,
+      reflections: graphicsSettings.reflections,
+      particlesAndSkids: graphicsSettings.particlesAndSkids,
+    });
+    // Bound the junk pile: evict the farthest parked junker beyond 10 live ones.
+    const liveJunkers = vehicles.filter((v) => v.junker);
+    if (liveJunkers.length >= 10) {
+      let evict: VehicleState | null = null;
+      let evictD = 60;
+      for (const v of liveJunkers) {
+        if (v.id === player.vehicleId) continue;
+        const d = distXZ(v.x, v.z, player.x, player.z);
+        if (d > evictD) {
+          evictD = d;
+          evict = v;
+        }
+      }
+      if (evict) {
+        const idx = vehicles.indexOf(evict);
+        if (idx >= 0) vehicles.splice(idx, 1);
+        vehicleMeshes.get(evict.id)?.dispose();
+        vehicleMeshes.delete(evict.id);
+      }
+    }
+    vehicles.push(junker);
+    vehicleMeshes.set(junker.id, meshHandle);
+    return junker;
+  };
+
+  const handleTowEvents = (events: TowEvent[]): void => {
+    for (const ev of events) {
+      if (ev.type === 'dispatched') {
+        if (ev.isPlayerVehicle) {
+          hud.showToast(`City Tow is hauling your wrecked ${ev.vehicleName} to the Everglade Junkyard…`, 'warn');
+        } else if (distXZ(ev.x, ev.z, player.x, player.z) < 90) {
+          hud.showToast('Tow truck dispatched to a wreck nearby.', 'info');
+        }
+      } else if (ev.type === 'loaded') {
+        if (ev.isPlayerVehicle) {
+          hud.showToast(`Tow truck winched your ${ev.vehicleName} — Everglade Junkyard bound.`, 'info');
+        }
+      } else if (ev.type === 'deliveredTraffic') {
+        const tc = ev.car;
+        const wasNear = distXZ(tc.x, tc.z, player.x, player.z) < 120;
+        spawnJunkerFromTraffic(tc);
+        relocateTrafficCarAway(tc, blueprint.trafficNodes, player.x, player.z);
+        if (wasNear) {
+          hud.showToast('A wreck was towed into Everglade Junkyard — a fresh junker joins the pile. Steal one, limp it to a garage!', 'info');
+        }
+      } else if (ev.type === 'deliveredVehicle') {
+        hud.showToast(
+          `Your ${ev.vehicle.name} was towed to Everglade Junkyard — reclaim it at the lot ($150), then limp to a garage.`,
+          'warn',
+        );
+      }
+    }
+  };
+
+  const runTowStep = (dt: number, activeId: string | null, focusX: number, focusZ: number): void => {
+    const events = towSystem.step(dt, {
+      trafficCars,
+      activeTrafficCount,
+      vehicles,
+      activeVehicleId: activeId,
+      elapsed,
+    });
+    if (events.length > 0) handleTowEvents(events);
+    towTruckMesh.sync(towSystem.truck, elapsed, dt, focusX, focusZ);
+  };
   const pedestrians = createPedestrians(pedPoolSize, sidewalkGraph);
   const pedestrianMeshes = createPedestrianMeshes(pedestrians, scene);
   const coastalBoats = createCoastalBoatFleet();
@@ -2608,6 +2719,7 @@ async function bootstrap(): Promise<void> {
             },
           );
         }
+        runTowStep(dt, null, pWorld.x, pWorld.z);
         if (activePedCount > 0) {
           stepPedestrians(
             pedestrians,
@@ -2889,6 +3001,40 @@ async function bootstrap(): Promise<void> {
       }
     }
 
+    // Respray garage doors: open on approach, close once fully inside, service, reopen.
+    {
+      const completedBay = worldActivities.updateResprayDoors(dt, activeVehicle);
+      for (const bay of RESPRAY_BAYS) {
+        const rt = worldActivities.getResprayRuntime(bay.id);
+        setResprayDoorColliderOpen(bay.id, (rt?.doorT ?? 0) > 0.35);
+      }
+      if (completedBay && resprayPending && resprayPending.bayId === completedBay) {
+        const serviced = vehicles.find((v) => v.id === resprayPending!.vehicleId);
+        resprayPending = null;
+        if (serviced) {
+          // Full body-shop renewal: damage healed, junker status washed off, fresh paint.
+          healHealth(serviced, serviced.maxHp);
+          serviced.wrecked = false;
+          serviced.junker = false;
+          serviced.inJunkyard = false;
+          serviced.paintIndex = (serviced.paintIndex + 1) % PAINT_FINISHES.length;
+          vehicleMeshes.get(serviced.id)?.applyPaint(serviced.paintIndex);
+          pursuit.clearHeat();
+          wasActiveVehicleWrecked = false;
+          sound.playChime('complete');
+          hud.showToast(
+            `${serviced.name}: fresh coat, full repair & City Heat cleared! Door opening…`,
+            'success',
+          );
+          persistNow(false);
+        }
+      }
+    }
+    // Junkyard impound flag follows physical presence inside the fence.
+    for (const v of vehicles) {
+      v.inJunkyard = isInJunkYard(v.x, v.z);
+    }
+
     if (activeVehicle) {
       if (snap.paintCyclePressed) {
         activeVehicle.paintIndex = (activeVehicle.paintIndex + 1) % PAINT_FINISHES.length;
@@ -3081,7 +3227,16 @@ async function bootstrap(): Promise<void> {
       const activeTag = missions.active?.def.id === nearbyOutdoorGiver.id ? ' [In Progress]' : '';
       promptText = `Talk to ${nearbyOutdoorGiver.giver.name} (${nearbyOutdoorGiver.giver.role}) — ${nearbyOutdoorGiver.title}${doneTag}${activeTag}`;
     } else if (nearbyResprayBay) {
-      promptText = `${nearbyResprayBay.name} — Respray, Repair & Clear Heat ($${nearbyResprayBay.cost})`;
+      if (worldActivities.isResprayServiceActive(nearbyResprayBay.id)) {
+        promptText = `${nearbyResprayBay.name} — Respray in progress, door sealed…`;
+      } else if (
+        activeVehicle &&
+        worldActivities.isVehicleFullyInsideResprayBay(nearbyResprayBay, activeVehicle.x, activeVehicle.z)
+      ) {
+        promptText = `${nearbyResprayBay.name} — Respray, Repair & Clear Heat ($${nearbyResprayBay.cost})`;
+      } else {
+        promptText = `${nearbyResprayBay.name} — drive fully into the bay (door closes behind you)`;
+      }
     } else if (nearbyStation) {
       if (nearbyStation.kind === 'tools') {
         const next = nextLockpickTier(lockpickTier);
@@ -3128,7 +3283,11 @@ async function bootstrap(): Promise<void> {
       promptText = `Take ${getModelDisplayName(usableTraffic.car.modelKind)}`;
     } else if (!activeVehicle && nearbyCar) {
       promptText = nearbyCar.vehicle.wrecked
-        ? `Repair ${nearbyCar.vehicle.name} (${cash >= 100 ? '$100' : 'Free'})`
+        ? nearbyCar.vehicle.inJunkyard
+          ? `Reclaim ${nearbyCar.vehicle.name} (${cash >= 150 ? '$150' : 'Free'}) — rig it running, then limp to a garage`
+          : nearbyCar.vehicle.junker
+            ? `${nearbyCar.vehicle.name} is a junker — no roadside fix (tow truck will haul it to Everglade Junkyard)`
+            : `Repair ${nearbyCar.vehicle.name} (${cash >= 100 ? '$100' : 'Free'})`
         : nearbyCar.vehicle.locked
           ? `Steal ${nearbyCar.vehicle.name} (locked) — pick lock (${stealDurationSec(lockpickTier)}s)`
           : nearbyCar.vehicle.style === 'bicycle'
@@ -3163,26 +3322,21 @@ async function bootstrap(): Promise<void> {
         openOutdoorGiverDialogue(nearbyOutdoorGiver);
       } else if (nearbyResprayBay && activeVehicle) {
         interactConsumed = true;
-        const ev = worldActivities.interactResprayBay(nearbyResprayBay, cash);
-        if (ev.costCash) {
-          cash -= ev.costCash;
-          // Full body-shop repair: police PIT/ram damage (and limp mode) healed here
-          healHealth(activeVehicle, activeVehicle.maxHp);
-          activeVehicle.wrecked = false;
-          wasActiveVehicleWrecked = false;
-          if (ev.cyclePaint) {
-            activeVehicle.paintIndex = (activeVehicle.paintIndex + 1) % PAINT_FINISHES.length;
-            vehicleMeshes.get(activeVehicle.id)?.applyPaint(activeVehicle.paintIndex);
-          }
-          if (ev.clearHeat) {
-            pursuit.clearHeat();
-          }
-          sound.playChime('complete');
-          hud.showToast(ev.message, 'success');
-          persistNow(false);
-        } else {
+        if (worldActivities.isResprayServiceActive(nearbyResprayBay.id)) {
+          // Service already running behind the sealed door; wait for the reopen.
+        } else if (!worldActivities.isVehicleFullyInsideResprayBay(nearbyResprayBay, activeVehicle.x, activeVehicle.z)) {
+          hud.showToast('Pull fully into the bay — the door seals shut, then press E for the respray.', 'info');
+        } else if (cash < nearbyResprayBay.cost) {
           sound.playChime('fail');
-          hud.showToast(ev.message, 'warn');
+          hud.showToast(`${nearbyResprayBay.name} requires $${nearbyResprayBay.cost} for Respray & Heat Clear.`, 'warn');
+          worldActivities.holdResprayDoorOpen(nearbyResprayBay.id);
+        } else {
+          cash -= nearbyResprayBay.cost;
+          resprayPending = { bayId: nearbyResprayBay.id, vehicleId: activeVehicle.id };
+          worldActivities.startResprayService(nearbyResprayBay.id);
+          sound.playChime('paint');
+          hud.showToast(`${nearbyResprayBay.name}: door sealing — respray & repair underway…`, 'info');
+          persistNow(false);
         }
       } else if (nearbyStation) {
         interactConsumed = true;
@@ -3485,21 +3639,45 @@ async function bootstrap(): Promise<void> {
         reportLawOffense('car-theft');
         persistNow(false);
       } else if (nearbyCar && nearbyCar.vehicle.wrecked) {
-        const repairCost = cash >= 100 ? 100 : 0;
-        cash -= repairCost;
-        nearbyCar.vehicle.hp = nearbyCar.vehicle.maxHp;
-        nearbyCar.vehicle.wrecked = false;
-        nearbyCar.vehicle.vx = 0;
-        nearbyCar.vehicle.vz = 0;
-        nearbyCar.vehicle.speed = 0;
-        sound.playChime('paint');
-        hud.showToast(
-          repairCost > 0
-            ? `Repaired ${nearbyCar.vehicle.name} (-$${repairCost})`
-            : `Repaired ${nearbyCar.vehicle.name}`,
-          'success',
-        );
-        persistNow(false);
+        interactConsumed = true;
+        if (nearbyCar.vehicle.inJunkyard) {
+          // Junkyard reclaim: rigged running at 22% HP — full renewal only at a respray garage.
+          const reclaimFee = cash >= 150 ? 150 : 0;
+          cash -= reclaimFee;
+          nearbyCar.vehicle.hp = Math.max(10, Math.round(nearbyCar.vehicle.maxHp * 0.22));
+          nearbyCar.vehicle.wrecked = false;
+          nearbyCar.vehicle.junker = true;
+          nearbyCar.vehicle.vx = 0;
+          nearbyCar.vehicle.vz = 0;
+          nearbyCar.vehicle.speed = 0;
+          sound.playChime('paint');
+          hud.showToast(
+            `Reclaimed ${nearbyCar.vehicle.name} — it runs rough. Limp it to any orange respray garage for a full repair & fresh paint.`,
+            'success',
+          );
+          persistNow(false);
+        } else if (nearbyCar.vehicle.junker) {
+          hud.showToast(
+            `No roadside fix for a junker — the Everglade tow truck will haul ${nearbyCar.vehicle.name} back to the yard.`,
+            'warn',
+          );
+        } else {
+          const repairCost = cash >= 100 ? 100 : 0;
+          cash -= repairCost;
+          nearbyCar.vehicle.hp = nearbyCar.vehicle.maxHp;
+          nearbyCar.vehicle.wrecked = false;
+          nearbyCar.vehicle.vx = 0;
+          nearbyCar.vehicle.vz = 0;
+          nearbyCar.vehicle.speed = 0;
+          sound.playChime('paint');
+          hud.showToast(
+            repairCost > 0
+              ? `Repaired ${nearbyCar.vehicle.name} (-$${repairCost})`
+              : `Repaired ${nearbyCar.vehicle.name}`,
+            'success',
+          );
+          persistNow(false);
+        }
       } else if (nearbyCar && !player.rapierControlled) {
         if (nearbyCar.vehicle.locked) {
           // Rack-locked bike: start the lockpick channel instead of mounting.
@@ -3513,6 +3691,12 @@ async function bootstrap(): Promise<void> {
           player.yaw = nearbyCar.vehicle.yaw;
           activeVehicle = nearbyCar.vehicle;
           sound.playDoorLatch('car');
+          if (nearbyCar.vehicle.junker && nearbyCar.vehicle.hp < nearbyCar.vehicle.maxHp * 0.6) {
+            hud.showToast(
+              `Junker ${nearbyCar.vehicle.name} — baby it to an orange respray garage for a full repair & fresh paint.`,
+              'info',
+            );
+          }
           persistNow(false);
         }
       }
@@ -3534,6 +3718,9 @@ async function bootstrap(): Promise<void> {
           blueprint.colliders,
           blueprint.propObbs,
         );
+      } else if (towSystem.isCarryingVehicle(v.id)) {
+        // Riding the tow flatbed: the tow system owns this transform until unload.
+        v.lastCollisionImpact = 0;
       } else if (
         Math.abs(v.vx) > 0.05 ||
         Math.abs(v.vz) > 0.05 ||
@@ -3578,6 +3765,8 @@ async function bootstrap(): Promise<void> {
         },
       );
     }
+    // City tow truck steps after traffic so carried wrecks land on the flatbed last.
+    runTowStep(dt, player.vehicleId, player.x, player.z);
 
     // 3. Now step player (using up-to-date car positions so traffic can NEVER move onto/through the player!)
     const outdoorSwingEvents: CombatEvent[] = [];
@@ -4356,6 +4545,7 @@ async function bootstrap(): Promise<void> {
         lastKnownZ: pursuit.lastKnownZ,
         helicopter: pursuit.helicopter,
       },
+      { x: towSystem.truck.x, z: towSystem.truck.z, active: towSystem.truck.mode !== 'idle' },
     );
 
     const speedNorm = activeVehicle

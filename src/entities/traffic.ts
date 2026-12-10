@@ -82,6 +82,10 @@ export interface TrafficCarState {
   hp: number;
   maxHp: number;
   wrecked: boolean;
+  /** Continuous seconds spent (nearly) stopped while lane-driving; drives deadlock aging/curb-yield recovery */
+  stuckTimer: number;
+  /** True while the city tow truck is carrying this wreck (traffic sim & recycling must leave it alone) */
+  beingTowed: boolean;
 }
 
 export interface TrafficStepContext {
@@ -266,6 +270,8 @@ export function createTrafficCars(nodes: TrafficNode[], count = 48): TrafficCarS
       hp: maxHp,
       maxHp,
       wrecked: false,
+      stuckTimer: 0,
+      beingTowed: false,
     };
     car.nextConnectorId = pickNextConnector(car, chosenLane, graph);
     cars.push(car);
@@ -353,6 +359,8 @@ export function relocateTrafficCarAway(
   car.lateralOffset = 0;
   car.hp = car.maxHp;
   car.wrecked = false;
+  car.stuckTimer = 0;
+  car.beingTowed = false;
   car.lastHitPropObb = null;
 }
 
@@ -434,6 +442,8 @@ function recycleTrafficNearFocus(
     car.lateralOffset = 0;
     car.hp = car.maxHp;
     car.wrecked = false;
+    car.stuckTimer = 0;
+    car.beingTowed = false;
     car.lastHitPropObb = null;
     return;
   }
@@ -481,6 +491,7 @@ function reattachTrafficToNearestLane(car: TrafficCarState, graph: LaneGraph): v
   car.yawRate = 0;
   car.blockedTimer = 0;
   car.lateralOffset = 0;
+  car.stuckTimer = 0;
 }
 
 /** Ensures a car's directed lane/connector state stays synchronized if tests mutate fromNode/toNode/progress. */
@@ -558,6 +569,7 @@ export function stepTraffic(
     if (
       focusX !== undefined &&
       focusZ !== undefined &&
+      !car.beingTowed &&
       (car.stunnedTimer <= 0 || car.wrecked) &&
       recycledThisStep < 2
     ) {
@@ -571,6 +583,16 @@ export function stepTraffic(
         const nfz = car.z - focusZ;
         distFocusSq = nfx * nfx + nfz * nfz;
       }
+    }
+
+    if (car.beingTowed) {
+      // On the tow truck's flatbed: the tow system owns this transform until unload.
+      car.vx = 0;
+      car.vz = 0;
+      car.speed = 0;
+      car.braking = false;
+      car.turnSignal = 0;
+      continue;
     }
 
     if (car.stunnedTimer > 0 || car.wrecked) {
@@ -653,6 +675,10 @@ export function stepTraffic(
     const nextConn: IntersectionConnector | null =
       !activeConn && car.nextConnectorId >= 0 ? (graph.connectors[car.nextConnectorId] ?? null) : null;
 
+    // Continuous stopped time (deadlock aging): resets as soon as the car rolls again.
+    if (car.speed < 0.4) car.stuckTimer += safeDt;
+    else car.stuckTimer = 0;
+
     const fx = Math.sin(car.yaw);
     const fz = -Math.cos(car.yaw);
     const rx = Math.cos(car.yaw);
@@ -670,6 +696,8 @@ export function stepTraffic(
     let hasStopConstraint = false;
     let stoppedForSignalOrPed = false;
     let stationaryBlockerAhead = false;
+    let headOnThreat = false;
+    let headOnOtherId = Infinity;
 
     const applyConstraint = (gap: number, vLead: number, minGap = IDM_S0, headway = IDM_T) => {
       const aInt = computeIdmInteraction(v, gap, v - vLead, minGap, headway);
@@ -731,11 +759,75 @@ export function stepTraffic(
       }
     }
 
+    // 1b-bis. Don't-enter-the-box spillback guard: hold at the stop line while the exit lane
+    // is queued back to the intersection, so cross traffic can keep flowing through the junction.
+    // (A car held this way for >10s eventually enters anyway, preventing permanent starvation
+    // when the exit lane is legitimately parked-full downstream.)
+    if (!activeConn && nextConn) {
+      const distToLine = activeLane.length - car.distAlong;
+      if (distToLine < 16 && distToLine > 0 && car.stuckTimer < 10) {
+        const exitLane = graph.lanes[nextConn.toLaneId];
+        let exitBlocked = false;
+        trafficGrid.forEachIndexInRadius(car.x, car.z, 34, (j) => {
+          if (exitBlocked || i === j) return;
+          const o = cars[j];
+          if (o.speed >= 3.0) return;
+          if (o.connectorId === nextConn.id && o.distAlong > nextConn.length - 11) exitBlocked = true;
+          else if (o.connectorId < 0 && o.laneId === exitLane.id && o.distAlong < 11) exitBlocked = true;
+        });
+        if (!exitBlocked) {
+          for (const pv of playerVehicles) {
+            const pvSpeed = Math.hypot(pv.vx, pv.vz);
+            if (pvSpeed >= 3.0) continue;
+            const relX = pv.x - exitLane.startX;
+            const relZ = pv.z - exitLane.startZ;
+            const along = relX * exitLane.dirX + relZ * exitLane.dirZ;
+            const lat = Math.abs(relX * exitLane.rightX + relZ * exitLane.rightZ);
+            if (along > -2 && along < 11 && lat < 2.6) {
+              exitBlocked = true;
+              break;
+            }
+          }
+        }
+        if (exitBlocked) {
+          applyConstraint(Math.max(0.2, distToLine - HALF_CAR_LEN), 0, 1.2, 0.8);
+          stoppedForSignalOrPed = true;
+        }
+      }
+    }
+
     // 1c. Spatial-hash AI car-following, intersection conflict-zone yielding & left-turn yielding
     const approachingStop = !activeConn && activeLane.length - car.distAlong < 14;
-    const enteringLeftTurn =
-      (approachingStop && nextConn?.turnKind === 'left') ||
-      (activeConn?.turnKind === 'left' && car.distAlong < activeConn.length * 0.35);
+    // Commit rule: once a car is inside its connector it clears the box — it never stops
+    // mid-junction to yield (left-turn/conflict/cross-traffic yields are approach-only).
+    const enteringLeftTurn = approachingStop && nextConn?.turnKind === 'left';
+
+    // Gap acceptance before entering the box: hold at the line while any fast vehicle is
+    // bearing down on a conflicting approach lane (cars already inside are handled below).
+    // Window scales with the crosser's speed so a left turn never starts in front of a
+    // vehicle that will reach the box before the turn clears.
+    if (approachingStop && nextConn && nextConn.conflictingConnectorIds.length > 0) {
+      const conflictFromLanes = new Set<number>();
+      for (const cid of nextConn.conflictingConnectorIds) {
+        conflictFromLanes.add(graph.connectors[cid].fromLaneId);
+      }
+      let holdForGap = false;
+      trafficGrid.forEachIndexInRadius(car.x, car.z, 48, (j) => {
+        if (holdForGap || i === j) return;
+        const o = cars[j];
+        if (o.connectorId >= 0 || o.speed <= 2) return;
+        if (!conflictFromLanes.has(o.laneId)) return;
+        if (car.stuckTimer > 8 && o.speed < 8) return; // aged override vs slow traffic only
+        const oLane = graph.lanes[o.laneId];
+        if (!oLane) return;
+        const oDistToLine = oLane.length - o.distAlong;
+        if (oDistToLine < o.speed * 2.3 + 10) holdForGap = true;
+      });
+      if (holdForGap) {
+        applyConstraint(Math.max(0.2, activeLane.length - car.distAlong - HALF_CAR_LEN), 0, 1.4, 1.0);
+        stoppedForSignalOrPed = true;
+      }
+    }
 
     trafficGrid.forEachIndexInRadius(car.x, car.z, 26, (j) => {
       if (i === j) return;
@@ -751,6 +843,20 @@ export function stepTraffic(
       const oFx = Math.sin(other.yaw);
       const oFz = -Math.cos(other.yaw);
       const headingDot = fx * oFx + fz * oFz;
+
+      // Mid-turn following: a car inside its connector brakes for its leader on the shared
+      // connector or the exit lane even while headings differ through the turn arc.
+      if (activeConn && fwdProj > 0.4 && latProj < 3.4) {
+        const samePath =
+          other.connectorId === car.connectorId ||
+          (other.connectorId < 0 && other.laneId === activeConn.toLaneId);
+        if (samePath) {
+          const netGap = fwdProj - HALF_CAR_LEN * 2;
+          const vLead = Math.max(0, other.vx * fx + other.vz * fz);
+          applyConstraint(netGap, vLead);
+          return;
+        }
+      }
 
       // Same-lane / same-connector car-following via IDM (wider footprint when angled or stopped in lane)
       const followLat = other.speed < 2.5 || headingDot < 0.85 ? 3.15 : 2.65;
@@ -770,23 +876,21 @@ export function stepTraffic(
 
       // Head-on obstacle blocking our lane (e.g. spun-out car)
       if (fwdProj > 0.5 && headingDot < -0.65 && latProj < 2.2 && dist < 13) {
+        headOnThreat = true;
+        if (other.id < headOnOtherId) headOnOtherId = other.id;
         applyConstraint(fwdProj - HALF_CAR_LEN * 2, 0, 3.0, 1.2);
         return;
       }
 
-      // Intersection conflict-zone occupancy: never enter a connector if another car is crossing a conflicting path
-      const plannedConn = activeConn ?? (approachingStop ? nextConn : null);
+      // Intersection conflict-zone occupancy (approach-only, per the commit rule): never
+      // enter a connector while another car is crossing a conflicting path inside the box.
+      const plannedConn = approachingStop ? nextConn : null;
       if (plannedConn && other.connectorId >= 0) {
         const isConflict = plannedConn.conflictingConnectorIds.includes(other.connectorId);
         if (isConflict) {
-          const otherConn = graph.connectors[other.connectorId];
-          const otherProgress = otherConn ? other.distAlong / otherConn.length : 0;
-          // Yield if the other car is already further inside the intersection or has priority
-          if (!activeConn || otherProgress > car.distAlong / plannedConn.length + 0.05 || (other.id < car.id && dist < 14)) {
-            const gapToConflict = activeConn ? Math.max(0.2, dist - 5.2) : Math.max(0.2, activeLane.length - car.distAlong - HALF_CAR_LEN);
-            applyConstraint(gapToConflict, 0, 1.4, 1.0);
-            return;
-          }
+          const gapToConflict = Math.max(0.2, activeLane.length - car.distAlong - HALF_CAR_LEN);
+          applyConstraint(gapToConflict, 0, 1.4, 1.0);
+          return;
         }
       }
 
@@ -800,7 +904,7 @@ export function stepTraffic(
           const oppLane = graph.lanes[other.laneId];
           const oppDistToBox = oppLane ? oppLane.length - other.distAlong : Infinity;
           if (oppDistToBox < 24) {
-            const stopGap = activeConn ? 0.5 : Math.max(0.2, activeLane.length - car.distAlong - HALF_CAR_LEN);
+            const stopGap = Math.max(0.2, activeLane.length - car.distAlong - HALF_CAR_LEN);
             applyConstraint(stopGap, 0, 1.2, 1.0);
             stoppedForSignalOrPed = true;
             return;
@@ -808,11 +912,18 @@ export function stepTraffic(
         }
       }
 
-      // General cross-traffic safety yield (for unsignalized intersections & mid-box protection)
-      if (fwdProj > 0.5 && Math.abs(headingDot) <= 0.45 && dist < 16 && fwdProj > dist * 0.48) {
+      // General cross-traffic safety yield (approach-only; unsignalized intersections).
+      // A car that has waited >6s at the line gains priority over still-approaching cross
+      // traffic (it keeps yielding to anything already inside its path), so no approach starves.
+      if (!activeConn && fwdProj > 0.5 && Math.abs(headingDot) <= 0.45 && dist < 16 && fwdProj > dist * 0.48) {
         const otherHeadingTowardMe = (car.x - other.x) * oFx + (car.z - other.z) * oFz;
         const otherAlreadyInPath = latProj < 4.5 && fwdProj < 12;
-        if (otherAlreadyInPath || (otherHeadingTowardMe > -2 && (other.speed > car.speed + 0.5 || other.id < car.id))) {
+        // Aged priority still respects a fast, close cross vehicle (gap acceptance):
+        // only a slow or distant crosser may be pulled out in front of.
+        const otherLane = other.connectorId < 0 ? graph.lanes[other.laneId] : null;
+        const otherDistToBox = otherLane ? otherLane.length - other.distAlong : Infinity;
+        const agedPriority = car.stuckTimer > 6 && (other.speed < 5 || otherDistToBox > 26);
+        if (otherAlreadyInPath || (!agedPriority && otherHeadingTowardMe > -2 && (other.speed > car.speed + 0.5 || other.id < car.id))) {
           applyConstraint(Math.max(0.2, fwdProj - HALF_CAR_LEN * 2), 0, 2.2, 1.0);
         }
       }
@@ -883,6 +994,8 @@ export function stepTraffic(
     }
 
     // 1f. Patience-based parked-car lateral bypass (latches until cleanly past the stationary vehicle!)
+    // Head-on threat while swung into the oncoming lane: abandon the bypass and pull back.
+    if (headOnThreat && car.lateralOffset < -0.5) car.blockedTimer = 0;
     if (
       !activeConn &&
       stationaryBlockerAhead &&
@@ -899,7 +1012,7 @@ export function stepTraffic(
     }
 
     let desiredLateral = 0;
-    if (!activeConn && car.blockedTimer > 2.6) {
+    if (!activeConn && car.blockedTimer > 2.6 && !headOnThreat) {
       // Check oncoming lane clearance before swinging slightly left around a parked car
       let oncomingClear = true;
       trafficGrid.forEachIndexInRadius(car.x, car.z, 28, (j) => {
@@ -917,6 +1030,11 @@ export function stepTraffic(
       if (oncomingClear) {
         desiredLateral = -3.3;
       }
+    }
+    // Nose-to-nose freeze breaker: after 7s face-to-face, the higher-id car swings to the
+    // right curb so the other can pass, then pulls back once the threat clears.
+    if (!activeConn && headOnThreat && car.stuckTimer > 7 && car.id > headOnOtherId) {
+      desiredLateral = 2.7;
     }
     car.lateralOffset = lerp(car.lateralOffset, desiredLateral, clamp(safeDt * 2.2, 0, 1));
     if (activeConn) car.lateralOffset = lerp(car.lateralOffset, 0, clamp(safeDt * 5.0, 0, 1));

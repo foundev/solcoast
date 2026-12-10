@@ -1211,6 +1211,7 @@ const TERRAIN_FLAT_PADS = [
   { minX: -197, maxX: -153, minZ: -157, maxZ: -113 }, // Biscayne Express Respray garage lot
   { minX: 73, maxX: 117, minZ: -287, maxZ: -243 }, // North Beach Paint & Tune garage lot
   { minX: -67, maxX: -23, minZ: -697, maxZ: -653 }, // Bayview Ridge Service garage lot
+  { minX: -732, maxX: -664, minZ: -199, maxZ: -111 }, // Everglade Junkyard salvage lot
   { minX: -788, maxX: -754, minZ: -610, maxZ: -170 }, // Sol Coast International Airport Landside Terminal Drive & Parking
 ];
 
@@ -1293,6 +1294,84 @@ export const PRECINCT_PARKED_CARS: { x: number; z: number; yaw: number; kind: 's
   // North row beside the helipad shed, facing south
   { x: -250, z: -124.5, yaw: Math.PI, kind: 'suv' },
 ];
+
+/** Sectional roll-up door closing each respray garage front (visuals animate it; collider toggles). */
+export const RESPRAY_DOOR_WIDTH = 9;
+export const RESPRAY_DOOR_HEIGHT = 3.3;
+
+/** Live door colliders by garage id (same object references as in the blueprint colliders array). */
+export interface ResprayDoorColliderSpec {
+  id: string;
+  collider: AABB;
+  closed: { minX: number; maxX: number; minZ: number; maxZ: number; minY: number; maxY: number };
+}
+
+/** Filled by createCityBlueprint (reset on every call). */
+export const RESPRAY_DOOR_COLLIDERS: ResprayDoorColliderSpec[] = [];
+
+export function setResprayDoorColliderOpen(id: string, open: boolean): void {
+  const spec = RESPRAY_DOOR_COLLIDERS.find((d) => d.id === id);
+  if (!spec) return;
+  const c = spec.collider;
+  if (open) {
+    c.minX = 99999;
+    c.maxX = 99999;
+    c.minZ = 99999;
+    c.maxZ = 99999;
+  } else {
+    c.minX = spec.closed.minX;
+    c.maxX = spec.closed.maxX;
+    c.minZ = spec.closed.minZ;
+    c.maxZ = spec.closed.maxZ;
+    c.minY = spec.closed.minY;
+    c.maxY = spec.closed.maxY;
+  }
+}
+
+/**
+ * Everglade Junkyard & Auto Salvage on the west edge of town (Palmetto/Everglade block,
+ * streets -200/-110). Chain-link fenced salvage lot where the city tow truck delivers
+ * wrecks: stacked junkers, fire-sale repair sheds, garbage piles, and an office trailer.
+ * Shared by colliders (below), visuals (worldActivities), and the tow system (towTruck.ts).
+ */
+export const JUNK_YARD = {
+  id: 'everglade-junkyard',
+  name: 'Everglade Junkyard & Salvage',
+  /** Fence rect inside the block building lines (clear of roads & sidewalk centerlines). */
+  fenceMinX: -724,
+  fenceMaxX: -668,
+  fenceMinZ: -185.5,
+  fenceMaxZ: -124,
+  /** Open gate gap in the east fence (z range) plus the apron outside it. */
+  gate: { minZ: -163, maxZ: -147, centerZ: -155 },
+  apronMinX: -668,
+  apronMaxX: -656,
+  /** Tow-truck depot parking inside the gate (facing east, ready to roll out). */
+  depot: { x: -676, z: -155, yaw: Math.PI * 0.5 },
+  office: { x: -718.5, z: -182.5 },
+  /** Open-front repair shed along the south fence (two lift bays, visuals in worldActivities). */
+  shed: { minX: -694, maxX: -670, minZ: -132, maxZ: -123.5 },
+} as const;
+
+/** Parking slots where towed wrecks are unloaded (vehicle yaw: 0 = nose north, PI = nose south). */
+export const JUNK_SLOTS: { x: number; z: number; yaw: number }[] = [
+  { x: -714, z: -174, yaw: Math.PI },
+  { x: -700, z: -174, yaw: Math.PI },
+  { x: -686, z: -174, yaw: Math.PI },
+  { x: -672, z: -174, yaw: Math.PI },
+  { x: -714, z: -138, yaw: 0 },
+  { x: -700, z: -138, yaw: 0 },
+  { x: -686, z: -138, yaw: 0 },
+  { x: -720, z: -155, yaw: Math.PI * 0.5 },
+];
+
+/** True when (x,z) sits inside the junkyard fence (wrecks delivered here are impounded). */
+export function isInJunkYard(x: number, z: number): boolean {
+  return (
+    x >= JUNK_YARD.fenceMinX - 2 && x <= JUNK_YARD.fenceMaxX + 2 &&
+    z >= JUNK_YARD.fenceMinZ - 2 && z <= JUNK_YARD.fenceMaxZ + 2
+  );
+}
 
 /** Garage shell dimensions shared by collision (here) and visuals (worldActivities). */
 export const RESPRAY_GARAGE_WIDTH = 14;
@@ -3943,7 +4022,9 @@ export function createCityBlueprint(): CityBlueprint {
   }
 
   // 3d. Respray garages: clear procedural grid buildings from each sidewalk lot,
-  //     then push open-front U-wall colliders (side + back walls; front stays drivable).
+  //     then push U-wall colliders (side + back + front corner segments) plus a
+  //     toggleable sectional-door collider sealing the front opening.
+  RESPRAY_DOOR_COLLIDERS.length = 0;
   for (const g of RESPRAY_GARAGES) {
     const lot = resprayGarageLotRect(g);
     for (let i = buildings.length - 1; i >= 0; i--) {
@@ -3965,21 +4046,99 @@ export function createCityBlueprint(): CityBlueprint {
     const facingNS = Math.abs(Math.cos(g.yaw)) > 0.5;
     const hw = RESPRAY_GARAGE_WIDTH * 0.5;
     const hd = RESPRAY_GARAGE_DEPTH * 0.5;
+    const doorHw = RESPRAY_DOOR_WIDTH * 0.5;
+    const doorMaxY = gy + RESPRAY_DOOR_HEIGHT;
     if (facingNS) {
       const backZ = g.yaw === 0 ? g.z + hd : g.z - hd;
+      const frontZ = g.yaw === 0 ? g.z - hd : g.z + hd;
       colliders.push(
         { minX: g.x - hw, maxX: g.x - hw + RESPRAY_GARAGE_WALL_THICK, minZ: g.z - hd - t, maxZ: g.z + hd + t, minY, maxY },
         { minX: g.x + hw - RESPRAY_GARAGE_WALL_THICK, maxX: g.x + hw, minZ: g.z - hd - t, maxZ: g.z + hd + t, minY, maxY },
         { minX: g.x - hw - t, maxX: g.x + hw + t, minZ: backZ - t, maxZ: backZ + t, minY, maxY },
+        // Front corner segments (door opening between them)
+        { minX: g.x - hw - t, maxX: g.x - doorHw, minZ: frontZ - t, maxZ: frontZ + t, minY, maxY: gy + RESPRAY_DOOR_HEIGHT + 1.3 },
+        { minX: g.x + doorHw, maxX: g.x + hw + t, minZ: frontZ - t, maxZ: frontZ + t, minY, maxY: gy + RESPRAY_DOOR_HEIGHT + 1.3 },
       );
+      const doorCollider: AABB = {
+        minX: g.x - doorHw, maxX: g.x + doorHw, minZ: frontZ - t, maxZ: frontZ + t, minY, maxY: doorMaxY,
+      };
+      colliders.push(doorCollider);
+      RESPRAY_DOOR_COLLIDERS.push({ id: g.id, collider: doorCollider, closed: { ...doorCollider } });
     } else {
       const backX = g.yaw === -Math.PI * 0.5 ? g.x + hd : g.x - hd;
+      const frontX = g.yaw === -Math.PI * 0.5 ? g.x - hd : g.x + hd;
       colliders.push(
         { minX: g.x - hd - t, maxX: g.x + hd + t, minZ: g.z - hw, maxZ: g.z - hw + RESPRAY_GARAGE_WALL_THICK, minY, maxY },
         { minX: g.x - hd - t, maxX: g.x + hd + t, minZ: g.z + hw - RESPRAY_GARAGE_WALL_THICK, maxZ: g.z + hw, minY, maxY },
         { minX: backX - t, maxX: backX + t, minZ: g.z - hw - t, maxZ: g.z + hw + t, minY, maxY },
+        { minX: frontX - t, maxX: frontX + t, minZ: g.z - hw - t, maxZ: g.z - doorHw, minY, maxY: gy + RESPRAY_DOOR_HEIGHT + 1.3 },
+        { minX: frontX - t, maxX: frontX + t, minZ: g.z + doorHw, maxZ: g.z + hw + t, minY, maxY: gy + RESPRAY_DOOR_HEIGHT + 1.3 },
       );
+      const doorCollider: AABB = {
+        minX: frontX - t, maxX: frontX + t, minZ: g.z - doorHw, maxZ: g.z + doorHw, minY, maxY: doorMaxY,
+      };
+      colliders.push(doorCollider);
+      RESPRAY_DOOR_COLLIDERS.push({ id: g.id, collider: doorCollider, closed: { ...doorCollider } });
     }
+  }
+
+  // 3e. Everglade Junkyard: clear procedural buildings from the salvage lot (+ gate apron),
+  //     then fence colliders (east gate gap stays drivable), office trailer & repair-shed walls.
+  {
+    const lot = {
+      minX: JUNK_YARD.fenceMinX - 4,
+      maxX: JUNK_YARD.apronMaxX + 2,
+      minZ: JUNK_YARD.fenceMinZ - 4,
+      maxZ: JUNK_YARD.fenceMaxZ + 4,
+    };
+    for (let i = buildings.length - 1; i >= 0; i--) {
+      const b = buildings[i];
+      if (!PROCEDURAL_BUILDING_IDS.has(b.id)) continue;
+      const overlap =
+        b.collider.maxX > lot.minX && b.collider.minX < lot.maxX &&
+        b.collider.maxZ > lot.minZ && b.collider.minZ < lot.maxZ;
+      if (overlap) {
+        const cIdx = colliders.indexOf(b.collider);
+        if (cIdx !== -1) colliders.splice(cIdx, 1);
+        buildings.splice(i, 1);
+      }
+    }
+    const jy = getGroundHeight(JUNK_YARD.depot.x, JUNK_YARD.depot.z);
+    const fMinY = jy - 1.5;
+    const fMaxY = jy + 3.0;
+    const ft = 0.18; // fence half-thickness
+    const { fenceMinX: fx0, fenceMaxX: fx1, fenceMinZ: fz0, fenceMaxZ: fz1 } = JUNK_YARD;
+    colliders.push(
+      // North + south fences
+      { minX: fx0 - ft, maxX: fx1 + ft, minZ: fz0 - ft, maxZ: fz0 + ft, minY: fMinY, maxY: fMaxY },
+      { minX: fx0 - ft, maxX: fx1 + ft, minZ: fz1 - ft, maxZ: fz1 + ft, minY: fMinY, maxY: fMaxY },
+      // West fence
+      { minX: fx0 - ft, maxX: fx0 + ft, minZ: fz0 - ft, maxZ: fz1 + ft, minY: fMinY, maxY: fMaxY },
+      // East fence with the open gate gap
+      { minX: fx1 - ft, maxX: fx1 + ft, minZ: fz0 - ft, maxZ: JUNK_YARD.gate.minZ, minY: fMinY, maxY: fMaxY },
+      { minX: fx1 - ft, maxX: fx1 + ft, minZ: JUNK_YARD.gate.maxZ, maxZ: fz1 + ft, minY: fMinY, maxY: fMaxY },
+      // Office trailer (NW corner, 11m x 5m)
+      { minX: JUNK_YARD.office.x - 5.5, maxX: JUNK_YARD.office.x + 5.5, minZ: JUNK_YARD.office.z - 2.5, maxZ: JUNK_YARD.office.z + 2.5, minY: fMinY, maxY: jy + 3.4 },
+    );
+    // Repair shed along the south fence: back + side walls (open front faces north into the lot)
+    const sh = JUNK_YARD.shed;
+    const sMaxY = jy + 4.4;
+    colliders.push(
+      { minX: sh.minX, maxX: sh.maxX, minZ: sh.maxZ - 0.25, maxZ: sh.maxZ + 0.25, minY: fMinY, maxY: sMaxY },
+      { minX: sh.minX - 0.25, maxX: sh.minX + 0.25, minZ: sh.minZ, maxZ: sh.maxZ, minY: fMinY, maxY: sMaxY },
+      { minX: sh.maxX - 0.25, maxX: sh.maxX + 0.25, minZ: sh.minZ, maxZ: sh.maxZ, minY: fMinY, maxY: sMaxY },
+    );
+    // Solid salvage dressing: dumpsters, tire-stack bases & crushed-cube stacks
+    const solid = (cx: number, cz: number, hw: number, hd: number, h: number) =>
+      colliders.push({ minX: cx - hw, maxX: cx + hw, minZ: cz - hd, maxZ: cz + hd, minY: fMinY, maxY: jy + h });
+    solid(-706, -165, 2.2, 1.1, 1.4); // dumpster 1 (between north slot row and the tow lane)
+    solid(-684, -165, 2.2, 1.1, 1.4); // dumpster 2
+    solid(-712, -122, 1.6, 1.6, 1.8); // crushed stack SW
+    solid(-664, -176, 1.6, 1.6, 1.8); // crushed stack NE
+    solid(-720, -140, 1.3, 1.3, 1.5); // tire stack W
+    solid(-678, -140, 1.3, 1.3, 1.5); // tire stack mid-east (south of the gate aisle)
+    solid(-722.8, -172, 1.2, 2.4, 2.2); // stacked junk cars against the west fence NW
+    solid(-722.8, -138, 1.2, 2.4, 2.2); // stacked junk cars against the west fence SW
   }
 
   // Key Sol Island central Modernist Basalt Infinity Fountain (301, -200)

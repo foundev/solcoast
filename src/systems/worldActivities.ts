@@ -1,8 +1,11 @@
 import * as THREE from 'three';
-import { distXZ } from '../core/math';
+import { clamp, distXZ } from '../core/math';
 import { speedToMph, type VehicleState } from '../entities/vehicle';
 import type { InteriorPropKind } from '../world/assets';
 import {
+  JUNK_YARD,
+  RESPRAY_DOOR_HEIGHT,
+  RESPRAY_DOOR_WIDTH,
   RESPRAY_GARAGE_DEPTH,
   RESPRAY_GARAGE_WALL_HEIGHT,
   RESPRAY_GARAGE_WALL_THICK,
@@ -283,8 +286,36 @@ export interface ActivityEvent {
   teleportTo?: { x: number; z: number; yaw: number };
 }
 
+/** Live sectional-door + service state for one respray garage. */
+export interface ResprayBayRuntime {
+  /** 0 = closed, 1 = fully open (animated toward doorTarget). */
+  doorT: number;
+  doorTarget: 0 | 1;
+  /** Seconds of respray service remaining (0 = idle). */
+  serviceLeft: number;
+  /** Seconds spent fully inside with the door closed and no service running. */
+  insideIdle: number;
+  /** Door held open for a car already inside (post-service / idle reopen) until it leaves. */
+  heldOpen: boolean;
+}
+
+export const RESPRAY_SERVICE_SEC = 2.2;
+
 export class WorldActivityManager {
   public collectedStashes = new Set<string>();
+  public readonly resprayRuntime = new Map<string, ResprayBayRuntime>();
+
+  constructor() {
+    for (const bay of RESPRAY_BAYS) {
+      this.resprayRuntime.set(bay.id, {
+        doorT: 0,
+        doorTarget: 0,
+        serviceLeft: 0,
+        insideIdle: 0,
+        heldOpen: false,
+      });
+    }
+  }
   public completedRamps = new Set<string>();
   public completedSpeedTraps = new Set<string>();
   private readonly trapCooldowns = new Map<string, number>();
@@ -401,6 +432,111 @@ export class WorldActivityManager {
       if (distXZ(x, z, bay.x, bay.z) <= 9.5) return bay;
     }
     return null;
+  }
+
+  /** Vehicle position in a bay's local frame: alongFront > 6 is outside past the door plane. */
+  public resprayBayLocal(bay: ResprayBaySpec, x: number, z: number): { alongFront: number; side: number } {
+    const fx = Math.sin(bay.yaw);
+    const fz = -Math.cos(bay.yaw);
+    const rx = Math.cos(bay.yaw);
+    const rz = Math.sin(bay.yaw);
+    const dx = x - bay.x;
+    const dz = z - bay.z;
+    return { alongFront: dx * fx + dz * fz, side: dx * rx + dz * rz };
+  }
+
+  /** Center fully past the door plane (rear bumper clear) so the sectional door may close. */
+  public isVehicleFullyInsideResprayBay(bay: ResprayBaySpec, x: number, z: number): boolean {
+    const { alongFront, side } = this.resprayBayLocal(bay, x, z);
+    return alongFront < RESPRAY_GARAGE_DEPTH * 0.5 - 2.8 && alongFront > -RESPRAY_GARAGE_DEPTH * 0.5 - 1 && Math.abs(side) < 5.5;
+  }
+
+  public getResprayRuntime(bayId: string): ResprayBayRuntime | null {
+    return this.resprayRuntime.get(bayId) ?? null;
+  }
+
+  public isResprayServiceActive(bayId: string): boolean {
+    return (this.resprayRuntime.get(bayId)?.serviceLeft ?? 0) > 0;
+  }
+
+  /** Begin the timed respray service (door closes, holds, reopens). False if already running. */
+  public startResprayService(bayId: string): boolean {
+    const rt = this.resprayRuntime.get(bayId);
+    if (!rt || rt.serviceLeft > 0) return false;
+    rt.serviceLeft = RESPRAY_SERVICE_SEC;
+    rt.doorTarget = 0;
+    rt.heldOpen = false;
+    rt.insideIdle = 0;
+    return true;
+  }
+
+  /** Courtesy door hold-open (e.g. payment failed — let the driver back out). */
+  public holdResprayDoorOpen(bayId: string): void {
+    const rt = this.resprayRuntime.get(bayId);
+    if (!rt) return;
+    rt.heldOpen = true;
+    rt.doorTarget = 1;
+    rt.insideIdle = 0;
+  }
+
+  /**
+   * Advance every garage door/service. Returns the bay id whose service completed
+   * this step (door reopens), or null. The active vehicle opens its door on
+   * approach, the door closes once the car is fully inside, and reopens when the
+   * respray finishes (or after a few idle seconds inside, so nobody is trapped).
+   */
+  public updateResprayDoors(dt: number, activeVehicle: { x: number; z: number } | null): string | null {
+    let completed: string | null = null;
+    const doorRate = dt / 0.85;
+    for (const bay of RESPRAY_BAYS) {
+      const rt = this.resprayRuntime.get(bay.id);
+      if (!rt) continue;
+      if (rt.serviceLeft > 0) {
+        rt.serviceLeft -= dt;
+        rt.doorTarget = 0;
+        if (rt.serviceLeft <= 0) {
+          rt.serviceLeft = 0;
+          rt.heldOpen = true;
+          rt.doorTarget = 1;
+          completed = bay.id;
+        }
+      } else if (activeVehicle) {
+        const { alongFront, side } = this.resprayBayLocal(bay, activeVehicle.x, activeVehicle.z);
+        const inCorridor = Math.abs(side) < 6.5;
+        const fullyInside =
+          alongFront < RESPRAY_GARAGE_DEPTH * 0.5 - 2.8 && alongFront > -RESPRAY_GARAGE_DEPTH * 0.5 - 1 && inCorridor;
+        const nearFront = alongFront >= RESPRAY_GARAGE_DEPTH * 0.5 - 2.8 && alongFront < 21 && inCorridor;
+        if (fullyInside) {
+          if (rt.heldOpen) {
+            rt.doorTarget = 1;
+            rt.insideIdle = 0;
+          } else {
+            rt.doorTarget = 0;
+            if (rt.doorT < 0.25) {
+              rt.insideIdle += dt;
+              if (rt.insideIdle > 4) {
+                rt.heldOpen = true;
+                rt.doorTarget = 1;
+                rt.insideIdle = 0;
+              }
+            }
+          }
+        } else if (nearFront) {
+          rt.heldOpen = false;
+          rt.insideIdle = 0;
+          rt.doorTarget = 1;
+        } else {
+          rt.heldOpen = false;
+          rt.insideIdle = 0;
+          rt.doorTarget = 0;
+        }
+      } else {
+        rt.doorTarget = 0;
+      }
+      const delta = rt.doorTarget - rt.doorT;
+      rt.doorT = clamp(rt.doorT + clamp(delta, -doorRate, doorRate), 0, 1);
+    }
+    return completed;
   }
 
   public findNearbyStation(x: number, z: number): WorldStationSpec | null {
@@ -588,6 +724,18 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
   const D = RESPRAY_GARAGE_DEPTH;
   const H = RESPRAY_GARAGE_WALL_HEIGHT;
   const T = RESPRAY_GARAGE_WALL_THICK;
+  const doorMat = new THREE.MeshStandardMaterial({ color: 0x5d6b7a, metalness: 0.65, roughness: 0.42 });
+  const doorSeamMat = new THREE.MeshStandardMaterial({ color: 0x39434f, metalness: 0.6, roughness: 0.5 });
+  const glassMatShared = new THREE.MeshStandardMaterial({ color: 0x14222f, metalness: 0.4, roughness: 0.15 });
+  const interiorStripMat = new THREE.MeshStandardMaterial({
+    color: 0xfff2d8,
+    emissive: 0xffdf9e,
+    emissiveIntensity: 2.4,
+  });
+  // One shared interior light, repositioned to the nearest closing/closed bay in update().
+  const bayInteriorLight = new THREE.PointLight(0xffd9a8, 0, 22, 1.4);
+  root.add(bayInteriorLight);
+  const bayHandles: { id: string; x: number; z: number; gy: number; door: THREE.Group; ringMat: THREE.MeshBasicMaterial }[] = [];
   const garagePropSlots = new Map<string, { lift: THREE.Group; toolbox: THREE.Group; tireRack: THREE.Group; spray: THREE.Group }>();
   const paintBayTokens: { texture: THREE.CanvasTexture; canvas: HTMLCanvasElement }[] = [];
   for (const bay of RESPRAY_BAYS) {
@@ -626,8 +774,55 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
     neon.position.set(0, 3.34, frontZ + 0.21);
     g.add(roof, header, trim, neon);
 
-    // Glowing spray ring on the bay floor
-    const ring = new THREE.Mesh(new THREE.RingGeometry(3.4, 4.2, 28), bayRingMat);
+    // Enclosed front: corner wall segments flanking a sectional roll-up door
+    // (door slides up behind the header when open; manager owns doorT).
+    const frontSegW = (W - RESPRAY_DOOR_WIDTH) * 0.5 + T;
+    for (const sx of [-(RESPRAY_DOOR_WIDTH * 0.5 + frontSegW * 0.5 - T * 0.5), RESPRAY_DOOR_WIDTH * 0.5 + frontSegW * 0.5 - T * 0.5]) {
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(frontSegW, RESPRAY_DOOR_HEIGHT + 0.12, T), garageWallMat);
+      seg.position.set(sx, (RESPRAY_DOOR_HEIGHT + 0.12) * 0.5, frontZ);
+      g.add(seg);
+    }
+    const doorGroup = new THREE.Group();
+    doorGroup.position.set(0, 0.06, frontZ + 0.18);
+    const slatCount = 4;
+    const slatH = RESPRAY_DOOR_HEIGHT / slatCount;
+    for (let i = 0; i < slatCount; i++) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(RESPRAY_DOOR_WIDTH, slatH - 0.05, 0.12), doorMat);
+      slat.position.set(0, slatH * (i + 0.5), 0);
+      doorGroup.add(slat);
+      if (i > 0) {
+        const seam = new THREE.Mesh(new THREE.BoxGeometry(RESPRAY_DOOR_WIDTH, 0.07, 0.05), doorSeamMat);
+        seam.position.set(0, slatH * i, 0.08);
+        doorGroup.add(seam);
+      }
+      if (i === 2) {
+        for (const wx of [-3.1, -1.05, 1.05, 3.1]) {
+          const win = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.34, 0.05), glassMatShared);
+          win.position.set(wx, slatH * (i + 0.5), 0.08);
+          doorGroup.add(win);
+        }
+      }
+      if (i === 0) {
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(RESPRAY_DOOR_WIDTH, 0.2, 0.05), garageTrimMat);
+        stripe.position.set(0, 0.32, 0.08);
+        doorGroup.add(stripe);
+        const handle = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.09, 0.1), doorSeamMat);
+        handle.position.set(0, 0.62, 0.12);
+        doorGroup.add(handle);
+      }
+    }
+    g.add(doorGroup);
+
+    // Ceiling work-light strips (visible glow inside the enclosed bay)
+    for (const lz of [-2.6, 2.4]) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.07, 0.34), interiorStripMat);
+      strip.position.set(0, H - 0.12, lz);
+      g.add(strip);
+    }
+
+    // Glowing spray ring on the bay floor (per-bay material so service can pulse it)
+    const ringMat = bayRingMat.clone();
+    const ring = new THREE.Mesh(new THREE.RingGeometry(3.4, 4.2, 28), ringMat);
     ring.rotation.x = -Math.PI * 0.5;
     ring.position.set(0, 0.14, 0.5);
     g.add(ring);
@@ -677,6 +872,7 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
     spray.position.set(4.8, 0.12, -3.4);
     g.add(lift, toolbox, tireRack, spray);
     garagePropSlots.set(bay.id, { lift, toolbox, tireRack, spray });
+    bayHandles.push({ id: bay.id, x: bay.x, z: bay.z, gy, door: doorGroup, ringMat });
     root.add(g);
   }
 
@@ -732,6 +928,283 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
     stationHandles.push({ spec: st, group: g, propSlot });
   }
 
+  // 6. Everglade Junkyard & Salvage (fenced lot: office, repair shed, junk stacks, garbage)
+  const junkPropSlots: THREE.Group[] = [];
+  {
+    const jy = getGroundHeight(JUNK_YARD.depot.x, JUNK_YARD.depot.z);
+    const yard = new THREE.Group();
+    yard.position.set(0, jy, 0);
+    const { fenceMinX: fx0, fenceMaxX: fx1, fenceMinZ: fz0, fenceMaxZ: fz1 } = JUNK_YARD;
+    const yardW = fx1 - fx0;
+    const yardD = fz1 - fz0;
+    const yardCx = (fx0 + fx1) * 0.5;
+    const yardCz = (fz0 + fz1) * 0.5;
+
+    const gravelMat = new THREE.MeshStandardMaterial({ color: 0x6f675c, roughness: 1, metalness: 0.02 });
+    const dirtMat = new THREE.MeshStandardMaterial({ color: 0x584f43, roughness: 1, metalness: 0 });
+    const rustMats = [0x8a4a32, 0x6e5638, 0x596066, 0x7a3b3b].map(
+      (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.92, metalness: 0.25 }),
+    );
+    const steelDarkMat = new THREE.MeshStandardMaterial({ color: 0x39404a, roughness: 0.7, metalness: 0.5 });
+    const tireMatJ = new THREE.MeshStandardMaterial({ color: 0x17181c, roughness: 0.95 });
+    const dumpMat = new THREE.MeshStandardMaterial({ color: 0x3d5a3a, roughness: 0.8, metalness: 0.35 });
+
+    const jbox = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number, ry = 0) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.set(x, y, z);
+      m.rotation.y = ry;
+      yard.add(m);
+      return m;
+    };
+
+    // Gravel slab + gate apron + worn dirt patches / oil stains
+    jbox(yardW + 0.6, 0.1, yardD + 0.6, gravelMat, yardCx, 0.05, yardCz);
+    jbox(14, 0.08, 18, dirtMat, JUNK_YARD.fenceMaxX + 6, 0.04, JUNK_YARD.gate.centerZ);
+    const stainMat = new THREE.MeshStandardMaterial({ color: 0x23211d, roughness: 1 });
+    const patchSpots: Array<[number, number, number]> = [
+      [-714, -168, 3.4], [-688, -150, 2.6], [-700, -140, 3.0], [-672, -176, 2.2], [-720, -160, 2.4], [-694, -182, 2.8],
+    ];
+    for (const [px, pz, pr] of patchSpots) {
+      const stain = new THREE.Mesh(new THREE.CircleGeometry(pr, 18), (px + pz) % 2 === 0 ? stainMat : dirtMat);
+      stain.rotation.x = -Math.PI / 2;
+      stain.position.set(px, 0.12, pz);
+      yard.add(stain);
+    }
+
+    // Chain-link fence: posts + diamond-mesh canvas panels (east side keeps the gate gap)
+    const linkCanvas = document.createElement('canvas');
+    linkCanvas.width = 128;
+    linkCanvas.height = 128;
+    const lctx = linkCanvas.getContext('2d')!;
+    lctx.clearRect(0, 0, 128, 128);
+    lctx.strokeStyle = 'rgba(175,188,200,0.95)';
+    lctx.lineWidth = 2;
+    for (let i = -128; i < 256; i += 16) {
+      lctx.beginPath();
+      lctx.moveTo(i, 0);
+      lctx.lineTo(i + 128, 128);
+      lctx.stroke();
+      lctx.beginPath();
+      lctx.moveTo(i + 128, 0);
+      lctx.lineTo(i, 128);
+      lctx.stroke();
+    }
+    const linkTex = new THREE.CanvasTexture(linkCanvas);
+    linkTex.wrapS = THREE.RepeatWrapping;
+    linkTex.wrapT = THREE.RepeatWrapping;
+    linkTex.repeat.set(30, 1.6);
+    const linkMat = new THREE.MeshBasicMaterial({
+      map: linkTex,
+      transparent: true,
+      alphaTest: 0.12,
+      side: THREE.DoubleSide,
+      color: 0xaeb9c4,
+    });
+    const fencePanel = (x0: number, z0: number, x1: number, z1: number) => {
+      const len = Math.hypot(x1 - x0, z1 - z0);
+      const panel = new THREE.Mesh(new THREE.PlaneGeometry(len, 2.9), linkMat);
+      panel.position.set((x0 + x1) * 0.5, 1.5, (z0 + z1) * 0.5);
+      panel.rotation.y = Math.atan2(-(z1 - z0), x1 - x0) + (x1 === x0 ? Math.PI / 2 : 0);
+      if (x1 === x0) panel.rotation.y = Math.PI / 2;
+      yard.add(panel);
+      const posts = Math.max(2, Math.round(len / 7));
+      for (let i = 0; i <= posts; i++) {
+        const t = i / posts;
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 3.1, 6), steelDarkMat);
+        post.position.set(x0 + (x1 - x0) * t, 1.55, z0 + (z1 - z0) * t);
+        yard.add(post);
+      }
+    };
+    fencePanel(fx0, fz0, fx1, fz0); // north
+    fencePanel(fx0, fz1, fx1, fz1); // south
+    fencePanel(fx0, fz0, fx0, fz1); // west
+    fencePanel(fx1, fz0, fx1, JUNK_YARD.gate.minZ); // east north of gate
+    fencePanel(fx1, JUNK_YARD.gate.maxZ, fx1, fz1); // east south of gate
+    // Sliding gate panel parked open along the inside of the east fence (north side)
+    const gatePanel = new THREE.Mesh(new THREE.PlaneGeometry(15, 2.9), linkMat);
+    gatePanel.position.set(fx1 - 0.45, 1.5, JUNK_YARD.gate.minZ - 7.6);
+    gatePanel.rotation.y = Math.PI / 2;
+    yard.add(gatePanel);
+    jbox(0.18, 0.24, 15.4, steelDarkMat, fx1 - 0.45, 2.95, JUNK_YARD.gate.minZ - 7.6);
+
+    // Office trailer (NW corner) with door, windows, steps and a painted sign
+    const office = new THREE.Group();
+    office.position.set(JUNK_YARD.office.x, 0, JUNK_YARD.office.z);
+    yard.add(office);
+    const trailerMat = new THREE.MeshStandardMaterial({ color: 0xd8d2c0, roughness: 0.75, metalness: 0.2 });
+    const trailerBody = new THREE.Mesh(new THREE.BoxGeometry(11, 2.7, 5), trailerMat);
+    trailerBody.position.y = 1.85;
+    office.add(trailerBody);
+    const trailerRoof = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.18, 5.5), steelDarkMat);
+    trailerRoof.position.y = 3.28;
+    office.add(trailerRoof);
+    for (const [bx, bz] of [[-4.6, -1.9], [4.6, -1.9], [-4.6, 1.9], [4.6, 1.9]] as const) {
+      const block = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.55, 0.7), dirtMat);
+      block.position.set(bx, 0.28, bz);
+      office.add(block);
+    }
+    const offDoor = new THREE.Mesh(new THREE.BoxGeometry(1.0, 2.1, 0.1), dumpMat);
+    offDoor.position.set(2.5, 1.55, 2.55);
+    office.add(offDoor);
+    for (const wx of [-3.4, -0.6, 4.3]) {
+      const win = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.95, 0.08), glassMatShared);
+      win.position.set(wx, 2.15, 2.54);
+      office.add(win);
+    }
+    const steps = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.5, 1.1), steelDarkMat);
+    steps.position.set(2.5, 0.25, 3.2);
+    office.add(steps);
+
+    // Painted salvage sign on the office south face
+    const signCanvas = document.createElement('canvas');
+    signCanvas.width = 1024;
+    signCanvas.height = 160;
+    const sctx = signCanvas.getContext('2d')!;
+    sctx.fillStyle = '#241d16';
+    sctx.fillRect(0, 0, 1024, 160);
+    sctx.strokeStyle = '#e8b23a';
+    sctx.lineWidth = 8;
+    sctx.strokeRect(8, 8, 1008, 144);
+    sctx.fillStyle = '#f2e3bb';
+    sctx.font = 'bold 62px sans-serif';
+    sctx.textAlign = 'center';
+    sctx.fillText('EVERGLADE SALVAGE', 512, 72);
+    sctx.font = '34px sans-serif';
+    sctx.fillStyle = '#e8b23a';
+    sctx.fillText('TOW-IN · RECLAIM · U-PULL PARTS', 512, 124);
+    const signTex = new THREE.CanvasTexture(signCanvas);
+    signTex.colorSpace = THREE.SRGBColorSpace;
+    const yardSign = new THREE.Mesh(
+      new THREE.PlaneGeometry(9.5, 1.5),
+      new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.7, metalness: 0.15 }),
+    );
+    yardSign.position.set(JUNK_YARD.office.x, 3.55, JUNK_YARD.office.z + 2.56);
+    yard.add(yardSign);
+
+    // Repair shed along the south fence: back/side walls, roof, front pillars, work lights
+    const sh = JUNK_YARD.shed;
+    const shedCx = (sh.minX + sh.maxX) * 0.5;
+    const shedCz = (sh.minZ + sh.maxZ) * 0.5;
+    const shedMat = new THREE.MeshStandardMaterial({ color: 0x4a4238, roughness: 0.85, metalness: 0.3 });
+    jbox(sh.maxX - sh.minX, 4.4, 0.5, shedMat, shedCx, 2.2, sh.maxZ);
+    jbox(0.5, 4.4, sh.maxZ - sh.minZ, shedMat, sh.minX, 2.2, shedCz);
+    jbox(0.5, 4.4, sh.maxZ - sh.minZ, shedMat, sh.maxX, 2.2, shedCz);
+    const shedRoof = jbox(sh.maxX - sh.minX + 1.2, 0.22, sh.maxZ - sh.minZ + 1.6, steelDarkMat, shedCx, 4.55, shedCz);
+    shedRoof.rotation.x = 0.05;
+    for (const px of [sh.minX + 0.4, shedCx, sh.maxX - 0.4]) {
+      jbox(0.45, 4.4, 0.45, steelDarkMat, px, 2.2, sh.minZ + 0.25);
+    }
+    const shedSignBand = jbox(sh.maxX - sh.minX, 0.8, 0.18, rustMats[0], shedCx, 4.0, sh.minZ - 0.05);
+    shedSignBand.rotation.y = 0;
+    for (const lx of [shedCx - 5.5, shedCx + 5.5]) {
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.09, 0.3), interiorStripMat);
+      lamp.position.set(lx, 4.15, shedCz);
+      yard.add(lamp);
+    }
+    // Prop slots inside the shed (lift/toolbox/tire-rack clones in attachProps)
+    for (const lx of [shedCx - 5.5, shedCx + 5.5]) {
+      const slot = new THREE.Group();
+      slot.position.set(lx, 0.12, shedCz + 1.2);
+      yard.add(slot);
+      junkPropSlots.push(slot);
+    }
+
+    // Dumpsters (lid ajar) + oil barrels
+    const dumpster = (x: number, z: number, ry: number) => {
+      const g = new THREE.Group();
+      g.position.set(x, 0, z);
+      g.rotation.y = ry;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.35, 2.2), dumpMat);
+      body.position.y = 0.72;
+      const lid = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.12, 2.2), steelDarkMat);
+      lid.position.set(0, 1.55, -0.35);
+      lid.rotation.x = -0.28;
+      g.add(body, lid);
+      yard.add(g);
+    };
+    dumpster(-706, -165, 0.1);
+    dumpster(-684, -165, -0.06);
+    const barrelGeo = new THREE.CylinderGeometry(0.42, 0.42, 1.05, 12);
+    const barrelSpots: Array<[number, number]> = [
+      [-702, -166], [-701.1, -166.6], [-701.6, -165.2], [-664, -130], [-663.2, -130.7], [-710, -183.5], [-676, -183.5],
+    ];
+    barrelSpots.forEach(([bx, bz], i) => {
+      const b = new THREE.Mesh(barrelGeo, rustMats[i % rustMats.length]);
+      b.position.set(bx, 0.55, bz);
+      if (i === 5) b.rotation.z = Math.PI / 2;
+      yard.add(b);
+    });
+
+    // Tire stacks (torus piles matching the solid colliders + dressing)
+    const tireGeo = new THREE.TorusGeometry(0.52, 0.21, 8, 18);
+    const tireStack = (x: number, z: number, count: number) => {
+      for (let i = 0; i < count; i++) {
+        const t = new THREE.Mesh(tireGeo, tireMatJ);
+        t.rotation.x = Math.PI / 2;
+        t.rotation.z = i * 0.7;
+        t.position.set(x + (i % 2) * 0.12 - 0.06, 0.25 + i * 0.4, z);
+        yard.add(t);
+      }
+    };
+    tireStack(-720, -140, 4);
+    tireStack(-678, -140, 4);
+    tireStack(-664, -158, 3);
+    tireStack(-720, -130, 3);
+
+    // Crushed-cube stacks (matching solid colliders)
+    const crushedStack = (x: number, z: number, levels: number, seed: number) => {
+      for (let i = 0; i < levels; i++) {
+        jbox(3.1 - i * 0.25, 0.95, 2.0, rustMats[(seed + i) % rustMats.length], x + (i % 2) * 0.3 - 0.15, 0.55 + i * 0.98, z, (seed + i) * 0.17);
+      }
+    };
+    crushedStack(-712, -122, 2, 1);
+    crushedStack(-664, -176, 2, 2);
+
+    // Stacked junk-car husks against the west fence (crushed-slab bodies)
+    const husk = (x: number, z: number, mat: THREE.Material, ry: number) => {
+      const g = new THREE.Group();
+      g.position.set(x, 0, z);
+      g.rotation.y = ry;
+      const lower = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.75, 4.5), mat);
+      lower.position.y = 0.55;
+      const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.55, 2.2), glassMatShared);
+      cabin.position.set(0, 1.15, 0.25);
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.7, 4.5), mat);
+      upper.position.y = 1.75;
+      upper.rotation.y = 0.12;
+      g.add(lower, cabin, upper);
+      yard.add(g);
+    };
+    husk(-722.8, -172, rustMats[0], 0.04);
+    husk(-722.8, -138, rustMats[2], -0.05);
+
+    // Garbage piles: flattened cones + scattered debris (deterministic scatter)
+    const garbageMat = new THREE.MeshStandardMaterial({ color: 0x5c5648, roughness: 1 });
+    const garbageNormal = new THREE.MeshStandardMaterial({ color: 0x77694e, roughness: 1 });
+    const pileSpots: Array<[number, number, number]> = [
+      [-710, -160, 1.8], [-692, -136, 1.4], [-668, -168, 1.6], [-722, -148, 1.3], [-682, -180, 1.7], [-704, -129, 1.2],
+    ];
+    pileSpots.forEach(([px, pz, pr], pi) => {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(pr, pr * 0.55, 14), pi % 2 ? garbageMat : garbageNormal);
+      cone.position.set(px, pr * 0.26, pz);
+      yard.add(cone);
+    });
+    const debrisGeo = new THREE.BoxGeometry(0.5, 0.18, 0.35);
+    for (let i = 0; i < 46; i++) {
+      const hx = Math.sin(i * 127.1 + 311.7) * 43758.5453;
+      const hz = Math.sin(i * 269.5 + 183.3) * 28001.8384;
+      const bx = fx0 + 4 + (hx - Math.floor(hx)) * (yardW - 8);
+      const bz = fz0 + 4 + (hz - Math.floor(hz)) * (yardD - 8);
+      const d = new THREE.Mesh(debrisGeo, i % 3 === 0 ? rustMats[i % 4] : garbageNormal);
+      d.position.set(bx, 0.2, bz);
+      d.rotation.y = (i * 1.37) % Math.PI;
+      d.rotation.z = ((i * 0.61) % 1) * 0.5;
+      yard.add(d);
+    }
+
+    root.add(yard);
+  }
+
   scene.add(root);
 
   return {
@@ -783,6 +1256,28 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
           }
         }
       }
+      // Junkyard repair-shed dressing (lift + toolbox + tire rack in each bay)
+      if (liftSrc || toolboxSrc || tireRackSrc) {
+        for (const slot of junkPropSlots) {
+          if (liftSrc) {
+            const inst = liftSrc.clone(true);
+            inst.scale.setScalar(0.95);
+            slot.add(inst);
+          }
+          if (toolboxSrc) {
+            const inst = toolboxSrc.clone(true);
+            inst.scale.setScalar(0.95);
+            inst.position.set(2.6, 0, -0.6);
+            slot.add(inst);
+          }
+          if (tireRackSrc) {
+            const inst = tireRackSrc.clone(true);
+            inst.scale.setScalar(0.95);
+            inst.position.set(-2.6, 0, 0.5);
+            slot.add(inst);
+          }
+        }
+      }
       const atmSrc = propsMap.get('atm_terminal');
       const helmSrc = propsMap.get('boat_helm_console');
       const cartSrc = propsMap.get('coffee_cart');
@@ -806,6 +1301,31 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
     },
     update(elapsed, manager, focusX, focusZ) {
       bayBeaconMat.opacity = 0.28 + 0.12 * Math.sin(elapsed * 2.2);
+      // Respray sectional doors follow manager doorT (slides up behind the header);
+      // the shared interior light rides the nearest bay the player is interacting with.
+      let lightBay: { x: number; z: number; gy: number; t: number } | null = null;
+      let lightBayD = 48 * 48;
+      for (const handle of bayHandles) {
+        const rt = manager.getResprayRuntime(handle.id);
+        const t = rt?.doorT ?? 0;
+        handle.door.position.y = 0.06 + t * (RESPRAY_DOOR_HEIGHT - 0.55);
+        handle.door.rotation.x = t * 0.16;
+        const busy = rt !== null && rt.serviceLeft > 0;
+        handle.ringMat.opacity = busy ? 0.8 + 0.2 * Math.sin(elapsed * 10) : 0.65;
+        const dx = handle.x - focusX;
+        const dz = handle.z - focusZ;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < lightBayD && (t < 0.98 || busy)) {
+          lightBayD = dSq;
+          lightBay = { x: handle.x, z: handle.z, gy: handle.gy, t };
+        }
+      }
+      if (lightBay) {
+        bayInteriorLight.position.set(lightBay.x, lightBay.gy + 4.1, lightBay.z);
+        bayInteriorLight.intensity = 55 * (1 - lightBay.t * 0.45);
+      } else {
+        bayInteriorLight.intensity = 0;
+      }
       const cullSq = 240 * 240;
       for (const sh of stashHandles) {
         const collected = manager.collectedStashes.has(sh.id);

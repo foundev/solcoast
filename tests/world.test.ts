@@ -347,6 +347,10 @@ describe('Sol Coast World Blueprint', () => {
   });
 
   it('places every mission giver off road asphalt on dry, obstacle-free sidewalks/plazas or inside real venues', () => {
+    // Same per-point predicate as a per-collider expect loop, aggregated so the
+    // mission×collider cross-product stays fast (one assertion per point).
+    const clearOfColliders = (x: number, z: number) =>
+      !blueprint.colliders.some((box) => resolveCircleAABB(x, z, 1.0, box).hit);
     for (const m of MISSIONS) {
       expect(isDeepWater(m.startX, m.startZ), `mission ${m.id} start in water`).toBe(false);
       expect(
@@ -361,14 +365,10 @@ describe('Sol Coast World Blueprint', () => {
           `mission ${m.id} indoor NPC ${m.giver.npcId} exists in ${venue!.id}`,
         ).toBe(true);
       }
-      for (const box of blueprint.colliders) {
-        expect(resolveCircleAABB(m.startX, m.startZ, 1.0, box).hit, `mission ${m.id} start inside collider`).toBe(false);
-      }
+      expect(clearOfColliders(m.startX, m.startZ), `mission ${m.id} start inside collider`).toBe(true);
       for (const step of m.steps) {
         expect(isDeepWater(step.x, step.z), `mission ${m.id} step "${step.label}" in water`).toBe(false);
-        for (const box of blueprint.colliders) {
-          expect(resolveCircleAABB(step.x, step.z, 1.0, box).hit, `mission ${m.id} step "${step.label}" inside collider`).toBe(false);
-        }
+        expect(clearOfColliders(step.x, step.z), `mission ${m.id} step "${step.label}" inside collider`).toBe(true);
       }
     }
   });

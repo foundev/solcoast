@@ -57,6 +57,7 @@ import {
   TRAFFIC_RENDER_DIST,
   createTrafficCars,
   findNearestTrafficCar,
+  getOrBuildLaneGraph,
   relocateTrafficCarAway,
   stepTraffic,
 } from '../src/entities/traffic';
@@ -509,6 +510,44 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
       (c, i) => Math.hypot(c.x - initialPositions[i].x, c.z - initialPositions[i].z) > 2,
     ).length;
     expect(movedCount).toBeGreaterThanOrEqual(8);
+  });
+
+  it('never leaves cars hanging stopped inside an intersection box (deadlock regression)', () => {
+    const signals = createTrafficSignalController(blueprint.trafficSignals);
+    const graph = getOrBuildLaneGraph(blueprint.trafficNodes);
+    const vehicles = DEFAULT_VEHICLES.map(createVehicleState);
+    const traffic = createTrafficCars(blueprint.trafficNodes, 48);
+    const focusX = -110;
+    const focusZ = -20;
+    const boxStoppedFor = new Map<number, number>();
+    let maxBoxStopSec = 0;
+    let laneTransitions = 0;
+    const prevLane = new Map<number, number>();
+    for (let f = 0; f < 1200; f++) {
+      stepTraffic(traffic, blueprint.trafficNodes, vehicles, 1 / 60, blueprint.colliders, blueprint.propObbs, focusX, focusZ, [], {
+        elapsed: f / 60,
+        signals,
+        laneGraph: graph,
+        activeCount: traffic.length,
+        activePedCount: 0,
+      });
+      for (const c of traffic) {
+        if (c.connectorId >= 0 && c.speed < 0.5) {
+          const t = (boxStoppedFor.get(c.id) ?? 0) + 1 / 60;
+          boxStoppedFor.set(c.id, t);
+          maxBoxStopSec = Math.max(maxBoxStopSec, t);
+        } else {
+          boxStoppedFor.set(c.id, 0);
+        }
+        const prev = prevLane.get(c.id);
+        if (prev !== undefined && prev !== c.laneId) laneTransitions++;
+        prevLane.set(c.id, c.laneId);
+      }
+    }
+    // Cars may queue at stop lines, but nobody may freeze mid-junction for long
+    // (the old in-box yield/severed-queue behavior froze cars for 20s+).
+    expect(maxBoxStopSec).toBeLessThan(3);
+    expect(laneTransitions).toBeGreaterThan(60);
   });
 
   it('bends character knees strictly backward (+Z) and elbows strictly forward (-Z) across walk, sprint, and jump', () => {

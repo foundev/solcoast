@@ -35,6 +35,8 @@ export interface SavedVehicle {
   paintIndex: number;
   odometerMeters: number;
   hp?: number;
+  /** Junkyard junker flag (no roadside repair); omitted when false. */
+  junker?: boolean;
 }
 
 export interface WorldSaveData {
@@ -138,6 +140,7 @@ export function serializeWorldState(params: {
       paintIndex: v.paintIndex,
       odometerMeters: Number(v.odometerMeters.toFixed(1)),
       hp: Number(v.hp.toFixed(1)),
+      ...(v.junker ? { junker: true } : {}),
     })),
     completedMissions: Array.from(params.missions.completedIds),
     bestTimes,
@@ -228,6 +231,9 @@ export function parseAndValidateSaveData(raw: string): WorldSaveData | null {
     };
     if (vHp !== null) {
       savedVeh.hp = vHp;
+    }
+    if (item.junker === true) {
+      savedVeh.junker = true;
     }
     vehicles.push(savedVeh);
   }

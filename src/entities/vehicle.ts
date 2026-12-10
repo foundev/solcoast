@@ -429,6 +429,10 @@ export interface VehicleState {
   hp: number;
   maxHp: number;
   wrecked: boolean;
+  /** Stolen/reclaimed junkyard junker: no roadside quick-repair — garages only. */
+  junker: boolean;
+  /** Currently impounded inside the Everglade Junkyard fence (tow-delivered). */
+  inJunkyard: boolean;
   config: VehicleConfig;
   /** Collision footprint half-extents (undefined = car defaults in physics). */
   halfWidth?: number;
@@ -507,6 +511,8 @@ export function createVehicleState(cfg: VehicleConfig): VehicleState {
     hp: cfg.maxHp,
     maxHp: cfg.maxHp,
     wrecked: false,
+    junker: false,
+    inJunkyard: false,
     config: cfg,
     halfWidth: cfg.halfWidth,
     halfLength: cfg.halfLength,
