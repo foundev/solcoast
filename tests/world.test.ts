@@ -72,11 +72,11 @@ import {
 describe('Sol Coast World Blueprint', () => {
   const blueprint = createCityBlueprint();
 
-  it('builds an expanded 11x11 coastal metropolis with 24 districts, 4 islands, airfield, Port Sol, north-plains town, and 175-node traffic graph', () => {
+  it('builds an expanded 11x11 coastal metropolis with 24 districts, 4 islands, airfield, Port Sol, north-plains town, and 177-node traffic graph', () => {
     expect(blueprint.roads.length).toBeGreaterThanOrEqual(48);
     expect(blueprint.buildings.length).toBeGreaterThanOrEqual(210);
     expect(blueprint.palms.length).toBeGreaterThanOrEqual(160);
-    expect(blueprint.trafficNodes.length).toBe(175); // 11x11 grid + 5 Key Sol + 6 Starlight + 1 Port gate + 6 Emerald + 2 Airfield + 8 Pelican Reef + 26 Expressway/town (highway chain, boulevard, estates loop, trailer grid)
+    expect(blueprint.trafficNodes.length).toBe(177); // 11x11 grid + 5 Key Sol + 6 Starlight + 1 Port gate + 6 Emerald + 2 Airfield + 8 Pelican Reef + 28 Expressway/town (highway chain, boulevard, estates loop, trailer grid, cul-de-sac lane + bulb)
     expect(blueprint.streetSigns.length).toBe(121); // 11x11 intersection corner street-name signs!
     expect(blueprint.streetSigns.some((s) => s.avenueName === 'OCEAN DR' && s.streetName === '5TH ST')).toBe(true);
     expect(blueprint.streetSigns.some((s) => s.avenueName === 'PALMETTO EXPWY' && s.streetName === 'NORTHLINE PKWY')).toBe(true);

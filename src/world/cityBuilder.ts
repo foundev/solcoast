@@ -21,6 +21,7 @@ import {
   EMERALD_CAUSEWAY,
   EMERALD_CAY_BOUNDS,
   ESTATE_LOTS,
+  ESTATE_VARIANT_BLOCKS,
   EXPRESSWAY,
   ISLAND_LINK_BRIDGE,
   KEY_SOL_BOUNDS,
@@ -37,7 +38,9 @@ import {
   SOUTH_PIER,
   STARLIGHT_KEY_BOUNDS,
   TOWN,
+  TOWN_TREES,
   TRAILER_LOTS,
+  estateMailboxPos,
   getBeachHeight,
   getDistrictAt,
   getGroundHeight,
@@ -63,8 +66,10 @@ import {
   createAsphaltPbrSet,
   createBeachSandPbrSet,
   createBuildingFacadePbr,
+  createChainLinkTexture,
   createPalmBarkPbrSet,
   createPalmFrondTexture,
+  createParkGrassPbr,
   createRoofMembranePbr,
   createSidewalkPbrSet,
   createStorefrontPbr,
@@ -2675,6 +2680,80 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       return m;
     };
     const glassMat = std(0x1d2c3a, 0.18, 0.65);
+    // Shared PBR sets for the town: stucco walls, terracotta roofs, lawn grass,
+    // sidewalk concrete and asphalt (cul-de-sac bulb).
+    const stuccoMatByColor = new Map<number, THREE.MeshStandardMaterial>();
+    const stuccoMat = (color: number): THREE.MeshStandardMaterial => {
+      let m = stuccoMatByColor.get(color);
+      if (!m) {
+        const pbr = createStuccoPbr(color);
+        m = new THREE.MeshStandardMaterial({
+          map: pbr.map,
+          normalMap: pbr.normalMap,
+          normalScale: new THREE.Vector2(0.7, 0.7),
+          roughnessMap: pbr.roughnessMap,
+          roughness: 1.0,
+          metalness: 0.03,
+        });
+        stuccoMatByColor.set(color, m);
+      }
+      return m;
+    };
+    const tilePbr = createTerracottaTilePbr();
+    const roofMatByColor = new Map<number, THREE.MeshStandardMaterial>();
+    const roofMatFor = (color: number): THREE.MeshStandardMaterial => {
+      let m = roofMatByColor.get(color);
+      if (!m) {
+        const tint = new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.68);
+        m = new THREE.MeshStandardMaterial({
+          color: tint,
+          map: tilePbr.map,
+          normalMap: tilePbr.normalMap,
+          normalScale: new THREE.Vector2(0.9, 0.9),
+          roughnessMap: tilePbr.roughnessMap,
+          roughness: 0.95,
+          metalness: 0.02,
+        });
+        roofMatByColor.set(color, m);
+      }
+      return m;
+    };
+    const lawnPbr = createParkGrassPbr(7, 5);
+    const lawnMat = new THREE.MeshStandardMaterial({
+      map: lawnPbr.map,
+      normalMap: lawnPbr.normalMap,
+      roughnessMap: lawnPbr.roughnessMap,
+      roughness: 1.0,
+    });
+    const greenPbr = createParkGrassPbr(46, 16);
+    const greenMat = new THREE.MeshStandardMaterial({
+      map: greenPbr.map,
+      normalMap: greenPbr.normalMap,
+      roughnessMap: greenPbr.roughnessMap,
+      roughness: 1.0,
+    });
+    const concretePbr = createSidewalkPbrSet();
+    concretePbr.map.repeat.set(6, 6);
+    concretePbr.normalMap.repeat.set(6, 6);
+    concretePbr.roughnessMap.repeat.set(6, 6);
+    const concreteMat = new THREE.MeshStandardMaterial({
+      map: concretePbr.map,
+      normalMap: concretePbr.normalMap,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      roughnessMap: concretePbr.roughnessMap,
+      roughness: 1.0,
+    });
+    const asphaltTownPbr = createAsphaltPbrSet();
+    asphaltTownPbr.map.repeat.set(3, 3);
+    asphaltTownPbr.normalMap.repeat.set(3, 3);
+    asphaltTownPbr.roughnessMap.repeat.set(3, 3);
+    const asphaltTownMat = new THREE.MeshStandardMaterial({
+      map: asphaltTownPbr.map,
+      normalMap: asphaltTownPbr.normalMap,
+      roughnessMap: asphaltTownPbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.05,
+    });
     const boxInto = (
       list: THREE.BufferGeometry[],
       w: number, h: number, d: number,
@@ -2772,7 +2851,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       const ER = TOWN.estatesRect;
       const wallGeos: THREE.BufferGeometry[] = [];
       const capGeos: THREE.BufferGeometry[] = [];
-      const stucco = std(0xe9dfc9, 0.92, 0);
+      const stucco = stuccoMat(0xe9dfc9);
       const runWall = (x1: number, z1: number, x2: number, z2: number): void => {
         const len = Math.hypot(x2 - x1, z2 - z1);
         const ry = Math.atan2(z2 - z1, x2 - x1) * -1;
@@ -2791,7 +2870,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       // Manicured community green under the whole enclave
       const estatesGreen = new THREE.Mesh(
         new THREE.BoxGeometry(ER.maxX - ER.minX + 6, 0.08, ER.maxZ - ER.minZ + 6),
-        std(0x6fa355, 1.0, 0),
+        greenMat,
       );
       estatesGreen.position.set((ER.minX + ER.maxX) / 2, -0.05, (ER.minZ + ER.maxZ) / 2);
       estatesGreen.receiveShadow = true;
@@ -2828,7 +2907,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       addMergedGroup(gh, ghWalls, stucco, true, true);
       const ghRoof = createHippedTileRoofGeometry(8, 6, 1.7);
       ghRoof.translate(0, 3.2, 0);
-      const ghRoofMesh = new THREE.Mesh(ghRoof, std(0x7a4a38, 0.9, 0));
+      const ghRoofMesh = new THREE.Mesh(ghRoof, roofMatFor(0x7a4a38));
       ghRoofMesh.castShadow = true;
       gh.add(ghRoofMesh);
       const ghGlass: THREE.BufferGeometry[] = [];
@@ -2868,32 +2947,15 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       const trimMat = std(0xf6f1e6, 0.8, 0);
       const doorMat = std(0x4a3423, 0.75, 0.05);
       const hedgeMat = std(0x2e5d33, 1.0, 0);
-      const lawnMats = [std(0x59a347, 1, 0), std(0x67ad4e, 1, 0), std(0x4f9a44, 1, 0)];
-      const driveMat = std(0xb9b4a8, 0.95, 0);
+      const lawnMats = [lawnMat, lawnMat, lawnMat];
+      const driveMat = concreteMat;
       const poolWaterMat = std(0x3ec6e0, 0.15, 0.1);
+      const shutterMat = std(0x35543f, 0.9, 0);
+      const lanternMat = new THREE.MeshStandardMaterial({
+        color: 0x3a2f22, emissive: 0xffc978, emissiveIntensity: 1.6, roughness: 0.6,
+      });
 
-      interface Block { w: number; h: number; d: number; x: number; z: number }
-      const blocksFor = (variant: number): Block[] => {
-        if (variant === 1) {
-          return [
-            { w: 16, h: 8, d: 13, x: 0, z: 0 },
-            { w: 9, h: 5.5, d: 15, x: -12, z: 1 },
-            { w: 11, h: 3.6, d: 8, x: 13, z: 1 },
-          ];
-        }
-        if (variant === 2) {
-          return [
-            { w: 22, h: 5.5, d: 13, x: 0, z: 0 },
-            { w: 6.5, h: 10, d: 6.5, x: 0, z: 4.5 },
-            { w: 13, h: 3.8, d: 8, x: 16, z: 0 },
-          ];
-        }
-        return [
-          { w: 18, h: 7, d: 12, x: 0, z: 0 },
-          { w: 9.5, h: 4.5, d: 9.5, x: -13.5, z: 0.5 },
-          { w: 11, h: 3.6, d: 8, x: 14, z: 0.5 },
-        ];
-      };
+      const blocksFor = (variant: number) => ESTATE_VARIANT_BLOCKS[variant];
 
       for (const lot of ESTATE_LOTS) {
         const g = new THREE.Group();
@@ -2903,6 +2965,9 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         const roofGeos: THREE.BufferGeometry[] = [];
         const glassGeos: THREE.BufferGeometry[] = [];
         const trimGeos: THREE.BufferGeometry[] = [];
+        const darkGeos: THREE.BufferGeometry[] = [];
+        const shutterGeos: THREE.BufferGeometry[] = [];
+        const lanternGeos: THREE.BufferGeometry[] = [];
         const blocks = blocksFor(lot.variant);
         for (const b of blocks) {
           boxInto(wallGeos, b.w, b.h, b.d, b.x, b.h / 2, b.z);
@@ -2917,12 +2982,25 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           }
         }
         const main = blocks[0];
+        // Chimney with cap, front dormers, wall AC — modelled detail (colliders in cityData).
+        boxInto(darkGeos, 1.1, 2.4, 1.1, main.x + main.w * 0.28, main.h + 1.5, main.z - 1);
+        boxInto(trimGeos, 1.5, 0.28, 1.5, main.x + main.w * 0.28, main.h + 2.75, main.z - 1);
+        for (const dx of [-main.w * 0.25, main.w * 0.25]) {
+          boxInto(wallGeos, 1.7, 1.5, 1.3, main.x + dx, main.h + 0.8, main.z + main.d / 2 - 1.1);
+          const droof = createHippedTileRoofGeometry(2.0, 1.6, 0.85);
+          droof.translate(main.x + dx, main.h + 1.55, main.z + main.d / 2 - 1.1);
+          roofGeos.push(droof);
+          boxInto(glassGeos, 1.0, 0.95, 0.12, main.x + dx, main.h + 0.85, main.z + main.d / 2 - 0.42);
+        }
+        boxInto(darkGeos, 0.55, 1.0, 1.4, main.x - main.w / 2 - 0.3, 1.3, main.z + 2);
         // Front windows (two rows on the main block, facing +Z local)
         for (const wy of [2.2, 5.2]) {
           if (lot.variant === 2 && wy > 4) continue;
           for (let wx = -main.w / 2 + 2.2; wx < main.w / 2 - 1; wx += 3.4) {
             if (Math.abs(wx) < 1.6 && wy < 3) continue; // entry door below
             boxInto(glassGeos, 1.7, 1.5, 0.14, main.x + wx, wy, main.z + main.d / 2 + 0.05);
+            boxInto(shutterGeos, 0.55, 1.5, 0.1, main.x + wx - 1.15, wy, main.z + main.d / 2 + 0.06);
+            boxInto(shutterGeos, 0.55, 1.5, 0.1, main.x + wx + 1.15, wy, main.z + main.d / 2 + 0.06);
           }
         }
         // Side windows
@@ -2937,15 +3015,25 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         }
         boxInto(trimGeos, 4.6, 0.35, 1.6, main.x, 0.18, main.z + main.d / 2 + 3.4);
         boxInto(trimGeos, 3.4, 0.18, 1.2, main.x, 0.09, main.z + main.d / 2 + 4.4);
-        // Garage doors on the garage block front
+        // Garage doors on the garage block front, with panel seams
         const gar = blocks[2];
         for (const gx of [-2.6, 2.6]) {
           boxInto(glassGeos, 4.2, 2.4, 0.14, gar.x + gx, 1.35, gar.z + gar.d / 2 + 0.05);
+          for (const ly of [0.8, 1.9]) {
+            boxInto(trimGeos, 4.2, 0.09, 0.06, gar.x + gx, ly, gar.z + gar.d / 2 + 0.16);
+          }
         }
-        addMergedGroup(g, wallGeos, std(lot.wallColor, 0.9, 0), true, true);
-        addMergedGroup(g, roofGeos, std(lot.roofColor, 0.92, 0), true, true);
+        // Entry lanterns flanking the front door
+        for (const lx of [-1.35, 1.35]) {
+          boxInto(lanternGeos, 0.24, 0.36, 0.24, main.x + lx, 2.7, main.z + main.d / 2 + 0.18);
+        }
+        addMergedGroup(g, wallGeos, stuccoMat(lot.wallColor), true, true);
+        addMergedGroup(g, roofGeos, roofMatFor(lot.roofColor), true, true);
         addMergedGroup(g, glassGeos, glassMat, false, false);
         addMergedGroup(g, trimGeos, trimMat, true, true);
+        addMergedGroup(g, darkGeos, std(0x6b5a4a, 0.85, 0.1), true, true);
+        addMergedGroup(g, shutterGeos, shutterMat, false, false);
+        addMergedGroup(g, lanternGeos, lanternMat, false, false);
         const door = new THREE.Mesh(new THREE.BoxGeometry(1.8, 3.1, 0.16), doorMat);
         door.position.set(main.x, 1.55, main.z + main.d / 2 + 0.08);
         g.add(door);
@@ -2956,11 +3044,21 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         lawn.receiveShadow = true;
         g.add(lawn);
         const driveGeos: THREE.BufferGeometry[] = [];
-        boxInto(driveGeos, 7.5, 0.14, 15, gar.x, 0.07, gar.z + gar.d / 2 + 7.5);
-        boxInto(driveGeos, 3.2, 0.14, 8, main.x, 0.07, main.z + main.d / 2 + 7);
+        // Driveway runs from the garage front all the way to the street edge;
+        // the front walk runs from the entry steps to the sidewalk.
+        const streetEdgeLocalZ = Math.abs(lot.streetZ - lot.z) - 6;
+        const garFrontZ = gar.z + gar.d / 2;
+        const driveLen = Math.max(6, streetEdgeLocalZ - garFrontZ);
+        boxInto(driveGeos, 7.5, 0.14, driveLen, gar.x, 0.07, garFrontZ + driveLen / 2);
+        const walkFrontZ = main.z + main.d / 2 + 4.4;
+        const walkLen = Math.max(3, streetEdgeLocalZ - walkFrontZ);
+        boxInto(driveGeos, 2.6, 0.14, walkLen, main.x, 0.07, walkFrontZ + walkLen / 2);
         addMergedGroup(g, driveGeos, driveMat, false, true);
         const hedgeGeos: THREE.BufferGeometry[] = [];
-        boxInto(hedgeGeos, 40, 0.85, 1.1, 0, 0.42, 16.5);
+        // Front hedge in segments with gaps at the walkway + driveway (colliders mirror this).
+        for (const [a, b] of [[-23, main.x - 1.9], [main.x + 1.9, gar.x - 4.2], [gar.x + 4.2, 23]] as Array<[number, number]>) {
+          boxInto(hedgeGeos, b - a, 0.85, 1.1, (a + b) / 2, 0.42, 16.5);
+        }
         boxInto(hedgeGeos, 1.1, 0.85, 30, -22.5, 0.42, 2);
         boxInto(hedgeGeos, 1.1, 0.85, 30, 22.5, 0.42, 2);
         boxInto(hedgeGeos, 3.4, 1.0, 1.2, -6, 0.5, main.z + main.d / 2 + 2.2);
@@ -2983,13 +3081,102 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       }
     }
 
+    // ── Palmetto Estates streetscape: sidewalks, cul-de-sac bulb, pond, trees, mailboxes ──
+    {
+      const walkGeos: THREE.BufferGeometry[] = [];
+      const walkStrip = (cx: number, cz: number, w: number, d: number): void => {
+        boxInto(walkGeos, w, 0.12, d, cx, 0.06, cz);
+      };
+      for (const sz of TOWN.estateStreetsZ) {
+        walkStrip(-200, sz - 7.2, 600, 2.4);
+        walkStrip(-200, sz + 7.2, 600, 2.4);
+      }
+      walkStrip(-200, TOWN.boulevardZ - 10.2, 660, 2.4);
+      walkStrip(-200, TOWN.boulevardZ + 10.2, 660, 2.4);
+      walkStrip(TOWN.estatesGateX - 7.7, -1122.5, 2.4, 85);
+      walkStrip(TOWN.estatesGateX + 7.7, -1122.5, 2.4, 85);
+      for (const sx of TOWN.estateStreetsX) {
+        walkStrip(sx - 7.2, -1204, 2.4, 216);
+        walkStrip(sx + 7.2, -1204, 2.4, 216);
+      }
+      walkStrip(-200, -1309, 620, 2.0); // green-belt path behind the rear row
+      addMergedGroup(town, walkGeos, concreteMat, false, true);
+
+      // Cul-de-sac bulb: asphalt disc under the lane ribbon + raised planted island.
+      const bulb = new THREE.Mesh(new THREE.CircleGeometry(TOWN.culDeSac.bulbR, 28), asphaltTownMat);
+      bulb.rotation.x = -Math.PI / 2;
+      bulb.position.set(TOWN.culDeSac.x, 0.05, TOWN.culDeSac.bulbZ);
+      bulb.receiveShadow = true;
+      town.add(bulb);
+      const island = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.3, 0.35, 20), concreteMat);
+      island.position.set(TOWN.culDeSac.x, 0.17, TOWN.culDeSac.bulbZ);
+      island.castShadow = true;
+      island.receiveShadow = true;
+      town.add(island);
+      const islandTop = new THREE.Mesh(new THREE.CircleGeometry(2.18, 20), lawnMat);
+      islandTop.rotation.x = -Math.PI / 2;
+      islandTop.position.set(TOWN.culDeSac.x, 0.36, TOWN.culDeSac.bulbZ);
+      town.add(islandTop);
+
+      // Retention pond in the north green belt (sandy rim + still water).
+      const pondSand = new THREE.Mesh(new THREE.CircleGeometry(1, 36), std(0xc2b280, 1.0, 0));
+      pondSand.rotation.x = -Math.PI / 2;
+      pondSand.scale.set(TOWN.pond.hw + 1.6, TOWN.pond.hd + 1.6, 1);
+      pondSand.position.set(TOWN.pond.x, 0.015, TOWN.pond.z);
+      pondSand.receiveShadow = true;
+      town.add(pondSand);
+      const pondWater = new THREE.Mesh(
+        new THREE.CircleGeometry(1, 36),
+        new THREE.MeshStandardMaterial({ color: 0x2f7d9b, roughness: 0.12, metalness: 0.15 }),
+      );
+      pondWater.rotation.x = -Math.PI / 2;
+      pondWater.scale.set(TOWN.pond.hw, TOWN.pond.hd, 1);
+      pondWater.position.set(TOWN.pond.x, 0.05, TOWN.pond.z);
+      pondWater.receiveShadow = true;
+      town.add(pondWater);
+
+      // Shade trees (trunk OBBs in cityData): trunk + clustered flat-shaded canopies.
+      const trunkGeos: THREE.BufferGeometry[] = [];
+      const canopyGeosA: THREE.BufferGeometry[] = [];
+      const canopyGeosB: THREE.BufferGeometry[] = [];
+      TOWN_TREES.forEach((tree, i) => {
+        const s = tree.scale;
+        cylInto(trunkGeos, 0.13 * s, 0.2 * s, 2.7 * s, 7, tree.x, 1.35 * s, tree.z);
+        const canopy = i % 2 === 0 ? canopyGeosA : canopyGeosB;
+        const c1 = new THREE.IcosahedronGeometry(1.9 * s, 1);
+        c1.translate(tree.x, 3.9 * s, tree.z);
+        canopy.push(c1);
+        const c2 = new THREE.IcosahedronGeometry(1.35 * s, 1);
+        c2.translate(tree.x + 1.1 * s, 3.1 * s, tree.z + 0.5 * s);
+        canopy.push(c2);
+        const c3 = new THREE.IcosahedronGeometry(1.2 * s, 1);
+        c3.translate(tree.x - 1.0 * s, 3.3 * s, tree.z - 0.6 * s);
+        canopy.push(c3);
+      });
+      addMergedGroup(town, trunkGeos, std(0x6b4e33, 0.95, 0), true, false);
+      const canopyMatA = new THREE.MeshStandardMaterial({ color: 0x4a7d3a, roughness: 1.0, flatShading: true });
+      const canopyMatB = new THREE.MeshStandardMaterial({ color: 0x5d8a44, roughness: 1.0, flatShading: true });
+      addMergedGroup(town, canopyGeosA, canopyMatA, true, false);
+      addMergedGroup(town, canopyGeosB, canopyMatB, true, false);
+
+      // Mailboxes at each driveway apron (OBBs in cityData via estateMailboxPos).
+      const mbGeos: THREE.BufferGeometry[] = [];
+      for (const lot of ESTATE_LOTS) {
+        const p = estateMailboxPos(lot);
+        boxInto(mbGeos, 0.14, 1.05, 0.14, p.x, 0.52, p.z);
+        boxInto(mbGeos, 1.05, 0.5, 0.62, p.x, 1.28, p.z);
+        boxInto(mbGeos, 1.15, 0.12, 0.7, p.x, 1.56, p.z);
+      }
+      addMergedGroup(town, mbGeos, std(0x2c3e33, 0.7, 0.3), true, false);
+    }
+
     // ── Sunset Village trailer park: chain-link fence, gravel pads, trailers ──
     {
       const TR = TOWN.trailerRect;
       // Gravel park ground
       const gravel = new THREE.Mesh(
         new THREE.BoxGeometry(TR.maxX - TR.minX + 4, 0.08, TR.maxZ - TR.minZ + 4),
-        std(0xb3a284, 1.0, 0),
+        stuccoMat(0xb3a284),
       );
       gravel.position.set((TR.minX + TR.maxX) / 2, -0.05, (TR.minZ + TR.maxZ) / 2);
       gravel.receiveShadow = true;
@@ -3013,6 +3200,12 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           const pz = z1 + ((z2 - z1) * i) / steps;
           cylInto(postGeos, 0.05, 0.05, 2.2, 6, px, 1.1, pz);
         }
+        // Scale the chain-link UVs on the panel just pushed so diamonds stay ~0.28m at any run length.
+        {
+          const panel = panelGeos[panelGeos.length - 1];
+          const uv = panel.attributes.uv;
+          for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * len) / 1.1, uv.getY(i) * 1.7);
+        }
       };
       runFence(TR.minX, TR.minZ, TOWN.trailerGateX - 12, TR.minZ);
       runFence(TOWN.trailerGateX + 12, TR.minZ, -226, TR.minZ);
@@ -3031,8 +3224,9 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       addMergedGroup(town, postGeos, std(0x8a939c, 0.45, 0.8), true, false);
       addMergedGroup(town, railGeos, std(0x9aa4ae, 0.4, 0.8), false, false);
       const panelMat = new THREE.MeshStandardMaterial({
-        color: 0xaeb8c0, roughness: 0.35, metalness: 0.75,
-        transparent: true, opacity: 0.48, side: THREE.DoubleSide, depthWrite: false,
+        map: createChainLinkTexture(1, 1),
+        color: 0xd6dde3, roughness: 0.4, metalness: 0.7,
+        transparent: true, alphaTest: 0.18, side: THREE.DoubleSide,
       });
       addMergedGroup(town, panelGeos, panelMat, false, false);
 
@@ -3051,7 +3245,12 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         const gatePanel = new THREE.Group();
         gatePanel.position.set(hingeX, 0, TR.minZ);
         gatePanel.rotation.y = -dir * 0.85; // swung inward into the park (south)
-        const gpMesh = new THREE.Mesh(new THREE.BoxGeometry(11.5, 1.9, 0.05), panelMat);
+        const gateGeo = new THREE.BoxGeometry(11.5, 1.9, 0.05);
+        {
+          const uv = gateGeo.attributes.uv;
+          for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * 11.5) / 1.1, uv.getY(i) * 1.7);
+        }
+        const gpMesh = new THREE.Mesh(gateGeo, panelMat);
         gpMesh.position.set(dir * 5.75, 1.15, 0);
         gatePanel.add(gpMesh);
         const gRail = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.09, 0.09), std(0x9aa4ae, 0.4, 0.8));
@@ -3060,6 +3259,24 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         town.add(gatePanel);
       }
 
+      // Trailer siding: stucco-noise PBR tinted per lot, semi-gloss metal feel.
+      const trailerMatByColor = new Map<number, THREE.MeshStandardMaterial>();
+      const trailerMat = (color: number): THREE.MeshStandardMaterial => {
+        let m = trailerMatByColor.get(color);
+        if (!m) {
+          const pbr = createStuccoPbr(color);
+          m = new THREE.MeshStandardMaterial({
+            map: pbr.map,
+            normalMap: pbr.normalMap,
+            normalScale: new THREE.Vector2(0.45, 0.45),
+            roughnessMap: pbr.roughnessMap,
+            roughness: 0.5,
+            metalness: 0.35,
+          });
+          trailerMatByColor.set(color, m);
+        }
+        return m;
+      };
       const skirtMat = std(0x565a5e, 0.9, 0.1);
       const roofMat = std(0xd9dcda, 0.55, 0.55);
       const tireMat = std(0x17181a, 0.95, 0);
@@ -3213,11 +3430,11 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           addMergedGroup(g, tankGeos, std(0xe8e6df, 0.5, 0.3), true, false);
         }
         addMergedGroup(g, darkGeos, skirtMat, true, true);
-        addMergedGroup(g, bodyGeos, std(lot.color, 0.5, 0.3), true, true);
+        addMergedGroup(g, bodyGeos, trailerMat(lot.color), true, true);
         addMergedGroup(g, roofGeos, roofMat, true, true);
         town.add(g);
       }
-      addMergedGroup(town, padGeos, std(0xcac4b4, 1.0, 0), false, true);
+      addMergedGroup(town, padGeos, concreteMat, false, true);
       for (const [color, geos] of stripeGeosByColor) {
         addMergedGroup(town, geos, std(color, 0.45, 0.35), false, false);
       }
@@ -3325,7 +3542,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           }
           const proof = createHippedTileRoofGeometry(8.6, 6.6, 1.5);
           proof.translate(px, 2.7, pz);
-          const proofMesh = new THREE.Mesh(proof, std(0x8a4b38, 0.9, 0));
+          const proofMesh = new THREE.Mesh(proof, roofMatFor(0x8a4b38));
           proofMesh.castShadow = true;
           town.add(proofMesh);
           for (const [tx, tz] of [[-1.7, 0], [1.7, 0.6]] as const) {
@@ -3340,7 +3557,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         {
           const courtGeos: THREE.BufferGeometry[] = [];
           boxInto(courtGeos, 12, 0.09, 9, -503, 0.045, -948);
-          addMergedGroup(town, courtGeos, std(0xcac4b4, 1.0, 0), false, true);
+          addMergedGroup(town, courtGeos, concreteMat, false, true);
           cylInto(darkList, 0.09, 0.11, 3.9, 8, -508.5, 1.95, -948);
           const bb = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.1, 1.9), std(0xf0ede4, 0.6, 0.1));
           bb.position.set(-508.3, 3.55, -948);
@@ -3376,7 +3593,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         off.rotation.y = Math.PI / 2; // front faces the entrance drive
         const ow: THREE.BufferGeometry[] = [];
         boxInto(ow, 10, 3.3, 6, 0, 1.65, 0);
-        addMergedGroup(off, ow, std(0xe3d3ae, 0.9, 0), true, true);
+        addMergedGroup(off, ow, stuccoMat(0xe3d3ae), true, true);
         const orf = createHippedTileRoofGeometry(10, 6, 1.5);
         orf.translate(0, 3.3, 0);
         const orfMesh = new THREE.Mesh(orf, std(0x8a8d90, 0.7, 0.3));

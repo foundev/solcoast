@@ -257,10 +257,10 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     const throughGate = runInto(-200, -1088, 0, 180);
     expect(throughGate.z).toBeLessThan(-1105);
 
-    // A mansion collider blocks (first estate lot center).
+    // A mansion collider blocks (first estate lot center, at the portico front).
     const mansion = runInto(ESTATE_LOTS[0].x, ESTATE_LOTS[0].z - 16, Math.PI);
-    expect(mansion.z).toBeGreaterThan(ESTATE_LOTS[0].z - 9.5);
-    expect(mansion.z).toBeLessThan(ESTATE_LOTS[0].z - 8.5);
+    expect(mansion.z).toBeGreaterThan(ESTATE_LOTS[0].z - 11.9);
+    expect(mansion.z).toBeLessThan(ESTATE_LOTS[0].z - 10.8);
 
     // A trailer collider blocks.
     const t0 = TRAILER_LOTS[0];
@@ -291,6 +291,81 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
       stepVehiclePhysics(hwyDrive, { throttle: 1, steer: 0, handbrake: false }, 1 / 60, blueprint.colliders);
     }
     expect(hwyDrive.z).toBeLessThan(-1100); // through both fence lines + estates gate gap
+  });
+
+  it('suburb objects are solid: no driving or walking through wings, hedges, sheds, campers, boats, poles', () => {
+    const walk = (cameraYaw: number) => ({ forward: 1, right: 0, sprint: true, jump: false, cameraYaw });
+    const runInto = (sx: number, sz: number, cameraYaw: number, steps = 360) => {
+      const p = createInitialPlayerState(null);
+      p.x = sx; p.z = sz; p.y = getGroundHeight(sx, sz);
+      for (let i = 0; i < steps; i++) {
+        stepPlayerOnFoot(p, walk(cameraYaw), 1 / 60, blueprint.colliders, [], [], [], blueprint.propObbs);
+      }
+      return p;
+    };
+    const drive = (sx: number, sz: number, yaw: number, steps = 600) => {
+      const v = createVehicleState(createVehicleConfigForModel('probe-suburb', 'suv', sx, sz, yaw));
+      for (let i = 0; i < steps; i++) {
+        stepVehiclePhysics(v, { throttle: 1, steer: 0, handbrake: false }, 1 / 60, blueprint.colliders, blueprint.propObbs);
+      }
+      return v;
+    };
+
+    // Mansion garage wing (variant 0: garage local x=+14, lot faces -1 so garage spans x lot.x-19.5..lot.x-8.5).
+    // The old ±11m blanket collider let cars straight through this wing.
+    // (Drive at lot.x-17: the lot palm at lot.x-13 correctly clips a car aimed at garage centre.)
+    const lot0 = ESTATE_LOTS[0];
+    const garX = lot0.x - 17;
+    const garHit = drive(garX, lot0.z - 20, Math.PI);
+    expect(garHit.z).toBeLessThan(lot0.z - 5.5);
+    expect(garHit.z).toBeGreaterThan(lot0.z - 9.5);
+
+    // Front hedge segment blocks from inside the yard (walk north at local x=+5).
+    const hedge = runInto(lot0.x - 5, lot0.z - 12, 0, 240);
+    expect(hedge.z).toBeGreaterThan(lot0.z - 16.2);
+    expect(hedge.z).toBeLessThan(lot0.z - 14.5);
+
+    // Pool coping blocks from behind the house (lot0 faces -1, pool sits south at z≈lot.z+11).
+    const pool = runInto(lot0.x + 2, lot0.z + 20, 0, 240);
+    expect(pool.z).toBeGreaterThan(lot0.z + 14.0);
+    expect(pool.z).toBeLessThan(lot0.z + 15.3);
+
+    // Camper van storage row (first camper west edge x=-468.85) blocks an eastbound car.
+    const camper = drive(-495, -944, -Math.PI / 2);
+    expect(camper.x).toBeLessThan(-469.5);
+
+    // Fishing boat on its trailer (at x=-352,z=-941) blocks a northbound car from the south strip.
+    const boat = drive(-352, -915, 0);
+    expect(boat.z).toBeGreaterThan(-938.5);
+
+    // Estates gate pillar (x=-185) blocks a westbound car on the wall line.
+    const pillar = drive(-160, -1096, Math.PI / 2);
+    expect(pillar.x).toBeGreaterThan(-184.2);
+
+    // Dumpster at (-444,-990) blocks an eastbound car.
+    const dumpster = drive(-470, -990, -Math.PI / 2);
+    expect(dumpster.x).toBeLessThan(-446.2);
+
+    // Storage shed behind a trailer (seed%4==1, facing -1) blocks a northbound walker.
+    const shedLot = TRAILER_LOTS.find((l) => l.seed % 4 === 1 && l.facing === -1);
+    expect(shedLot).toBeDefined();
+    const sW = shedLot!.doubleWide ? 5.2 : 3.4;
+    const sL = shedLot!.doubleWide ? 15 : 11;
+    const shedX = shedLot!.x + (sL / 2 - 2);
+    const shedZ = shedLot!.z + (sW / 2 + 2.2);
+    const shed = runInto(shedX, shedZ + 7, 0, 240);
+    expect(shed.z).toBeGreaterThan(shedZ + 0.9);
+    expect(shed.z).toBeLessThan(shedZ + 2.0);
+
+    // Utility pole at (-505,-979.5) blocks a northbound walker.
+    const pole = runInto(-505, -970, 0, 240);
+    expect(pole.z).toBeGreaterThan(-979.6);
+    expect(pole.z).toBeLessThan(-978.2);
+
+    // Pavilion post at (-41.8,-944.6) blocks a northbound walker.
+    const post = runInto(-41.8, -938, 0, 240);
+    expect(post.z).toBeGreaterThan(-944.4);
+    expect(post.z).toBeLessThan(-943.7);
   });
 
   it('prevents vehicles from driving off into deep ocean water', () => {

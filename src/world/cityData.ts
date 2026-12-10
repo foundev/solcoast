@@ -130,6 +130,10 @@ export const TOWN = {
   estateStreetsZ: [-1165, -1245],
   estateStreetsX: [-420, -20],
   trailerStreetsZ: [-985, -1030],
+  /** Rear-lane cul-de-sac off the -1245 street into the north green belt. */
+  culDeSac: { x: -320, streetZ: -1245, bulbZ: -1298, bulbR: 9 },
+  /** Retention pond in the north green belt behind the rear estate row. */
+  pond: { x: -160, z: -1301, hw: 18, hd: 6.5 },
 };
 
 export interface EstateLot {
@@ -141,17 +145,47 @@ export interface EstateLot {
   wallColor: number;
   roofColor: number;
   hasPool: boolean;
+  /** Centreline Z of the street the lot fronts (driveway + mailbox run to it). */
+  streetZ: number;
 }
+
+/** One mansion massing block in lot-local coords (front = +Z local). Shared by colliders + visuals. */
+export interface EstateBlock {
+  w: number;
+  h: number;
+  d: number;
+  x: number;
+  z: number;
+}
+
+/** Mansion massing per variant: [main, side wing, garage]. Single source for visuals + colliders. */
+export const ESTATE_VARIANT_BLOCKS: EstateBlock[][] = [
+  [
+    { w: 18, h: 7, d: 12, x: 0, z: 0 },
+    { w: 9.5, h: 4.5, d: 9.5, x: -13.5, z: 0.5 },
+    { w: 11, h: 3.6, d: 8, x: 14, z: 0.5 },
+  ],
+  [
+    { w: 16, h: 8, d: 13, x: 0, z: 0 },
+    { w: 9, h: 5.5, d: 15, x: -12, z: 1 },
+    { w: 11, h: 3.6, d: 8, x: 13, z: 1 },
+  ],
+  [
+    { w: 22, h: 5.5, d: 13, x: 0, z: 0 },
+    { w: 6.5, h: 10, d: 6.5, x: 0, z: 4.5 },
+    { w: 13, h: 3.8, d: 8, x: 16, z: 0 },
+  ],
+];
 
 const ESTATE_WALLS = [0xf2e8d5, 0xe8dcc8, 0xf6efe2, 0xe3d5bd, 0xdcc7a8, 0xefe3d0];
 const ESTATE_ROOFS = [0x8a4b38, 0x6e5a50, 0x9c5a44, 0x7a6a5c, 0xa35f45];
 
 export const ESTATE_LOTS: EstateLot[] = (() => {
   const lots: EstateLot[] = [];
-  const rows: Array<{ z: number; facing: 1 | -1 }> = [
-    { z: -1132, facing: -1 }, // front north to the -1165 street
-    { z: -1198, facing: -1 }, // front north to the -1165 street
-    { z: -1274, facing: 1 }, // front south to the -1245 street
+  const rows: Array<{ z: number; facing: 1 | -1; streetZ: number }> = [
+    { z: -1132, facing: -1, streetZ: -1165 }, // south of -1165, fronts north to it
+    { z: -1198, facing: -1, streetZ: -1245 }, // south of -1245, fronts north to it (backs face -1165)
+    { z: -1274, facing: 1, streetZ: -1245 }, // north of -1245, fronts south to it
   ];
   const cols = [-488, -358, -268, -148, 18, 84];
   let n = 0;
@@ -167,6 +201,7 @@ export const ESTATE_LOTS: EstateLot[] = (() => {
         wallColor: ESTATE_WALLS[n % ESTATE_WALLS.length],
         roofColor: ESTATE_ROOFS[(n * 2 + 1) % ESTATE_ROOFS.length],
         hasPool: n % 2 === 0,
+        streetZ: row.streetZ,
       });
       n++;
     }
@@ -227,6 +262,56 @@ export const TRAILER_LOTS: TrailerLot[] = (() => {
     }
   });
   return lots;
+})();
+
+/** Mailbox spot for an estate lot: yard side of the sidewalk, beside the driveway apron. */
+export function estateMailboxPos(lot: EstateLot): { x: number; z: number } {
+  const gar = ESTATE_VARIANT_BLOCKS[lot.variant][2];
+  const edgeZ = lot.streetZ - lot.facing * 6; // street edge (12m wide streets)
+  return { x: lot.x + lot.facing * (gar.x + 4.6), z: edgeZ - lot.facing * 2.4 };
+}
+
+/** Shade-tree spots for Palmetto Estates streets, green belt and corners (visuals + trunk OBBs). */
+export const TOWN_TREES: Array<{ x: number; z: number; scale: number }> = (() => {
+  const trees: Array<{ x: number; z: number; scale: number }> = [];
+  const nearDriveway = (x: number, z: number): boolean =>
+    ESTATE_LOTS.some((lot) => {
+      if ((z - lot.z) * lot.facing <= 0) return false; // only on the lot's front side
+      const gx = lot.x + lot.facing * ESTATE_VARIANT_BLOCKS[lot.variant][2].x;
+      return Math.abs(x - gx) < 6;
+    });
+  let ti = 0;
+  const push = (x: number, z: number): void => {
+    trees.push({ x, z, scale: 0.85 + ((ti++ * 37) % 10) * 0.045 });
+  };
+  for (const sz of [-1165, -1245]) {
+    for (const side of [-1, 1]) {
+      const z = sz + side * 8.4;
+      for (let x = -492; x <= 96; x += 36) {
+        const tx = x + (side > 0 ? 14 : 0);
+        if (Math.abs(tx + 420) < 11 || Math.abs(tx + 20) < 11) continue; // N-S streets
+        if (Math.abs(tx + 320) < 9 && sz === -1245) continue; // cul-de-sac lane mouth
+        if (nearDriveway(tx, z)) continue;
+        push(tx, z);
+      }
+    }
+  }
+  // North green-belt row (clear of the pond and the cul-de-sac bulb).
+  for (let x = -502; x <= 104; x += 42) {
+    if (x > TOWN.pond.x - TOWN.pond.hw - 6 && x < TOWN.pond.x + TOWN.pond.hw + 6) continue;
+    if (Math.abs(x - TOWN.culDeSac.x) < TOWN.culDeSac.bulbR + 5) continue;
+    push(x, -1304.5);
+  }
+  // Corner pocket-park clusters inside the perimeter wall.
+  for (const [x, z] of [
+    [-506, -1112],
+    [-506, -1296],
+    [106, -1112],
+    [106, -1296],
+  ] as const) {
+    push(x, z);
+  }
+  return trees;
 })();
 
 /** Drivable yard-tractor parking spots along the west fence. */
@@ -1780,6 +1865,7 @@ export function createCityBlueprint(): CityBlueprint {
   roads.push({ x1: -500, z1: -1245, x2: 100, z2: -1245, width: 12 });
   roads.push({ x1: -420, z1: -1096, x2: -420, z2: -1312, width: 12 });
   roads.push({ x1: -20, z1: -1096, x2: -20, z2: -1312, width: 12 });
+  roads.push({ x1: TOWN.culDeSac.x, z1: TOWN.culDeSac.streetZ, x2: TOWN.culDeSac.x, z2: TOWN.culDeSac.bulbZ, width: 9 }); // cul-de-sac lane to the bulb
   roads.push({ x1: -500, z1: -985, x2: 100, z2: -985, width: 9 });
   roads.push({ x1: -500, z1: -1030, x2: 100, z2: -1030, width: 9 });
   roads.push({ x1: -450, z1: -940, x2: -450, z2: -1064, width: 9 });
@@ -1891,15 +1977,103 @@ export function createCityBlueprint(): CityBlueprint {
     }
     // Gate guardhouse (east of the estates gate drive)
     colliders.push({ minX: -188, maxX: -180, minZ: -1108, maxZ: -1100, minY: -0.5, maxY: 3.6 });
-    // Trailer-park office
-    colliders.push({ minX: -290, maxX: -280, minZ: -1055, maxZ: -1049, minY: -0.5, maxY: 3.4 });
+
+    const solidBox = (cx: number, cz: number, hw: number, hd: number, maxY: number): void => {
+      colliders.push({ minX: cx - hw, maxX: cx + hw, minZ: cz - hd, maxZ: cz + hd, minY: -0.5, maxY });
+    };
+
+    // Mansions: one exact collider per massing block (main, side wing, garage),
+    // plus portico, wall AC, pool and hedges — nothing solid is drive-through.
     for (const lot of ESTATE_LOTS) {
-      colliders.push({ minX: lot.x - 11, maxX: lot.x + 11, minZ: lot.z - 9, maxZ: lot.z + 9, minY: -0.5, maxY: 10 });
+      const f = lot.facing;
+      const blocks = ESTATE_VARIANT_BLOCKS[lot.variant];
+      const [main, , gar] = blocks;
+      for (const b of blocks) {
+        solidBox(lot.x + f * b.x, lot.z + f * b.z, b.w / 2 + 0.1, b.d / 2 + 0.1, b.h + 3);
+      }
+      // Portico slab, columns and entry steps in front of the main block.
+      {
+        const zFront = lot.z + f * (main.z + main.d / 2);
+        const zEnd = lot.z + f * (main.z + main.d / 2 + 5.0);
+        solidBox(lot.x + f * main.x, (zFront + zEnd) / 2, 3.5, Math.abs(zEnd - zFront) / 2, 3.9);
+      }
+      // Wall AC unit protruding from the main block's west wall (local -X).
+      solidBox(lot.x + f * (-main.w / 2 - 0.3), lot.z + f * (main.z + 2), 0.45, 0.7, 2.0);
+      // Pool coping at the back of the lot.
+      if (lot.hasPool) {
+        solidBox(lot.x + f * (main.x - 2), lot.z + f * (main.z - main.d / 2 - 5.2), 6.1, 3.3, 0.6);
+      }
+      // Front hedge segments (gaps at walkway + driveway) and side hedges.
+      const hedgeSegs: Array<[number, number]> = [
+        [-23, main.x - 1.9],
+        [main.x + 1.9, gar.x - 4.2],
+        [gar.x + 4.2, 23],
+      ];
+      for (const [a, b] of hedgeSegs) {
+        const wx1 = lot.x + f * a;
+        const wx2 = lot.x + f * b;
+        solidBox((wx1 + wx2) / 2, lot.z + f * 16.5, Math.abs(wx2 - wx1) / 2, 0.65, 1.1);
+      }
+      for (const sx of [-22.5, 22.5]) {
+        solidBox(lot.x + sx, lot.z + f * 2, 0.65, 15.1, 1.1);
+      }
     }
+
+    // Trailers: body, hitch, porch/carport, shed, propane, AC, clothesline, bin.
     for (const lot of TRAILER_LOTS) {
-      const hw = lot.doubleWide ? 7.8 : 5.8;
-      const hd = lot.doubleWide ? 2.9 : 1.9;
-      colliders.push({ minX: lot.x - hw, maxX: lot.x + hw, minZ: lot.z - hd, maxZ: lot.z + hd, minY: -0.5, maxY: 3.4 });
+      const f = lot.facing;
+      const L = lot.doubleWide ? 15 : 11;
+      const W = lot.doubleWide ? 5.2 : 3.4;
+      solidBox(lot.x, lot.z, L / 2 + 0.1, W / 2 + 0.1, 3.2); // body
+      solidBox(lot.x + f * (-L / 2 - 0.95), lot.z, 1.15, 1.05, 1.0); // hitch A-frame + coupler
+      const carport = lot.seed % 3 === 0;
+      const frontExtent = carport ? W / 2 + 4.8 : W / 2 + 2.25;
+      const doorWorldX = lot.x + f * (L / 2 - 3.6);
+      solidBox(
+        doorWorldX,
+        lot.z + (f * (W / 2 - 0.2 + frontExtent)) / 2,
+        carport ? 3.7 : 1.5,
+        (frontExtent - (W / 2 - 0.2)) / 2,
+        2.8,
+      ); // porch + steps, or carport on posts
+      if (lot.seed % 4 === 1) solidBox(lot.x - f * (L / 2 - 2), lot.z - f * (W / 2 + 2.2), 1.3, 1.1, 2.5); // storage shed
+      if (lot.seed % 3 === 0) solidBox(lot.x + f * (-L / 2 + 1.2), lot.z + f * (-W / 2 - 0.85), 0.5, 0.5, 1.8); // propane tank
+      solidBox(lot.x + f * (L / 2 - 1.6), lot.z + f * (-W / 2 - 0.25), 0.65, 0.4, 2.1); // wall AC unit
+      if (lot.seed % 4 === 0) {
+        for (const px of [-3.4, 3.4]) solidBox(lot.x + f * px, lot.z + f * (-W / 2 - 3.2), 0.2, 0.2, 2.0); // clothesline posts
+      }
+      if (lot.seed % 2 === 1) solidBox(lot.x + f * (L / 2 - 5.3), lot.z + f * (W / 2 + 1.1), 0.42, 0.42, 1.0); // trash bin
+    }
+
+    // Trailer-park office (rotated 90° in the builder: 6m wide x 10m deep).
+    solidBox(-285, -1052, 3.1, 5.1, 3.6);
+    // Gate pillars + raised barrier-arm post (the arm is up; both are solid).
+    for (const px of [TOWN.estatesGateX - 15, TOWN.estatesGateX + 15]) solidBox(px, ER.maxZ, 0.85, 0.85, 6.0);
+    solidBox(-207.5, ER.maxZ - 1.5, 0.4, 0.4, 1.3);
+    // Retention pond waterline in the north green belt.
+    solidBox(TOWN.pond.x, TOWN.pond.z, TOWN.pond.hw, TOWN.pond.hd, 0.45);
+    // South-strip solid objects in the trailer park.
+    for (let i = 0; i < 5; i++) solidBox(-465 + i * 17 + 0.8, -944, 4.65, 1.3, 3.1); // camper vans
+    for (let bi = 0; bi < 3; bi++) solidBox(-352 + bi * 21 + 0.6, -941, 3.8, 1.2, 2.2); // boats on trailers
+    for (const [ox, oz] of [[-3.2, -2.4], [3.2, -2.4], [-3.2, 2.4], [3.2, 2.4]] as const) {
+      solidBox(-45 + ox, -947 + oz, 0.18, 0.18, 2.7); // pavilion posts
+    }
+    solidBox(-46.7, -947, 1.0, 0.9, 1.1); // pavilion picnic tables
+    solidBox(-43.3, -946.4, 1.0, 0.9, 1.1);
+    solidBox(-508.5, -948, 0.18, 0.18, 3.9); // basketball pole
+    for (const [dx, dz] of [[-444, -990], [-316, -990], [-244, -1024], [64, -990]] as const) {
+      solidBox(dx, dz, 1.25, 0.7, 1.6); // dumpsters
+    }
+    solidBox(-269, -1059, 1.85, 0.45, 2.3); // mailbox kiosk
+    solidBox(-478, -952, 0.16, 0.16, 2.5); // swing frame legs
+    solidBox(-472, -952, 0.16, 0.16, 2.5);
+    solidBox(-468, -950, 0.55, 1.7, 1.8); // slide
+    for (const [poleZ, step] of [[-979.5, 42], [-1036.5, 56]] as const) {
+      for (let x = -505; x <= 105; x += step) {
+        if (Math.abs(x + 200) < 24) continue;
+        if ([-450, -310, 10, 70].some((sx) => Math.abs(x - sx) < 7)) continue;
+        solidBox(x, poleZ, 0.16, 0.16, 6.4); // utility poles along the park streets
+      }
     }
   }
 
@@ -3423,6 +3597,11 @@ export function createCityBlueprint(): CityBlueprint {
       height: 8 + (x % 4) * 0.6, leanX: 0.06, leanZ: -0.04, seed: Math.abs(x) % 71,
     });
   }
+  // Cul-de-sac bulb island palm (centre of the turning circle).
+  palms.push({
+    x: TOWN.culDeSac.x, y: 0, z: TOWN.culDeSac.bulbZ,
+    height: 9, leanX: 0.02, leanZ: -0.03, seed: 41,
+  });
 
   // 7. Beach lifeguard towers & umbrellas following the curving shoreline
   const lifeguardZs = [-95, 10, 105];
@@ -3618,12 +3797,17 @@ export function createCityBlueprint(): CityBlueprint {
     tn(10, -1030, [N(22), N(25), N(16)]);
     tn(70, -985, [N(22), N(25)]);
     tn(70, -1030, [N(24), N(23)]);
+    // Cul-de-sac lane + bulb off the -1245 estate street (dead-end turnaround).
+    tn(TOWN.culDeSac.x, TOWN.culDeSac.streetZ, [N(11), N(13), N(27)]);
+    tn(TOWN.culDeSac.x, TOWN.culDeSac.bulbZ, [N(26)]);
     trafficNodes[rimIdx].neighbors.push(N(0));
     const link = (a: number, b: number) => {
       if (!trafficNodes[a].neighbors.includes(b)) trafficNodes[a].neighbors.push(b);
     };
     link(N(2), N(15));
     link(N(3), N(15));
+    link(N(11), N(26));
+    link(N(13), N(26));
   }
 
   // 10. Deterministic Street, Park, Beach, Pier & Storefront Props + Tight 2D OBB Colliders!
@@ -3772,6 +3956,16 @@ export function createCityBlueprint(): CityBlueprint {
   for (const palm of palms) {
     propObbs.push({ cx: palm.x, cz: palm.z, halfW: 0.24, halfD: 0.24, rotY: 0 });
   }
+
+  // 10i2. Palmetto Estates shade trees, mailboxes & cul-de-sac island (solid trunks/posts).
+  for (const tree of TOWN_TREES) {
+    propObbs.push({ cx: tree.x, cz: tree.z, halfW: 0.3, halfD: 0.3, rotY: 0 });
+  }
+  for (const lot of ESTATE_LOTS) {
+    const mb = estateMailboxPos(lot);
+    propObbs.push({ cx: mb.x, cz: mb.z, halfW: 0.55, halfD: 0.35, rotY: 0 });
+  }
+  propObbs.push({ cx: TOWN.culDeSac.x, cz: TOWN.culDeSac.bulbZ, halfW: 2.2, halfD: 2.2, rotY: 0 }); // bulb island curb
 
   // 10j. Streetlight Poles (tight 0.32m pole colliders!)
   for (const sl of streetLights) {
