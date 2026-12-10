@@ -2718,14 +2718,14 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       }
       return m;
     };
-    const lawnPbr = createParkGrassPbr(7, 5);
+    const lawnPbr = createParkGrassPbr(14, 10);
     const lawnMat = new THREE.MeshStandardMaterial({
       map: lawnPbr.map,
       normalMap: lawnPbr.normalMap,
       roughnessMap: lawnPbr.roughnessMap,
       roughness: 1.0,
     });
-    const greenPbr = createParkGrassPbr(46, 16);
+    const greenPbr = createParkGrassPbr(130, 44);
     const greenMat = new THREE.MeshStandardMaterial({
       map: greenPbr.map,
       normalMap: greenPbr.normalMap,
@@ -2737,6 +2737,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     concretePbr.normalMap.repeat.set(6, 6);
     concretePbr.roughnessMap.repeat.set(6, 6);
     const concreteMat = new THREE.MeshStandardMaterial({
+      color: 0xbdbdb8,
       map: concretePbr.map,
       normalMap: concretePbr.normalMap,
       normalScale: new THREE.Vector2(0.7, 0.7),
@@ -2762,6 +2763,19 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     ): void => {
       const g = new THREE.BoxGeometry(w, h, d);
       if (ry !== 0) g.rotateY(ry);
+      g.translate(x, y, z);
+      list.push(g);
+    };
+    // Box with UVs scaled to world metres so long strips (sidewalks, driveways) keep a sane texel size.
+    const boxUvInto = (
+      list: THREE.BufferGeometry[],
+      w: number, h: number, d: number,
+      x: number, y: number, z: number,
+      tile = 3,
+    ): void => {
+      const g = new THREE.BoxGeometry(w, h, d);
+      const uv = g.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * w) / tile, (uv.getY(i) * d) / tile);
       g.translate(x, y, z);
       list.push(g);
     };
@@ -2841,7 +2855,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           }
         }
       }
-      addMergedGroup(civic, concreteGeos, std(0xb9bcc0, 0.9, 0.02), true, true);
+      addMergedGroup(civic, concreteGeos, stuccoMat(0xb9bcc0), true, true);
       addMergedGroup(civic, capGeos, std(0x8f959c, 0.85, 0.05), true, true);
       addMergedGroup(civic, grassGeos, std(0x63934a, 1.0, 0), false, true);
     }
@@ -3049,10 +3063,10 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         const streetEdgeLocalZ = Math.abs(lot.streetZ - lot.z) - 6;
         const garFrontZ = gar.z + gar.d / 2;
         const driveLen = Math.max(6, streetEdgeLocalZ - garFrontZ);
-        boxInto(driveGeos, 7.5, 0.14, driveLen, gar.x, 0.07, garFrontZ + driveLen / 2);
+        boxUvInto(driveGeos, 7.5, 0.14, driveLen, gar.x, 0.07, garFrontZ + driveLen / 2);
         const walkFrontZ = main.z + main.d / 2 + 4.4;
         const walkLen = Math.max(3, streetEdgeLocalZ - walkFrontZ);
-        boxInto(driveGeos, 2.6, 0.14, walkLen, main.x, 0.07, walkFrontZ + walkLen / 2);
+        boxUvInto(driveGeos, 2.6, 0.14, walkLen, main.x, 0.07, walkFrontZ + walkLen / 2);
         addMergedGroup(g, driveGeos, driveMat, false, true);
         const hedgeGeos: THREE.BufferGeometry[] = [];
         // Front hedge in segments with gaps at the walkway + driveway (colliders mirror this).
@@ -3085,7 +3099,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     {
       const walkGeos: THREE.BufferGeometry[] = [];
       const walkStrip = (cx: number, cz: number, w: number, d: number): void => {
-        boxInto(walkGeos, w, 0.12, d, cx, 0.06, cz);
+        boxUvInto(walkGeos, w, 0.12, d, cx, 0.06, cz);
       };
       for (const sz of TOWN.estateStreetsZ) {
         walkStrip(-200, sz - 7.2, 600, 2.4);
@@ -3174,9 +3188,13 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     {
       const TR = TOWN.trailerRect;
       // Gravel park ground
+      const gravelMat = stuccoMat(0xb3a284);
+      if (gravelMat.map) gravelMat.map.repeat.set(90, 20);
+      if (gravelMat.normalMap) gravelMat.normalMap.repeat.set(90, 20);
+      if (gravelMat.roughnessMap) gravelMat.roughnessMap.repeat.set(90, 20);
       const gravel = new THREE.Mesh(
         new THREE.BoxGeometry(TR.maxX - TR.minX + 4, 0.08, TR.maxZ - TR.minZ + 4),
-        stuccoMat(0xb3a284),
+        gravelMat,
       );
       gravel.position.set((TR.minX + TR.maxX) / 2, -0.05, (TR.minZ + TR.maxZ) / 2);
       gravel.receiveShadow = true;

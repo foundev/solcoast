@@ -226,6 +226,21 @@ const SHOTS = [
     view: [-330, 10, -940, -395, 1.5, -1005, 15.5],
   },
   {
+    name: '37_palmetto_street.png',
+    label: 'Palmetto Estates Street — Mansion Fronts, Driveways to the Street, Hedges, Sidewalks & Mailboxes',
+    view: [-468, 6, -1186, -490, 3, -1134, 15.5],
+  },
+  {
+    name: '38_palmetto_culdesac_pond.png',
+    label: 'Palmetto Estates Green Belt — Cul-de-Sac Bulb & Island, Retention Pond, Rear Row',
+    view: [-240, 45, -1175, -240, 0, -1300, 15],
+  },
+  {
+    name: '39_sunset_village_fence.png',
+    label: 'Sunset Village West Fence — Chain-Link Mesh, Utility Poles & Trailer Rows',
+    view: [-550, 5, -984, -498, 1.5, -992, 15.5],
+  },
+  {
     name: '27_tsa_queue_phone_gap.png',
     label: 'CLOSE-UP 2F TSA Serpentine Queue — Real Stop-and-Go Line, Phone-Distracted Travelers w/ Glowing Phones, Stroller & Kids!',
     view: [-787.2, 7.3, -472.5, -791.2, 6.1, -464.0, 15.8],
