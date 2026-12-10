@@ -26,6 +26,7 @@ import {
   PRECINCT_YARD,
   precinctEgressWaypoints,
 } from '../world/cityData';
+import { applyHealthDamage, computeVehicleCollisionDamage } from '../core/health';
 import { createContactShadowTexture } from '../world/textures';
 import type { DistrictId, TrafficNode } from '../world/types';
 
@@ -174,6 +175,7 @@ export interface PursuitUpdateEvent {
     | 'lost-sight'
     | 'spotted'
     | 'units-arrived'
+    | 'pulled-out'
     | 'helicopter-deployed';
   heatLevel: number;
   message?: string;
@@ -720,6 +722,12 @@ export class PursuitManager {
   private indoorStakeoutTimer = 0;
   private wasInInterior = false;
   private postReleaseGraceSec = 0;
+  /** Seconds a deployed officer has been standing at the driver's window of the stopped suspect car */
+  private carPullOutTimer = 0;
+  /** Whether the pull-out already fired for this stop (re-arms once the player is driving fast again) */
+  private pulledOutThisStop = false;
+  /** Cooldown between cruiser-impact disable-damage applications (one solid hit, not per touching frame) */
+  private disableDamageCooldown = 0;
 
   constructor() {
     for (let i = 0; i < MAX_PURSUIT_CRUISERS; i++) {
@@ -1090,6 +1098,8 @@ export class PursuitManager {
     this.dispatchEtaSec = 0;
     this.dispatchTotalSec = 0;
     this.dispatchDistrictName = '';
+    this.carPullOutTimer = 0;
+    this.pulledOutThisStop = false;
 
     if (clamped === 0) {
       this.phase = 'clear';
@@ -1420,7 +1430,19 @@ export class PursuitManager {
    * cruisers without nose clipping or side ghosting! Returns impact magnitude (> 0 if hit).
    */
   public resolveVehicleCruiserCollision(
-    vehicle: { x: number; z: number; vx: number; vz: number; speed: number; yaw?: number },
+    vehicle: {
+      x: number;
+      z: number;
+      vx: number;
+      vz: number;
+      speed: number;
+      yaw?: number;
+      yawRate?: number;
+      hp?: number;
+      maxHp?: number;
+      mass?: number;
+      wrecked?: boolean;
+    },
     isParked = false,
   ): { hit: boolean; impactSpeed: number; cruiser: PursuitCruiser | null } {
     const axleOffV = vehicle.yaw !== undefined ? 1.25 : 0;
@@ -1449,6 +1471,8 @@ export class PursuitManager {
         let maxOverlap = 0;
         let hitNx = 0;
         let hitNz = 0;
+        let hitPx = 0;
+        let hitPz = 0;
 
         const vStops = axleOffV > 0 ? [-axleOffV, axleOffV] : [0];
         for (let vi = 0; vi < vStops.length; vi++) {
@@ -1467,6 +1491,8 @@ export class PursuitManager {
               maxOverlap = overlap;
               hitNx = dx / d;
               hitNz = dz / d;
+              hitPx = vxPt;
+              hitPz = vzPt;
             }
           }
         }
@@ -1488,6 +1514,36 @@ export class PursuitManager {
             vehicle.vx += hitNx * closing * 0.55;
             vehicle.vz += hitNz * closing * 0.55;
             vehicle.speed *= 0.82;
+            // SCPD disable tactics: cruiser impacts physically damage the suspect
+            // vehicle (PIT spins it via a yaw impulse at the contact lever arm, hard
+            // hits chew hull HP until the engine dies and the car is wrecked).
+            const disableHitReady = this.disableDamageCooldown <= 0;
+            if (
+              vehicle.hp !== undefined &&
+              vehicle.maxHp !== undefined &&
+              !vehicle.wrecked &&
+              disableHitReady
+            ) {
+              const disableDmg = computeVehicleCollisionDamage(closing, vehicle.mass ?? 1550) * 2.1;
+              if (disableDmg > 0) {
+                const holder = vehicle as { hp: number; maxHp: number };
+                const { justZeroed } = applyHealthDamage(holder, disableDmg);
+                if (justZeroed) vehicle.wrecked = true;
+                if (disableDmg > 14) vehicle.speed *= 0.9;
+                this.disableDamageCooldown = 0.35;
+              }
+            }
+            if (vehicle.yawRate !== undefined && closing > 3.5 && disableHitReady) {
+              const rx = hitPx - vehicle.x;
+              const rz = hitPz - vehicle.z;
+              const impX = hitNx * closing * 240;
+              const impZ = hitNz * closing * 240;
+              vehicle.yawRate = clamp(
+                vehicle.yawRate + (rx * impZ - rz * impX) / 2400,
+                -2.4,
+                2.4,
+              );
+            }
           }
           c.speed *= 0.45;
           if (closing > bestImpact) {
@@ -1638,8 +1694,9 @@ export class PursuitManager {
     targetX: number,
     targetZ: number,
     colliders: readonly AABB[],
+    maxDeploySpeed = 2.2,
   ): void {
-    if (c.officerDeployed || Math.abs(c.speed) > 2.2) return;
+    if (c.officerDeployed || Math.abs(c.speed) > maxDeploySpeed) return;
     const slot = this.officers.find((o) => o.role === 'pursuit' && !o.active);
     if (!slot) return;
 
@@ -1690,6 +1747,10 @@ export class PursuitManager {
     slot.yaw = yawFromDir(chosenSideX, chosenSideZ);
     slot.speed = 1.6;
     slot.actualSpeed = 1.6;
+    // Rolling deploy (alongside a fleeing suspect on foot): inherit cruiser pace so
+    // the officer exits already moving with the car instead of dropping from the sky.
+    slot.vx = c.vx;
+    slot.vz = c.vz;
     slot.doorExitTimer = 0.42;
     slot.doorExitDirX = chosenSideX;
     slot.doorExitDirZ = chosenSideZ;
@@ -1988,17 +2049,28 @@ export class PursuitManager {
           nearestChasingDist = dPlayer;
           nearestChasingRef = { x: c.x, z: c.z, dist: dPlayer };
         }
-        const desiredSpeed = dPlayer > 22 ? Math.min(28, c.maxSpeed) : dPlayer > 9 ? 16 : 5;
-        this.driveCruiserToward(
-          c,
-          dt,
-          this.lastKnownX,
-          this.lastKnownZ,
-          desiredSpeed,
-          nodes,
-          colliders,
-          c.hasVisual,
-        );
+        if (!playerInVehicle) {
+          // Suspect is on foot: roll up to a standoff point short of the suspect
+          // and brake — never drive straight through the person (driveCruiserToward
+          // road routing still handles getting around buildings to reach it).
+          const invD = 1 / Math.max(dPlayer, 0.001);
+          const stopX = dPlayer > 11.5 ? playerX + (c.x - playerX) * invD * 11.5 : c.x;
+          const stopZ = dPlayer > 11.5 ? playerZ + (c.z - playerZ) * invD * 11.5 : c.z;
+          const desiredSpeed = dPlayer > 30 ? 20 : dPlayer > 17 ? 9 : dPlayer > 12.5 ? 3 : 0;
+          this.driveCruiserToward(c, dt, stopX, stopZ, desiredSpeed, nodes, colliders, c.hasVisual);
+        } else {
+          const desiredSpeed = dPlayer > 22 ? Math.min(28, c.maxSpeed) : dPlayer > 9 ? 16 : 5;
+          this.driveCruiserToward(
+            c,
+            dt,
+            this.lastKnownX,
+            this.lastKnownZ,
+            desiredSpeed,
+            nodes,
+            colliders,
+            c.hasVisual,
+          );
+        }
       } else {
         const wp = route[c.patrolWpIndex % route.length];
         if (distXZ(c.x, c.z, wp.x, wp.z) < 8.5) {
@@ -2213,6 +2285,15 @@ export class PursuitManager {
           nearestOfficerDist = Math.min(nearestOfficerDist, dPlayer);
           targetX = off.hasVisual ? playerX : this.lastKnownX;
           targetZ = off.hasVisual ? playerZ : this.lastKnownZ;
+          // Suspect seated in a car: run to the driver's window on the officer's
+          // side and stop at the glass (the pull-out sequence in update() follows).
+          if (playerInVehicle && off.hasVisual) {
+            const dxW = off.x - playerX;
+            const dzW = off.z - playerZ;
+            const dW = Math.max(0.001, Math.hypot(dxW, dzW));
+            targetX = playerX + (dxW / dW) * 1.85;
+            targetZ = playerZ + (dzW / dW) * 1.85;
+          }
           const dGoal = distXZ(off.x, off.z, targetX, targetZ);
           // Realistic duty-gear pursuit jog/sprint (5.45..6.45 m/s) — player sprint (12.2 m/s) outruns cleanly!
           desiredSpeed = dGoal > 2.0 ? 5.2 + this.heatLevel * 0.25 : 0;
@@ -2324,6 +2405,9 @@ export class PursuitManager {
     if (this.civilianCollisionDecay > 0) {
       this.civilianCollisionDecay -= dt;
       if (this.civilianCollisionDecay <= 0) this.civilianCollisionsCount = 0;
+    }
+    if (this.disableDamageCooldown > 0) {
+      this.disableDamageCooldown = Math.max(0, this.disableDamageCooldown - dt);
     }
     if (this.postReleaseGraceSec > 0) {
       this.postReleaseGraceSec = Math.max(0, this.postReleaseGraceSec - dt);
@@ -2567,26 +2651,76 @@ export class PursuitManager {
           desiredBaseSpeed = 14.5;
         }
       } else if (this.phase === 'chase' || c.hasVisual) {
-        const leadSec = c.hasVisual && inVehicle && distToPlayer > 18 && distToPlayer < 72 ? 0.5 : 0;
-        navX = (c.hasVisual ? playerX : this.lastKnownX) + playerVx * leadSec;
-        navZ = (c.hasVisual ? playerZ : this.lastKnownZ) + playerVz * leadSec;
-        directLosOk = c.hasVisual;
+        if (!inVehicle) {
+          // On foot: CONTAIN, never charge. Each cruiser takes a standoff slot on the
+          // ring around the suspect on ITS OWN side (never crossing through the runner
+          // to reach the far side) and brakes to a stop there; the deployed officer
+          // does the snatching on foot. Driving straight at a runner just rams them.
+          const baseAng = Math.atan2(c.z - playerZ, c.x - playerX);
+          const standAng = baseAng + (i - 1) * 0.6;
+          const standDist = 11.5;
+          navX = playerX + Math.cos(standAng) * standDist;
+          navZ = playerZ + Math.sin(standAng) * standDist;
+          directLosOk = distToPlayer < 40;
+          desiredBaseSpeed =
+            distToPlayer > 30
+              ? c.maxSpeed * 0.75
+              : distToPlayer > 17
+                ? 9
+                : distToPlayer > 12.5
+                  ? 3
+                  : 0;
+          // Deploy from a slow roll alongside the runner (matched pace), not only at a dead stop.
+          if (c.hasVisual && distToPlayer < 17 && Math.abs(c.speed) <= 7.5) {
+            this.deployOfficerFromCruiser(c, playerX, playerZ, colliders, 7.5);
+          }
+        } else {
+          const leadSec = c.hasVisual && distToPlayer > 18 && distToPlayer < 72 ? 0.5 : 0;
+          navX = (c.hasVisual ? playerX : this.lastKnownX) + playerVx * leadSec;
+          navZ = (c.hasVisual ? playerZ : this.lastKnownZ) + playerVz * leadSec;
+          directLosOk = c.hasVisual;
 
-        const stopForFootArrest =
-          c.hasVisual && (!inVehicle || playerSpeedMps < 2.6) && distToPlayer < 13.5;
+          // PIT attempt: when alongside/behind a moving suspect car, aim the push
+          // bumper at the rear quarter panel on the cruiser's side so the impact
+          // spins the suspect car instead of just rear-ending it (damage + yaw
+          // impulse in resolveVehicleCruiserCollision do the disabling).
+          const pSpeed = Math.hypot(playerVx, playerVz);
+          let pitAim = false;
+          if (c.hasVisual && pSpeed > 7 && distToPlayer >= 6.5 && distToPlayer <= 36) {
+            const fdx = playerVx / pSpeed;
+            const fdz = playerVz / pSpeed;
+            const rdx = -fdz;
+            const rdz = fdx;
+            const side = (c.x - playerX) * rdx + (c.z - playerZ) * rdz >= 0 ? 1 : -1;
+            navX = playerX - fdx * 3.3 + rdx * side * 1.75 + playerVx * 0.32;
+            navZ = playerZ - fdz * 3.3 + rdz * side * 1.75 + playerVz * 0.32;
+            directLosOk = true;
+            pitAim = true;
+          }
 
-        desiredBaseSpeed =
-          stopForFootArrest && distToPlayer < 9.5
-            ? 0
-            : distToPlayer > 48
-              ? c.maxSpeed
-              : distToPlayer > 16
-                ? c.maxSpeed * 0.82
-                : c.maxSpeed * 0.52;
+          const stopForFootArrest =
+            c.hasVisual && playerSpeedMps < 2.6 && distToPlayer < 13.5;
 
-        // Deploy a foot officer ONLY once the cruiser has actually come to a stop on flat ground!
-        if (stopForFootArrest && distToPlayer < 14 && Math.abs(c.speed) <= 2.2) {
-          this.deployOfficerFromCruiser(c, playerX, playerZ, colliders);
+          desiredBaseSpeed =
+            stopForFootArrest && distToPlayer < 9.5
+              ? 0
+              : distToPlayer > 48
+                ? c.maxSpeed
+                : distToPlayer > 16
+                  ? c.maxSpeed * 0.82
+                  : c.maxSpeed * 0.52;
+          if (pitAim) {
+            // Overtake gently onto the rear quarter — enough closing pace to spin, not a full-speed ram.
+            desiredBaseSpeed = Math.min(c.maxSpeed, pSpeed + 6.5);
+          } else if (distToPlayer < 9 && playerSpeedMps > 7) {
+            // Right on the bumper of a moving car: match pace instead of repeated full-speed rear-enders.
+            desiredBaseSpeed = Math.min(desiredBaseSpeed, playerSpeedMps + 2);
+          }
+
+          // Deploy a foot officer ONLY once the cruiser has actually come to a stop on flat ground!
+          if (stopForFootArrest && distToPlayer < 14 && Math.abs(c.speed) <= 2.2) {
+            this.deployOfficerFromCruiser(c, playerX, playerZ, colliders);
+          }
         }
       } else {
         c.searchHoldTimer -= dt;
@@ -2732,6 +2866,34 @@ export class PursuitManager {
         }
       }
     }
+
+    // ─── PULL-OUT ("DRIVER OUT OF THE CAR!") ──────────────────────────────────
+    // An officer standing at the driver's window of a stopped suspect car physically
+    // pulls the driver out onto the street; the on-foot arrest then takes over.
+    // (main ejects the player from the vehicle on this event.)
+    if (
+      !inInterior &&
+      inVehicle &&
+      this.heatLevel > 0 &&
+      playerSpeedMps < 2.4 &&
+      officerRes.nearestLosOfficerDist < 4.2
+    ) {
+      if (!this.pulledOutThisStop) {
+        this.carPullOutTimer += dt;
+        if (this.carPullOutTimer >= 1.15) {
+          this.carPullOutTimer = 0;
+          this.pulledOutThisStop = true;
+          return {
+            type: 'pulled-out',
+            heatLevel: this.heatLevel,
+            message: 'SCPD officer pulled you out of your car!',
+          };
+        }
+      }
+    } else {
+      this.carPullOutTimer = Math.max(0, this.carPullOutTimer - dt * 2);
+    }
+    if (playerSpeedMps > 3.5) this.pulledOutThisStop = false;
 
     // ─── ARREST ("DETAINED") LOGIC (REQUIRES DIRECT LINE-OF-SIGHT!) ────────────
     const pinnedOnFoot =

@@ -1258,6 +1258,7 @@ async function bootstrap(): Promise<void> {
   hud.btnBustedContinue?.addEventListener('click', dismissBustedSlip);
 
   let wasBeingArrested = false;
+  let wasActiveVehicleWrecked = false;
   let officerShoutToggle = false;
 
   const reportLawOffense = (kind: LawOffenseKind) => {
@@ -2870,9 +2871,22 @@ async function bootstrap(): Promise<void> {
     }
 
     let activeVehicle = getActiveVehicle();
+    if (activeVehicle?.wrecked && !wasActiveVehicleWrecked) {
+      hud.showToast('Your vehicle is disabled! SCPD is moving in — get out or get pulled out!', 'warn');
+      sound.playImpact('car', 0.8);
+    }
+    wasActiveVehicleWrecked = Boolean(activeVehicle?.wrecked);
     if (activeVehicle && activeVehicle.wrecked) {
-      player.vehicleId = null;
-      activeVehicle = null;
+      // Disabled car: the driver stays seated while police close in so the officer
+      // can pull them out at the window (pursuit 'pulled-out'). Only auto-eject once
+      // rolled to a stop when no police are handling the stop nearby.
+      const rolledToStop = Math.abs(activeVehicle.speed) < 1.2;
+      const policeHandling = pursuit.heatLevel > 0 && pursuit.nearestPoliceDist < 30;
+      if (rolledToStop && !policeHandling) {
+        player.vehicleId = null;
+        activeVehicle = null;
+        wasActiveVehicleWrecked = false;
+      }
     }
 
     if (activeVehicle) {
@@ -3067,7 +3081,7 @@ async function bootstrap(): Promise<void> {
       const activeTag = missions.active?.def.id === nearbyOutdoorGiver.id ? ' [In Progress]' : '';
       promptText = `Talk to ${nearbyOutdoorGiver.giver.name} (${nearbyOutdoorGiver.giver.role}) — ${nearbyOutdoorGiver.title}${doneTag}${activeTag}`;
     } else if (nearbyResprayBay) {
-      promptText = `${nearbyResprayBay.name} — Respray & Clear Heat ($${nearbyResprayBay.cost})`;
+      promptText = `${nearbyResprayBay.name} — Respray, Repair & Clear Heat ($${nearbyResprayBay.cost})`;
     } else if (nearbyStation) {
       if (nearbyStation.kind === 'tools') {
         const next = nextLockpickTier(lockpickTier);
@@ -3152,6 +3166,10 @@ async function bootstrap(): Promise<void> {
         const ev = worldActivities.interactResprayBay(nearbyResprayBay, cash);
         if (ev.costCash) {
           cash -= ev.costCash;
+          // Full body-shop repair: police PIT/ram damage (and limp mode) healed here
+          healHealth(activeVehicle, activeVehicle.maxHp);
+          activeVehicle.wrecked = false;
+          wasActiveVehicleWrecked = false;
           if (ev.cyclePaint) {
             activeVehicle.paintIndex = (activeVehicle.paintIndex + 1) % PAINT_FINISHES.length;
             vehicleMeshes.get(activeVehicle.id)?.applyPaint(activeVehicle.paintIndex);
@@ -3886,7 +3904,13 @@ async function bootstrap(): Promise<void> {
       if (cruiserHit.hit && cruiserHit.impactSpeed > 3.2) {
         sound.playImpact('car', clamp(cruiserHit.impactSpeed / 16, 0.28, 1.0));
         cameraCtrl.addImpactShake(clamp(cruiserHit.impactSpeed * 0.022, 0.1, 0.42));
-        reportLawOffense('ram-cruiser');
+        // Only charge "ramming a cruiser" when the PLAYER drove into the cruiser
+        // faster than it was moving — a police PIT/disable hit is their tactic, not
+        // the suspect's offense.
+        const cruiserSpeed = Math.abs(cruiserHit.cruiser?.speed ?? 0);
+        if (Math.abs(activeVehicle.speed) > cruiserSpeed + 4) {
+          reportLawOffense('ram-cruiser');
+        }
       }
       if (activeVehicle.lastCollisionImpact > 11.5) {
         const reckless = pursuit.noteCivilianTrafficCrash(
@@ -4040,6 +4064,31 @@ async function bootstrap(): Promise<void> {
         sound.playPoliceDispatch();
         sound.playPoliceVoice('dispatch_units_arrived');
         hud.showToast(pursuitEvent.message, 'warn');
+      } else if (pursuitEvent.type === 'pulled-out') {
+        // Officer at the window hauled the driver out: eject onto the street beside
+        // the car (safe side), then the on-foot arrest takes over from here.
+        if (activeVehicle) {
+          const exitPos = computeSafeExitPosition(activeVehicle, blueprint.colliders);
+          const carYaw = activeVehicle.yaw;
+          activeVehicle.vx *= 0.15;
+          activeVehicle.vz *= 0.15;
+          activeVehicle.speed *= 0.15;
+          player.vehicleId = null;
+          player.x = exitPos.x;
+          player.z = exitPos.z;
+          player.y = exitPos.y;
+          player.yaw = carYaw;
+          player.vx = 0;
+          player.vy = 0;
+          player.vz = 0;
+          player.speed = 0;
+          player.ragdollMode = 'normal';
+          player.ragdollTimer = 0;
+          activeVehicle = null;
+          wasActiveVehicleWrecked = false;
+        }
+        sound.playDoorLatch('car');
+        hud.showToast(pursuitEvent.message ?? 'An officer pulled you out of your car!', 'warn');
       } else if ((pursuitEvent.type === 'evaded' || pursuitEvent.type === 'heat-dropped') && pursuitEvent.message) {
         sound.playChime('complete');
         sound.playPoliceVoice('dispatch_escaped', true);

@@ -496,4 +496,121 @@ describe('Sol Coast Metro Police — Realistic LOS, Escape & Hospital Clearance'
     expect(pursuit.helicopter.y).toBeGreaterThan(startY);
     expect(pursuit.helicopter.active).toBe(true);
   });
+
+  it('damages and disables the suspect car on cruiser impacts, spinning it on a rear-quarter hit', () => {
+    const makeScenario = (hp: number) => {
+      const pursuit = new PursuitManager();
+      const car = {
+        x: 0,
+        z: 0,
+        vx: 0,
+        vz: -16,
+        speed: 16,
+        yaw: 0,
+        yawRate: 0,
+        hp,
+        maxHp: 60,
+        mass: 1550,
+        wrecked: false,
+      };
+      const c = pursuit.cruisers[0];
+      for (const other of pursuit.cruisers) other.active = false;
+      c.active = true;
+      // Cruiser closing on the car's rear-right quarter (PIT geometry:
+      // contact stops are axle centers, so sit the cruiser half a lane right
+      // of the rear axle for a glancing, spin-inducing hit)
+      c.x = 0.55;
+      c.z = 3.4;
+      c.yaw = 0;
+      c.vx = 0;
+      c.vz = -23;
+      c.speed = 23;
+      return { pursuit, car };
+    };
+
+    const first = makeScenario(60);
+    const hit = first.pursuit.resolveVehicleCruiserCollision(first.car);
+    expect(hit.hit).toBe(true);
+    expect(first.car.hp).toBeLessThan(60);
+    expect(first.car.wrecked).toBe(false);
+    expect(Math.abs(first.car.yawRate)).toBeGreaterThan(0.15);
+
+    // A low-HP car is disabled outright by one solid cruiser hit.
+    const second = makeScenario(8);
+    second.pursuit.resolveVehicleCruiserCollision(second.car);
+    expect(second.car.hp).toBe(0);
+    expect(second.car.wrecked).toBe(true);
+  });
+
+  it('contains a fleeing suspect on foot without any cruiser ramming through them', () => {
+    const bp = createCityBlueprint();
+    const pursuit = new PursuitManager();
+    pursuit.setHeat(2, bp.trafficNodes, 140, 20);
+
+    // Player sprints east on foot at 6 m/s for 30 simulated seconds.
+    let px = 140;
+    const pz = 20;
+    let minCruiserDist = Infinity;
+    for (let i = 0; i < 300; i++) {
+      px += 6 * 0.1;
+      const ev = pursuit.update(0.1, px, pz, bp.trafficNodes, bp.colliders, false, {
+        inVehicle: false,
+        playerSpeedMps: 6,
+        playerVx: 6,
+        playerVz: 0,
+      });
+      for (const c of pursuit.cruisers) {
+        if (c.active) {
+          minCruiserDist = Math.min(minCruiserDist, Math.hypot(c.x - px, c.z - pz));
+        }
+      }
+      if (ev?.type === 'busted') break;
+    }
+    // Cruisers hold a standoff ring — hull contact would be ~3 m, so anything
+    // under 7.5 m means a cruiser charged straight at the runner.
+    expect(minCruiserDist).toBeGreaterThan(7.5);
+  });
+
+  it('pulls the driver out of a stopped car at the window, then arrests on foot', () => {
+    const bp = createCityBlueprint();
+    const pursuit = new PursuitManager();
+    pursuit.setHeat(1, bp.trafficNodes, 140, 20);
+
+    const off = pursuit.officers.find((o) => o.role === 'pursuit')!;
+    off.active = true;
+    off.downedTimer = 0;
+    off.x = 142;
+    off.z = 20;
+    off.yaw = -Math.PI * 0.5; // facing the player car at (140, 20)
+
+    let pulledOut = false;
+    for (let i = 0; i < 60; i++) {
+      const ev = pursuit.update(0.1, 140, 20, bp.trafficNodes, bp.colliders, false, {
+        inVehicle: true,
+        playerSpeedMps: 0,
+      });
+      if (ev?.type === 'pulled-out') {
+        pulledOut = true;
+        break;
+      }
+    }
+    expect(pulledOut).toBe(true);
+
+    // Simulate main ejecting the driver beside the car; the officer finishes the arrest on foot.
+    off.x = 142.2;
+    off.z = 20;
+    off.yaw = -Math.PI * 0.5;
+    let busted = false;
+    for (let i = 0; i < 80; i++) {
+      const ev = pursuit.update(0.1, 141.5, 20, bp.trafficNodes, bp.colliders, false, {
+        inVehicle: false,
+        playerSpeedMps: 0,
+      });
+      if (ev?.type === 'busted') {
+        busted = true;
+        break;
+      }
+    }
+    expect(busted).toBe(true);
+  });
 });

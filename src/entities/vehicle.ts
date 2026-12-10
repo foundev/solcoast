@@ -602,7 +602,12 @@ export function stepVehiclePhysics(
           torqueCurve = 1.12 - topRatio * 0.7;
         }
         const shiftCut = v.shiftTimer > 0 && v.config.numGears > 1 ? 0.38 : 1.0;
-        const delta = input.throttle * v.config.accel * Math.max(0.24, torqueCurve) * shiftCut * safeDt;
+        // Police-disable limp mode: a battered hull loses drive power and top end
+        // well before it finally dies at 0 HP, so cruisers can run a suspect down.
+        const hpRatio = v.maxHp > 0 ? clamp(v.hp / v.maxHp, 0, 1) : 1;
+        const hpPowerScale = hpRatio >= 0.6 ? 1 : 0.42 + 0.58 * (hpRatio / 0.6);
+        const delta =
+          input.throttle * v.config.accel * Math.max(0.24, torqueCurve) * shiftCut * hpPowerScale * safeDt;
         forwardSpeed += delta;
         accelForce = delta / safeDt;
       }
@@ -624,7 +629,11 @@ export function stepVehiclePhysics(
       if (Math.abs(forwardSpeed) < 0.06) forwardSpeed = 0;
     }
 
-    forwardSpeed = clamp(forwardSpeed, -17, v.config.maxSpeed);
+    const limpTopSpeed =
+      v.maxHp > 0 && v.hp / v.maxHp < 0.6
+        ? v.config.maxSpeed * (0.55 + 0.45 * clamp(v.hp / v.maxHp / 0.6, 0, 1))
+        : v.config.maxSpeed;
+    forwardSpeed = clamp(forwardSpeed, -17, limpTopSpeed);
     // Bicycles never reverse-pedal: negative throttle is brake-only.
     if (isBike && forwardSpeed < 0) forwardSpeed = 0;
 
