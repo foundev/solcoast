@@ -3036,22 +3036,34 @@ async function bootstrap(): Promise<void> {
         if (lootDist <= distXZ(player.x, player.z, panelW.x, panelW.z)) nearbyAlarmPanelLot = -1;
       }
     }
-    // A locked bike within arm's reach outranks entrance/station prompts
-    // (racks sit beside shopfronts whose prompts otherwise shadow stealing).
-    const lockedBikeNear =
-      !activeVehicle && nearbyCar && nearbyCar.vehicle.locked && nearbyCar.dist <= 3.2 ? nearbyCar : null;
+    // Nearest LOCKED bike found directly (not via nearbyCar): a parked car
+    // or cruiser nearer than the bike must not shadow stealing, and at arm's
+    // reach the bike outranks every other prompt (racks sit beside
+    // shopfronts, officers and mission givers).
+    let lockedBikeNear: { vehicle: (typeof vehicles)[number]; dist: number } | null = null;
+    if (!activeVehicle && player.koTimer <= 0) {
+      let bestD = 4.2;
+      for (const v of vehicles) {
+        if (!v.locked || v.style !== 'bicycle') continue;
+        const d = distXZ(player.x, player.z, v.x, v.z);
+        if (d <= bestD) {
+          bestD = d;
+          lockedBikeNear = { vehicle: v, dist: d };
+        }
+      }
+    }
 
     let promptText: string | null = null;
     if (bikeTheft && theftBike) {
       promptText = `Picking lock on ${theftBike.name}… ${Math.round(theftProgress01(bikeTheft) * 100)}% — stay close`;
+    } else if (lockedBikeNear) {
+      promptText = `Steal ${lockedBikeNear.vehicle.name} (locked) — pick lock (${stealDurationSec(lockpickTier)}s)`;
     } else if (outdoorMissionPrompt) {
       promptText = outdoorMissionPrompt;
     } else if (nearbyOutdoorGiver) {
       const doneTag = missions.completedIds.has(nearbyOutdoorGiver.id) ? ' (Replay)' : '';
       const activeTag = missions.active?.def.id === nearbyOutdoorGiver.id ? ' [In Progress]' : '';
       promptText = `Talk to ${nearbyOutdoorGiver.giver.name} (${nearbyOutdoorGiver.giver.role}) — ${nearbyOutdoorGiver.title}${doneTag}${activeTag}`;
-    } else if (lockedBikeNear) {
-      promptText = `Steal ${lockedBikeNear.vehicle.name} (locked) — pick lock (${stealDurationSec(lockpickTier)}s)`;
     } else if (nearbyResprayBay) {
       promptText = `${nearbyResprayBay.name} — Respray & Clear Heat ($${nearbyResprayBay.cost})`;
     } else if (nearbyStation) {
@@ -3117,7 +3129,10 @@ async function bootstrap(): Promise<void> {
     }
 
     if (snap.interactPressed && !interactConsumed && player.koTimer <= 0) {
-      if (outdoorMissionPrompt) {
+      if (lockedBikeNear && !bikeTheft) {
+        interactConsumed = true;
+        bikeTheft = startTheft(lockedBikeNear.vehicle.id, lockpickTier);
+      } else if (outdoorMissionPrompt) {
         interactConsumed = true;
         const speedMph = activeVehicle ? speedToMph(activeVehicle.speed) : 0;
         const mEv = missions.update(0, player.x, player.z, player.vehicleId, {
@@ -3130,9 +3145,6 @@ async function bootstrap(): Promise<void> {
       } else if (nearbyOutdoorGiver) {
         interactConsumed = true;
         openOutdoorGiverDialogue(nearbyOutdoorGiver);
-      } else if (lockedBikeNear) {
-        interactConsumed = true;
-        bikeTheft = startTheft(lockedBikeNear.vehicle.id, lockpickTier);
       } else if (nearbyResprayBay && activeVehicle) {
         interactConsumed = true;
         const ev = worldActivities.interactResprayBay(nearbyResprayBay, cash);
@@ -4481,6 +4493,41 @@ async function bootstrap(): Promise<void> {
         inspectOverride = null;
         paused = false;
         return { ok: true, bikeName: bike.name, bikeId: bike.id };
+      },
+      // Stage the player beside the locked bike nearest (x,z) in the LIVE
+      // loop and report every vehicle within 7m (prompt-shadowing diagnosis).
+      diagnoseBikeAt(x: number, z: number) {
+        let bike: (typeof vehicles)[number] | null = null;
+        let best = Infinity;
+        for (const v of vehicles) {
+          if (v.style !== 'bicycle' || !v.locked) continue;
+          const d = Math.hypot(v.x - x, v.z - z);
+          if (d < best) {
+            best = d;
+            bike = v;
+          }
+        }
+        if (!bike) return { ok: false };
+        bikeTheft = null;
+        player.vehicleId = null;
+        player.x = bike.x;
+        player.z = bike.z + 1.15;
+        player.y = getGroundHeight(player.x, player.z);
+        player.yaw = 0;
+        if (hudEl) hudEl.style.display = '';
+        inspectOverride = null;
+        paused = false;
+        const near = vehicles
+          .map((v) => ({
+            id: v.id,
+            name: v.name,
+            style: v.style,
+            locked: v.locked,
+            dist: Math.round(Math.hypot(v.x - bike!.x, v.z - bike!.z) * 100) / 100,
+          }))
+          .filter((e) => e.dist <= 7)
+          .sort((a, b) => a.dist - b.dist);
+        return { ok: true, bikeName: bike.name, bikeId: bike.id, bikeX: bike.x, bikeZ: bike.z, near };
       },
     };
     w.__solcoastInspect = inspectApi;
