@@ -112,6 +112,7 @@ import {
   isDeepWater,
   ESTATE_LOTS,
   PORT_TRACTOR_SPOTS,
+  TOWN,
   TRAILER_LOTS,
 } from './world/cityData';
 import {
@@ -3836,7 +3837,7 @@ async function bootstrap(): Promise<void> {
     if (loadingScreen) loadingScreen.style.display = 'none';
     const w = window as unknown as Record<string, unknown>;
     w.__solcoastReady = true;
-    w.__solcoastInspect = {
+    const inspectApi = {
       setView(
         cx: number,
         cy: number,
@@ -3872,7 +3873,55 @@ async function bootstrap(): Promise<void> {
           triangles: renderer.info.render.triangles,
         };
       },
+      // Stage the player pedalling a bicycle so rider animation can be screenshot-audited.
+      setBikeView(kind: string, todHours = 16.6) {
+        const bike =
+          vehicles.find((v) => v.config.modelKind === kind) ?? vehicles.find((v) => v.style === 'bicycle');
+        if (!bike) return inspectApi.setView(0, 10, 40, 0, 1, 0, todHours);
+        bike.x = -320;
+        bike.z = TOWN.boulevardZ;
+        bike.yaw = -Math.PI / 2;
+        bike.vx = 0;
+        bike.vz = 0;
+        bike.yawRate = 0;
+        bike.speed = 0;
+        bike.wrecked = false;
+        bike.steerAngle = 0;
+        bike.crankAngle = 0.6;
+        bike.crankOmega = 0;
+        player.vehicleId = bike.id;
+        player.x = bike.x;
+        player.z = bike.z;
+        const dt = 1 / 60;
+        for (let i = 0; i < 150; i++) {
+          stepVehiclePhysics(
+            bike,
+            { throttle: 0.85, steer: 0.12, handbrake: false },
+            dt,
+            blueprint.colliders,
+            blueprint.propObbs,
+          );
+          const mesh = vehicleMeshes.get(bike.id);
+          mesh?.syncFromState(bike, 0, dt, true, bike.x, bike.z);
+          playerMesh.syncFromState(player, i * dt, dt, bike, mesh?.bodyGroup ?? null, false);
+        }
+        const fx = -Math.sin(bike.yaw);
+        const fz = -Math.cos(bike.yaw);
+        const sx = -fz;
+        const sz = fx;
+        const groundY = bike.y;
+        return inspectApi.setView(
+          bike.x + sx * 3.4 + fx * 1.2,
+          groundY + 1.5,
+          bike.z + sz * 3.4 + fz * 1.2,
+          bike.x,
+          groundY + 0.85,
+          bike.z,
+          todHours,
+        );
+      },
     };
+    w.__solcoastInspect = inspectApi;
   }
 
   // Warm the Rapier3D chunk in idle time ONLY when Rapier3D ragdolls are enabled (saves 4.3 MB WASM on tablets!)

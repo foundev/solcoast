@@ -241,6 +241,18 @@ const SHOTS = [
     view: [-550, 5, -984, -498, 1.5, -992, 15.5],
   },
   {
+    name: '40_bike_cruiser_rider.png',
+    label: 'Bike Rider — Cruiser: Feet on Pedals, Hands on Grips, Torso Over the Bars',
+    view: [0, 1.5, 0, 0, 0.85, 0, 16.6],
+    bikeKind: 'bike_cruiser',
+  },
+  {
+    name: '41_bike_road_rider.png',
+    label: 'Bike Rider — Road Aero: Flat Back, Hands on Drops, Pedalling',
+    view: [0, 1.5, 0, 0, 0.85, 0, 16.6],
+    bikeKind: 'bike_road',
+  },
+  {
     name: '27_tsa_queue_phone_gap.png',
     label: 'CLOSE-UP 2F TSA Serpentine Queue — Real Stop-and-Go Line, Phone-Distracted Travelers w/ Glowing Phones, Stroller & Kids!',
     view: [-787.2, 7.3, -472.5, -791.2, 6.1, -464.0, 15.8],
@@ -299,7 +311,9 @@ try {
   for (const shot of activeShots) {
     const stats = await page.evaluate(
       (s) =>
-        window.__solcoastInspect.setView(
+        s.bikeKind
+          ? window.__solcoastInspect.setBikeView(s.bikeKind, s.view[6])
+          : window.__solcoastInspect.setView(
           s.view[0],
           s.view[1],
           s.view[2],

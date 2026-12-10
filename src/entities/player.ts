@@ -1125,7 +1125,7 @@ export const BIKE_FIT: Partial<Record<CarModelKind, BikeFit>> = {
     grip: { x: 0.27, y: 1.02, z: -0.2 },
     headPoint: { y: 0.94, z: -0.4 },
     headAxis: new THREE.Vector3(0, Math.cos(0.349), Math.sin(0.349)),
-    torsoLean: 0.32,
+    torsoLean: 0.42,
   },
   bike_road: {
     seat: { x: 0, y: 1.01, z: 0.19 },
@@ -1133,7 +1133,7 @@ export const BIKE_FIT: Partial<Record<CarModelKind, BikeFit>> = {
     grip: { x: 0.19, y: 0.94, z: -0.4 },
     headPoint: { y: 0.9, z: -0.42 },
     headAxis: new THREE.Vector3(0, Math.cos(0.279), Math.sin(0.279)),
-    torsoLean: 0.65,
+    torsoLean: 0.85,
   },
   bike_beach: {
     seat: { x: 0, y: 0.97, z: 0.27 },
@@ -1141,7 +1141,7 @@ export const BIKE_FIT: Partial<Record<CarModelKind, BikeFit>> = {
     grip: { x: 0.29, y: 1.08, z: -0.22 },
     headPoint: { y: 1.0, z: -0.36 },
     headAxis: new THREE.Vector3(0, Math.cos(0.419), Math.sin(0.419)),
-    torsoLean: 0.24,
+    torsoLean: 0.36,
   },
 };
 
@@ -1153,6 +1153,7 @@ const _bikeTmpD = new THREE.Vector3();
 const _bikeKnee = new THREE.Vector3();
 const _bikeIkA = new THREE.Vector3();
 const _bikeIkB = new THREE.Vector3();
+const _bikeSeatW = new THREE.Vector3();
 
 /** Two-bone IK: places the mid joint so both segments reach the end target
  * exactly. `pole` is the bend direction (knees forward/out, elbows down/back). */
@@ -1214,21 +1215,23 @@ export function applyCyclingPose(
     hips.position.set(v.bikeStandSide * 0.085 * standT + swayX, -0.06 * standT + swayY, 0.015);
   }
   const rollCounter = -v.rollTilt * 0.3;
-  _bikeEuler.set(-fit.torsoLean * 0.45, Math.sin(v.crankAngle) * 0.05 * pedalAmt, rollCounter);
+  // Torso pitches FORWARD over the bars: in this rig's bind frame +X rotation
+  // leans the chest forward (-Z world), -X reclines it (the car-seat sign).
+  _bikeEuler.set(fit.torsoLean * 0.45, Math.sin(v.crankAngle) * 0.05 * pedalAmt, rollCounter);
   _bikeQ.setFromEuler(_bikeEuler);
   hips.quaternion.multiply(_bikeQ);
   if (spine1) {
-    _bikeEuler.set(-fit.torsoLean * 0.3, 0, rollCounter * 0.4);
+    _bikeEuler.set(fit.torsoLean * 0.3, 0, rollCounter * 0.4);
     _bikeQ.setFromEuler(_bikeEuler);
     spine1.quaternion.multiply(_bikeQ);
   }
   if (spine2) {
-    _bikeEuler.set(-fit.torsoLean * 0.25, 0, rollCounter * 0.3);
+    _bikeEuler.set(fit.torsoLean * 0.25, 0, rollCounter * 0.3);
     _bikeQ.setFromEuler(_bikeEuler);
     spine2.quaternion.multiply(_bikeQ);
   }
   if (head) {
-    _bikeEuler.set(fit.torsoLean * 0.52 - 0.05, -v.steerAngle * 0.4, -v.rollTilt * 0.22);
+    _bikeEuler.set(-fit.torsoLean * 0.52 + 0.05, -v.steerAngle * 0.4, -v.rollTilt * 0.22);
     _bikeQ.setFromEuler(_bikeEuler);
     head.quaternion.multiply(_bikeQ);
   }
@@ -1269,7 +1272,7 @@ export function applyCyclingPose(
     aimBoneInAvatarSpace(_seatRefWorldQ, L.upLeg, L.leg, _seatPos, aimWeight);
     _seatPos.subVectors(_bikeTmpC, _bikeKnee).normalize();
     // Ankle pitch: keep the foot reasonably flat on the pedal through the stroke.
-    const footPitch = clamp(Math.atan2(_seatPos.z, -_seatPos.y) * -0.62, -0.7, 0.7);
+    const footPitch = clamp(Math.atan2(_seatPos.z, -_seatPos.y) * 0.62, -0.7, 0.7);
     aimBoneInAvatarSpace(_seatRefWorldQ, L.leg, L.foot, _seatPos, aimWeight);
     _bikeEuler.set(footPitch, 0, 0);
     _bikeQ.setFromEuler(_bikeEuler);
@@ -1285,16 +1288,19 @@ export function applyCyclingPose(
     { arm: rArm, fore: rFore, hand: rHand, side: 1 },
     { arm: lArm, fore: lFore, hand: lHand, side: -1 },
   ];
-  _bikeEuler.set(-fit.torsoLean, 0, rollCounter);
-  _bikeQ.setFromEuler(_bikeEuler);
+  refObj.getWorldPosition(_bikeSeatW);
   for (const A of arms) {
     if (!A.arm || !A.fore || !A.hand) continue;
     // Grip position rotated about the head-tube axis by the steering angle.
     _bikeTmpC.set(A.side * fit.grip.x, fit.grip.y - fit.seat.y, fit.grip.z - fit.seat.z);
     _bikeTmpD.set(0, headRelY, headRelZ);
     _bikeTmpC.sub(_bikeTmpD).applyAxisAngle(fit.headAxis, -v.steerAngle).add(_bikeTmpD);
-    // Shoulder anchor (rest offset rotated by the torso pitch).
-    _bikeTmpB.set(A.side * 0.166, 0.484, -0.02).applyQuaternion(_bikeQ).add(hips.position);
+    // Shoulder anchor from the REAL shoulder bone (already pitched with the
+    // torso above), expressed relative to the seat in the same frame as the
+    // grip target. A rest-offset guess here misplaced the elbow badly enough
+    // that hands floated ~15cm above the grips.
+    A.arm.getWorldPosition(_bikeTmpB);
+    _bikeTmpB.sub(_bikeSeatW).add(hips.position);
     solveKnee(_bikeTmpB, _bikeTmpC, 0.285, 0.252, { x: A.side * 0.5, y: -1, z: 0.35 }, _bikeKnee);
     _seatPos.subVectors(_bikeKnee, _bikeTmpB).normalize();
     aimBoneInAvatarSpace(_seatRefWorldQ, A.arm, A.fore, _seatPos, aimWeight);

@@ -41,6 +41,8 @@ import {
   stepPedestrians,
 } from '../src/entities/pedestrians';
 import {
+  BIKE_FIT,
+  applyCyclingPose,
   applySeatedDrivingPose,
   computeCharacterPose,
   computeSafeExitPosition,
@@ -366,6 +368,59 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     const post = runInto(-41.8, -938, 0, 240);
     expect(post.z).toBeGreaterThan(-944.4);
     expect(post.z).toBeLessThan(-943.7);
+  });
+
+  it('cyclist pose: feet ride the pedals, hands reach the grips, torso leans forward', async () => {
+    const prevSelf = (globalThis as unknown as { self?: unknown }).self;
+    const prevCreateBitmap = (globalThis as unknown as { createImageBitmap?: unknown }).createImageBitmap;
+    try {
+      (globalThis as unknown as { self: unknown }).self = globalThis;
+      (globalThis as unknown as { createImageBitmap: unknown }).createImageBitmap = async () => ({ width: 1, height: 1, close() {} });
+      const loader = new GLTFLoader();
+      const buf = fs.readFileSync(path.resolve(__dirname, '../public/assets/models/avatar_5.glb'));
+      const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+      const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => loader.parse(ab, '', resolve, reject));
+      const avatar = gltf.scene;
+      avatar.rotation.y = Math.PI; // cloneProtagonist mount: Native +Z -> -Z forward
+      const rest = captureAvatarRestPose(avatar);
+      const root = new THREE.Group();
+      const tumble = new THREE.Group();
+      root.add(tumble);
+      tumble.add(avatar);
+      avatar.position.y = 0;
+      const wp = (name: string) => avatar.getObjectByName(name)!.getWorldPosition(new THREE.Vector3());
+
+      for (const [kind, fit] of Object.entries(BIKE_FIT)) {
+        if (!fit) continue;
+        root.position.set(fit.seat.x, fit.seat.y, fit.seat.z);
+        for (const crankAngle of [0, Math.PI / 2, Math.PI]) {
+          applyCyclingPose(avatar, rest.quats, fit, {
+            crankAngle, crankOmega: 6, steerAngle: 0.15, pedaling: true, bikeStandBlend: 0, bikeStandSide: 1, rollTilt: 0,
+          }, 1);
+          root.updateMatrixWorld(true);
+          const expR = new THREE.Vector3(0.155, fit.crank.y + Math.sin(crankAngle) * 0.17 + 0.045, fit.crank.z - Math.cos(crankAngle) * 0.17 + 0.05);
+          const expL = new THREE.Vector3(-0.155, fit.crank.y + Math.sin(crankAngle + Math.PI) * 0.17 + 0.045, fit.crank.z - Math.cos(crankAngle + Math.PI) * 0.17 + 0.05);
+          expect(wp('RightFoot').distanceTo(expR), `${kind}@${crankAngle} right foot on pedal`).toBeLessThan(0.07);
+          expect(wp('LeftFoot').distanceTo(expL), `${kind}@${crankAngle} left foot on pedal`).toBeLessThan(0.07);
+          expect(wp('RightHand').distanceTo(new THREE.Vector3(fit.grip.x, fit.grip.y, fit.grip.z)), `${kind} right hand on grip`).toBeLessThan(0.16);
+          expect(wp('LeftHand').distanceTo(new THREE.Vector3(-fit.grip.x, fit.grip.y, fit.grip.z)), `${kind} left hand on grip`).toBeLessThan(0.16);
+          expect(wp('Head').z, `${kind} torso leans forward`).toBeLessThan(wp('Hips').z - 0.08);
+          const rFoot = wp('RightFoot');
+          const toe = avatar.getObjectByName('RightFoot')!.children[0]?.getWorldPosition(new THREE.Vector3());
+          expect(toe, `${kind} toe exists`).toBeDefined();
+          expect(toe!.z, `${kind} toe points forward`).toBeLessThan(rFoot.z - 0.05);
+        }
+        // Standstill: down-side foot plants on the ground beside the bike.
+        applyCyclingPose(avatar, rest.quats, fit, {
+          crankAngle: 0, crankOmega: 0, steerAngle: 0, pedaling: false, bikeStandBlend: 1, bikeStandSide: 1, rollTilt: 0,
+        }, 1);
+        root.updateMatrixWorld(true);
+        expect(wp('RightFoot').y, `${kind} standstill foot on ground`).toBeLessThan(0.25);
+      }
+    } finally {
+      (globalThis as unknown as { self?: unknown }).self = prevSelf;
+      (globalThis as unknown as { createImageBitmap?: unknown }).createImageBitmap = prevCreateBitmap;
+    }
   });
 
   it('prevents vehicles from driving off into deep ocean water', () => {
