@@ -259,10 +259,11 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     const throughGate = runInto(-200, -1088, 0, 180);
     expect(throughGate.z).toBeLessThan(-1105);
 
-    // A mansion collider blocks (first estate lot center, at the portico front).
+    // A mansion blocks — at its closed front door (porch steps are walkable,
+    // the portico is open air; the door leaf at the front wall stops the walk).
     const mansion = runInto(ESTATE_LOTS[0].x, ESTATE_LOTS[0].z - 16, Math.PI);
-    expect(mansion.z).toBeGreaterThan(ESTATE_LOTS[0].z - 11.9);
-    expect(mansion.z).toBeLessThan(ESTATE_LOTS[0].z - 10.8);
+    expect(mansion.z).toBeGreaterThan(ESTATE_LOTS[0].z - 6.9);
+    expect(mansion.z).toBeLessThan(ESTATE_LOTS[0].z - 6.2);
 
     // A trailer collider blocks.
     const t0 = TRAILER_LOTS[0];

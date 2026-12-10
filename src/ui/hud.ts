@@ -35,6 +35,7 @@ export class HudController {
   private readonly rankEl = document.getElementById('hud-rank')!;
   private readonly modeEl = document.getElementById('hud-mode')!;
   private readonly heatEl = document.getElementById('hud-heat');
+  private readonly duffleEl = document.getElementById('hud-duffle');
   private readonly hpFillEl = document.getElementById('hp-bar-fill')!;
   private readonly hpValueEl = document.getElementById('hp-value')!;
   private readonly progressEl = document.getElementById('hud-progress')!;
@@ -500,6 +501,8 @@ export class HudController {
     effectiveScale?: number;
     showPerfOverlay?: boolean;
     targetInfo?: CombatTargetInfo | null;
+    duffleCount?: number;
+    dufflePayout?: number;
   }): void {
     const {
       timeLabel,
@@ -552,6 +555,13 @@ export class HudController {
       this.setHidden(this.heatEl, heatLevel <= 0);
       if (heatLevel > 0) {
         this.setText(this.heatEl, `WANTED ${'★'.repeat(Math.min(5, heatLevel))}`);
+      }
+    }
+    if (this.duffleEl) {
+      const count = params.duffleCount ?? 0;
+      this.setHidden(this.duffleEl, count <= 0);
+      if (count > 0) {
+        this.setText(this.duffleEl, `DUFFLE $${(params.dufflePayout ?? 0).toLocaleString()} · ${count} ITEM${count === 1 ? '' : 'S'}`);
       }
     }
     if (this.wantedPanel && this.wantedStarsEl && this.wantedChargeEl) {

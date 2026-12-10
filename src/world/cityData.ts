@@ -271,6 +271,546 @@ export function estateMailboxPos(lot: EstateLot): { x: number; z: number } {
   return { x: lot.x + lot.facing * (gar.x + 4.6), z: edgeZ - lot.facing * 2.4 };
 }
 
+// ─── Enterable Palmetto Estates mansions (in-place hollow houses) ─────────────
+// Every mansion block is a real walkable house: segmented exterior walls with
+// window/door openings, interior partitions, furnished rooms and a garage with
+// a working sectional door. Layouts are lot-local (front = +Z local, floor top
+// at ESTATE_FLOOR_Y) and shared by colliders (createCityBlueprint) and visuals
+// (cityBuilder) so the two never drift. Wealth tiers dress the richest houses
+// (tier 2) with pianos, safes, wine racks and the most valuable loot.
+
+export const ESTATE_FLOOR_Y = 0.18;
+export const ESTATE_STEP_Y = 0.09;
+/** Raised height of the estate sidewalk strips above the town plateau. */
+export const ESTATE_SIDEWALK_Y = 0.12;
+
+export interface EstateLocalBox {
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  y0: number;
+  y1: number;
+}
+
+export interface EstateGlassPane {
+  x: number;
+  z: number;
+  /** 'x' = pane runs along X (front/back walls); 'z' = runs along Z (side walls). */
+  axis: 'x' | 'z';
+  w: number;
+  y0: number;
+  y1: number;
+}
+
+export type EstateFurnitureKind =
+  | 'sofa' | 'armchair' | 'coffeeTable' | 'sideTable' | 'tvConsole' | 'tv'
+  | 'floorLamp' | 'bookshelf' | 'piano' | 'kitchenCounter' | 'kitchenIsland'
+  | 'stool' | 'fridge' | 'diningTable' | 'diningChair' | 'sideboard'
+  | 'consoleTable' | 'bed' | 'nightstand' | 'wardrobe' | 'dresser'
+  | 'desk' | 'deskChair' | 'workbench' | 'toolCabinet' | 'tireStack'
+  | 'shelfUnit' | 'plantPot' | 'bench' | 'pedestal' | 'rug' | 'chandelier'
+  | 'wineRack' | 'safe' | 'surfboard';
+
+export interface EstateFurniture {
+  kind: EstateFurnitureKind;
+  x: number;
+  z: number;
+  /** Footprint along local X / Z (already axis-resolved). */
+  w: number;
+  d: number;
+  /** Long axis of the piece: 'x' or 'z'. */
+  axis: 'x' | 'z';
+  /** Direction a seated/standing user faces: +1 = +axis-cross direction, -1 = opposite. */
+  face: 1 | -1;
+  color: number;
+  y0: number;
+}
+
+export type EstateLootKind =
+  | 'cash' | 'gold' | 'jewelry' | 'watch' | 'laptop' | 'wine'
+  | 'painting' | 'tools' | 'books' | 'diamond' | 'handbag' | 'sculpture' | 'silver';
+
+export interface EstateLootItem {
+  id: string;
+  lotIndex: number;
+  kind: EstateLootKind;
+  label: string;
+  /** Face value; the fence pays FENCE_PAYOUT_RATE of this. */
+  value: number;
+  /** World-space position (for interaction prompts). */
+  x: number;
+  z: number;
+  /** Lot-local Y of the surface the item rests on (visuals only). */
+  y: number;
+  axis: 'x' | 'z';
+}
+
+export interface EstateDoorLocal {
+  id: string;
+  kind: 'front' | 'garage';
+  label: string;
+  /** Lot-local centre of the doorway. */
+  cx: number;
+  cz: number;
+  w: number;
+}
+
+export interface EstateHouseLayout {
+  lotIndex: number;
+  tier: 0 | 1 | 2;
+  address: string;
+  shellBoxes: EstateLocalBox[];
+  partitionBoxes: EstateLocalBox[];
+  floors: Array<{ x: number; z: number; w: number; d: number }>;
+  ceilings: Array<{ x: number; z: number; w: number; d: number; y: number }>;
+  glassPanes: EstateGlassPane[];
+  furniture: EstateFurniture[];
+  wallDecor: Array<{ kind: 'mirror'; x: number; z: number; axis: 'x' | 'z'; y: number; w: number; h: number }>;
+  doors: EstateDoorLocal[];
+}
+
+interface WallOpening {
+  c: number;
+  w: number;
+  y0: number;
+  y1: number;
+  glass?: boolean;
+}
+
+const ESTATE_WALL_T = 0.3;
+
+function estateWallRunX(
+  out: EstateLocalBox[], panes: EstateGlassPane[],
+  coordZ: number, fromX: number, toX: number, height: number, openings: WallOpening[],
+): void {
+  const ops = [...openings].sort((a, b) => a.c - b.c);
+  let cursor = fromX;
+  const seg = (a: number, b: number, y0: number, y1: number) => {
+    if (b - a < 0.06 || y1 - y0 < 0.04) return;
+    out.push({ x: (a + b) / 2, z: coordZ, w: b - a, d: ESTATE_WALL_T, y0, y1 });
+  };
+  for (const op of ops) {
+    const a = op.c - op.w / 2;
+    const b = op.c + op.w / 2;
+    seg(cursor, a, 0, height);
+    seg(a, b, 0, op.y0);
+    seg(a, b, op.y1, height);
+    if (op.glass) panes.push({ x: op.c, z: coordZ, axis: 'x', w: op.w, y0: op.y0, y1: op.y1 });
+    cursor = b;
+  }
+  seg(cursor, toX, 0, height);
+}
+
+function estateWallRunZ(
+  out: EstateLocalBox[], panes: EstateGlassPane[],
+  coordX: number, fromZ: number, toZ: number, height: number, openings: WallOpening[],
+): void {
+  const ops = [...openings].sort((a, b) => a.c - b.c);
+  let cursor = fromZ;
+  const seg = (a: number, b: number, y0: number, y1: number) => {
+    if (b - a < 0.06 || y1 - y0 < 0.04) return;
+    out.push({ x: coordX, z: (a + b) / 2, w: ESTATE_WALL_T, d: b - a, y0, y1 });
+  };
+  for (const op of ops) {
+    const a = op.c - op.w / 2;
+    const b = op.c + op.w / 2;
+    seg(cursor, a, 0, height);
+    seg(a, b, 0, op.y0);
+    seg(a, b, op.y1, height);
+    if (op.glass) panes.push({ x: coordX, z: op.c, axis: 'z', w: op.w, y0: op.y0, y1: op.y1 });
+    cursor = b;
+  }
+  seg(cursor, toZ, 0, height);
+}
+
+const winOp = (c: number, w = 1.8): WallOpening => ({ c, w, y0: 0.95, y1: 2.45, glass: true });
+const doorOp = (c: number, w = 1.9): WallOpening => ({ c, w, y0: 0, y1: 2.7 });
+
+function buildEstateHouseLayout(lot: EstateLot, lotIndex: number): EstateHouseLayout {
+  const tier = ((lotIndex * 7 + 2) % 3) as 0 | 1 | 2;
+  const [M, W, G] = ESTATE_VARIANT_BLOCKS[lot.variant];
+  const F = ESTATE_FLOOR_Y;
+  const shell: EstateLocalBox[] = [];
+  const parts: EstateLocalBox[] = [];
+  const panes: EstateGlassPane[] = [];
+  const mx0 = M.x - M.w / 2;
+  const mx1 = M.x + M.w / 2;
+  const mz0 = M.z - M.d / 2;
+  const mz1 = M.z + M.d / 2;
+  const splitZ = M.z + 0.8;
+  const winOffs = (w: number): number[] =>
+    [-0.38 * w, -0.2 * w, 0.2 * w, 0.38 * w].filter((o) => Math.abs(o) > 2.3);
+
+  // ── Main block shell ──
+  if (lot.variant === 2) {
+    // Wing tower protrudes through the centre of the front wall: the wing's
+    // front wall carries the door; main front wall runs either side of it.
+    const wx0 = W.x - W.w / 2;
+    const wx1 = W.x + W.w / 2;
+    estateWallRunX(shell, panes, mz1, mx0, wx0, M.h, winOffs(M.w).filter((o) => M.x + o < wx0 - 1.2).map((o) => winOp(M.x + o)));
+    estateWallRunX(shell, panes, mz1, wx1, mx1, M.h, winOffs(M.w).filter((o) => M.x + o > wx1 + 1.2).map((o) => winOp(M.x + o)));
+    estateWallRunX(shell, panes, W.z + W.d / 2, wx0, wx1, W.h, [doorOp(W.x), winOp(W.x - 2.3, 1.4), winOp(W.x + 2.3, 1.4)]);
+    estateWallRunZ(shell, panes, W.x - W.w / 2, W.z - W.d / 2, W.z + W.d / 2, W.h, [winOp(W.z, 1.5)]);
+    estateWallRunZ(shell, panes, W.x + W.w / 2, W.z - W.d / 2, W.z + W.d / 2, W.h, [winOp(W.z, 1.5)]);
+  } else {
+    estateWallRunX(shell, panes, mz1, mx0, mx1, M.h, [doorOp(M.x), ...winOffs(M.w).map((o) => winOp(M.x + o))]);
+  }
+  estateWallRunX(shell, panes, mz0, mx0, mx1, M.h, [-0.3 * M.w, -0.1 * M.w, 0.12 * M.w, 0.32 * M.w].map((o) => winOp(M.x + o, 1.9)));
+  const wingDoorZ = W.z;
+  const inWingSpan = (z: number) => z > W.z - W.d / 2 - 0.6 && z < W.z + W.d / 2 + 0.6;
+  const inGarSpan = (z: number) => z > G.z - G.d / 2 - 0.4 && z < G.z + G.d / 2 + 0.4;
+  const sideWinZ = [M.z - 0.32 * M.d, M.z, M.z + 0.32 * M.d];
+  if (lot.variant === 2) {
+    estateWallRunZ(shell, panes, mx0, mz0, mz1, M.h, sideWinZ.map((z) => winOp(z)));
+  } else {
+    estateWallRunZ(shell, panes, mx0, mz0, mz1, M.h, [
+      doorOp(wingDoorZ, 1.7),
+      ...sideWinZ.filter((z) => !inWingSpan(z)).map((z) => winOp(z)),
+    ]);
+  }
+  estateWallRunZ(shell, panes, mx1, mz0, mz1, M.h, [
+    doorOp(G.z, 1.7),
+    ...sideWinZ.filter((z) => !inGarSpan(z)).map((z) => winOp(z)),
+  ]);
+
+  // ── Wing shell (V0/V1: primary suite; V2: entry tower handled above) ──
+  if (lot.variant !== 2) {
+    const wx0 = W.x - W.w / 2;
+    const wx1 = W.x + W.w / 2;
+    const wz0 = W.z - W.d / 2;
+    const wz1 = W.z + W.d / 2;
+    estateWallRunX(shell, panes, wz1, wx0, wx1, W.h, [winOp(W.x - 0.26 * W.w), winOp(W.x + 0.26 * W.w)]);
+    estateWallRunX(shell, panes, wz0, wx0, wx1, W.h, [winOp(W.x - 0.25 * W.w), winOp(W.x + 0.25 * W.w), winOp(W.x, 1.6)]);
+    estateWallRunZ(shell, panes, wx0, wz0, wz1, W.h, [winOp(W.z - 0.28 * W.d), winOp(W.z + 0.28 * W.d)]);
+    estateWallRunZ(shell, panes, wx1, wz0, wz1, W.h, [doorOp(wingDoorZ, 1.7)]);
+  }
+
+  // ── Garage shell ──
+  const gx0 = G.x - G.w / 2;
+  const gx1 = G.x + G.w / 2;
+  const gz0 = G.z - G.d / 2;
+  const gz1 = G.z + G.d / 2;
+  estateWallRunX(shell, panes, gz1, gx0, gx1, G.h, [{ c: G.x, w: 9.4, y0: 0, y1: 2.75 }]);
+  estateWallRunX(shell, panes, gz0, gx0, gx1, G.h, [
+    { c: G.x - 3.2, w: 1.1, y0: 0, y1: 2.2 },
+    { c: G.x + 2.4, w: 1.6, y0: 1.5, y1: 2.4, glass: true },
+  ]);
+  estateWallRunZ(shell, panes, gx0, gz0, gz1, G.h, [doorOp(G.z, 1.7)]);
+  estateWallRunZ(shell, panes, gx1, gz0, gz1, G.h, [{ c: G.z, w: 2.2, y0: 1.5, y1: 2.4, glass: true }]);
+
+  // ── Interior partitions (main block) ──
+  const pWallX = (out: EstateLocalBox[], coordX: number, fromZ: number, toZ: number, gaps: Array<[number, number]>) => {
+    let cur = fromZ;
+    for (const [gc, gw] of [...gaps].sort((a, b) => a[0] - b[0])) {
+      if (gc - gw / 2 > cur + 0.05) out.push({ x: coordX, z: (cur + gc - gw / 2) / 2, w: 0.18, d: gc - gw / 2 - cur, y0: F, y1: F + 3.3 });
+      cur = gc + gw / 2;
+    }
+    if (toZ > cur + 0.05) out.push({ x: coordX, z: (cur + toZ) / 2, w: 0.18, d: toZ - cur, y0: F, y1: F + 3.3 });
+  };
+  const pWallZ = (out: EstateLocalBox[], coordZ: number, fromX: number, toX: number, gaps: Array<[number, number]>) => {
+    let cur = fromX;
+    for (const [gc, gw] of [...gaps].sort((a, b) => a[0] - b[0])) {
+      if (gc - gw / 2 > cur + 0.05) out.push({ x: (cur + gc - gw / 2) / 2, z: coordZ, w: gc - gw / 2 - cur, d: 0.18, y0: F, y1: F + 3.3 });
+      cur = gc + gw / 2;
+    }
+    if (toX > cur + 0.05) out.push({ x: (cur + toX) / 2, z: coordZ, w: toX - cur, d: 0.18, y0: F, y1: F + 3.3 });
+  };
+  // P1 stops 1.4m short of both side walls: the wing/garage doorways in those
+  // walls sit near splitZ, and a full-length partition would seal their corners.
+  pWallZ(parts, splitZ, mx0 + 1.4, mx1 - 1.4, [[M.x - 3.4, 1.6], [M.x + 3.6, 1.6]]);
+  // Foyer side gaps sit near the front wall, clear of the TV console (west)
+  // and the foyer console table + den bookshelf (east).
+  pWallX(parts, M.x - 2.6, splitZ, mz1, [[splitZ + 4.3, 1.5]]);
+  pWallX(parts, M.x + 2.6, splitZ, mz1, [[splitZ + 4.3, 1.5]]);
+  pWallX(parts, M.x + 1.2, mz0, splitZ, [[mz0 + 2.4, 1.5]]);
+
+  // ── Floors & ceilings ──
+  const floors = [M, W, G].map((b) => ({ x: b.x, z: b.z, w: b.w + 0.34, d: b.d + 0.34 }));
+  const ceilings = [
+    { x: M.x, z: M.z, w: M.w, d: M.d, y: Math.min(M.h - 0.4, 3.55) },
+    ...(lot.variant === 2 ? [] : [{ x: W.x, z: W.z, w: W.w, d: W.d, y: Math.min(W.h - 0.4, 3.35) }]),
+    { x: G.x, z: G.z, w: G.w, d: G.d, y: G.h - 0.35 },
+  ];
+
+  // ── Furniture ──
+  const furn: EstateFurniture[] = [];
+  const add = (kind: EstateFurnitureKind, x: number, z: number, w: number, d: number, axis: 'x' | 'z', face: 1 | -1, color: number, y0 = F) => {
+    furn.push({ kind, x, z, w, d, axis, face, color, y0 });
+  };
+  const sofaColor = tier === 2 ? 0x7a2e3a : tier === 1 ? 0x3f5a6b : 0x77805e;
+  const woodColor = tier === 2 ? 0x4a2e1c : 0x6e4a2f;
+  const rugColor = tier === 2 ? 0x7a2432 : tier === 1 ? 0x2e4a66 : 0x5d6b48;
+  // Living (west front): sofa faces east toward TV on the P2 partition face
+  add('rug', M.x - 4.6, mz1 - 2.9, 4.8, 3.8, 'x', 1, rugColor);
+  add('sofa', M.x - 5.7, mz1 - 2.9, 1.05, 2.6, 'z', 1, sofaColor);
+  add('coffeeTable', M.x - 4.35, mz1 - 2.9, 0.65, 1.25, 'z', 1, woodColor);
+  add('tvConsole', M.x - 3.1, mz1 - 2.9, 0.5, 2.4, 'z', -1, woodColor);
+  add('tv', M.x - 3.1, mz1 - 2.9, 0.14, 1.6, 'z', -1, 0x14181e, F + 0.55);
+  add('sideTable', M.x - 5.7, mz1 - 1.15, 0.55, 0.55, 'x', 1, woodColor);
+  add('armchair', mx0 + 1.35, mz1 - 0.95, 1.0, 0.95, 'x', 1, sofaColor);
+  add('floorLamp', mx0 + 0.65, mz1 - 1.7, 0.36, 0.36, 'x', 1, 0x2c2c30);
+  add('bookshelf', mx0 + 0.45, mz1 - 3.4, 0.42, 2.0, 'z', 1, woodColor);
+  add('piano', M.x - 5.9, splitZ + 1.15, 1.5, 1.35, 'x', 1, 0x17181c);
+  if (tier === 2) add('pedestal', mx0 + 0.85, splitZ + 0.8, 0.5, 0.5, 'x', 1, 0xd8d2c2);
+  // Foyer (centre front)
+  add('rug', M.x, mz1 - 2.3, 1.9, 3.6, 'x', 1, rugColor);
+  add('consoleTable', M.x + 2.32, mz1 - 3.1, 0.38, 1.7, 'z', -1, woodColor);
+  add('bench', M.x + 1.35, mz1 - 1.15, 1.5, 0.45, 'x', 1, woodColor);
+  add('plantPot', M.x - 2.05, mz1 - 2.9, 0.42, 0.42, 'x', 1, 0x9c5a44);
+  if (lot.variant === 2) {
+    add('bench', W.x - 1.9, W.z + W.d / 2 - 0.85, 1.3, 0.42, 'x', -1, woodColor);
+    add('plantPot', W.x + 2.55, W.z + W.d / 2 - 0.8, 0.42, 0.42, 'x', 1, 0x9c5a44);
+  }
+  // Den / study (east front)
+  if (tier >= 1) {
+    add('desk', M.x + 4.7, mz1 - 0.95, 2.0, 0.85, 'x', -1, woodColor);
+    // Chair sits beside the desk (not behind it) so the desk front stays reachable
+    add('deskChair', M.x + 6.05, mz1 - 0.95, 0.55, 0.55, 'x', 1, 0x3a3f46);
+    add('safe', mx1 - 1.0, mz1 - 1.0, 0.95, 0.9, 'x', -1, 0x2e3438);
+    add('bookshelf', M.x + 3.05, mz1 - 3.3, 0.42, 2.0, 'z', 1, woodColor);
+    if (tier === 2) add('bookshelf', mx1 - 0.45, splitZ + 1.7, 0.42, 2.0, 'z', -1, woodColor);
+    add('armchair', mx1 - 1.5, splitZ + 1.5, 1.0, 0.95, 'x', -1, sofaColor);
+  } else {
+    add('armchair', M.x + 4.4, mz1 - 1.6, 1.0, 0.95, 'x', -1, sofaColor);
+    add('sideTable', M.x + 4.4, mz1 - 0.65, 0.55, 0.55, 'x', 1, woodColor);
+    add('bookshelf', mx1 - 0.45, mz1 - 2.6, 0.42, 1.8, 'z', -1, woodColor);
+    add('floorLamp', mx1 - 0.85, mz1 - 0.85, 0.36, 0.36, 'x', 1, 0x2c2c30);
+  }
+  // Dining (west back)
+  const tableX = mx0 + 3.6;
+  const tableZ = splitZ - 2.7;
+  add('diningTable', tableX, tableZ, 2.6, 1.2, 'x', 1, woodColor);
+  for (const cx of [-0.85, 0, 0.85]) {
+    add('diningChair', tableX + cx, tableZ + 0.98, 0.46, 0.5, 'x', -1, woodColor);
+    add('diningChair', tableX + cx, tableZ - 0.98, 0.46, 0.5, 'x', 1, woodColor);
+  }
+  add('diningChair', tableX - 1.65, tableZ, 0.5, 0.46, 'z', 1, woodColor);
+  add('diningChair', tableX + 1.65, tableZ, 0.5, 0.46, 'z', -1, woodColor);
+  add('sideboard', mx0 + 0.42, tableZ, 0.52, 2.2, 'z', 1, woodColor);
+  add('chandelier', tableX, tableZ, 0.9, 0.9, 'x', 1, 0xd8a832, F + 2.35);
+  add('plantPot', mx0 + 0.85, mz0 + 1.0, 0.42, 0.42, 'x', 1, 0x9c5a44);
+  // Kitchen (east back)
+  const counterW = mx1 - 0.3 - (M.x + 1.2 + 0.3);
+  add('kitchenCounter', (M.x + 1.5 + mx1 - 0.3) / 2, mz0 + 0.55, counterW, 0.7, 'x', 1, tier === 2 ? 0xe6dfd2 : 0xb9c4b2);
+  add('kitchenIsland', M.x + 4.6, splitZ - 2.5, 2.4, 1.0, 'x', 1, tier === 2 ? 0xe6dfd2 : 0xb9c4b2);
+  add('stool', M.x + 4.0, splitZ - 3.35, 0.42, 0.42, 'x', 1, woodColor);
+  add('stool', M.x + 5.2, splitZ - 3.35, 0.42, 0.42, 'x', 1, woodColor);
+  add('fridge', mx1 - 0.52, mz0 + 1.75, 0.82, 0.95, 'z', -1, 0xb9c0c6);
+  add('shelfUnit', M.x + 1.55, splitZ - 2.3, 0.4, 1.8, 'z', 1, woodColor);
+  if (tier === 2) add('wineRack', mx1 - 1.15, mz0 + 0.55, 1.0, 0.55, 'x', 1, woodColor, F + 0.95);
+  // Wing suite (V0/V1) / vestibule dressing (V2)
+  if (lot.variant !== 2) {
+    const bedZ = W.z - W.d / 2 + 1.3;
+    add('rug', W.x, bedZ + 1.6, 2.8, 3.6, 'x', 1, rugColor);
+    add('bed', W.x, bedZ, 1.95, 2.3, 'z', 1, tier === 2 ? 0x8a3b46 : 0x5d7a8a);
+    add('nightstand', W.x - 1.4, bedZ - 0.55, 0.52, 0.46, 'x', 1, woodColor);
+    add('nightstand', W.x + 1.4, bedZ - 0.55, 0.52, 0.46, 'x', 1, woodColor);
+    add('wardrobe', W.x - W.w / 2 + 1.5, W.z + W.d / 2 - 0.42, 2.2, 0.62, 'x', -1, woodColor);
+    add('dresser', W.x + W.w / 2 - 0.48, W.z - 1.6, 0.6, 1.9, 'z', -1, woodColor);
+    add('bench', W.x, bedZ + 1.5, 1.5, 0.45, 'x', 1, woodColor);
+    add('plantPot', W.x + W.w / 2 - 0.85, W.z + W.d / 2 - 0.85, 0.42, 0.42, 'x', 1, 0x9c5a44);
+  }
+  // Garage
+  add('workbench', gx0 + 1.7, gz0 + 0.55, 2.6, 0.7, 'x', 1, woodColor);
+  add('toolCabinet', gx1 - 0.75, gz0 + 0.52, 1.15, 0.62, 'x', 1, 0xa32a22);
+  add('shelfUnit', gx1 - 0.48, G.z + 0.7, 0.55, 2.6, 'z', -1, 0x8a8f96);
+  add('tireStack', gx0 + 0.68, G.z + 1.3, 0.7, 0.7, 'x', 1, 0x1c1e22);
+  add('tireStack', gx0 + 0.68, G.z + 2.25, 0.7, 0.7, 'x', 1, 0x1c1e22);
+  add('shelfUnit', gx0 + 0.62, gz0 + 1.9, 0.6, 1.5, 'z', 1, 0x8a8f96);
+  add('surfboard', gx0 + 0.48, gz1 - 1.5, 0.4, 0.62, 'z', 1, tier === 2 ? 0xd94f3a : 0x3f7a9c);
+
+  const streetName = lot.streetZ === -1165 ? 'Palmetto Ln' : 'Sunset Ridge Dr';
+  const frontZ = lot.variant === 2 ? W.z + W.d / 2 : mz1;
+  const doors: EstateDoorLocal[] = [
+    { id: `estate-${lotIndex}-front`, kind: 'front', label: 'Front Door', cx: lot.variant === 2 ? W.x : M.x, cz: frontZ, w: 1.9 },
+    { id: `estate-${lotIndex}-garage`, kind: 'garage', label: 'Garage Door', cx: G.x, cz: gz1, w: 9.4 },
+  ];
+
+  return {
+    lotIndex,
+    tier,
+    address: `${100 + lotIndex * 7} ${streetName}`,
+    shellBoxes: shell,
+    partitionBoxes: parts,
+    floors,
+    ceilings,
+    glassPanes: panes,
+    furniture: furn,
+    wallDecor: [
+      { kind: 'mirror', x: M.x + 2.48, z: mz1 - 3.1, axis: 'z', y: F + 1.45, w: 1.3, h: 1.1 },
+    ],
+    doors,
+  };
+}
+
+/** One enterable-house layout per estate lot (same order as ESTATE_LOTS). */
+export const ESTATE_HOUSES: EstateHouseLayout[] = ESTATE_LOTS.map((lot, i) => buildEstateHouseLayout(lot, i));
+
+/** Lot-local → world transform shared by colliders, doors and loot. */
+export function estateLocalToWorld(lot: EstateLot, lx: number, lz: number): { x: number; z: number } {
+  return { x: lot.x + lot.facing * lx, z: lot.z + lot.facing * lz };
+}
+
+function buildEstateLoot(): EstateLootItem[] {
+  const items: EstateLootItem[] = [];
+  const push = (
+    lot: EstateLot, lotIndex: number, kind: EstateLootKind, label: string, value: number,
+    lx: number, lz: number, y: number, axis: 'x' | 'z' = 'x',
+  ) => {
+    const w = estateLocalToWorld(lot, lx, lz);
+    items.push({ id: `loot-${lotIndex}-${items.filter((i) => i.lotIndex === lotIndex).length}`, lotIndex, kind, label, value, x: w.x, z: w.z, y, axis });
+  };
+  ESTATE_LOTS.forEach((lot, i) => {
+    const h = ESTATE_HOUSES[i];
+    const [M, W, G] = ESTATE_VARIANT_BLOCKS[lot.variant];
+    const F = ESTATE_FLOOR_Y;
+    const mx0 = M.x - M.w / 2;
+    const mx1 = M.x + M.w / 2;
+    const mz0 = M.z - M.d / 2;
+    const mz1 = M.z + M.d / 2;
+    const splitZ = M.z + 0.8;
+    const t = h.tier;
+    // Living room
+    if (t === 0) push(lot, i, 'watch', 'Brass Watch', 140, M.x - 5.7, mz1 - 1.15, F + 0.62);
+    if (t === 1) push(lot, i, 'jewelry', 'Jewelry Box', 260, M.x - 5.7, mz1 - 1.15, F + 0.62);
+    if (t === 2) push(lot, i, 'diamond', 'Diamond Necklace', 850, M.x - 5.7, mz1 - 1.15, F + 0.62);
+    if (t === 2) push(lot, i, 'watch', 'Gold Watch', 720, M.x - 3.1, mz1 - 2.9 - 0.85, F + 0.55, 'z');
+    else push(lot, i, 'laptop', 'Laptop', t === 1 ? 380 : 240, M.x - 3.1, mz1 - 2.9 + 0.85, F + 0.55, 'z');
+    if (t >= 1) push(lot, i, 'wine', 'Wine Gift Set', 180, M.x - 4.35, mz1 - 2.9, F + 0.42, 'z');
+    if (t === 2) {
+      push(lot, i, 'books', 'Rare Book Set', 420, mx0 + 0.45, mz1 - 3.4, F + 1.62, 'z');
+      push(lot, i, 'sculpture', 'Bronze Sculpture', 1050, mx0 + 0.85, splitZ + 0.8, F + 1.15);
+      push(lot, i, 'painting', 'Oil Painting', 1200, mx0 + 3.4, splitZ + 0.14, F + 1.75, 'x');
+    }
+    if (t === 1) push(lot, i, 'painting', 'Landscape Painting', 380, mx0 + 3.4, splitZ + 0.14, F + 1.75, 'x');
+    // Foyer
+    if (t === 1) push(lot, i, 'gold', 'Gold Candlesticks', 230, M.x + 2.32, mz1 - 3.1, F + 0.85, 'z');
+    if (t === 2) {
+      push(lot, i, 'handbag', 'Designer Handbag', 560, M.x + 2.32, mz1 - 3.1, F + 0.85, 'z');
+      push(lot, i, 'painting', 'Foyer Oil Painting', 760, M.x - 2.42, mz1 - 3.6, F + 1.75, 'z');
+    }
+    // Den / study
+    if (t === 0) push(lot, i, 'wine', 'Bottle of Wine', 95, M.x + 4.4, mz1 - 0.65, F + 0.62);
+    if (t >= 1) {
+      push(lot, i, 'cash', t === 2 ? 'Stacked Cash Briefcase' : 'Cash Briefcase', t === 2 ? 700 : 450, M.x + 4.7, mz1 - 0.95, F + 0.78);
+      push(lot, i, 'gold', 'Gold Bars', t === 2 ? 1400 : 950, mx1 - 1.0, mz1 - 1.0, F + 1.02);
+    }
+    // Kitchen & dining
+    if (t === 2) {
+      push(lot, i, 'laptop', 'Gaming Laptop', 520, M.x + 4.6, splitZ - 2.5, F + 0.95);
+      push(lot, i, 'wine', 'Vintage Wine Case', 690, mx1 - 1.15, mz0 + 0.55, F + 0.95);
+      push(lot, i, 'gold', 'Gold Tableware Set', 480, mx0 + 0.42, splitZ - 2.7, F + 0.92, 'z');
+    } else {
+      push(lot, i, 'wine', 'Wine Bottles', t === 1 ? 130 : 70, M.x + 2.1, mz0 + 0.55, F + 0.95);
+      if (t === 1) push(lot, i, 'silver', 'Silverware Set', 210, mx0 + 0.42, splitZ - 2.7, F + 0.92, 'z');
+    }
+    // Wing suite
+    if (lot.variant !== 2) {
+      const bedZ = W.z - W.d / 2 + 1.3;
+      if (t === 0) push(lot, i, 'cash', 'Cash Stash', 180, W.x - 1.4, bedZ - 0.55, F + 0.6);
+      else push(lot, i, 'jewelry', 'Jewelry Box', t === 2 ? 380 : 300, W.x - 1.4, bedZ - 0.55, F + 0.6);
+      if (t === 1) push(lot, i, 'watch', 'Gold Bracelet', 310, W.x + W.w / 2 - 0.48, W.z - 1.6, F + 0.9, 'z');
+      if (t === 2) {
+        push(lot, i, 'diamond', 'Diamond Earrings', 640, W.x + W.w / 2 - 0.48, W.z - 1.6, F + 0.9, 'z');
+        push(lot, i, 'painting', 'Suite Painting', 540, W.x + 1.7, W.z - W.d / 2 + 0.14, F + 1.75, 'x');
+      }
+    }
+    // Garage
+    push(lot, i, 'tools', t === 0 ? 'Power Tools' : 'Pro Tool Set', t === 0 ? 130 : 260, G.x + G.w / 2 - 0.75, G.z - G.d / 2 + 0.52, F + 1.15);
+    if (t === 2) push(lot, i, 'cash', 'Cash in Toolbox', 340, G.x - G.w / 2 + 1.1, G.z - G.d / 2 + 0.55, F + 0.95);
+  });
+  return items;
+}
+
+/** Every stealable item in every Palmetto Estates mansion (world positions). */
+export const ESTATE_LOOT: EstateLootItem[] = buildEstateLoot();
+export const ESTATE_LOOT_BY_ID = new Map<string, EstateLootItem>(ESTATE_LOOT.map((i) => [i.id, i]));
+
+/** A working estate door (front leaf or garage sectional). Colliders are live
+ * references into the current blueprint; toggled by setEstateDoorColliderOpen. */
+export interface EstateDoorSpec {
+  id: string;
+  lotIndex: number;
+  kind: 'front' | 'garage';
+  label: string;
+  triggerX: number;
+  triggerZ: number;
+  collider: AABB | null;
+  closed: { minX: number; maxX: number; minZ: number; maxZ: number; minY: number; maxY: number } | null;
+}
+
+/** Filled by createCityBlueprint (reset on every call). */
+export const ESTATE_DOORS: EstateDoorSpec[] = [];
+
+export function setEstateDoorColliderOpen(door: EstateDoorSpec, open: boolean): void {
+  if (!door.collider || !door.closed) return;
+  const c = door.collider;
+  if (open) {
+    c.minX = 99999;
+    c.maxX = 99999;
+    c.minZ = 99999;
+    c.maxZ = 99999;
+  } else {
+    c.minX = door.closed.minX;
+    c.maxX = door.closed.maxX;
+    c.minZ = door.closed.minZ;
+    c.maxZ = door.closed.maxZ;
+    c.minY = door.closed.minY;
+    c.maxY = door.closed.maxY;
+  }
+}
+
+/** Marlowe, the Sunset Village fence: buys duffle loot at FENCE_PAYOUT_RATE. */
+export const FENCE_PAYOUT_RATE = 0.55;
+export const FENCE_SPEC = {
+  id: 'fence-marlowe',
+  name: 'Marlowe',
+  role: 'Fence · No Questions Asked',
+  x: -278.5,
+  z: -1052,
+  facingYaw: Math.PI / 2,
+  avatarIndex: 14,
+} as const;
+
+/** Raised estate sidewalk bands (visual strips sit +ESTATE_SIDEWALK_Y). */
+export function isOnEstateSidewalk(x: number, z: number): boolean {
+  const band = (v: number, c: number, half: number) => Math.abs(v - c) <= half;
+  for (const sz of [-1165, -1245]) {
+    if (x >= -500 && x <= 100 && (band(z, sz - 7.2, 1.2) || band(z, sz + 7.2, 1.2))) return true;
+  }
+  if (x >= -540 && x <= 120 && (band(z, TOWN.boulevardZ - 10.2, 1.2) || band(z, TOWN.boulevardZ + 10.2, 1.2))) return true;
+  if ((band(x, TOWN.estatesGateX - 7.7, 1.2) || band(x, TOWN.estatesGateX + 7.7, 1.2)) && z >= -1165 && z <= -1080) return true;
+  for (const sx of [-420, -20]) {
+    if ((band(x, sx - 7.2, 1.2) || band(x, sx + 7.2, 1.2)) && z >= -1312 && z <= -1096) return true;
+  }
+  return band(z, -1309, 1.0) && x >= -510 && x <= 110;
+}
+
+/** Interior floor / porch / step lift above the town plateau inside estate lots. */
+export function getEstateGroundLift(x: number, z: number): number {
+  const ER = TOWN.estatesRect;
+  if (x < ER.minX - 32 || x > ER.maxX + 32 || z < ER.minZ - 32 || z > ER.maxZ + 32) return 0;
+  let lift = 0;
+  for (const lot of ESTATE_LOTS) {
+    if (Math.abs(x - lot.x) > 34 || Math.abs(z - lot.z) > 34) continue;
+    const f = lot.facing;
+    const lx = (x - lot.x) * f;
+    const lz = (z - lot.z) * f;
+    const [M, W, G] = ESTATE_VARIANT_BLOCKS[lot.variant];
+    for (const b of [M, W, G]) {
+      if (Math.abs(lx - b.x) <= b.w / 2 && Math.abs(lz - b.z) <= b.d / 2) {
+        lift = Math.max(lift, ESTATE_FLOOR_Y);
+      }
+    }
+    const frontZ = lot.variant === 2 ? W.z + W.d / 2 : M.z + M.d / 2;
+    const doorCx = lot.variant === 2 ? W.x : M.x;
+    if (Math.abs(lx - doorCx) <= 3.4 && lz >= frontZ && lz <= frontZ + 3.0) lift = Math.max(lift, ESTATE_FLOOR_Y);
+    if (Math.abs(lx - doorCx) <= 3.0 && lz > frontZ + 3.0 && lz <= frontZ + 4.3) lift = Math.max(lift, ESTATE_STEP_Y);
+  }
+  return lift;
+}
+
 /** Shade-tree spots for Palmetto Estates streets, green belt and corners (visuals + trunk OBBs). */
 export const TOWN_TREES: Array<{ x: number; z: number; scale: number }> = (() => {
   const trees: Array<{ x: number; z: number; scale: number }> = [];
@@ -1463,6 +2003,16 @@ function getBaseGroundHeight(x: number, z: number): number {
     return baseTerrainY + SIDEWALK_HEIGHT;
   }
 
+  // Palmetto Estates: raised sidewalk strips, interior floors, porch & steps
+  // (visual tops sit at exactly these heights, so feet never float or sink)
+  if (isOnEstateSidewalk(x, z)) {
+    return baseTerrainY + ESTATE_SIDEWALK_Y;
+  }
+  const estateLift = getEstateGroundLift(x, z);
+  if (estateLift > 0) {
+    return baseTerrainY + estateLift;
+  }
+
   return baseTerrainY;
 }
 
@@ -1982,23 +2532,61 @@ export function createCityBlueprint(): CityBlueprint {
       colliders.push({ minX: cx - hw, maxX: cx + hw, minZ: cz - hd, maxZ: cz + hd, minY: -0.5, maxY });
     };
 
-    // Mansions: one exact collider per massing block (main, side wing, garage),
-    // plus portico, wall AC, pool and hedges — nothing solid is drive-through.
-    for (const lot of ESTATE_LOTS) {
+    // Mansions are hollow, walkable houses: colliders follow the segmented
+    // shell + partition walls and furniture footprints from ESTATE_HOUSES
+    // (single source shared with visuals). Front/garage door leaves get their
+    // own toggleable colliders; porch steps are visual-only (low, walkable).
+    ESTATE_DOORS.length = 0;
+    const NO_COLLIDER_FURNITURE = new Set(['rug', 'chandelier', 'floorLamp', 'tv']);
+    ESTATE_LOTS.forEach((lot, lotIndex) => {
       const f = lot.facing;
       const blocks = ESTATE_VARIANT_BLOCKS[lot.variant];
       const [main, , gar] = blocks;
-      for (const b of blocks) {
-        solidBox(lot.x + f * b.x, lot.z + f * b.z, b.w / 2 + 0.1, b.d / 2 + 0.1, b.h + 3);
+      const house = ESTATE_HOUSES[lotIndex];
+      const pushLocalBox = (b: EstateLocalBox) => {
+        // Header segments above door/window openings sit over head height and
+        // must not block walking through the opening (2D collision ignores Y)
+        if (b.y0 >= 2.4) return;
+        const c = estateLocalToWorld(lot, b.x, b.z);
+        colliders.push({
+          minX: c.x - b.w / 2, maxX: c.x + b.w / 2,
+          minZ: c.z - b.d / 2, maxZ: c.z + b.d / 2,
+          minY: -0.5, maxY: b.y1 + 1,
+        });
+      };
+      for (const b of house.shellBoxes) pushLocalBox(b);
+      for (const b of house.partitionBoxes) pushLocalBox(b);
+      for (const fu of house.furniture) {
+        if (NO_COLLIDER_FURNITURE.has(fu.kind)) continue;
+        const c = estateLocalToWorld(lot, fu.x, fu.z);
+        colliders.push({
+          minX: c.x - fu.w / 2, maxX: c.x + fu.w / 2,
+          minZ: c.z - fu.d / 2, maxZ: c.z + fu.d / 2,
+          minY: -0.5, maxY: 3,
+        });
       }
-      // Portico slab, columns and entry steps in front of the main block.
-      {
-        const zFront = lot.z + f * (main.z + main.d / 2);
-        const zEnd = lot.z + f * (main.z + main.d / 2 + 5.0);
-        solidBox(lot.x + f * main.x, (zFront + zEnd) / 2, 3.5, Math.abs(zEnd - zFront) / 2, 3.9);
+      for (const door of house.doors) {
+        const c = estateLocalToWorld(lot, door.cx, door.cz);
+        const leaf: AABB = {
+          minX: c.x - door.w / 2, maxX: c.x + door.w / 2,
+          minZ: c.z - 0.14, maxZ: c.z + 0.14,
+          minY: -0.5, maxY: 3.2,
+        };
+        colliders.push(leaf);
+        const trig = estateLocalToWorld(lot, door.cx, door.cz + (door.kind === 'front' ? 1.7 : 2.0));
+        ESTATE_DOORS.push({
+          id: door.id,
+          lotIndex,
+          kind: door.kind,
+          label: `${house.address} ${door.label}`,
+          triggerX: trig.x,
+          triggerZ: trig.z,
+          collider: leaf,
+          closed: { ...leaf },
+        });
       }
       // Wall AC unit protruding from the main block's west wall (local -X).
-      solidBox(lot.x + f * (-main.w / 2 - 0.3), lot.z + f * (main.z + 2), 0.45, 0.7, 2.0);
+      solidBox(lot.x + f * (-main.w / 2 - 0.35), lot.z + f * (main.z + (lot.variant === 2 ? 2 : 3.8)), 0.32, 0.7, 2.0);
       // Pool coping at the back of the lot.
       if (lot.hasPool) {
         solidBox(lot.x + f * (main.x - 2), lot.z + f * (main.z - main.d / 2 - 5.2), 6.1, 3.3, 0.6);
@@ -2017,7 +2605,7 @@ export function createCityBlueprint(): CityBlueprint {
       for (const sx of [-22.5, 22.5]) {
         solidBox(lot.x + sx, lot.z + f * 2, 0.65, 15.1, 1.1);
       }
-    }
+    });
 
     // Trailers: body, hitch, porch/carport, shed, propane, AC, clothesline, bin.
     for (const lot of TRAILER_LOTS) {
@@ -2047,6 +2635,8 @@ export function createCityBlueprint(): CityBlueprint {
 
     // Trailer-park office (rotated 90° in the builder: 6m wide x 10m deep).
     solidBox(-285, -1052, 3.1, 5.1, 3.6);
+    // Marlowe's dealing table beside the office front (FENCE_SPEC stands east of it).
+    solidBox(-280.3, -1052, 0.55, 1.0, 1.0);
     // Gate pillars + raised barrier-arm post (the arm is up; both are solid).
     for (const px of [TOWN.estatesGateX - 15, TOWN.estatesGateX + 15]) solidBox(px, ER.maxZ, 0.85, 0.85, 6.0);
     solidBox(-207.5, ER.maxZ - 1.5, 0.4, 0.4, 1.3);
@@ -3581,12 +4171,16 @@ export function createCityBlueprint(): CityBlueprint {
     });
   }
   for (const lot of ESTATE_LOTS) {
+    // Yard palms clear of the driveway, front walk and wing/garage footprints:
+    // west front yard (local -19, +9) and east back yard (local +20, -9).
+    const palmWest = estateLocalToWorld(lot, -19, 9);
+    const palmEastBack = estateLocalToWorld(lot, 20, -9);
     palms.push({
-      x: lot.x - 13, y: 0, z: lot.z + lot.facing * 8,
+      x: palmWest.x, y: 0, z: palmWest.z,
       height: 9.5 + (lot.x % 4), leanX: 0.04, leanZ: 0.02, seed: Math.abs(lot.x) % 83,
     });
     palms.push({
-      x: lot.x + 13, y: 0, z: lot.z - lot.facing * 6,
+      x: palmEastBack.x, y: 0, z: palmEastBack.z,
       height: 8.5 + (lot.z % 3), leanX: -0.03, leanZ: 0.05, seed: Math.abs(lot.z) % 79,
     });
   }

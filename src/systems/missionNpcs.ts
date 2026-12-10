@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { clamp, distXZ, lerpAngle, yawFromDir } from '../core/math';
 import { createHumanRigController, type HumanRigController } from '../entities/humanRig';
 import type { ClonedPerson, NpcUniformKind } from '../world/assets';
-import { getGroundHeight } from '../world/cityData';
+import { FENCE_SPEC, getGroundHeight } from '../world/cityData';
 import {
   INTERIORS,
   INTERIOR_ORIGIN_Y,
@@ -19,6 +19,14 @@ interface OutdoorGiverInstance {
   avatarHolder: THREE.Group;
   rig: HumanRigController | null;
   marker: THREE.Group;
+  ringMesh: THREE.Mesh;
+  currentYaw: number;
+}
+
+interface FenceInstance {
+  root: THREE.Group;
+  avatarHolder: THREE.Group;
+  rig: HumanRigController | null;
   ringMesh: THREE.Mesh;
   currentYaw: number;
 }
@@ -254,6 +262,30 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
     });
   }
 
+  // Marlowe the fence: a standing outdoor contact by the Sunset Village park
+  // office who buys stolen estate loot carried in the player's duffle bag.
+  let fenceInstance: FenceInstance | null = null;
+  {
+    const fRoot = new THREE.Group();
+    const fgy = getGroundHeight(FENCE_SPEC.x, FENCE_SPEC.z);
+    fRoot.position.set(FENCE_SPEC.x, fgy, FENCE_SPEC.z);
+    fRoot.rotation.y = -FENCE_SPEC.facingYaw;
+    const fShadow = new THREE.Mesh(shadowGeo, shadowMat);
+    fShadow.position.y = 0.04;
+    fRoot.add(fShadow);
+    const fRingMat = new THREE.MeshBasicMaterial({
+      color: 0x46f7b4, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false,
+    });
+    const fRing = new THREE.Mesh(new THREE.RingGeometry(0.85, 1.08, 24), fRingMat);
+    fRing.rotation.x = -Math.PI * 0.5;
+    fRing.position.y = 0.05;
+    fRoot.add(fRing);
+    const fHolder = new THREE.Group();
+    fRoot.add(fHolder);
+    root.add(fRoot);
+    fenceInstance = { root: fRoot, avatarHolder: fHolder, rig: null, ringMesh: fRing, currentYaw: FENCE_SPEC.facingYaw };
+  }
+
   // Create overhead markers for every indoor NPC who either gives a mission OR is a mission target
   const relevantIndoorNpcIds = new Set<string>();
   for (const m of MISSIONS) {
@@ -333,6 +365,22 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
   return {
     root,
     attachGltfPeople(clonePerson) {
+      if (fenceInstance) {
+        const cloned = clonePerson(FENCE_SPEC.avatarIndex + 7);
+        if (cloned) {
+          cloned.scene.position.y = 0;
+          cloned.scene.traverse((obj) => {
+            if (obj instanceof THREE.Mesh) {
+              obj.castShadow = true;
+              obj.receiveShadow = false;
+            }
+          });
+          fenceInstance.avatarHolder.add(cloned.scene);
+          const rig = createHumanRigController(cloned.scene, cloned.animations, cloned.preferredWalkClip);
+          rig.update(0.016, 0, false, true, 1.3);
+          fenceInstance.rig = rig;
+        }
+      }
       for (const inst of outdoorGivers) {
         const cloned = clonePerson(inst.mission.giver.avatarIndex + 7, inst.mission.giver.uniform);
         if (!cloned) continue;
@@ -476,6 +524,34 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
             state,
             inst.mission.giver.accentColor,
           );
+        }
+      }
+
+      // 1b. Update Marlowe the fence (standing contact, no quest marker)
+      if (fenceInstance) {
+        const fd = distXZ(playerWorldX, playerWorldZ, FENCE_SPEC.x, FENCE_SPEC.z);
+        const fVisible = activeInterior === null && fd < 125;
+        fenceInstance.root.visible = fVisible;
+        if (fVisible) {
+          const desiredYaw = fd < 9.5 ? yawFromDir(playerWorldX - FENCE_SPEC.x, playerWorldZ - FENCE_SPEC.z) : FENCE_SPEC.facingYaw;
+          fenceInstance.currentYaw = lerpAngle(fenceInstance.currentYaw, desiredYaw, clamp(dt * 5.0, 0, 1));
+          fenceInstance.root.rotation.y = -fenceInstance.currentYaw;
+          if (fenceInstance.rig && fd < 65) {
+            fenceInstance.rig.update(dt, 0, false, true, elapsed);
+          }
+          const pulse = 1 + Math.sin(elapsed * 2.8) * 0.06;
+          fenceInstance.ringMesh.scale.set(pulse, pulse, 1);
+          if (fd < 22) {
+            projectNameplate(
+              FENCE_SPEC.x,
+              fenceInstance.root.position.y + 2.15,
+              FENCE_SPEC.z,
+              FENCE_SPEC.name,
+              FENCE_SPEC.role,
+              'none',
+              '#46f7b4',
+            );
+          }
         }
       }
 

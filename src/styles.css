@@ -128,6 +128,18 @@ body {
   border: 1px solid rgba(44, 243, 255, 0.32);
 }
 
+.duffle-badge {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(70, 247, 180, 0.18);
+  color: #46f7b4;
+  border: 1px solid rgba(70, 247, 180, 0.55);
+  text-transform: uppercase;
+}
+
 .heat-badge {
   font-size: 10px;
   font-weight: 800;

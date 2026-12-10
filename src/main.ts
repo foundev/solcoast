@@ -96,6 +96,15 @@ import {
   theftProgress01,
   type TheftChannel,
 } from './systems/bikeTheft';
+import {
+  createDuffleState,
+  dropDuffleOnDowned,
+  duffleFaceValue,
+  dufflePayout,
+  restoreDuffleState,
+  sellDuffleToFence,
+  stealEstateLoot,
+} from './systems/duffle';
 // Type-only: the real module (and its 4.3 MB Rapier3D WASM chunk) is
 // dynamic-imported lazily in bootstrap() — see ensureRagdollWorld().
 import type { RagdollPhysicsWorld } from './systems/ragdollWorld';
@@ -120,10 +129,18 @@ import {
   getDistrictAt,
   getGroundHeight,
   isDeepWater,
+  ESTATE_DOORS,
+  ESTATE_HOUSES,
+  ESTATE_LOOT,
   ESTATE_LOTS,
+  FENCE_PAYOUT_RATE,
+  FENCE_SPEC,
   PORT_TRACTOR_SPOTS,
   TOWN,
   TRAILER_LOTS,
+  setEstateDoorColliderOpen,
+  type EstateDoorSpec,
+  type EstateLootItem,
 } from './world/cityData';
 import {
   BOOKABLE_FLIGHTS,
@@ -433,6 +450,9 @@ async function bootstrap(): Promise<void> {
   const discoveredDistricts = new Set<DistrictId>(['ocean-drive']);
   const ownedKeycards = new Set<string>();
   const openDoorIds = new Set<string>();
+  // Palmetto Estates burglary: duffle of stolen loot + working house doors
+  const duffle = createDuffleState();
+  const openEstateDoorIds = new Set<string>();
   let playerFlightTicket: PlayerFlightTicket | null = null;
   let securityAlertCooldown = 0;
   let player: PlayerState = createInitialPlayerState(vehicles[0]);
@@ -496,6 +516,50 @@ async function bootstrap(): Promise<void> {
   }
 
   const playerMesh = createPlayerMesh(scene);
+  if (saved) {
+    restoreDuffleState(duffle, saved.stolenEstateLoot ?? [], saved.duffleLoot ?? []);
+    for (const id of duffle.takenIds) cityHandles.setEstateLootVisible(id, false);
+    playerMesh.setDuffleVisible(duffle.carriedIds.length > 0);
+  }
+
+  const toggleEstateDoor = (door: EstateDoorSpec): boolean => {
+    const open = !openEstateDoorIds.has(door.id);
+    if (open) openEstateDoorIds.add(door.id);
+    else openEstateDoorIds.delete(door.id);
+    setEstateDoorColliderOpen(door, open);
+    cityHandles.setEstateDoorOpen(door.id, open);
+    sound.playDoorLatch('room');
+    return open;
+  };
+
+  const stealEstateItem = (item: EstateLootItem) => {
+    const stolen = stealEstateLoot(duffle, item);
+    if (!stolen) return;
+    cityHandles.setEstateLootVisible(item.id, false);
+    playerMesh.setDuffleVisible(true);
+    sound.playChime('complete');
+    // Breaking & entering: first grab with a clean sheet draws 1-star heat
+    let heatNote = '';
+    if (pursuit.heatLevel === 0) {
+      pursuit.raiseHeat(1, blueprint.trafficNodes, player.x, player.z);
+      heatNote = ' — WANTED ★ Breaking & Entering!';
+    }
+    hud.showToast(
+      `Stole ${item.label} ($${item.value.toLocaleString()} at Marlowe's) — duffle now $${duffleFaceValue(duffle).toLocaleString()}${heatNote}`,
+      'success',
+    );
+    persistNow(false);
+  };
+
+  /** Drops the duffle on knock-out; returns face value lost (0 when empty). */
+  const loseDuffleOnDowned = (): number => {
+    if (duffle.carriedIds.length === 0) return 0;
+    const lostValue = duffleFaceValue(duffle);
+    const returned = dropDuffleOnDowned(duffle);
+    for (const id of returned) cityHandles.setEstateLootVisible(id, true);
+    playerMesh.setDuffleVisible(false);
+    return lostValue;
+  };
   const missionNpcRenderer = createMissionNpcRenderer(scene);
 
   // Ambient AI traffic cars & varied locals (leaner clone pools on iPhone to stay well under iOS JetSam RAM!)
@@ -987,6 +1051,8 @@ async function bootstrap(): Promise<void> {
       collectedStashes: worldActivities.collectedStashes,
       completedRamps: worldActivities.completedRamps,
       lockpickTier,
+      stolenEstateLoot: Array.from(duffle.takenIds),
+      duffleLoot: duffle.carriedIds,
     });
     if (saveWorld(payload) && showBadge) {
       hud.flashSaved();
@@ -1075,6 +1141,8 @@ async function bootstrap(): Promise<void> {
       discoveredDistricts,
       hotelKeycards: ownedKeycards,
       lockpickTier,
+      stolenEstateLoot: Array.from(duffle.takenIds),
+      duffleLoot: duffle.carriedIds,
     });
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -1319,6 +1387,85 @@ async function bootstrap(): Promise<void> {
       },
     );
     speakStem(lastVoiceStem);
+  };
+
+  const openFenceDialogue = () => {
+    input.clearAll();
+    input.releasePointerLock();
+    sound.silenceContinuous();
+    sound.playChime('checkpoint');
+
+    const count = npcTalkCounts.get(FENCE_SPEC.id) ?? 0;
+    npcTalkCounts.set(FENCE_SPEC.id, count + 1);
+    const face = duffleFaceValue(duffle);
+    const payout = dufflePayout(duffle);
+    const speechText =
+      duffle.carriedIds.length > 0
+        ? count % 2 === 0
+          ? `Sixty cents on the dollar is for honest folk, friend. You? I pay fifty-five — $${payout.toLocaleString()} for that duffle. Deal?`
+          : `Let me unload that bag for you — ${duffle.carriedIds.length} item${duffle.carriedIds.length === 1 ? '' : 's'}, $${face.toLocaleString()} face. $${payout.toLocaleString()} cash, no questions.`
+        : count % 3 === 0
+          ? `Empty duffle, empty pockets. Palmetto Estates has safes full of gold waiting at the end of the expressway — if you're the type. I buy, no names taken.`
+          : count % 3 === 1
+            ? `The grandest houses up north wear it richest — pianos, wine cellars, safes. Watch for the gold bars on the study desk.`
+            : `Don't get caught wearing that bag. SCPD recovers a duffle, the loot goes right back to the houses. Sell fast, drive home slow.`;
+
+    const options: DialogueOption[] = [
+      {
+        id: 'sell-duffle',
+        label:
+          duffle.carriedIds.length > 0
+            ? `Sell the duffle — $${payout.toLocaleString()}`
+            : 'Sell the duffle',
+        sublabel:
+          duffle.carriedIds.length > 0
+            ? `${duffle.carriedIds.length} item${duffle.carriedIds.length === 1 ? '' : 's'} · $${face.toLocaleString()} face value · ${Math.round(FENCE_PAYOUT_RATE * 100)}% paid`
+            : 'Your duffle is empty — bring me something shiny',
+        tone: 'service',
+        disabled: duffle.carriedIds.length === 0,
+        onSelect: () => {
+          const paid = sellDuffleToFence(duffle);
+          cash += paid;
+          playerMesh.setDuffleVisible(false);
+          npcDialogue.close();
+          sound.playChime('complete');
+          hud.showToast(`Marlowe paid $${paid.toLocaleString()} for the duffle — clean hands!`, 'success');
+          persistNow(false);
+        },
+      },
+      {
+        id: 'fence-intel',
+        label: 'Where is the real money?',
+        sublabel: 'Ask Marlowe which houses are worth hitting',
+        tone: 'intel',
+        onSelect: () => {
+          sound.playChime('checkpoint');
+          npcDialogue.setSpeech(
+            'Hit the places with safes and pianos — gold bars, diamonds, oil paintings. Modest homes hold watches and laptop money. Either way, my table by the office takes it all.',
+          );
+        },
+      },
+      {
+        id: 'leave',
+        label: 'Catch you later',
+        tone: 'neutral',
+        onSelect: () => npcDialogue.close(),
+      },
+    ];
+
+    npcDialogue.open(
+      {
+        npcName: FENCE_SPEC.name,
+        npcRole: FENCE_SPEC.role,
+        locationLabel: 'Sunset Village Trailer Park · Park Office',
+        accentColor: '#46f7b4',
+        speechText,
+        options,
+      },
+      () => {
+        input.clearAll();
+      },
+    );
   };
 
   const openIndoorNpcDialogue = (
@@ -2067,6 +2214,7 @@ async function bootstrap(): Promise<void> {
           setOutdoorVisible(true);
           sky.setInteriorMode(false);
           respawnKnockedOutPlayer(player, HOSPITAL_RELEASE.x, HOSPITAL_RELEASE.z, HOSPITAL_RELEASE.yaw);
+          const lostDuffleValue = loseDuffleOnDowned();
           cameraCtrl.yaw = HOSPITAL_RELEASE.yaw;
           cameraCtrl.snap();
           camera.far = DRAW_DISTANCE_PROFILES[graphicsSettings.drawDistance].cameraFar;
@@ -2074,9 +2222,10 @@ async function bootstrap(): Promise<void> {
           sound.playChime('checkpoint');
           hud.showDistrictBanner('BISCAYNE COASTAL MEDICAL CENTER');
           hud.showToast(
-            fee > 0
+            (fee > 0
               ? `Discharged from Biscayne Coastal Medical (-$${fee}) — Wanted Level cleared!`
-              : 'Discharged from Biscayne Coastal Medical — Wanted Level cleared!',
+              : 'Discharged from Biscayne Coastal Medical — Wanted Level cleared!') +
+              (lostDuffleValue > 0 ? ` SCPD recovered your duffle ($${lostDuffleValue.toLocaleString()} in loot returned to the houses).` : ''),
             'info',
           );
           persistNow(false);
@@ -2560,6 +2709,8 @@ async function bootstrap(): Promise<void> {
           effectiveScale: effectivePixelRatio,
           showPerfOverlay: graphicsSettings.showPerfOverlay,
           targetInfo: activeTargetInfo,
+          duffleCount: duffle.carriedIds.length,
+          dufflePayout: dufflePayout(duffle),
         });
         touchControls.syncState({
           driving: false,
@@ -2612,14 +2763,16 @@ async function bootstrap(): Promise<void> {
         pursuit.onHospitalRelease(HOSPITAL_RELEASE.x, HOSPITAL_RELEASE.z);
         sound.updatePoliceSiren(false, elapsed, 0, 0, 0);
         respawnKnockedOutPlayer(player, HOSPITAL_RELEASE.x, HOSPITAL_RELEASE.z, HOSPITAL_RELEASE.yaw);
+        const lostDuffleValue = loseDuffleOnDowned();
         cameraCtrl.yaw = HOSPITAL_RELEASE.yaw;
         cameraCtrl.snap();
         sound.playChime('checkpoint');
         hud.showDistrictBanner('BISCAYNE COASTAL MEDICAL CENTER');
         hud.showToast(
-          fee > 0
+          (fee > 0
             ? `Discharged from Biscayne Coastal Medical (-$${fee}) — Wanted Level cleared!`
-            : 'Discharged from Biscayne Coastal Medical — Wanted Level cleared!',
+            : 'Discharged from Biscayne Coastal Medical — Wanted Level cleared!') +
+            (lostDuffleValue > 0 ? ` SCPD recovered your duffle ($${lostDuffleValue.toLocaleString()} in loot returned to the houses).` : ''),
           'info',
         );
         persistNow(false);
@@ -2672,6 +2825,38 @@ async function bootstrap(): Promise<void> {
       !activeVehicle && !player.rapierControlled && player.koTimer <= 0
         ? findNearbyBuildingEntrance(player.x, player.z)
         : null;
+    // Palmetto Estates burglary contacts (north plains only; cheap reject elsewhere)
+    const inEstateArea = player.z < -900 && player.z > -1420 && player.x > -560 && player.x < 160;
+    const nearbyFence =
+      !activeVehicle && !player.rapierControlled && player.koTimer <= 0 &&
+      distXZ(player.x, player.z, FENCE_SPEC.x, FENCE_SPEC.z) <= 4.2
+        ? FENCE_SPEC
+        : null;
+    let nearbyEstateLoot: EstateLootItem | null = null;
+    if (!activeVehicle && !player.rapierControlled && player.koTimer <= 0 && inEstateArea) {
+      let bestD = 2.0;
+      for (const item of ESTATE_LOOT) {
+        if (duffle.takenIds.has(item.id)) continue;
+        const d = distXZ(player.x, player.z, item.x, item.z);
+        if (d <= bestD) {
+          bestD = d;
+          nearbyEstateLoot = item;
+        }
+      }
+    }
+    let nearbyEstateDoor: EstateDoorSpec | null = null;
+    if (!player.rapierControlled && player.koTimer <= 0 && inEstateArea) {
+      let bestD = Infinity;
+      for (const door of ESTATE_DOORS) {
+        const range = door.kind === 'garage' ? (activeVehicle ? 8.0 : 3.4) : activeVehicle ? 0 : 3.0;
+        if (range === 0) continue;
+        const d = distXZ(player.x, player.z, door.triggerX, door.triggerZ);
+        if (d <= range && d < bestD) {
+          bestD = d;
+          nearbyEstateDoor = door;
+        }
+      }
+    }
     const nearbyCar = activeVehicle || player.koTimer > 0 ? null : findNearestVehicle(player.x, player.z, vehicles);
     const nearbyTraffic =
       activeVehicle || activeTrafficCount === 0 || player.koTimer > 0
@@ -2746,6 +2931,14 @@ async function bootstrap(): Promise<void> {
       promptText = indoorQuest
         ? `Enter ${nearbyEntrance.name} — [!] ${indoorQuest.giver.name} (${indoorQuest.title})`
         : `Enter ${nearbyEntrance.name}`;
+    } else if (nearbyFence) {
+      promptText = `Talk to ${nearbyFence.name} (${nearbyFence.role})`;
+    } else if (nearbyEstateLoot) {
+      promptText = `Steal ${nearbyEstateLoot.label} — $${nearbyEstateLoot.value.toLocaleString()} at Marlowe's`;
+    } else if (nearbyEstateDoor) {
+      const doorOpen = openEstateDoorIds.has(nearbyEstateDoor.id);
+      const kindLabel = nearbyEstateDoor.kind === 'front' ? 'Front Door' : 'Garage Door';
+      promptText = `${doorOpen ? 'Close' : 'Open'} ${kindLabel} — ${ESTATE_HOUSES[nearbyEstateDoor.lotIndex].address}`;
     } else if (!activeVehicle && preferCruiser && nearbyCruiser) {
       promptText = `Take SCPD Cruiser`;
     } else if (!activeVehicle && preferTraffic && usableTraffic) {
@@ -2831,6 +3024,16 @@ async function bootstrap(): Promise<void> {
         hud.showToast(ev.message, ev.rewardCash || ev.costCash ? 'success' : 'info');
         persistNow(false);
         }
+      } else if (nearbyFence) {
+        interactConsumed = true;
+        openFenceDialogue();
+      } else if (nearbyEstateLoot) {
+        interactConsumed = true;
+        stealEstateItem(nearbyEstateLoot);
+      } else if (nearbyEstateDoor) {
+        interactConsumed = true;
+        const open = toggleEstateDoor(nearbyEstateDoor);
+        hud.showToast(`${nearbyEstateDoor.label} ${open ? 'opened' : 'closed'}`, 'info');
       } else if (nearbyEntrance && interiorTransitionCooldown <= 0) {
         // Stepping inside Key Sol Villa Safehouse or Biscayne Coastal Medical drops active City Heat!
         if (nearbyEntrance.id === 'keysol-safehouse' && pursuit.heatLevel > 0) {
@@ -3808,6 +4011,8 @@ async function bootstrap(): Promise<void> {
       effectiveScale: effectivePixelRatio,
       showPerfOverlay: graphicsSettings.showPerfOverlay,
       targetInfo: activeTargetInfo,
+      duffleCount: duffle.carriedIds.length,
+      dufflePayout: dufflePayout(duffle),
     });
     touchControls.syncState({
       driving: Boolean(activeVehicle),

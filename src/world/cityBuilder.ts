@@ -20,7 +20,10 @@ import {
   CAUSEWAY,
   EMERALD_CAUSEWAY,
   EMERALD_CAY_BOUNDS,
+  ESTATE_FLOOR_Y,
+  ESTATE_HOUSES,
   ESTATE_LOTS,
+  ESTATE_LOOT,
   ESTATE_VARIANT_BLOCKS,
   EXPRESSWAY,
   ISLAND_LINK_BRIDGE,
@@ -41,6 +44,7 @@ import {
   TOWN_TREES,
   TRAILER_LOTS,
   estateMailboxPos,
+  type EstateFurniture,
   getBeachHeight,
   getDistrictAt,
   getGroundHeight,
@@ -122,6 +126,10 @@ export interface CitySceneHandles {
   attachParkedLotCars: (cloneCar: (kind: CarModelKind) => THREE.Group | null) => void;
   applyShowcaseTextures: (texMap: InteriorTextureMap) => void;
   setActiveInteriorBuilding: (interiorId: string | null) => void;
+  /** Toggle a Palmetto Estates front/garage door leaf (animated). */
+  setEstateDoorOpen: (doorId: string, open: boolean) => void;
+  /** Show/hide one stealable estate loot mesh (after stealing or returning it). */
+  setEstateLootVisible: (lootId: string, visible: boolean) => void;
   hideFallbackYachts: () => void;
   applyGraphicsOptions: (opts: CityGraphicsOptions) => void;
   updateAnimation: (
@@ -1755,6 +1763,9 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   const streetLampMaterials: THREE.MeshStandardMaterial[] = [];
   const yachts: { group: THREE.Group; baseY: number; phase: number }[] = [];
   const palmCrowns: { group: THREE.Group; phase: number }[] = [];
+  // Palmetto Estates animated doors + stealable loot meshes (toggled from main)
+  const estateDoorAnims = new Map<string, { t: number; target: number; apply: (t: number) => void }>();
+  const estateLootMeshes = new Map<string, THREE.Object3D>();
 
   const asphaltPbr = createAsphaltPbrSet();
   const sidewalkPbr = createSidewalkPbrSet();
@@ -2956,7 +2967,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       town.add(armGroup);
     }
 
-    // ── Palmetto Estates mansions on manicured lawns ──
+    // ── Palmetto Estates mansions on manicured lawns (hollow, enterable) ──
     {
       const trimMat = std(0xf6f1e6, 0.8, 0);
       const doorMat = std(0x4a3423, 0.75, 0.05);
@@ -2967,6 +2978,16 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       const shutterMat = std(0x35543f, 0.9, 0);
       const lanternMat = new THREE.MeshStandardMaterial({
         color: 0x3a2f22, emissive: 0xffc978, emissiveIntensity: 1.6, roughness: 0.6,
+      });
+      const interiorWallMat = std(0xe9e1cf, 0.92, 0);
+      const ceilingMat = std(0xf2ecdf, 0.95, 0);
+      const paneGlassMat = new THREE.MeshStandardMaterial({
+        color: 0xa8d8ea, roughness: 0.08, metalness: 0.25, transparent: true, opacity: 0.34, side: THREE.DoubleSide,
+      });
+      const garageDoorMat = std(0xd8d3c4, 0.55, 0.35);
+      const goldMat = std(0xd8a832, 0.28, 0.92);
+      const lampShadeMat = new THREE.MeshStandardMaterial({
+        color: 0xf5dfae, emissive: 0xffc06a, emissiveIntensity: 1.1, roughness: 0.7,
       });
 
       const blocksFor = (variant: number) => ESTATE_VARIANT_BLOCKS[variant];
@@ -2983,8 +3004,8 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         const shutterGeos: THREE.BufferGeometry[] = [];
         const lanternGeos: THREE.BufferGeometry[] = [];
         const blocks = blocksFor(lot.variant);
+        const house = ESTATE_HOUSES[ESTATE_LOTS.indexOf(lot)];
         for (const b of blocks) {
-          boxInto(wallGeos, b.w, b.h, b.d, b.x, b.h / 2, b.z);
           const roof = createHippedTileRoofGeometry(b.w, b.d, b.h > 6 ? 2.6 : 1.9);
           roof.translate(b.x, b.h, b.z);
           roofGeos.push(roof);
@@ -2995,7 +3016,43 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
             }
           }
         }
+        // Hollow shell: segmented exterior walls (stucco) + interior partitions
+        // + wood floors + ceilings + real window glass, all from the shared layout.
+        const partGeos: THREE.BufferGeometry[] = [];
+        const ceilGeos: THREE.BufferGeometry[] = [];
+        const floorGeos: THREE.BufferGeometry[] = [];
+        const paneGeos: THREE.BufferGeometry[] = [];
+        for (const seg of house.shellBoxes) {
+          boxInto(wallGeos, seg.w, seg.y1 - seg.y0, seg.d, seg.x, (seg.y0 + seg.y1) / 2, seg.z);
+        }
+        for (const seg of house.partitionBoxes) {
+          boxInto(partGeos, seg.w, seg.y1 - seg.y0, seg.d, seg.x, (seg.y0 + seg.y1) / 2, seg.z);
+        }
+        for (const f of house.floors) {
+          boxInto(floorGeos, f.w, 0.12, f.d, f.x, ESTATE_FLOOR_Y - 0.06, f.z);
+        }
+        for (const c of house.ceilings) {
+          boxInto(ceilGeos, c.w, 0.18, c.d, c.x, c.y, c.z);
+        }
+        for (const pane of house.glassPanes) {
+          const cy = (pane.y0 + pane.y1) / 2;
+          const ch = pane.y1 - pane.y0;
+          if (pane.axis === 'x') {
+            boxInto(paneGeos, pane.w, ch, 0.05, pane.x, cy, pane.z);
+            boxInto(trimGeos, pane.w + 0.18, 0.12, 0.14, pane.x, pane.y0 - 0.03, pane.z);
+            boxInto(trimGeos, pane.w + 0.18, 0.12, 0.14, pane.x, pane.y1 + 0.03, pane.z);
+            boxInto(trimGeos, 0.12, ch, 0.14, pane.x - pane.w / 2 - 0.03, cy, pane.z);
+            boxInto(trimGeos, 0.12, ch, 0.14, pane.x + pane.w / 2 + 0.03, cy, pane.z);
+          } else {
+            boxInto(paneGeos, 0.05, ch, pane.w, pane.x, cy, pane.z);
+            boxInto(trimGeos, 0.14, 0.12, pane.w + 0.18, pane.x, pane.y0 - 0.03, pane.z);
+            boxInto(trimGeos, 0.14, 0.12, pane.w + 0.18, pane.x, pane.y1 + 0.03, pane.z);
+            boxInto(trimGeos, 0.14, ch, 0.12, pane.x, cy, pane.z - pane.w / 2 - 0.03);
+            boxInto(trimGeos, 0.14, ch, 0.12, pane.x, cy, pane.z + pane.w / 2 + 0.03);
+          }
+        }
         const main = blocks[0];
+        const frontDoor = house.doors[0];
         // Chimney with cap, front dormers, wall AC — modelled detail (colliders in cityData).
         boxInto(darkGeos, 1.1, 2.4, 1.1, main.x + main.w * 0.28, main.h + 1.5, main.z - 1);
         boxInto(trimGeos, 1.5, 0.28, 1.5, main.x + main.w * 0.28, main.h + 2.75, main.z - 1);
@@ -3006,40 +3063,30 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           roofGeos.push(droof);
           boxInto(glassGeos, 1.0, 0.95, 0.12, main.x + dx, main.h + 0.85, main.z + main.d / 2 - 0.42);
         }
-        boxInto(darkGeos, 0.55, 1.0, 1.4, main.x - main.w / 2 - 0.3, 1.3, main.z + 2);
-        // Front windows (two rows on the main block, facing +Z local)
-        for (const wy of [2.2, 5.2]) {
-          if (lot.variant === 2 && wy > 4) continue;
-          for (let wx = -main.w / 2 + 2.2; wx < main.w / 2 - 1; wx += 3.4) {
-            if (Math.abs(wx) < 1.6 && wy < 3) continue; // entry door below
-            boxInto(glassGeos, 1.7, 1.5, 0.14, main.x + wx, wy, main.z + main.d / 2 + 0.05);
-            boxInto(shutterGeos, 0.55, 1.5, 0.1, main.x + wx - 1.15, wy, main.z + main.d / 2 + 0.06);
-            boxInto(shutterGeos, 0.55, 1.5, 0.1, main.x + wx + 1.15, wy, main.z + main.d / 2 + 0.06);
+        boxInto(darkGeos, 0.55, 1.0, 1.4, main.x - main.w / 2 - 0.3, 1.3, main.z + (lot.variant === 2 ? 2 : 3.8));
+        // Upper fake window row on tall main blocks (opaque panes above the ceiling line)
+        if (main.h >= 6.5) {
+          for (const off of [-0.38, -0.2, 0.2, 0.38]) {
+            const wx = main.x + off * main.w;
+            if (Math.abs(wx - frontDoor.cx) < 2.4) continue;
+            if (lot.variant === 2 && Math.abs(wx) < 4.4) continue; // wing tower in front
+            boxInto(glassGeos, 1.7, 1.5, 0.14, wx, 5.2, main.z + main.d / 2 + 0.2);
+            boxInto(shutterGeos, 0.55, 1.5, 0.1, wx - 1.15, 5.2, main.z + main.d / 2 + 0.21);
+            boxInto(shutterGeos, 0.55, 1.5, 0.1, wx + 1.15, 5.2, main.z + main.d / 2 + 0.21);
           }
         }
-        // Side windows
-        for (const sz of [-3, 0, 3]) {
-          boxInto(glassGeos, 0.14, 1.4, 1.6, main.x - main.w / 2 - 0.05, 3.4, main.z + sz);
-          boxInto(glassGeos, 0.14, 1.4, 1.6, main.x + main.w / 2 + 0.05, 3.4, main.z + sz);
-        }
-        // Portico: slab roof on columns over the entry + steps
-        boxInto(trimGeos, 7, 0.35, 3.4, main.x, 3.9, main.z + main.d / 2 + 1.7);
-        for (const cx of [-3, -1, 1, 3]) {
-          cylInto(trimGeos, 0.22, 0.26, 3.7, 10, main.x + cx, 1.85, main.z + main.d / 2 + 3.1);
-        }
-        boxInto(trimGeos, 4.6, 0.35, 1.6, main.x, 0.18, main.z + main.d / 2 + 3.4);
-        boxInto(trimGeos, 3.4, 0.18, 1.2, main.x, 0.09, main.z + main.d / 2 + 4.4);
-        // Garage doors on the garage block front, with panel seams
+        // Portico over the front door: slab roof on columns, porch slab + step
+        // (tops at ESTATE_FLOOR_Y / ESTATE_STEP_Y — physics lifts match exactly)
         const gar = blocks[2];
-        for (const gx of [-2.6, 2.6]) {
-          boxInto(glassGeos, 4.2, 2.4, 0.14, gar.x + gx, 1.35, gar.z + gar.d / 2 + 0.05);
-          for (const ly of [0.8, 1.9]) {
-            boxInto(trimGeos, 4.2, 0.09, 0.06, gar.x + gx, ly, gar.z + gar.d / 2 + 0.16);
-          }
+        boxInto(trimGeos, 7, 0.32, 3.2, frontDoor.cx, 3.85, frontDoor.cz + 1.6);
+        for (const cx of [-3, -1, 1, 3]) {
+          cylInto(trimGeos, 0.22, 0.26, 3.65, 10, frontDoor.cx + cx, ESTATE_FLOOR_Y + 1.82, frontDoor.cz + 3.0);
         }
+        boxInto(trimGeos, 6.4, ESTATE_FLOOR_Y, 3.0, frontDoor.cx, ESTATE_FLOOR_Y / 2, frontDoor.cz + 1.5);
+        boxInto(trimGeos, 5.6, 0.09, 1.3, frontDoor.cx, 0.045, frontDoor.cz + 3.65);
         // Entry lanterns flanking the front door
         for (const lx of [-1.35, 1.35]) {
-          boxInto(lanternGeos, 0.24, 0.36, 0.24, main.x + lx, 2.7, main.z + main.d / 2 + 0.18);
+          boxInto(lanternGeos, 0.24, 0.36, 0.24, frontDoor.cx + lx, 2.7, frontDoor.cz + 0.2);
         }
         addMergedGroup(g, wallGeos, stuccoMat(lot.wallColor), true, true);
         addMergedGroup(g, roofGeos, roofMatFor(lot.roofColor), true, true);
@@ -3048,13 +3095,538 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         addMergedGroup(g, darkGeos, std(0x6b5a4a, 0.85, 0.1), true, true);
         addMergedGroup(g, shutterGeos, shutterMat, false, false);
         addMergedGroup(g, lanternGeos, lanternMat, false, false);
-        const door = new THREE.Mesh(new THREE.BoxGeometry(1.8, 3.1, 0.16), doorMat);
-        door.position.set(main.x, 1.55, main.z + main.d / 2 + 0.08);
-        g.add(door);
+        addMergedGroup(g, partGeos, interiorWallMat, true, true);
+        addMergedGroup(g, ceilGeos, ceilingMat, false, true);
+        addMergedGroup(g, paneGeos, paneGlassMat, false, false);
+        const floorMat = house.tier === 2 ? std(0xd9d2c2, 0.35, 0.05) : std(0x8a5f3d, 0.68, 0);
+        addMergedGroup(g, floorGeos, floorMat, false, true);
+
+        // ── Furnishings (merged boxes grouped by colour/material) ──
+        const furnByMat = new Map<string, THREE.BufferGeometry[]>();
+        const lampGeos: THREE.BufferGeometry[] = [];
+        const canopyGeos: THREE.BufferGeometry[] = [];
+        const furnList = (color: number, rough = 0.85, metal = 0): THREE.BufferGeometry[] => {
+          const key = `${color}|${rough}|${metal}`;
+          let list = furnByMat.get(key);
+          if (!list) {
+            list = [];
+            furnByMat.set(key, list);
+          }
+          return list;
+        };
+        const fb = (color: number, w: number, h: number, d: number, x: number, y: number, z: number, rough = 0.85, metal = 0, ry = 0) => {
+          boxInto(furnList(color, rough, metal), w, h, d, x, y, z, ry);
+        };
+        const fcyl = (color: number, rt: number, rb: number, h: number, seg: number, x: number, y: number, z: number, rough = 0.85, metal = 0, rx = 0, ry = 0, rz = 0) => {
+          cylInto(furnList(color, rough, metal), rt, rb, h, seg, x, y, z, rx, ry, rz);
+        };
+        const BOOK_COLORS = [0x8a3b2e, 0x2e5a7a, 0x6b7a3a, 0x7a5a8a, 0xb58a4a, 0x3a3f46];
+        const drawBookshelf = (fu: EstateFurniture, seed: number) => {
+          const L = Math.max(fu.w, fu.d);
+          const D = 0.38;
+          const ax = fu.axis === 'x';
+          const backOff = -fu.face * (D / 2 - 0.03);
+          const frame = fu.color;
+          const bx = (u: number, v: number) => (ax ? fu.x + u : fu.x + v);
+          const bz = (u: number, v: number) => (ax ? fu.z + v : fu.z + u);
+          // Back panel + end panels + shelves
+          fb(frame, ax ? L : 0.05, 1.62, ax ? 0.05 : L, bx(0, backOff), fu.y0 + 0.81, bz(0, backOff));
+          for (const s of [-1, 1]) {
+            fb(frame, ax ? 0.06 : D, 1.62, ax ? D : 0.06, bx(s * (L / 2 - 0.03), 0), fu.y0 + 0.81, bz(s * (L / 2 - 0.03), 0));
+          }
+          for (let lvl = 0; lvl < 4; lvl++) {
+            const sy = fu.y0 + 0.06 + lvl * 0.4;
+            fb(frame, ax ? L : D, 0.05, ax ? D : L, fu.x, sy, fu.z);
+            // Book row
+            let u = -L / 2 + 0.12;
+            let bi = seed * 7 + lvl * 13;
+            while (u < L / 2 - 0.18) {
+              const bw = 0.05 + ((bi * 37) % 10) / 220;
+              const bh = 0.24 + ((bi * 53) % 10) / 90;
+              const bc = BOOK_COLORS[bi % BOOK_COLORS.length];
+              fb(bc, ax ? bw : D - 0.14, bh, ax ? D - 0.14 : bw, bx(u + bw / 2, fu.face * 0.04), sy + 0.025 + bh / 2, bz(u + bw / 2, fu.face * 0.04), 0.9);
+              u += bw + 0.012;
+              bi++;
+            }
+          }
+        };
+        house.furniture.forEach((fu, fi) => {
+          const { x, z, w, d, y0, color } = fu;
+          const alongX = fu.axis === 'x';
+          switch (fu.kind) {
+            case 'rug': {
+              fb(color, w, 0.03, d, x, y0 + 0.015, z, 1);
+              const inner = new THREE.Color(color).offsetHSL(0, 0, 0.09).getHex();
+              fb(inner, Math.max(0.4, w - 0.55), 0.036, Math.max(0.4, d - 0.55), x, y0 + 0.018, z, 1);
+              break;
+            }
+            case 'sofa':
+            case 'armchair': {
+              fb(color, w, 0.34, d, x, y0 + 0.28, z, 1);
+              fb(color, w, 0.16, d, x, y0 + 0.5, z, 1);
+              const backOff = -fu.face;
+              if (alongX) {
+                fb(color, w, 0.72, 0.24, x, y0 + 0.62, z + backOff * (d / 2 - 0.12), 1);
+                for (const s of [-1, 1]) fb(color, 0.24, 0.55, d, x + s * (w / 2 - 0.12), y0 + 0.55, z, 1);
+                const n = fu.kind === 'sofa' ? 3 : 1;
+                for (let i = 0; i < n; i++) {
+                  const cx = x + (n === 1 ? 0 : -w / 2 + (w / n) * (i + 0.5));
+                  fb(color, n === 1 ? w - 0.55 : w / n - 0.34, 0.12, d - 0.42, cx, y0 + 0.6, z + fu.face * 0.06, 1);
+                }
+              } else {
+                fb(color, 0.24, 0.72, d, x + backOff * (w / 2 - 0.12), y0 + 0.62, z, 1);
+                for (const s of [-1, 1]) fb(color, w, 0.55, 0.24, x, y0 + 0.55, z + s * (d / 2 - 0.12), 1);
+                const n = fu.kind === 'sofa' ? 3 : 1;
+                for (let i = 0; i < n; i++) {
+                  const cz = z + (n === 1 ? 0 : -d / 2 + (d / n) * (i + 0.5));
+                  fb(color, w - 0.42, 0.12, n === 1 ? d - 0.55 : d / n - 0.34, x + fu.face * 0.06, y0 + 0.6, cz, 1);
+                }
+              }
+              break;
+            }
+            case 'coffeeTable': {
+              fb(color, w, 0.07, d, x, y0 + 0.4, z, 0.6);
+              fb(color, w * 0.85, 0.05, d * 0.8, x, y0 + 0.12, z, 0.6);
+              for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+                fb(color, 0.07, 0.38, 0.07, x + sx * (w / 2 - 0.09), y0 + 0.19, z + sz * (d / 2 - 0.09), 0.6);
+              }
+              break;
+            }
+            case 'sideTable': {
+              fcyl(color, w / 2, w / 2, 0.05, 14, x, y0 + 0.6, z, 0.6);
+              fcyl(color, 0.035, 0.035, 0.56, 8, x, y0 + 0.3, z, 0.5, 0.4);
+              fcyl(color, 0.16, 0.18, 0.04, 12, x, y0 + 0.02, z, 0.5, 0.4);
+              break;
+            }
+            case 'tvConsole': {
+              fb(color, w, 0.5, d, x, y0 + 0.27, z, 0.65);
+              fb(0xd8d2c2, w + 0.06, 0.05, d + 0.08, x, y0 + 0.545, z, 0.4);
+              break;
+            }
+            case 'tv': {
+              const L = Math.max(w, d);
+              if (alongX) {
+                fb(0x14181e, L, 0.88, 0.09, x, y0 + 0.52, z, 0.35, 0.3);
+                fb(0x24384e, L - 0.14, 0.74, 0.02, x, y0 + 0.52, z + fu.face * 0.055, 0.18, 0.3);
+              } else {
+                fb(0x14181e, 0.09, 0.88, L, x, y0 + 0.52, z, 0.35, 0.3);
+                fb(0x24384e, 0.02, 0.74, L - 0.14, x + fu.face * 0.055, y0 + 0.52, z, 0.18, 0.3);
+              }
+              fb(0x14181e, alongX ? 0.3 : 0.12, 0.12, alongX ? 0.12 : 0.3, x, y0 + 0.06, z, 0.4, 0.3);
+              break;
+            }
+            case 'floorLamp': {
+              fcyl(color, 0.16, 0.18, 0.04, 12, x, y0 + 0.02, z, 0.5, 0.4);
+              fcyl(color, 0.025, 0.025, 1.5, 8, x, y0 + 0.78, z, 0.4, 0.6);
+              cylInto(lampGeos, 0.17, 0.23, 0.3, 12, x, y0 + 1.62, z);
+              break;
+            }
+            case 'bookshelf':
+              drawBookshelf(fu, fi + house.lotIndex);
+              break;
+            case 'piano': {
+              fb(color, w, 0.34, d, x, y0 + 0.8, z, 0.28, 0.15);
+              fb(color, w, 0.1, d * 0.92, x, y0 + 0.55, z - d * 0.04, 0.28, 0.15);
+              const lid = new THREE.BoxGeometry(w, 0.06, d * 0.95);
+              lid.translate(0, 0, d * 0.475);
+              lid.rotateX(-0.55);
+              lid.translate(x, y0 + 0.98, z - d * 0.475);
+              furnList(color, 0.28, 0.15).push(lid);
+              for (const [lx, lz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
+                fcyl(color, 0.05, 0.06, 0.62, 8, x + lx * (w / 2 - 0.14), y0 + 0.31, z + lz * (d / 2 - 0.14), 0.3, 0.15);
+              }
+              fb(0xf2efe4, w * 0.88, 0.05, 0.26, x, y0 + 0.74, z + fu.face * (d / 2 - 0.08), 0.5);
+              fb(color, 1.1, 0.08, 0.32, x, y0 + 0.48, z + fu.face * (d / 2 + 0.42), 0.35, 0.1);
+              fb(color, 0.08, 0.45, 0.08, x - 0.45, y0 + 0.23, z + fu.face * (d / 2 + 0.42), 0.35, 0.1);
+              fb(color, 0.08, 0.45, 0.08, x + 0.45, y0 + 0.23, z + fu.face * (d / 2 + 0.42), 0.35, 0.1);
+              break;
+            }
+            case 'kitchenCounter':
+            case 'kitchenIsland': {
+              fb(color, w, 0.88, d, x, y0 + 0.44, z, 0.7);
+              fb(0xd8d2c2, w + 0.08, 0.06, d + 0.1, x, y0 + 0.92, z, 0.35);
+              if (fu.kind === 'kitchenCounter') {
+                fb(0x8f969e, 0.72, 0.03, 0.44, x - w * 0.22, y0 + 0.96, z, 0.3, 0.85);
+                fcyl(0x8f969e, 0.025, 0.025, 0.3, 8, x - w * 0.22, y0 + 1.1, z - 0.18, 0.3, 0.85);
+              }
+              break;
+            }
+            case 'stool': {
+              fcyl(color, 0.21, 0.21, 0.06, 14, x, y0 + 0.62, z, 0.6);
+              fcyl(0x6e4a2f, 0.035, 0.035, 0.58, 8, x, y0 + 0.3, z, 0.5, 0.4);
+              fcyl(0x6e4a2f, 0.17, 0.19, 0.04, 12, x, y0 + 0.02, z, 0.5, 0.4);
+              break;
+            }
+            case 'fridge': {
+              fb(color, w, 1.85, d, x, y0 + 0.925, z, 0.35, 0.8);
+              fb(0x4a5058, 0.04, 1.5, 0.04, x - fu.face * (w / 2 + 0.01) * (alongX ? 1 : 0), y0 + 0.95, z, 0.4, 0.6);
+              break;
+            }
+            case 'diningTable': {
+              fb(color, w, 0.08, d, x, y0 + 0.74, z, 0.55);
+              for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+                fb(color, 0.09, 0.72, 0.09, x + sx * (w / 2 - 0.12), y0 + 0.36, z + sz * (d / 2 - 0.12), 0.55);
+              }
+              break;
+            }
+            case 'diningChair': {
+              fb(color, w, 0.06, d, x, y0 + 0.46, z, 0.6);
+              if (alongX) fb(color, w, 0.52, 0.07, x, y0 + 0.75, z - fu.face * (d / 2 - 0.035), 0.6);
+              else fb(color, 0.07, 0.52, d, x - fu.face * (w / 2 - 0.035), y0 + 0.75, z, 0.6);
+              for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+                fb(color, 0.05, 0.44, 0.05, x + sx * (w / 2 - 0.06), y0 + 0.22, z + sz * (d / 2 - 0.06), 0.6);
+              }
+              break;
+            }
+            case 'sideboard': {
+              fb(color, w, 0.82, d, x, y0 + 0.42, z, 0.65);
+              fb(0xd8d2c2, w + 0.04, 0.05, d + 0.04, x, y0 + 0.855, z, 0.4);
+              if (alongX) {
+                fcyl(0x3f6d8f, 0.07, 0.09, 0.3, 10, x - w * 0.3, y0 + 1.03, z, 0.4);
+                fcyl(0xb58a4a, 0.06, 0.08, 0.24, 10, x + w * 0.28, y0 + 1.0, z, 0.4);
+              }
+              break;
+            }
+            case 'consoleTable': {
+              fb(color, w, 0.06, d, x, y0 + 0.83, z, 0.55);
+              for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+                fb(color, 0.05, 0.8, 0.05, x + sx * (w / 2 - 0.06), y0 + 0.4, z + sz * (d / 2 - 0.06), 0.55);
+              }
+              break;
+            }
+            case 'bed': {
+              fb(0x5d4030, w, 0.3, d, x, y0 + 0.2, z, 0.7);
+              fb(0xf2efe6, w - 0.14, 0.24, d - 0.14, x, y0 + 0.47, z, 0.9);
+              fb(color, w - 0.1, 0.12, d * 0.58, x, y0 + 0.62, z + fu.face * d * 0.16, 1);
+              if (alongX) {
+                fb(0x5d4030, w, 0.95, 0.12, x, y0 + 0.68, z - fu.face * (d / 2 - 0.06), 0.7);
+                for (const s of [-1, 1]) fb(0xf6f2e8, w * 0.38, 0.14, 0.42, x + s * w * 0.24, y0 + 0.64, z - fu.face * (d / 2 - 0.42), 0.95);
+              } else {
+                fb(0x5d4030, 0.12, 0.95, d, x - fu.face * (w / 2 - 0.06), y0 + 0.68, z, 0.7);
+                for (const s of [-1, 1]) fb(0xf6f2e8, 0.42, 0.14, d * 0.38, x - fu.face * (w / 2 - 0.42), y0 + 0.64, z + s * d * 0.24, 0.95);
+              }
+              break;
+            }
+            case 'nightstand':
+            case 'desk':
+            case 'dresser':
+            case 'wardrobe': {
+              const hh = fu.kind === 'wardrobe' ? 2.1 : fu.kind === 'desk' ? 0.06 : fu.kind === 'nightstand' ? 0.55 : 0.85;
+              if (fu.kind === 'desk') {
+                fb(color, w, 0.07, d, x, y0 + 0.75, z, 0.55);
+                fb(color, 0.55, 0.68, d - 0.12, x + (alongX ? w / 2 - 0.32 : 0), y0 + 0.36, z + (alongX ? 0 : d / 2 - 0.32), 0.6);
+                fb(color, 0.08, 0.7, d - 0.12, x - (alongX ? w / 2 - 0.08 : 0), y0 + 0.35, z, 0.6);
+              } else {
+                fb(color, w, hh, d, x, y0 + hh / 2, z, 0.65);
+                if (fu.kind === 'dresser' || fu.kind === 'wardrobe') {
+                  fb(0xd8d2c2, w + 0.05, 0.05, d + 0.05, x, y0 + hh + 0.025, z, 0.4);
+                }
+                if (fu.kind === 'nightstand') {
+                  fb(0x3a2c1c, alongX ? w - 0.12 : 0.03, 0.05, alongX ? 0.03 : d - 0.12, x + (alongX ? 0 : fu.face * (w / 2 + 0.005)), y0 + 0.4, z + (alongX ? fu.face * (d / 2 + 0.005) : 0), 0.6);
+                }
+              }
+              break;
+            }
+            case 'deskChair': {
+              fb(color, w, 0.07, d, x, y0 + 0.48, z, 0.7);
+              if (alongX) fb(color, w, 0.55, 0.07, x, y0 + 0.82, z - fu.face * (d / 2 - 0.035), 0.7);
+              else fb(color, 0.07, 0.55, d, x - fu.face * (w / 2 - 0.035), y0 + 0.82, z, 0.7);
+              fcyl(0x4a5058, 0.035, 0.035, 0.44, 8, x, y0 + 0.24, z, 0.35, 0.8);
+              fcyl(0x4a5058, 0.24, 0.26, 0.04, 12, x, y0 + 0.02, z, 0.35, 0.8);
+              break;
+            }
+            case 'workbench': {
+              fb(color, w, 0.12, d, x, y0 + 0.9, z, 0.6);
+              fb(color, w * 0.9, 0.06, d * 0.8, x, y0 + 0.25, z, 0.6);
+              for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+                fb(color, 0.09, 0.85, 0.09, x + sx * (w / 2 - 0.1), y0 + 0.44, z + sz * (d / 2 - 0.1), 0.6);
+              }
+              fb(0x3a3f46, 0.22, 0.18, 0.18, x - w / 2 + 0.25, y0 + 1.05, z, 0.4, 0.7);
+              break;
+            }
+            case 'toolCabinet': {
+              fb(color, w, 1.12, d, x, y0 + 0.56, z, 0.45, 0.3);
+              for (let i = 0; i < 3; i++) {
+                fb(0xb9bdc0, w - 0.16, 0.07, 0.03, x, y0 + 0.3 + i * 0.32, z + fu.face * (d / 2 + 0.01), 0.35, 0.7);
+              }
+              break;
+            }
+            case 'tireStack': {
+              for (let i = 0; i < 3; i++) fcyl(color, 0.34, 0.34, 0.23, 16, x, y0 + 0.12 + i * 0.24, z, 0.95);
+              break;
+            }
+            case 'shelfUnit': {
+              const L = Math.max(w, d);
+              for (const s of [-1, 1]) {
+                fb(color, alongX ? 0.06 : w, 1.7, alongX ? d : 0.06, alongX ? x + s * (L / 2 - 0.03) : x, y0 + 0.85, alongX ? z : z + s * (L / 2 - 0.03), 0.5, 0.5);
+              }
+              for (let lvl = 0; lvl < 4; lvl++) {
+                const sy = y0 + 0.12 + lvl * 0.42;
+                fb(color, alongX ? L : w, 0.05, alongX ? d : L, x, sy, z, 0.5, 0.5);
+                for (let bi = 0; bi < 3; bi++) {
+                  const off = (bi - 1) * (L / 3.4);
+                  const bx2 = alongX ? x + off : x;
+                  const bz2 = alongX ? z : z + off;
+                  if ((bi + lvl + fi) % 2 === 0) {
+                    fb(0xa98a5f, alongX ? 0.42 : w - 0.12, 0.3, alongX ? d - 0.12 : 0.42, bx2, sy + 0.18, bz2, 0.95);
+                  } else {
+                    fcyl(0xd8d3c4, 0.09, 0.09, 0.24, 10, bx2, sy + 0.15, bz2, 0.5, 0.3);
+                  }
+                }
+              }
+              break;
+            }
+            case 'plantPot': {
+              fcyl(color, 0.27, 0.2, 0.36, 12, x, y0 + 0.18, z, 0.9);
+              fcyl(0x4a7d3a, 0.05, 0.07, 0.4, 8, x, y0 + 0.55, z, 1);
+              const can1 = new THREE.IcosahedronGeometry(0.44, 1);
+              can1.translate(x, y0 + 0.92, z);
+              canopyGeos.push(can1);
+              const can2 = new THREE.IcosahedronGeometry(0.3, 1);
+              can2.translate(x + 0.18, y0 + 1.18, z + 0.1);
+              canopyGeos.push(can2);
+              break;
+            }
+            case 'bench': {
+              fb(color, w, 0.09, d, x, y0 + 0.46, z, 0.65);
+              fb(color, alongX ? 0.08 : w, 0.42, alongX ? d : 0.08, x + (alongX ? -w / 2 + 0.12 : 0), y0 + 0.21, z + (alongX ? 0 : -d / 2 + 0.12), 0.65);
+              fb(color, alongX ? 0.08 : w, 0.42, alongX ? d : 0.08, x + (alongX ? w / 2 - 0.12 : 0), y0 + 0.21, z + (alongX ? 0 : d / 2 - 0.12), 0.65);
+              break;
+            }
+            case 'pedestal': {
+              fb(color, w, 1.05, d, x, y0 + 0.525, z, 0.5);
+              fb(color, w + 0.14, 0.08, d + 0.14, x, y0 + 1.09, z, 0.5);
+              break;
+            }
+            case 'chandelier': {
+              fcyl(0x8a6d2f, 0.03, 0.03, 0.85, 8, x, y0 + 0.55, z, 0.35, 0.8);
+              fcyl(0x8a6d2f, 0.16, 0.2, 0.1, 12, x, y0 + 0.16, z, 0.3, 0.85);
+              for (let i = 0; i < 6; i++) {
+                const a = (i / 6) * Math.PI * 2;
+                const s = new THREE.SphereGeometry(0.075, 10, 8);
+                s.translate(x + Math.cos(a) * 0.34, y0 + 0.3, z + Math.sin(a) * 0.34);
+                lampGeos.push(s);
+              }
+              break;
+            }
+            case 'wineRack': {
+              fb(color, w, 0.5, d, x, y0 + 0.05, z, 0.6);
+              for (let r = 0; r < 2; r++) {
+                for (let i = 0; i < 4; i++) {
+                  fcyl(0x1e3a24, 0.045, 0.045, 0.34, 8, x - w / 2 + 0.18 + i * 0.22, y0 + 0.22 + r * 0.2, z + fu.face * 0.1, 0.3, 0.1, Math.PI / 2);
+                }
+              }
+              break;
+            }
+            case 'safe': {
+              fb(color, w, 1.0, d, x, y0 + 0.5, z, 0.45, 0.55);
+              fb(0x4a5058, w - 0.18, 0.82, 0.05, x, y0 + 0.5, z + fu.face * (d / 2 + 0.01), 0.4, 0.6);
+              fcyl(0xd8d3c4, 0.07, 0.07, 0.05, 12, x, y0 + 0.62, z + fu.face * (d / 2 + 0.05), 0.3, 0.8, Math.PI / 2);
+              break;
+            }
+            case 'surfboard': {
+              const sb = new THREE.BoxGeometry(0.55, 2.3, 0.07);
+              sb.translate(0, 1.15, 0);
+              sb.rotateX(-0.14);
+              sb.translate(x, y0, z);
+              furnList(color, 0.4).push(sb);
+              break;
+            }
+          }
+        });
+        for (const [key, geos] of furnByMat) {
+          if (geos.length === 0) continue;
+          const [c, r, m] = key.split('|').map(Number);
+          addMergedGroup(g, geos, std(c, r, m), true, true);
+        }
+        addMergedGroup(g, lampGeos, lampShadeMat, false, false);
+        addMergedGroup(g, canopyGeos, std(0x4a7d3a, 1, 0), true, false);
+        for (const dec of house.wallDecor) {
+          const mirror = new THREE.Mesh(
+            dec.axis === 'x' ? new THREE.BoxGeometry(dec.w, dec.h, 0.06) : new THREE.BoxGeometry(0.06, dec.h, dec.w),
+            std(0xcfe4ee, 0.08, 0.9),
+          );
+          mirror.position.set(dec.x, dec.y, dec.z);
+          g.add(mirror);
+        }
+
+        // ── Working doors: front leaf (hinged) + garage sectional panels ──
+        {
+          const fd = frontDoor;
+          const pivot = new THREE.Group();
+          pivot.position.set(fd.cx - fd.w / 2, ESTATE_FLOOR_Y, fd.cz);
+          const leaf = new THREE.Mesh(new THREE.BoxGeometry(fd.w, 2.55, 0.1), doorMat);
+          leaf.position.set(fd.w / 2, 1.28, 0);
+          leaf.castShadow = true;
+          pivot.add(leaf);
+          for (const py of [0.75, 1.75]) {
+            const panel = new THREE.Mesh(new THREE.BoxGeometry(fd.w - 0.5, 0.82, 0.04), std(0x3a2818, 0.7, 0.05));
+            panel.position.set(fd.w / 2, py, 0.07);
+            pivot.add(panel);
+          }
+          const knob = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), goldMat);
+          knob.position.set(fd.w - 0.2, 1.05, 0.11);
+          pivot.add(knob);
+          g.add(pivot);
+          estateDoorAnims.set(fd.id, {
+            t: 0, target: 0,
+            apply: (t) => { pivot.rotation.y = t * 1.9; },
+          });
+        }
+        {
+          const gd = house.doors[1];
+          const panels: THREE.Group[] = [];
+          for (const s of [-1, 1]) {
+            const pg = new THREE.Group();
+            pg.position.set(gd.cx + s * (gd.w / 4), 0, gd.cz + 0.02);
+            const slab = new THREE.Mesh(new THREE.BoxGeometry(gd.w / 2 - 0.06, 2.7, 0.12), garageDoorMat);
+            slab.position.set(0, ESTATE_FLOOR_Y + 1.35, 0);
+            slab.castShadow = true;
+            pg.add(slab);
+            for (const ly of [0.7, 1.45, 2.2]) {
+              const seam = new THREE.Mesh(new THREE.BoxGeometry(gd.w / 2 - 0.06, 0.07, 0.04), std(0x9a9484, 0.6, 0.3));
+              seam.position.set(0, ESTATE_FLOOR_Y + ly, 0.08);
+              pg.add(seam);
+            }
+            g.add(pg);
+            panels.push(pg);
+          }
+          estateDoorAnims.set(gd.id, {
+            t: 0, target: 0,
+            apply: (t) => {
+              for (const pg of panels) {
+                pg.position.y = t * 2.25;
+                pg.rotation.x = -t * 0.38;
+              }
+            },
+          });
+          // Garage back side-door leaf, parked open against the back wall
+          const backLeaf = new THREE.Mesh(new THREE.BoxGeometry(1.05, 2.15, 0.08), doorMat);
+          backLeaf.position.set(gar.x - 3.2 + 0.95, ESTATE_FLOOR_Y + 1.08, gar.z - gar.d / 2 - 0.22);
+          backLeaf.rotation.y = 0.5;
+          backLeaf.castShadow = true;
+          g.add(backLeaf);
+        }
+
+        // ── Stealable loot (one small mesh per item, hidden when stolen) ──
+        {
+          const gemMat = new THREE.MeshStandardMaterial({
+            color: 0xbfeeff, emissive: 0x3a7aa8, emissiveIntensity: 0.5, roughness: 0.12, metalness: 0.2,
+          });
+          const lm = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, ry = 0) => {
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.position.set(x, y, z);
+            mesh.rotation.y = ry;
+            mesh.castShadow = true;
+            return mesh;
+          };
+          for (const item of ESTATE_LOOT) {
+            if (item.lotIndex !== house.lotIndex) continue;
+            const grp = new THREE.Group();
+            // Lot-local position (loot world XZ is for prompts; visuals live in the lot group)
+            const lot = ESTATE_LOTS[item.lotIndex];
+            const lx = (item.x - lot.x) * lot.facing;
+            const lz = (item.z - lot.z) * lot.facing;
+            grp.position.set(lx, item.y, lz);
+            grp.rotation.y = item.axis === 'z' ? Math.PI / 2 : 0;
+            const silverMat = std(0xd6dbe2, 0.25, 0.9);
+            switch (item.kind) {
+              case 'cash': {
+                grp.add(lm(new THREE.BoxGeometry(0.44, 0.15, 0.32), std(0x3a2e22, 0.6), 0, 0.08, 0));
+                grp.add(lm(new THREE.BoxGeometry(0.3, 0.07, 0.2), std(0x4a7a3f, 0.85), 0, 0.19, 0));
+                grp.add(lm(new THREE.BoxGeometry(0.18, 0.05, 0.05), std(0xb9bdc0, 0.4, 0.7), 0, 0.18, 0.18));
+                break;
+              }
+              case 'gold': {
+                grp.add(lm(new THREE.BoxGeometry(0.26, 0.07, 0.13), goldMat, -0.08, 0.035, 0, 0.15));
+                grp.add(lm(new THREE.BoxGeometry(0.26, 0.07, 0.13), goldMat, 0.1, 0.035, 0.05, -0.2));
+                grp.add(lm(new THREE.BoxGeometry(0.26, 0.07, 0.13), goldMat, 0, 0.105, 0.02, 0.5));
+                break;
+              }
+              case 'jewelry': {
+                grp.add(lm(new THREE.BoxGeometry(0.3, 0.11, 0.22), std(0x6b2340, 0.8), 0, 0.055, 0));
+                for (const [gx, gz] of [[-0.08, 0], [0.02, 0.04], [0.1, -0.03]] as const) {
+                  grp.add(lm(new THREE.OctahedronGeometry(0.045), gemMat, gx, 0.13, gz));
+                }
+                break;
+              }
+              case 'watch': {
+                const band = lm(new THREE.TorusGeometry(0.11, 0.032, 8, 20), std(0x5d3a1e, 0.6), 0, 0.03, 0);
+                band.rotation.x = Math.PI / 2;
+                band.scale.set(1, 1, 0.5);
+                grp.add(band);
+                grp.add(lm(new THREE.CylinderGeometry(0.085, 0.085, 0.045, 16), goldMat, 0, 0.045, 0));
+                break;
+              }
+              case 'laptop': {
+                grp.add(lm(new THREE.BoxGeometry(0.34, 0.025, 0.24), std(0xb9bdc0, 0.35, 0.8), 0, 0.015, 0));
+                const screen = lm(new THREE.BoxGeometry(0.34, 0.23, 0.015), std(0x14181e, 0.3, 0.4), 0, 0.13, -0.14);
+                screen.rotation.x = -0.32;
+                grp.add(screen);
+                break;
+              }
+              case 'wine': {
+                grp.add(lm(new THREE.BoxGeometry(0.42, 0.16, 0.3), std(0x8a5f3d, 0.8), 0, 0.08, 0));
+                for (const bx of [-0.12, 0, 0.12]) {
+                  grp.add(lm(new THREE.CylinderGeometry(0.045, 0.045, 0.24, 10), std(0x1e3a24, 0.3), bx, 0.28, 0));
+                  grp.add(lm(new THREE.CylinderGeometry(0.016, 0.03, 0.1, 8), std(0x1e3a24, 0.3), bx, 0.44, 0));
+                  grp.add(lm(new THREE.CylinderGeometry(0.018, 0.018, 0.05, 8), goldMat, bx, 0.5, 0));
+                }
+                break;
+              }
+              case 'painting': {
+                const palette = [0x2e5a7a, 0x7a3b2e, 0x3f6d4a, 0x6b4a7a, 0xa85a2e];
+                const cMain = palette[(item.lotIndex * 3 + item.id.length) % palette.length];
+                grp.add(lm(new THREE.BoxGeometry(1.15, 0.85, 0.06), std(0x8a6d2f, 0.35, 0.65), 0, 0, 0));
+                grp.add(lm(new THREE.BoxGeometry(0.98, 0.68, 0.02), std(cMain, 0.85), 0, 0, 0.04));
+                grp.add(lm(new THREE.BoxGeometry(0.44, 0.3, 0.02), std(0xe8dcc0, 0.9), -0.16, 0.08, 0.055));
+                break;
+              }
+              case 'tools': {
+                grp.add(lm(new THREE.BoxGeometry(0.46, 0.24, 0.26), std(0xa32a22, 0.5, 0.3), 0, 0.12, 0));
+                grp.add(lm(new THREE.BoxGeometry(0.2, 0.05, 0.06), std(0x2c2c30, 0.5, 0.5), 0, 0.27, 0));
+                break;
+              }
+              case 'books': {
+                grp.add(lm(new THREE.BoxGeometry(0.32, 0.055, 0.24), std(0x6b2340, 0.85), 0, 0.03, 0, 0.1));
+                grp.add(lm(new THREE.BoxGeometry(0.3, 0.05, 0.22), std(0x2e5a7a, 0.85), 0, 0.08, 0, -0.15));
+                grp.add(lm(new THREE.BoxGeometry(0.26, 0.045, 0.2), std(0xb58a4a, 0.85), 0, 0.125, 0, 0.3));
+                break;
+              }
+              case 'diamond': {
+                grp.add(lm(new THREE.BoxGeometry(0.26, 0.09, 0.26), std(0x7a1f3d, 0.85), 0, 0.045, 0));
+                grp.add(lm(new THREE.OctahedronGeometry(0.11), gemMat, 0, 0.17, 0));
+                break;
+              }
+              case 'handbag': {
+                grp.add(lm(new THREE.BoxGeometry(0.36, 0.26, 0.13), std(0x8a2f3a, 0.55), 0, 0.13, 0));
+                grp.add(lm(new THREE.BoxGeometry(0.36, 0.1, 0.02), std(0x6e2430, 0.55), 0, 0.21, 0.07));
+                const handle = lm(new THREE.TorusGeometry(0.11, 0.02, 8, 16, Math.PI), std(0x4a2c1c, 0.5), 0, 0.26, 0);
+                grp.add(handle);
+                break;
+              }
+              case 'sculpture': {
+                const bronze = std(0x7a5a33, 0.4, 0.8);
+                grp.add(lm(new THREE.BoxGeometry(0.34, 0.18, 0.2), bronze, 0, 0.09, 0));
+                grp.add(lm(new THREE.CylinderGeometry(0.055, 0.07, 0.12, 10), bronze, 0, 0.24, 0));
+                grp.add(lm(new THREE.SphereGeometry(0.11, 14, 12), bronze, 0, 0.4, 0));
+                break;
+              }
+              case 'silver': {
+                grp.add(lm(new THREE.BoxGeometry(0.42, 0.07, 0.3), silverMat, 0, 0.035, 0));
+                grp.add(lm(new THREE.BoxGeometry(0.3, 0.03, 0.2), std(0x8f969e, 0.35, 0.85), 0, 0.08, 0));
+                break;
+              }
+            }
+            g.add(grp);
+            estateLootMeshes.set(item.id, grp);
+          }
+        }
 
         // Lot: lawn, driveway to the street, hedges, flower beds, optional pool
+        // (surface tops sit ~1-2cm above the physics ground so feet rest flush)
         const lawn = new THREE.Mesh(new THREE.BoxGeometry(46, 0.1, 34), lawnMats[lot.variant]);
-        lawn.position.set(0, 0.03, 2);
+        lawn.position.set(0, -0.04, 2);
         lawn.receiveShadow = true;
         g.add(lawn);
         const driveGeos: THREE.BufferGeometry[] = [];
@@ -3063,10 +3635,10 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         const streetEdgeLocalZ = Math.abs(lot.streetZ - lot.z) - 6;
         const garFrontZ = gar.z + gar.d / 2;
         const driveLen = Math.max(6, streetEdgeLocalZ - garFrontZ);
-        boxUvInto(driveGeos, 7.5, 0.14, driveLen, gar.x, 0.07, garFrontZ + driveLen / 2);
-        const walkFrontZ = main.z + main.d / 2 + 4.4;
+        boxUvInto(driveGeos, 7.5, 0.14, driveLen, gar.x, -0.05, garFrontZ + driveLen / 2);
+        const walkFrontZ = frontDoor.cz + 4.4;
         const walkLen = Math.max(3, streetEdgeLocalZ - walkFrontZ);
-        boxUvInto(driveGeos, 2.6, 0.14, walkLen, main.x, 0.07, walkFrontZ + walkLen / 2);
+        boxUvInto(driveGeos, 2.6, 0.14, walkLen, frontDoor.cx, -0.05, walkFrontZ + walkLen / 2);
         addMergedGroup(g, driveGeos, driveMat, false, true);
         const hedgeGeos: THREE.BufferGeometry[] = [];
         // Front hedge in segments with gaps at the walkway + driveway (colliders mirror this).
@@ -3079,8 +3651,8 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         boxInto(hedgeGeos, 3.4, 1.0, 1.2, 6, 0.5, main.z + main.d / 2 + 2.2);
         addMergedGroup(g, hedgeGeos, hedgeMat, true, true);
         const flowerGeos: THREE.BufferGeometry[] = [];
-        boxInto(flowerGeos, 5.5, 0.4, 0.9, -3.4, 0.22, main.z + main.d / 2 + 1.1);
-        boxInto(flowerGeos, 5.5, 0.4, 0.9, 3.4, 0.22, main.z + main.d / 2 + 1.1);
+        boxInto(flowerGeos, 5.5, 0.4, 0.9, frontDoor.cx - 5.6, 0.2, frontDoor.cz + 0.9);
+        boxInto(flowerGeos, 5.5, 0.4, 0.9, frontDoor.cx + 5.6, 0.2, frontDoor.cz + 0.9);
         addMergedGroup(g, flowerGeos, std(lot.variant === 1 ? 0xd94f7a : 0xe8843a, 0.9, 0), false, false);
         if (lot.hasPool) {
           const coping = new THREE.Mesh(new THREE.BoxGeometry(12, 0.3, 6.4), trimMat);
@@ -3311,7 +3883,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         const g = new THREE.Group();
         g.position.set(lot.x, 0, lot.z);
         g.rotation.y = lot.facing > 0 ? 0 : Math.PI;
-        boxInto(padGeos, L + 3, 0.09, W + 3.4, lot.x, 0.045, lot.z + lot.facing * 0.8);
+        boxInto(padGeos, L + 3, 0.09, W + 3.4, lot.x, -0.025, lot.z + lot.facing * 0.8);
         // Driveway from the pad front edge to the street edge (aligned with the door)
         {
           const streetZ = lot.z >= -999 ? -985 : -1030;
@@ -3320,7 +3892,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           const len = Math.abs(streetEdge - padFront);
           if (len > 0.4) {
             const doorX = lot.facing > 0 ? lot.x + L / 2 - 3.6 : lot.x - (L / 2 - 3.6);
-            boxInto(padGeos, 3.4, 0.08, len, doorX, 0.04, (padFront + streetEdge) / 2);
+            boxInto(padGeos, 3.4, 0.08, len, doorX, -0.02, (padFront + streetEdge) / 2);
           }
         }
         const bodyGeos: THREE.BufferGeometry[] = [];
@@ -3350,8 +3922,8 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           }
           // Front-yard ground treatment varies by lot: grass patch or worn dirt
           const pz = lot.z + lot.facing * (W / 2 + 2.6);
-          if (lot.seed % 3 === 0) boxInto(yardGrassGeos, L * 0.8, 0.07, 3.6, lot.x, 0.035, pz);
-          else if (lot.seed % 3 === 1) boxInto(yardDirtGeos, L * 0.8, 0.07, 3.6, lot.x, 0.035, pz);
+          if (lot.seed % 3 === 0) boxInto(yardGrassGeos, L * 0.8, 0.07, 3.6, lot.x, -0.015, pz);
+          else if (lot.seed % 3 === 1) boxInto(yardDirtGeos, L * 0.8, 0.07, 3.6, lot.x, -0.015, pz);
         }
         // Windows + door on the street-facing side (+Z local)
         const winGeos: THREE.BufferGeometry[] = [];
@@ -3625,6 +4197,26 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         osign.position.set(0, 2.85, 3.12);
         off.add(osign);
         town.add(off);
+
+        // Marlowe's dealing table east of the office (FENCE_SPEC): folding
+        // table with a gold-and-cash display, crates, and a NO QUESTIONS sign.
+        const fenceGeos: THREE.BufferGeometry[] = [];
+        boxInto(fenceGeos, 1.1, 0.07, 2.0, -280.3, 0.78, -1052);
+        for (const [lx, lz] of [[-0.45, -0.85], [0.45, -0.85], [-0.45, 0.85], [0.45, 0.85]] as const) {
+          boxInto(fenceGeos, 0.07, 0.75, 0.07, -280.3 + lx, 0.38, -1052 + lz);
+        }
+        boxInto(fenceGeos, 0.62, 0.5, 0.62, -280.6, 0.25, -1050.4);
+        boxInto(fenceGeos, 0.5, 0.4, 0.5, -280.1, 0.2, -1053.6);
+        boxInto(fenceGeos, 0.09, 1.7, 0.09, -279.8, 0.85, -1053.1);
+        addMergedGroup(town, fenceGeos, std(0x6e7a6a, 0.7, 0.25), true, true);
+        const fenceGold: THREE.BufferGeometry[] = [];
+        boxInto(fenceGold, 0.26, 0.07, 0.13, -280.5, 0.85, -1052.3);
+        boxInto(fenceGold, 0.26, 0.07, 0.13, -280.2, 0.85, -1051.7);
+        addMergedGroup(town, fenceGold, std(0xd8a832, 0.28, 0.92), false, false);
+        const fenceSign = makeSign(['NO QUESTIONS'], 1.7, 0.55, '#26302a', '#cfe8d8');
+        fenceSign.position.set(-279.8, 1.85, -1053.1);
+        fenceSign.rotation.y = Math.PI / 2;
+        town.add(fenceSign);
 
         const swingGeos: THREE.BufferGeometry[] = [];
         boxInto(swingGeos, 0.14, 2.4, 0.14, -478, 1.2, -952);
@@ -4978,6 +5570,15 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     waterUniforms.uFogColor.value.copy(fogColor);
     waterUniforms.uNightFactor.value = nightFactor;
 
+    // Palmetto Estates doors ease toward their open/closed targets
+    for (const anim of estateDoorAnims.values()) {
+      if (Math.abs(anim.t - anim.target) > 0.0005) {
+        anim.t += (anim.target - anim.t) * 0.18;
+        if (Math.abs(anim.t - anim.target) <= 0.0005) anim.t = anim.target;
+        anim.apply(anim.t);
+      }
+    }
+
     // STS crane load/discharge cycles (16 s): pick from the berthed ship,
     // trolley landside, set down on the yard, return empty. Parked when no
     // ship is berthed. RTGs creep slowly along their blocks.
@@ -5952,6 +6553,16 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     // No building swapping needed: the 4 enterable buildings are unified 3D structures permanently visible in world space!
   };
 
+  const setEstateDoorOpen = (doorId: string, open: boolean) => {
+    const anim = estateDoorAnims.get(doorId);
+    if (anim) anim.target = open ? 1 : 0;
+  };
+
+  const setEstateLootVisible = (lootId: string, visible: boolean) => {
+    const mesh = estateLootMeshes.get(lootId);
+    if (mesh) mesh.visible = visible;
+  };
+
   const hideFallbackYachts = () => {
     for (const y of yachts) {
       disposeSubtree(y.group);
@@ -5977,6 +6588,8 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     attachParkedLotCars,
     applyShowcaseTextures,
     setActiveInteriorBuilding,
+    setEstateDoorOpen,
+    setEstateLootVisible,
     hideFallbackYachts,
     applyGraphicsOptions,
     updateAnimation,

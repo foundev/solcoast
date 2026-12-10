@@ -1,6 +1,6 @@
 import type { PlayerState } from '../entities/player';
 import type { VehicleState } from '../entities/vehicle';
-import { ALL_DISTRICT_IDS } from '../world/cityData';
+import { ALL_DISTRICT_IDS, ESTATE_LOOT } from '../world/cityData';
 import type { DistrictId } from '../world/types';
 import { MISSIONS, type MissionManager } from './missions';
 import { VALID_CASH_STASH_IDS, VALID_STUNT_RAMP_IDS } from './worldActivities';
@@ -13,13 +13,14 @@ const VALID_DISTRICT_SET = new Set<string>(ALL_DISTRICT_IDS);
 const VALID_MISSION_SET = new Set<string>(MISSIONS.map((m) => m.id));
 const VALID_STASH_SET = new Set<string>(VALID_CASH_STASH_IDS);
 const VALID_RAMP_SET = new Set<string>(VALID_STUNT_RAMP_IDS);
+const VALID_ESTATE_LOOT_SET = new Set<string>(ESTATE_LOOT.map((i) => i.id));
 export const VALID_HOTEL_KEYCARDS = ['hotel-suite-201', 'hotel-penthouse'] as const;
 const VALID_KEYCARD_SET = new Set<string>(VALID_HOTEL_KEYCARDS);
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const WORLD_MIN_X = -1140;
 const WORLD_MAX_X = 650;
-const WORLD_MIN_Z = -800;
+const WORLD_MIN_Z = -1450;
 const WORLD_MAX_Z = 340;
 const MAX_CASH = 1_000_000_000;
 const MAX_DISTANCE = 100_000_000;
@@ -59,6 +60,10 @@ export interface WorldSaveData {
   completedRamps?: string[];
   /** Owned lockpick tool tier index (0 = bare hands, omitted when 0). */
   lockpickTier?: number;
+  /** Estate loot ids taken from mansions (carried in duffle or already sold). */
+  stolenEstateLoot?: string[];
+  /** Estate loot ids currently in the duffle (subset of stolenEstateLoot). */
+  duffleLoot?: string[];
 }
 
 export interface StorageLike {
@@ -95,6 +100,8 @@ export function serializeWorldState(params: {
   collectedStashes?: Set<string>;
   completedRamps?: Set<string>;
   lockpickTier?: number;
+  stolenEstateLoot?: readonly string[];
+  duffleLoot?: readonly string[];
 }): WorldSaveData {
   const bestTimes: Record<string, number> = {};
   for (const [key, val] of Object.entries(params.missions.bestTimes)) {
@@ -137,6 +144,8 @@ export function serializeWorldState(params: {
     Math.floor(params.lockpickTier) > 0
       ? { lockpickTier: Math.min(2, Math.floor(params.lockpickTier)) }
       : {}),
+    stolenEstateLoot: params.stolenEstateLoot ? [...params.stolenEstateLoot] : [],
+    duffleLoot: params.duffleLoot ? [...params.duffleLoot] : [],
   };
 }
 
@@ -281,6 +290,21 @@ export function parseAndValidateSaveData(raw: string): WorldSaveData | null {
     }
   }
 
+  const parseLootIds = (value: unknown): string[] => {
+    const out: string[] = [];
+    if (!Array.isArray(value)) return out;
+    const seen = new Set<string>();
+    for (const s of value.slice(0, 256)) {
+      if (typeof s !== 'string' || !VALID_ESTATE_LOOT_SET.has(s) || seen.has(s)) continue;
+      seen.add(s);
+      out.push(s);
+    }
+    return out;
+  };
+  const stolenEstateLoot = parseLootIds(parsed.stolenEstateLoot);
+  const stolenSet = new Set(stolenEstateLoot);
+  const duffleLoot = parseLootIds(parsed.duffleLoot).filter((id) => stolenSet.has(id));
+
   const savedAt =
     typeof parsed.savedAt === 'string' && parsed.savedAt.length <= 64 ? parsed.savedAt : '';
 
@@ -313,6 +337,8 @@ export function parseAndValidateSaveData(raw: string): WorldSaveData | null {
     collectedStashes,
     completedRamps,
     ...(lockpickTier !== undefined && lockpickTier > 0 ? { lockpickTier } : {}),
+    stolenEstateLoot,
+    duffleLoot,
   };
 }
 

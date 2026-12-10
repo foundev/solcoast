@@ -1023,6 +1023,8 @@ export interface PlayerMeshHandles {
     hideInHoodCam?: boolean,
   ) => void;
   attachGltfCharacter: (model: THREE.Object3D, animations: THREE.AnimationClip[]) => void;
+  /** Show/hide the worn duffle bag (carrying stolen estate loot). */
+  setDuffleVisible: (visible: boolean) => void;
 }
 
 const _seatPos = new THREE.Vector3();
@@ -1696,6 +1698,37 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
     humanRig = createHumanRigController(model, animations);
   };
 
+  // Worn duffle bag for stolen estate loot — slung on the back hip, carried
+  // (visible) from the first steal until the fence buys it or the player drops.
+  const duffleGroup = new THREE.Group();
+  {
+    const canvasMat = new THREE.MeshStandardMaterial({ color: 0x3d4a35, roughness: 0.92 });
+    const strapMat = new THREE.MeshStandardMaterial({ color: 0x241c12, roughness: 0.8 });
+    const bag = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.34, 6, 14), canvasMat);
+    bag.rotation.z = Math.PI / 2;
+    bag.castShadow = true;
+    duffleGroup.add(bag);
+    for (const sx of [-0.14, 0.14]) {
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.022, 8, 20), strapMat);
+      band.position.x = sx;
+      band.rotation.y = Math.PI / 2;
+      duffleGroup.add(band);
+    }
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.02, 8, 16, Math.PI), strapMat);
+    handle.position.y = 0.14;
+    duffleGroup.add(handle);
+    const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, 0.05), strapMat);
+    pocket.position.set(-0.05, -0.02, 0.17);
+    duffleGroup.add(pocket);
+    duffleGroup.position.set(0.16, 0.38, 0.26);
+    duffleGroup.rotation.set(0.12, 0, 0.45);
+    duffleGroup.visible = false;
+    tumblePivot.add(duffleGroup);
+  }
+  const setDuffleVisible = (visible: boolean) => {
+    duffleGroup.visible = visible;
+  };
+
   scene.add(root);
 
   const syncFromState = (
@@ -1896,5 +1929,6 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
     getAvatarRoot: () => gltfAvatarRoot,
     syncFromState,
     attachGltfCharacter,
+    setDuffleVisible,
   };
 }
