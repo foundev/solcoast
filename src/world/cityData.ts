@@ -348,7 +348,7 @@ export interface EstateLootItem {
 
 export interface EstateDoorLocal {
   id: string;
-  kind: 'front' | 'garage';
+  kind: 'front' | 'garage' | 'back';
   label: string;
   /** Lot-local centre of the doorway. */
   cx: number;
@@ -475,7 +475,10 @@ function buildEstateHouseLayout(lot: EstateLot, lotIndex: number): EstateHouseLa
   } else {
     estateWallRunX(shell, panes, mz1, mx0, mx1, M.h, [doorOp(M.x), ...winOffs(M.w).map((o) => winOp(M.x + o))]);
   }
-  estateWallRunX(shell, panes, mz0, mx0, mx1, M.h, [-0.3 * M.w, -0.1 * M.w, 0.12 * M.w, 0.32 * M.w].map((o) => winOp(M.x + o, 1.9)));
+  estateWallRunX(shell, panes, mz0, mx0, mx1, M.h, [
+    doorOp(M.x - 0.27 * M.w, 1.6),
+    ...[-0.08 * M.w, 0.12 * M.w, 0.32 * M.w].map((o) => winOp(M.x + o, 1.9)),
+  ]);
   const wingDoorZ = W.z;
   const inWingSpan = (z: number) => z > W.z - W.d / 2 - 0.6 && z < W.z + W.d / 2 + 0.6;
   const inGarSpan = (z: number) => z > G.z - G.d / 2 - 0.4 && z < G.z + G.d / 2 + 0.4;
@@ -680,9 +683,11 @@ function buildEstateHouseLayout(lot: EstateLot, lotIndex: number): EstateHouseLa
   const frontDoorCx = lot.variant === 2 ? W.x : M.x;
   const frontZ = lot.variant === 2 ? W.z + W.d / 2 : mz1;
   const alarmPanel = { x: frontDoorCx + 1.55, z: frontZ - 0.2 };
+  const backDoorCx = M.x - 0.27 * M.w;
   const doors: EstateDoorLocal[] = [
     { id: `estate-${lotIndex}-front`, kind: 'front', label: 'Front Door', cx: lot.variant === 2 ? W.x : M.x, cz: frontZ, w: 1.9 },
     { id: `estate-${lotIndex}-garage`, kind: 'garage', label: 'Garage Door', cx: G.x, cz: gz1, w: 9.4 },
+    { id: `estate-${lotIndex}-back`, kind: 'back', label: 'Back Door', cx: backDoorCx, cz: mz0, w: 1.6 },
   ];
 
   return {
@@ -792,7 +797,7 @@ export const ESTATE_LOOT_BY_ID = new Map<string, EstateLootItem>(ESTATE_LOOT.map
 export interface EstateDoorSpec {
   id: string;
   lotIndex: number;
-  kind: 'front' | 'garage';
+  kind: 'front' | 'garage' | 'back';
   label: string;
   triggerX: number;
   triggerZ: number;
@@ -867,6 +872,9 @@ export function getEstateGroundLift(x: number, z: number): number {
     const doorCx = lot.variant === 2 ? W.x : M.x;
     if (Math.abs(lx - doorCx) <= 3.4 && lz >= frontZ && lz <= frontZ + 3.0) lift = Math.max(lift, ESTATE_FLOOR_Y);
     if (Math.abs(lx - doorCx) <= 3.0 && lz > frontZ + 3.0 && lz <= frontZ + 4.3) lift = Math.max(lift, ESTATE_STEP_Y);
+    const backDoorCx = M.x - 0.27 * M.w;
+    const backZ = M.z - M.d / 2;
+    if (Math.abs(lx - backDoorCx) <= 1.7 && lz >= backZ - 1.3 && lz < backZ) lift = Math.max(lift, ESTATE_STEP_Y);
   }
   return lift;
 }
@@ -2633,7 +2641,7 @@ export function createCityBlueprint(): CityBlueprint {
           minY: -0.5, maxY: 3.2,
         };
         colliders.push(leaf);
-        const trig = estateLocalToWorld(lot, door.cx, door.cz + (door.kind === 'front' ? 1.7 : 2.0));
+        const trig = estateLocalToWorld(lot, door.cx, door.cz + (door.kind === 'front' ? 1.7 : door.kind === 'back' ? -1.15 : 2.0));
         ESTATE_DOORS.push({
           id: door.id,
           lotIndex,

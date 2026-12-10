@@ -3104,7 +3104,7 @@ async function bootstrap(): Promise<void> {
       promptText = `Steal ${nearbyEstateLoot.label} — $${nearbyEstateLoot.value.toLocaleString()} at Marlowe's`;
     } else if (nearbyEstateDoor) {
       const doorOpen = openEstateDoorIds.has(nearbyEstateDoor.id);
-      const kindLabel = nearbyEstateDoor.kind === 'front' ? 'Front Door' : 'Garage Door';
+      const kindLabel = nearbyEstateDoor.kind === 'front' ? 'Front Door' : nearbyEstateDoor.kind === 'back' ? 'Back Door' : 'Garage Door';
       promptText = `${doorOpen ? 'Close' : 'Open'} ${kindLabel} — ${ESTATE_HOUSES[nearbyEstateDoor.lotIndex].address}`;
     } else if (!activeVehicle && preferCruiser && nearbyCruiser) {
       promptText = `Take SCPD Cruiser`;

@@ -3437,13 +3437,6 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
             }
           }
         });
-        for (const [key, geos] of furnByMat) {
-          if (geos.length === 0) continue;
-          const [c, r, m] = key.split('|').map(Number);
-          addMergedGroup(g, geos, std(c, r, m), true, true);
-        }
-        addMergedGroup(g, lampGeos, lampShadeMat, false, false);
-        addMergedGroup(g, canopyGeos, std(0x4a7d3a, 1, 0), true, false);
         for (const dec of house.wallDecor) {
           const mirror = new THREE.Mesh(
             dec.axis === 'x' ? new THREE.BoxGeometry(dec.w, dec.h, 0.06) : new THREE.BoxGeometry(0.06, dec.h, dec.w),
@@ -3552,6 +3545,50 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           backLeaf.castShadow = true;
           g.add(backLeaf);
         }
+
+        // ── Back door leaf (hinged on its east edge, swings into the dining
+        // room) + patio step onto the pool side ──
+        {
+          const bd = house.doors[2];
+          const pivot = new THREE.Group();
+          // Leaf sits proud of the outside face (like the front door) so it
+          // catches light instead of reading as a black void in the wall
+          pivot.position.set(bd.cx + bd.w / 2, ESTATE_FLOOR_Y, bd.cz - 0.12);
+          const leaf = new THREE.Mesh(new THREE.BoxGeometry(bd.w, 2.5, 0.1), doorMat);
+          leaf.position.set(-bd.w / 2, 1.25, 0);
+          leaf.castShadow = true;
+          pivot.add(leaf);
+          for (const py of [0.7, 1.7]) {
+            for (const faceSign of [1, -1]) {
+              const panel = new THREE.Mesh(new THREE.BoxGeometry(bd.w - 0.45, 0.8, 0.04), std(0x3a2818, 0.7, 0.05));
+              panel.position.set(-bd.w / 2, py, faceSign * 0.07);
+              pivot.add(panel);
+            }
+          }
+          const knob = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), goldMat);
+          knob.position.set(-bd.w + 0.2, 1.05, 0.11);
+          pivot.add(knob);
+          const knobOut = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), goldMat);
+          knobOut.position.set(-bd.w + 0.2, 1.05, -0.11);
+          pivot.add(knobOut);
+          g.add(pivot);
+          estateDoorAnims.set(bd.id, {
+            t: 0, target: 0,
+            apply: (t) => { pivot.rotation.y = t * 1.9; },
+          });
+          // Patio slab (top at ESTATE_STEP_Y, matching the ground lift)
+          fb(0xf6f1e6, 3.4, 0.09, 1.3, bd.cx, 0.045, bd.cz - 0.65, 0.8, 0);
+        }
+
+        // Furniture/panel merge lists finalize here (panel siren + patio slab
+        // push into them from the sections above).
+        for (const [key, geos] of furnByMat) {
+          if (geos.length === 0) continue;
+          const [c, r, m] = key.split('|').map(Number);
+          addMergedGroup(g, geos, std(c, r, m), true, true);
+        }
+        addMergedGroup(g, lampGeos, lampShadeMat, false, false);
+        addMergedGroup(g, canopyGeos, std(0x4a7d3a, 1, 0), true, false);
 
         // ── Stealable loot (one small mesh per item, hidden when stolen) ──
         {

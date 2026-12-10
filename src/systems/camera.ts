@@ -8,6 +8,11 @@ import {
   interiorLocalToWorld,
   type InteriorDef,
 } from '../world/interiors';
+import {
+  ESTATE_LOTS,
+  ESTATE_VARIANT_BLOCKS,
+  estateLocalToWorld,
+} from '../world/cityData';
 
 export type CameraMode = 'chase' | 'far' | 'hood';
 
@@ -25,6 +30,22 @@ export class CameraController {
   private readonly tmpDesiredPos = new THREE.Vector3();
   private readonly tmpDesiredLook = new THREE.Vector3();
   private initialized = false;
+
+  /** World rect of the estate block (main/wing/garage) containing a point. */
+  private estateBlockAt(x: number, z: number): { minX: number; maxX: number; minZ: number; maxZ: number } | null {
+    for (const lot of ESTATE_LOTS) {
+      if (Math.abs(x - lot.x) > 40 || Math.abs(z - lot.z) > 40) continue;
+      const lx = (x - lot.x) * lot.facing;
+      const lz = (z - lot.z) * lot.facing;
+      for (const b of ESTATE_VARIANT_BLOCKS[lot.variant]) {
+        if (Math.abs(lx - b.x) <= b.w / 2 && Math.abs(lz - b.z) <= b.d / 2) {
+          const c = estateLocalToWorld(lot, b.x, b.z);
+          return { minX: c.x - b.w / 2, maxX: c.x + b.w / 2, minZ: c.z - b.d / 2, maxZ: c.z + b.d / 2 };
+        }
+      }
+    }
+    return null;
+  }
 
   public addImpactShake(strength: number): void {
     this.shakeIntensity = Math.min(0.65, Math.max(this.shakeIntensity, strength));
@@ -103,6 +124,13 @@ export class CameraController {
           Math.max(activeVehicle.y + height, activeVehicle.y + 1.2),
           activeVehicle.z - camFwd.z * horiz,
         );
+        // Inside an estate garage the chase cam stays inside the shell
+        const vehBlock = this.estateBlockAt(activeVehicle.x, activeVehicle.z);
+        if (vehBlock) {
+          desiredPos.x = clamp(desiredPos.x, vehBlock.minX + 0.7, vehBlock.maxX - 0.7);
+          desiredPos.z = clamp(desiredPos.z, vehBlock.minZ + 0.7, vehBlock.maxZ - 0.7);
+          desiredPos.y = clamp(desiredPos.y, activeVehicle.y + 1.0, activeVehicle.y + 2.6);
+        }
         desiredLook.set(
           activeVehicle.x + fwd.x * 4.2,
           activeVehicle.y + 1.35,
@@ -112,11 +140,13 @@ export class CameraController {
       }
     } else {
       // Smooth 3rd-person on-foot orbit camera (tighter & wall-clamped inside building interiors!)
-      const dist = activeInterior
-        ? clamp(3.5 + this.zoomOffset * 0.35, 2.2, 5.2)
+      const estateBlock = activeInterior ? null : this.estateBlockAt(player.x, player.z);
+      const interiorLike = Boolean(activeInterior || estateBlock);
+      const dist = interiorLike
+        ? clamp(3.1 + this.zoomOffset * 0.35, 1.7, 4.8)
         : clamp(5.2 + this.zoomOffset * 0.65, 3.0, 9.5);
       const horiz = Math.cos(this.pitch) * dist;
-      const height = Math.sin(this.pitch) * dist + (activeInterior ? 1.55 : 1.75);
+      const height = Math.sin(this.pitch) * dist + (interiorLike ? 1.55 : 1.75);
       const camFwd = forwardFromYaw(this.yaw);
 
       let px = player.x - camFwd.x * horiz;
@@ -138,13 +168,19 @@ export class CameraController {
         }
         const ceilH = Math.min(room.height, camRoom.height);
         py = clamp(py, player.y + 0.9, player.y + ceilH - 0.5);
+      } else if (estateBlock) {
+        // Inside a Palmetto mansion: keep the camera inside the shell so the
+        // stucco/roof outside never blocks the view of the room you're in.
+        px = clamp(px, estateBlock.minX + 0.55, estateBlock.maxX - 0.55);
+        pz = clamp(pz, estateBlock.minZ + 0.55, estateBlock.maxZ - 0.55);
+        py = clamp(py, player.y + 0.9, player.y + 2.45);
       }
 
       desiredPos.set(px, py, pz);
       desiredLook.set(
-        player.x + camFwd.x * (activeInterior ? 1.8 : 2.2),
+        player.x + camFwd.x * (interiorLike ? 1.8 : 2.2),
         player.y + 1.45,
-        player.z + camFwd.z * (activeInterior ? 1.8 : 2.2),
+        player.z + camFwd.z * (interiorLike ? 1.8 : 2.2),
       );
       targetFov = player.sprinting ? 66 : 60;
     }
@@ -155,6 +191,10 @@ export class CameraController {
       this.initialized = true;
     } else {
       const followRate = activeVehicle && this.mode === 'hood' ? 28 : 11;
+      if (this.currentPos.distanceToSquared(this.tmpDesiredPos) > 36) {
+        // Crossed a doorway/threshold: don't swing through walls to catch up
+        this.currentPos.copy(this.tmpDesiredPos);
+      }
       this.currentPos.lerp(desiredPos, clamp(safeDt * followRate, 0, 1));
       this.currentLook.lerp(desiredLook, clamp(safeDt * 14, 0, 1));
     }

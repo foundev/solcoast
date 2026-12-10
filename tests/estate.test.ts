@@ -65,7 +65,7 @@ function walkToward(
 
 describe('Palmetto Estates enterable mansions', () => {
   it('gives every lot a front door and a garage door with clear, dry triggers off the road', () => {
-    expect(ESTATE_DOORS.length).toBe(ESTATE_LOTS.length * 2);
+    expect(ESTATE_DOORS.length).toBe(ESTATE_LOTS.length * 3);
     for (const door of ESTATE_DOORS) {
       expect(door.collider, `${door.id} collider registered`).not.toBeNull();
       expect(isDeepWater(door.triggerX, door.triggerZ), `${door.id} trigger in water`).toBe(false);
@@ -81,7 +81,7 @@ describe('Palmetto Estates enterable mansions', () => {
     // One of each kind per lot
     for (let i = 0; i < ESTATE_LOTS.length; i++) {
       const mine = ESTATE_DOORS.filter((d) => d.lotIndex === i);
-      expect(mine.map((d) => d.kind).sort()).toEqual(['front', 'garage']);
+      expect(mine.map((d) => d.kind).sort()).toEqual(['back', 'front', 'garage']);
     }
   });
 
@@ -138,6 +138,41 @@ describe('Palmetto Estates enterable mansions', () => {
           `lot ${i} ${house.address}: could not enter through the front door`,
         ).toBeLessThan(front.cz - 1.6);
         expect(inside.y, `lot ${i}: interior floor height`).toBeCloseTo(TOWN_Y + ESTATE_FLOOR_Y, 1);
+      } finally {
+        setEstateDoorColliderOpen(door, false);
+      }
+    }
+  });
+
+  it('lets the player walk in and out of the back door onto the pool patio (every lot)', () => {
+    for (let i = 0; i < ESTATE_LOTS.length; i++) {
+      const lot = ESTATE_LOTS[i];
+      const house = ESTATE_HOUSES[i];
+      const back = house.doors.find((d) => d.kind === 'back')!;
+      const door = ESTATE_DOORS.find((d) => d.lotIndex === i && d.kind === 'back')!;
+      const [M] = ESTATE_VARIANT_BLOCKS[lot.variant];
+      const mz0 = M.z - M.d / 2;
+      expect(back.cz).toBeCloseTo(mz0, 3);
+      const f = lot.facing;
+      // Outside on the patio side, heading into the dining room (+local Z)
+      const start = estateLocalToWorld(lot, back.cx, back.cz - 1.7);
+      // Closed: the leaf blocks at the back wall
+      const blocked = walkToward(start.x, start.z, 0, f, 150);
+      const blockedLocalZ = (blocked.z - lot.z) * f;
+      expect(
+        blockedLocalZ,
+        `lot ${i} ${house.address}: closed back door did not block`,
+      ).toBeLessThan(mz0 + 0.4);
+      // Open: walk straight into the dining room
+      try {
+        setEstateDoorColliderOpen(door, true);
+        const inside = walkToward(start.x, start.z, 0, f, 220);
+        const insideLocalZ = (inside.z - lot.z) * f;
+        expect(
+          insideLocalZ,
+          `lot ${i} ${house.address}: could not enter through the back door`,
+        ).toBeGreaterThan(mz0 + 1.4);
+        expect(inside.y, `lot ${i}: dining floor height`).toBeCloseTo(TOWN_Y + ESTATE_FLOOR_Y, 1);
       } finally {
         setEstateDoorColliderOpen(door, false);
       }
@@ -353,5 +388,74 @@ describe('Duffle burglary loop', () => {
     const parsed = parseAndValidateSaveData(JSON.stringify(payload));
     expect(parsed).not.toBeNull();
     expect(parsed!.player.z).toBe(-1150);
+  });
+});
+
+import { CameraController } from '../src/systems/camera';
+import { createVehicleConfigForModel, createVehicleState } from '../src/entities/vehicle';
+import * as THREE from 'three';
+
+describe('Estate interior camera', () => {
+  function blockRect(lotIndex: number, blockIdx: number) {
+    const lot = ESTATE_LOTS[lotIndex];
+    const b = ESTATE_VARIANT_BLOCKS[lot.variant][blockIdx];
+    const c = estateLocalToWorld(lot, b.x, b.z);
+    return { minX: c.x - b.w / 2, maxX: c.x + b.w / 2, minZ: c.z - b.d / 2, maxZ: c.z + b.d / 2 };
+  }
+
+  it('keeps the on-foot camera inside the mansion shell at every orbit angle', () => {
+    const lot = ESTATE_LOTS[0];
+    const rect = blockRect(0, 0);
+    const inside = estateLocalToWorld(lot, 0, 2);
+    for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2, 0.7, 2.9]) {
+      for (const pitch of [0.1, 0.5, 0.85]) {
+        const player = createInitialPlayerState(null);
+        player.x = inside.x;
+        player.z = inside.z;
+        player.y = getGroundHeight(inside.x, inside.z);
+        const ctrl = new CameraController();
+        ctrl.yaw = yaw;
+        ctrl.pitch = pitch;
+        const camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.1, 1000);
+        for (let k = 0; k < 20; k++) ctrl.update(camera, 1 / 60, player, null, null);
+        expect(camera.position.x, `yaw=${yaw} pitch=${pitch} camX outside shell`).toBeGreaterThanOrEqual(rect.minX + 0.3);
+        expect(camera.position.x, `yaw=${yaw} pitch=${pitch} camX outside shell`).toBeLessThanOrEqual(rect.maxX - 0.3);
+        expect(camera.position.z, `yaw=${yaw} pitch=${pitch} camZ outside shell`).toBeGreaterThanOrEqual(rect.minZ + 0.3);
+        expect(camera.position.z, `yaw=${yaw} pitch=${pitch} camZ outside shell`).toBeLessThanOrEqual(rect.maxZ - 0.3);
+        expect(camera.position.y).toBeLessThanOrEqual(player.y + 2.6);
+      }
+    }
+  });
+
+  it('keeps the chase camera inside the garage when the car is parked in it', () => {
+    const lot = ESTATE_LOTS[0];
+    const rect = blockRect(0, 2);
+    const inside = estateLocalToWorld(lot, 14, 0.5);
+    const car = createVehicleState(createVehicleConfigForModel('cam-probe', 'suv', inside.x, inside.z, 0));
+    car.speed = 0;
+    const player = createInitialPlayerState(null);
+    const ctrl = new CameraController();
+    ctrl.yaw = 0.9;
+    ctrl.pitch = 0.3;
+    const camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.1, 1000);
+    for (let k = 0; k < 20; k++) ctrl.update(camera, 1 / 60, player, car, null);
+    expect(camera.position.x).toBeGreaterThanOrEqual(rect.minX + 0.3);
+    expect(camera.position.x).toBeLessThanOrEqual(rect.maxX - 0.3);
+    expect(camera.position.z).toBeGreaterThanOrEqual(rect.minZ + 0.3);
+    expect(camera.position.z).toBeLessThanOrEqual(rect.maxZ - 0.3);
+  });
+
+  it('does not clamp the camera outdoors', () => {
+    const player = createInitialPlayerState(null);
+    player.x = -488;
+    player.z = -1160; // in the street in front of lot 0
+    player.y = getGroundHeight(player.x, player.z);
+    const ctrl = new CameraController();
+    ctrl.yaw = 0;
+    ctrl.pitch = 0.24;
+    const camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.1, 1000);
+    for (let k = 0; k < 20; k++) ctrl.update(camera, 1 / 60, player, null, null);
+    const d = Math.hypot(camera.position.x - player.x, camera.position.z - player.z);
+    expect(d).toBeGreaterThan(4.5);
   });
 });
