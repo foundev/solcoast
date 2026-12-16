@@ -219,19 +219,20 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     vec3 viewDir = toCam / max(dist, 0.001);
 
     vec3 normal;
+    float waveAtten = 1.0 - smoothstep(85.0, 340.0, dist);
     if (uQuality < 0.5) {
       // Ultra-fast analytic wave normal (zero per-pixel procedural noise loops for mobile GPUs!)
       float nx = cos(vWorldPos.x * 0.12 + uTime * 1.15) * 0.12 + sin(vWorldPos.z * 0.18 - uTime * 0.85) * 0.08;
       float nz = sin(vWorldPos.z * 0.13 - uTime * 0.95) * 0.12 + cos(vWorldPos.x * 0.16 + uTime * 0.72) * 0.08;
-      normal = normalize(vec3(nx, 1.0, nz));
+      normal = normalize(vec3(nx * waveAtten, 1.0, nz * waveAtten));
     } else {
-      // Distance-LOD wave normal (standard = 2 octaves, ultra = 4 octaves with capillary chop)
+      // Distance-LOD wave normal: sharp near shore, smoothly attenuated at horizon to eliminate moire checkerboards
       float detailWeight = uQuality > 1.5 ? (1.0 - smoothstep(70.0, 165.0, dist)) : 0.0;
       float eps = 0.28;
       float hC = waveHeight(vWorldPos.xz, detailWeight);
       float hX = waveHeight(vWorldPos.xz + vec2(eps, 0.0), detailWeight);
       float hZ = waveHeight(vWorldPos.xz + vec2(0.0, eps), detailWeight);
-      normal = normalize(vec3((hC - hX) * 0.85, 1.0, (hC - hZ) * 0.85));
+      normal = normalize(vec3((hC - hX) * 0.85 * waveAtten, 1.0, (hC - hZ) * 0.85 * waveAtten));
     }
 
     // Realistic coastal ocean depth transition around ALL 4 sides of the mainland + Key Sol
@@ -1790,7 +1791,6 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   const estateAlarmLamps = new Map<number, { mat: THREE.MeshStandardMaterial; state: string }>();
 
   const asphaltPbr = createAsphaltPbrSet();
-  const sidewalkPbr = createSidewalkPbrSet();
   const sandPbr = createBeachSandPbrSet();
   const woodPbr = createWoodPlankPbrSet();
   const palmBarkPbr = createPalmBarkPbrSet();
@@ -1817,13 +1817,12 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   oceanMesh.position.set(-140, -0.55, -220);
   root.add(oceanMesh);
 
-  // 2. Expanded Rolling Mainland Peninsula Terrain (11x11 coastal metropolis — 944m x 963m!)
+  // 2. Expanded Rolling Mainland Peninsula Terrain with coastal biome vertex-color zoning
   const mainlandMat = new THREE.MeshStandardMaterial({
-    map: sidewalkPbr.map,
-    normalMap: sidewalkPbr.normalMap,
-    normalScale: new THREE.Vector2(0.7, 0.7),
-    roughnessMap: sidewalkPbr.roughnessMap,
-    roughness: 1.0,
+    color: 0xffffff,
+    roughness: 0.92,
+    metalness: 0.02,
+    vertexColors: true,
   });
   const mlW = MAINLAND_BOUNDS.maxX - MAINLAND_BOUNDS.minX;
   const mlD = MAINLAND_BOUNDS.maxZ - MAINLAND_BOUNDS.minZ;
@@ -1832,11 +1831,33 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   const mainlandGeo = new THREE.PlaneGeometry(mlW, mlD, 150, 272);
   mainlandGeo.rotateX(-Math.PI * 0.5);
   const mlPos = mainlandGeo.attributes.position;
+  const mlColors = new Float32Array(mlPos.count * 3);
+  const urbanConcreteCol = new THREE.Color(0xebe6db);
+  const hillTurfCol = new THREE.Color(0x6d8e4c);
+  const plainsSandyGrassCol = new THREE.Color(0x88a45c);
+  const beachApronCol = new THREE.Color(0xe8dac2);
+  const tmpLandCol = new THREE.Color();
   for (let i = 0; i < mlPos.count; i++) {
     const wx = mlPos.getX(i) + mlCX;
     const wz = mlPos.getZ(i) + mlCZ;
-    mlPos.setY(i, getTerrainHeight(wx, wz) - 0.09);
+    const wy = getTerrainHeight(wx, wz);
+    mlPos.setY(i, wy - 0.09);
+
+    tmpLandCol.copy(urbanConcreteCol);
+    if (wz < -760 || wx < -640) {
+      const outBlend = THREE.MathUtils.clamp(Math.max((-760 - wz) / 90, (-640 - wx) / 90), 0, 0.85);
+      tmpLandCol.lerp(plainsSandyGrassCol, outBlend);
+    } else if (wy > 0.25) {
+      const hillBlend = THREE.MathUtils.clamp((wy - 0.25) / 1.4, 0, 1);
+      tmpLandCol.lerp(hillTurfCol, hillBlend);
+    } else if (wx > 142 && wz > -205 && wz < 205) {
+      tmpLandCol.lerp(beachApronCol, 0.72);
+    }
+    mlColors[i * 3] = tmpLandCol.r;
+    mlColors[i * 3 + 1] = tmpLandCol.g;
+    mlColors[i * 3 + 2] = tmpLandCol.b;
   }
+  mainlandGeo.setAttribute('color', new THREE.BufferAttribute(mlColors, 3));
   mainlandGeo.computeVertexNormals();
   const mainland = new THREE.Mesh(mainlandGeo, mainlandMat);
   mainland.position.set(mlCX, 0, mlCZ);
@@ -3899,8 +3920,8 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         addCanopyCluster(canopy, 1.05 * s, tree.x - 0.35 * s * sa, 4.55 * s, tree.z + 0.35 * s * ca, 1.12, 0.72, 1.04, ang + 1.1);
       });
       addMergedGroup(town, trunkGeos, std(0x6b4e33, 0.95, 0), true, false);
-      const canopyMatA = new THREE.MeshStandardMaterial({ color: 0x4f843d, roughness: 0.92, flatShading: true, vertexColors: true });
-      const canopyMatB = new THREE.MeshStandardMaterial({ color: 0x629047, roughness: 0.92, flatShading: true, vertexColors: true });
+      const canopyMatA = new THREE.MeshStandardMaterial({ color: 0x4f843d, roughness: 0.88, flatShading: false, vertexColors: true });
+      const canopyMatB = new THREE.MeshStandardMaterial({ color: 0x629047, roughness: 0.88, flatShading: false, vertexColors: true });
       addMergedGroup(town, canopyGeosA, canopyMatA, true, false);
       addMergedGroup(town, canopyGeosB, canopyMatB, true, false);
 
@@ -5175,6 +5196,8 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
 
     // Sculptural multi-stemmed urban shade trees framing Biscayne Reserve Plaza & Wynwood Courtyard
     const plazaTrunkMat = new THREE.MeshStandardMaterial({ color: 0x5c5146, roughness: 0.94 });
+    const plazaCrownGeo = new THREE.IcosahedronGeometry(0.95, 1);
+    plazaCrownGeo.scale(1.16, 0.72, 1.08);
     const addPlazaTree = (tx: number, tz: number, h: number) => {
       const tg = new THREE.Group();
       tg.position.set(tx, SIDEWALK_HEIGHT + 0.54, tz);
@@ -5188,13 +5211,13 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         limb.position.set(Math.cos(ang) * 0.45, h * 0.62, Math.sin(ang) * 0.45);
         limb.rotation.set(Math.sin(ang) * 0.55, ang, -Math.cos(ang) * 0.55);
         tg.add(limb);
-        for (let k = 0; k < 4; k++) {
-          const ka = ang + (k - 1.5) * 0.65;
-          const card = new THREE.Mesh(new THREE.CircleGeometry(1.15, 7), plazaFoliageMat);
-          card.position.set(Math.cos(ka) * 1.15, h * 0.78 + (k % 2) * 0.35, Math.sin(ka) * 1.15);
-          card.rotation.set(-Math.PI * 0.42 + (k % 3) * 0.18, ka, 0);
-          card.castShadow = true;
-          tg.add(card);
+        for (let k = 0; k < 2; k++) {
+          const ka = ang + (k - 0.5) * 0.58;
+          const tuft = new THREE.Mesh(plazaCrownGeo, plazaFoliageMat);
+          tuft.position.set(Math.cos(ka) * (1.05 + k * 0.25), h * 0.78 + (k % 2) * 0.28, Math.sin(ka) * (1.05 + k * 0.25));
+          tuft.rotation.y = ka;
+          tuft.castShadow = true;
+          tg.add(tuft);
         }
       }
       root.add(tg);
@@ -5372,9 +5395,9 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       metalness: 0.04,
     }),
     darkMetalMat: new THREE.MeshStandardMaterial({
-      color: 0x242a35,
-      roughness: 0.36,
-      metalness: 0.65,
+      color: 0x485462,
+      roughness: 0.4,
+      metalness: 0.45,
     }),
     cedarWoodMat: new THREE.MeshStandardMaterial({
       color: 0x8a5a34,
@@ -6007,14 +6030,9 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       palmTrunkMat.needsUpdate = true;
     }
     if (textures.concrete) {
-      mainlandMat.map = textures.concrete.map;
-      mainlandMat.normalMap = textures.concrete.normalMap;
-      mainlandMat.roughnessMap = textures.concrete.roughnessMap;
-      mainlandMat.color.setHex(0xb8bac0);
+      // Mainland terrain uses clean vertex-color biome zoning without tiled concrete panel seams
+      mainlandMat.color.setHex(0xffffff);
       mainlandMat.needsUpdate = true;
-      disposeTexAndCanvas(sidewalkPbr.map);
-      disposeTexAndCanvas(sidewalkPbr.normalMap);
-      disposeTexAndCanvas(sidewalkPbr.roughnessMap);
     }
     if (textures.sand) {
       beachMat.map = textures.sand.map;
@@ -6111,11 +6129,12 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       metalness = 0.04,
       normalStrength = 0.85,
       useVertexColors = true,
+      useDiffuseMap = true,
     ): THREE.MeshStandardMaterial => {
       const pbr = interiorTexMap[texKey];
       return new THREE.MeshStandardMaterial({
         color: colorHex,
-        map: pbr?.map ?? null,
+        map: useDiffuseMap ? (pbr?.map ?? null) : null,
         normalMap: pbr?.normalMap ?? null,
         normalScale: new THREE.Vector2(normalStrength, normalStrength),
         roughnessMap: pbr?.roughnessMap ?? null,
@@ -6127,62 +6146,62 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
 
     // Architectural window glass materials with real-time 3D Interior-Mapping (Room Parallax) shader!
     const darkGlassMat = new THREE.MeshStandardMaterial({
-      color: 0x162634,
+      color: 0x2d5375,
       roughness: 0.06,
-      metalness: 0.38,
-      envMapIntensity: 2.1,
+      metalness: 0.42,
+      envMapIntensity: 2.35,
     });
-    attachInteriorParallax(darkGlassMat, { litBias: 0.16, coolTint: 0.45, grime: 0.06 });
+    attachInteriorParallax(darkGlassMat, { litBias: 0.24, coolTint: 0.55, grime: 0.04 });
 
     const litWarmGlassMat = new THREE.MeshStandardMaterial({
-      color: 0x2b3b4a,
-      roughness: 0.08,
-      metalness: 0.25,
-      emissive: new THREE.Color(0xffd28e),
-      emissiveIntensity: 0.25,
-      envMapIntensity: 1.75,
-    });
-    attachInteriorParallax(litWarmGlassMat, { litBias: 0.82, coolTint: 0.15, grime: 0.05 });
-
-    const litCoolGlassMat = new THREE.MeshStandardMaterial({
-      color: 0x263b4d,
+      color: 0x354d62,
       roughness: 0.08,
       metalness: 0.28,
-      emissive: new THREE.Color(0xbce6ff),
-      emissiveIntensity: 0.25,
-      envMapIntensity: 1.8,
-    });
-    attachInteriorParallax(litCoolGlassMat, { litBias: 0.78, coolTint: 0.78, grime: 0.05 });
-
-    const storefrontGlassMat = new THREE.MeshStandardMaterial({
-      color: 0x1e2e3c,
-      roughness: 0.06,
-      metalness: 0.32,
-      emissive: new THREE.Color(0xffcf88),
-      emissiveIntensity: 0.32,
+      emissive: new THREE.Color(0xffd28e),
+      emissiveIntensity: 0.28,
       envMapIntensity: 1.9,
     });
-    attachInteriorParallax(storefrontGlassMat, { litBias: 0.88, coolTint: 0.22, grime: 0.08, storefront: true });
+    attachInteriorParallax(litWarmGlassMat, { litBias: 0.82, coolTint: 0.15, grime: 0.04 });
+
+    const litCoolGlassMat = new THREE.MeshStandardMaterial({
+      color: 0x2d4a64,
+      roughness: 0.08,
+      metalness: 0.3,
+      emissive: new THREE.Color(0xbce6ff),
+      emissiveIntensity: 0.28,
+      envMapIntensity: 1.95,
+    });
+    attachInteriorParallax(litCoolGlassMat, { litBias: 0.78, coolTint: 0.78, grime: 0.04 });
+
+    const storefrontGlassMat = new THREE.MeshStandardMaterial({
+      color: 0x263f54,
+      roughness: 0.06,
+      metalness: 0.34,
+      emissive: new THREE.Color(0xffcf88),
+      emissiveIntensity: 0.34,
+      envMapIntensity: 2.0,
+    });
+    attachInteriorParallax(storefrontGlassMat, { litBias: 0.88, coolTint: 0.22, grime: 0.06, storefront: true });
 
     const barredGlassMat = new THREE.MeshStandardMaterial({
-      color: 0x1a2026,
+      color: 0x28343e,
       roughness: 0.22,
-      metalness: 0.2,
+      metalness: 0.22,
       emissive: new THREE.Color(0xeec078),
-      emissiveIntensity: 0.22,
-      envMapIntensity: 1.15,
+      emissiveIntensity: 0.24,
+      envMapIntensity: 1.35,
     });
-    attachInteriorParallax(barredGlassMat, { litBias: 0.56, coolTint: 0.2, grime: 0.48 });
+    attachInteriorParallax(barredGlassMat, { litBias: 0.56, coolTint: 0.2, grime: 0.42 });
 
     windowMaterials.push(litWarmGlassMat, litCoolGlassMat, storefrontGlassMat, barredGlassMat);
 
-    const plasterTrimMat = makeTexturedStd('plaster', 0xf0ebe0, 0.86, 0.03, 0.65);
-    const concreteBaseMat = makeTexturedStd('concrete', 0xa8acb4, 0.92, 0.05, 0.92);
-    const marbleTrimMat = makeTexturedStd('marble', 0xf2eee6, 0.42, 0.05, 0.55);
-    const cedarWoodMat = makeTexturedStd('wood_panel', 0xa86f42, 0.74, 0.04, 0.82);
-    const corrugatedMetalMat = makeTexturedStd('concrete', 0x7a8086, 0.56, 0.65, 1.05);
-    const rustMetalMat = makeTexturedStd('brick', 0x623b2a, 0.82, 0.48, 1.0);
-    const shingleRoofMat = makeTexturedStd('concrete', 0x454341, 0.92, 0.04, 1.15);
+    const plasterTrimMat = makeTexturedStd('plaster', 0xf6f1e8, 0.74, 0.03, 0.42, true, false);
+    const concreteBaseMat = makeTexturedStd('concrete', 0xd4d0c8, 0.84, 0.04, 0.48, true, false);
+    const marbleTrimMat = makeTexturedStd('marble', 0xf7f4ed, 0.38, 0.05, 0.45);
+    const cedarWoodMat = makeTexturedStd('wood_panel', 0xbf824f, 0.72, 0.04, 0.68);
+    const corrugatedMetalMat = makeTexturedStd('concrete', 0x9aa2aa, 0.48, 0.58, 0.78, true, false);
+    const rustMetalMat = makeTexturedStd('brick', 0x7a4a35, 0.78, 0.42, 0.82);
+    const shingleRoofMat = makeTexturedStd('concrete', 0x5c5b59, 0.88, 0.04, 0.82, true, false);
     const kitDarkMetalMat = sharedBuildingMats.darkMetalMat.clone();
     kitDarkMetalMat.vertexColors = true;
     const kitHvacMat = hvacMat.clone();
@@ -6209,10 +6228,12 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
 
       switch (semName) {
         case 'PBR_Plaster_Wall': {
-          const k = `plaster_${effectiveWallColor}`;
+          const sunLift = tier === 'luxury' ? 0.34 : tier === 'slum' ? 0.08 : 0.24;
+          const k = `plaster_${effectiveWallColor}_${sunLift}`;
           let m = matPool.get(k);
           if (!m) {
-            m = makeTexturedStd('plaster', effectiveWallColor, 0.9, 0.03, 0.78);
+            const c = new THREE.Color(effectiveWallColor).lerp(new THREE.Color(0xfcf7ee), sunLift);
+            m = makeTexturedStd('plaster', c.getHex(), 0.82, 0.02, 0.42, true, false);
             matPool.set(k, m);
           }
           return m;
@@ -6221,7 +6242,8 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           const k = `weathered_${effectiveWallColor}`;
           let m = matPool.get(k);
           if (!m) {
-            m = makeTexturedStd('concrete', effectiveWallColor, 0.94, 0.02, 1.05);
+            const c = new THREE.Color(effectiveWallColor).lerp(new THREE.Color(0xf0e7d8), 0.18);
+            m = makeTexturedStd('concrete', c.getHex(), 0.88, 0.02, 0.52, true, false);
             matPool.set(k, m);
           }
           return m;
@@ -6232,7 +6254,8 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           const k = `accent_${effectiveAccent}`;
           let m = matPool.get(k);
           if (!m) {
-            m = makeTexturedStd('plaster', effectiveAccent, 0.76, 0.05, 0.6);
+            const c = new THREE.Color(effectiveAccent).lerp(new THREE.Color(0xf6efe4), 0.15);
+            m = makeTexturedStd('plaster', c.getHex(), 0.72, 0.04, 0.4, true, false);
             matPool.set(k, m);
           }
           return m;
@@ -6242,7 +6265,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           const k = `awning_${col}`;
           let m = matPool.get(k);
           if (!m) {
-            m = makeTexturedStd('plaster', col, 0.88, 0.02, 0.65);
+            m = makeTexturedStd('plaster', col, 0.84, 0.02, 0.45, true, false);
             matPool.set(k, m);
           }
           return m;
@@ -6253,8 +6276,8 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           const k = `darkconc_${effectiveWallColor}`;
           let m = matPool.get(k);
           if (!m) {
-            const c = new THREE.Color(effectiveWallColor).lerp(new THREE.Color(0x222933), 0.56);
-            m = makeTexturedStd('concrete', c.getHex(), 0.64, 0.22, 0.75);
+            const c = new THREE.Color(effectiveWallColor).lerp(new THREE.Color(0x8fa1b5), 0.56);
+            m = makeTexturedStd('concrete', c.getHex(), 0.44, 0.16, 0.42, false, false);
             matPool.set(k, m);
           }
           return m;
@@ -6263,8 +6286,8 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           const k = `brick_${spec.wallColor}`;
           let m = matPool.get(k);
           if (!m) {
-            const c = new THREE.Color(spec.wallColor).lerp(new THREE.Color(0xebd8cc), 0.52);
-            m = makeTexturedStd('brick', c.getHex(), 0.91, 0.03, 1.0);
+            const c = new THREE.Color(spec.wallColor).lerp(new THREE.Color(0xfaf0ea), 0.68);
+            m = makeTexturedStd('brick', c.getHex(), 0.88, 0.03, 0.75);
             matPool.set(k, m);
           }
           return m;

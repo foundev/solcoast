@@ -7206,6 +7206,8 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
                   ? 0x8f8a82
                   : def.id === 'sol-customs'
                     ? 0x232934
+                : def.id === 'airport-terminal' || def.id === 'port-hangar'
+                  ? 0xd0d6df
                   : def.id === 'bayview-penthouse'
                     ? 0x1f1b2c
                     : 0x262a35,
@@ -7258,7 +7260,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
         new THREE.BoxGeometry(rw + 0.58, 0.14, rd + 0.58),
         extStoneMat,
       );
-      beltSlab.position.set(cx, baseY - 0.18 - slabStagger, cz);
+      beltSlab.position.set(cx, baseY - 0.08 - slabStagger, cz);
       staticArch.add(beltSlab);
     }
     // Add exterior roof cap to every top-floor room, every uncovered lower-floor setback wing,
@@ -7304,10 +7306,18 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
       }
     }
 
-    const ceil = new THREE.Mesh(
-      new THREE.PlaneGeometry(rw, rd),
-      getStdMat(room.ceilingColor, 0.85, 0, THREE.DoubleSide),
-    );
+    const ceilColorObj = new THREE.Color(room.ceilingColor);
+    const isLightAiryCeiling = ceilColorObj.r + ceilColorObj.g + ceilColorObj.b > 1.8;
+    const ceilMat = getStdMat(room.ceilingColor, 0.85, 0, THREE.DoubleSide);
+    const finalCeilMat = isLightAiryCeiling
+      ? (() => {
+          const m = ceilMat.clone();
+          m.emissive.copy(ceilColorObj);
+          m.emissiveIntensity = 0.24;
+          return m;
+        })()
+      : ceilMat;
+    const ceil = new THREE.Mesh(new THREE.PlaneGeometry(rw, rd), finalCeilMat);
     ceil.rotation.x = Math.PI * 0.5;
     ceil.position.set(cx, baseY + room.height, cz);
     staticArch.add(ceil);
@@ -9524,7 +9534,13 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
       }
       if (activeVenue) {
         const pr = activeVenue.def.rooms[0];
+        const isDarkClub =
+          activeVenue.def.id === 'club-neon' ||
+          activeVenue.def.id === 'neon-arcade' ||
+          activeVenue.def.id === 'bayview-penthouse' ||
+          activeVenue.def.id === 'emerald-casino';
         interiorHemi.color.setHex(pr.lightColor);
+        interiorHemi.groundColor.setHex(isDarkClub ? 0x2c2436 : 0xa6b0be);
         interiorHemi.intensity = pr.ambientIntensity * (budget === 2 ? 1.45 : budget === 4 ? 1.2 : 1.0);
       } else {
         interiorHemi.intensity = 0;

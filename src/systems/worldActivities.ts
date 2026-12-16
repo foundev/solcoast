@@ -695,27 +695,27 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
   }
 
   // 3. Drive-In Respray Garages (enclosed U-wall bay + roof + concrete apron on a sidewalk lot)
-  const garageWallMat = new THREE.MeshStandardMaterial({ color: 0x232a35, metalness: 0.45, roughness: 0.62 });
-  const garageRoofMat = new THREE.MeshStandardMaterial({ color: 0x161c24, metalness: 0.6, roughness: 0.45 });
-  const garagePadMat = new THREE.MeshStandardMaterial({ color: 0x3b414b, metalness: 0.15, roughness: 0.85 });
-  const garageTrimMat = new THREE.MeshStandardMaterial({ color: 0xff8a3d, metalness: 0.3, roughness: 0.4 });
+  const garageWallMat = new THREE.MeshStandardMaterial({ color: 0xd4d8df, metalness: 0.06, roughness: 0.74 });
+  const garageRoofMat = new THREE.MeshStandardMaterial({ color: 0x5c6876, metalness: 0.35, roughness: 0.48 });
+  const garagePadMat = new THREE.MeshStandardMaterial({ color: 0x626a74, metalness: 0.1, roughness: 0.86 });
+  const garageTrimMat = new THREE.MeshStandardMaterial({ color: 0xf07a32, metalness: 0.22, roughness: 0.4 });
   const bayNeonMat = new THREE.MeshStandardMaterial({
     color: 0xff8a3d,
     emissive: 0xff8a3d,
-    emissiveIntensity: 1.9,
+    emissiveIntensity: 1.75,
   });
   const bayRingMat = new THREE.MeshBasicMaterial({
     color: 0xff8a3d,
     transparent: true,
-    opacity: 0.65,
+    opacity: 0.6,
     side: THREE.DoubleSide,
   });
-  // Rooftop beacon pillar — visible over surrounding blocks from the road.
-  const bayBeaconGeo = new THREE.CylinderGeometry(0.55, 1.0, 26, 10, 1, true);
+  // Soft atmospheric rooftop beacon cone — guides drivers without harsh white spike blowout.
+  const bayBeaconGeo = new THREE.CylinderGeometry(0.45, 0.85, 22, 10, 1, true);
   const bayBeaconMat = new THREE.MeshBasicMaterial({
-    color: 0xff8a3d,
+    color: 0xff9448,
     transparent: true,
-    opacity: 0.32,
+    opacity: 0.15,
     side: THREE.DoubleSide,
     depthWrite: false,
     blending: THREE.AdditiveBlending,

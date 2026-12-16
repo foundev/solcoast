@@ -16,6 +16,7 @@ import {
   type GateRuntimeState,
 } from './airportSimulation';
 import { createVariedLuggageMesh } from './luggageVariety';
+import { createContactShadowTexture } from './textures';
 
 interface FidsPlacement {
   floor: 0 | 1;
@@ -486,6 +487,16 @@ export function createAirportTerminalLiveSystem(floor1Y: number): AirportTermina
   const attachNpcs = (
     clonePedestrian: (variantIndex: number, uniform?: NpcUniformKind) => ClonedPerson | null,
   ) => {
+    const contactShadowGeo = new THREE.PlaneGeometry(0.92, 0.92);
+    contactShadowGeo.rotateX(-Math.PI * 0.5);
+    const contactShadowMat = new THREE.MeshBasicMaterial({
+      map: createContactShadowTexture(),
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.48,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
     for (let gi = 0; gi < GATE_ZONES.length; gi++) {
       const gz = GATE_ZONES[gi];
       for (let si = 0; si < roleSchedule.length; si++) {
@@ -513,6 +524,9 @@ export function createAirportTerminalLiveSystem(floor1Y: number): AirportTermina
           cloned.scene.scale.setScalar(personality.heightScale);
         }
         pRoot.add(cloned.scene);
+        const contactShadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+        contactShadow.position.y = 0.014;
+        pRoot.add(contactShadow);
         pRoot.visible = false;
 
         let bag: THREE.Group | null = null;

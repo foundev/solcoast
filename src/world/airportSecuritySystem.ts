@@ -16,6 +16,7 @@ import {
   type PersonPersonalityProfile,
 } from '../entities/humanRig';
 import { createVariedLuggageMesh } from './luggageVariety';
+import { createContactShadowTexture } from './textures';
 import type { PlayerFlightTicket } from './airportSimulation';
 import {
   buildQueuePath,
@@ -736,6 +737,17 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
       { role: 'passport_officer', laneIdx: 2,  uniform: 'police',   variant: 1, x: -21.5, z: -31.05, yaw: Math.PI },
     ];
 
+    const contactShadowGeo = new THREE.PlaneGeometry(0.92, 0.92);
+    contactShadowGeo.rotateX(-Math.PI * 0.5);
+    const contactShadowMat = new THREE.MeshBasicMaterial({
+      map: createContactShadowTexture(),
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.48,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+
     for (let oi = 0; oi < officerDefs.length; oi++) {
       const od = officerDefs[oi];
       const cloned = clonePedestrian(od.variant, od.uniform);
@@ -748,6 +760,9 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
       });
       const oRoot = new THREE.Group();
       oRoot.add(cloned.scene);
+      const oShadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+      oShadow.position.y = 0.014;
+      oRoot.add(oShadow);
       oRoot.position.set(od.x, floor1Y, od.z);
       oRoot.rotation.y = od.yaw;
       const baseProf = createPersonPersonality(500 + oi * 19);
@@ -800,6 +815,9 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
         const pRoot = new THREE.Group();
         pRoot.scale.setScalar(personality.heightScale);
         pRoot.add(cloned.scene);
+        const pShadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+        pShadow.position.y = 0.014;
+        pRoot.add(pShadow);
         const rig = createHumanRigController(cloned.scene, cloned.animations, personality.walkClip);
         rig.update(0.016, 0, false, true, seed * 0.4);
         group.add(pRoot);
@@ -871,6 +889,9 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
           cloned.scene.scale.setScalar(personality.heightScale);
         }
         pRoot.add(cloned.scene);
+        const qShadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+        qShadow.position.y = 0.014;
+        pRoot.add(qShadow);
 
         // Attach a glowing 3D smartphone directly into LeftHand for phone-glued travelers!
         let phoneMesh: THREE.Group | null = null;

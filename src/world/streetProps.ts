@@ -1160,17 +1160,17 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
         curbEdgeMat.color.setHex(0xa8abb2);
         curbEdgeMat.needsUpdate = true;
       }
-      if (textures.paverStone) {
+      if (textures.sidewalk) {
         const med = sidewalkTopMats.mediterranean;
-        releaseOld(med.map, textures.paverStone.map);
-        releaseOld(med.normalMap, textures.paverStone.normalMap);
-        releaseOld(med.roughnessMap, textures.paverStone.roughnessMap);
-        med.map = textures.paverStone.map;
-        med.normalMap = textures.paverStone.normalMap;
-        med.normalScale.set(1.15, 1.15);
-        med.roughnessMap = textures.paverStone.roughnessMap;
-        med.roughness = 0.94;
-        med.color.setHex(0xd4c8b6);
+        releaseOld(med.map, textures.sidewalk.map);
+        releaseOld(med.normalMap, textures.sidewalk.normalMap);
+        releaseOld(med.roughnessMap, textures.sidewalk.roughnessMap);
+        med.map = textures.sidewalk.map;
+        med.normalMap = textures.sidewalk.normalMap;
+        med.normalScale.set(0.45, 0.45);
+        med.roughnessMap = textures.sidewalk.roughnessMap;
+        med.roughness = 0.88;
+        med.color.setHex(0xe8dfd0);
         med.needsUpdate = true;
       }
     },
