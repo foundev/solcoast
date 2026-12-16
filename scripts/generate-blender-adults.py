@@ -41,11 +41,20 @@ SKIN_PRESETS = {
 }
 
 
+def _srgb_to_lin(c):
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
 def make_mat(name, color, roughness=0.68, metallic=0.0):
     mat = bpy.data.materials.new(name=name)
     mat.use_nodes = True
     bsdf = mat.node_tree.nodes.get("Principled BSDF")
-    bsdf.inputs["Base Color"].default_value = (*color, 1.0)
+    bsdf.inputs["Base Color"].default_value = (
+        _srgb_to_lin(color[0]),
+        _srgb_to_lin(color[1]),
+        _srgb_to_lin(color[2]),
+        1.0,
+    )
     bsdf.inputs["Roughness"].default_value = roughness
     bsdf.inputs["Metallic"].default_value = metallic
     return mat
@@ -349,6 +358,100 @@ def apply_build_variation(arm, build):
         o.data.update()
 
 
+def graft_fitted_trousers(arm, name, mat, z_min, z_max, x_scale=0.92, y_scale=0.92, inflate=0.002):
+    """Import avatar_4's fitted bifurcated trousers mesh & rebind onto target female/kid armature.
+
+    Female RPM bases (avatar_1/avatar_3) omit pelvis/upper-thigh skin under the dress mesh,
+    which otherwise leaves a bare hollow thigh gap when wearing non-skirt pants/shorts.
+    """
+    before_objs = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=os.path.join(MODELS_DIR, "avatar_4.glb"))
+    imported = [o for o in bpy.data.objects if o not in before_objs]
+    arm4 = next((o for o in imported if o.type == "ARMATURE"), None)
+    bot4 = next((o for o in imported if o.type == "MESH" and "outfit_bottom" in o.name.lower()), None)
+    if bot4 is None or arm4 is None:
+        for o in imported:
+            bpy.data.objects.remove(o, do_unlink=True)
+        return None
+
+    dst_hips = arm.matrix_world @ arm.data.bones["Hips"].head_local
+    dst_knee = arm.matrix_world @ arm.data.bones["LeftLeg"].head_local
+    src_hips = arm4.matrix_world @ arm4.data.bones["Hips"].head_local
+    src_knee = arm4.matrix_world @ arm4.data.bones["LeftLeg"].head_local
+
+    # Copy clean mesh into main collection & re-target Armature modifier
+    bot4.name = name
+    bot4.parent = arm
+    bot4.matrix_parent_inverse.identity()
+    for mod in list(bot4.modifiers):
+        if mod.type == "ARMATURE":
+            mod.object = arm
+    bot4.data.materials.clear()
+    bot4.data.materials.append(mat)
+    if hasattr(mat, "use_backface_culling"):
+        mat.use_backface_culling = False
+
+    for o in imported:
+        if o is not bot4:
+            bpy.data.objects.remove(o, do_unlink=True)
+
+    # Align leg height & hip fore-aft offset cleanly + slice shorts/pants hem
+    bm = bmesh.new()
+    bm.from_mesh(bot4.data)
+    bm.verts.ensure_lookup_table()
+    z_span_src = max(1e-4, src_hips.z - src_knee.z)
+    z_span_dst = max(1e-4, dst_hips.z - dst_knee.z)
+    dy_hip = dst_hips.y - src_hips.y
+    del_verts = []
+    for v in bm.verts:
+        t = (v.co.z - src_knee.z) / z_span_src
+        v.co.z = dst_knee.z + t * z_span_dst
+        # Blend hip fore-aft offset smoothly from waist (t=1) to knee/ankle (t=0); keep leg centerline X aligned!
+        blend = max(0.0, min(1.0, t))
+        v.co.y = (v.co.y - src_hips.y * blend) * y_scale + dst_hips.y * blend + dy_hip * 0.15 * (1.0 - blend)
+        v.co.x *= x_scale
+        if v.co.z < z_min - 0.04 or v.co.z > z_max + 0.03:
+            del_verts.append(v)
+        elif v.co.z < z_min:
+            v.co.z = z_min
+        elif v.co.z > z_max:
+            v.co.z = z_max
+    if del_verts:
+        bmesh.ops.delete(bm, geom=del_verts, context="VERTS")
+        orphan = [v for v in bm.verts if not v.link_faces]
+        if orphan:
+            bmesh.ops.delete(bm, geom=orphan, context="VERTS")
+    bm.normal_update()
+    if abs(inflate) > 1e-5:
+        for v in bm.verts:
+            v.co += v.normal * inflate
+    bm.to_mesh(bot4.data)
+    bm.free()
+    for p in bot4.data.polygons:
+        p.use_smooth = True
+    bot4.data.update()
+    # Hide concealed underlying Wolf3D_Body leg skin inside fitted trousers range so calves/thighs never poke through!
+    body_obj = find_mesh("Wolf3D_Body")
+    if body_obj is not None and z_min < dst_knee.z + 0.15:
+        bm_b = bmesh.new()
+        bm_b.from_mesh(body_obj.data)
+        bm_b.verts.ensure_lookup_table()
+        b_mw = body_obj.matrix_world
+        leg_g = {g.index for g in body_obj.vertex_groups if g.name in ("LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg")}
+        cull_verts = []
+        for idx_v, bv in enumerate(body_obj.data.vertices):
+            wz = (b_mw @ bv.co).z
+            if (z_min + 0.04) < wz < (dst_hips.z - 0.04):
+                if any(gr.group in leg_g and gr.weight > 0.2 for gr in bv.groups):
+                    cull_verts.append(bm_b.verts[idx_v])
+        if cull_verts:
+            bmesh.ops.delete(bm_b, geom=cull_verts, context="VERTS")
+            bm_b.to_mesh(body_obj.data)
+            body_obj.data.update()
+        bm_b.free()
+    return bot4
+
+
 def copy_skinned_region(arm, source_substr, name, keep_groups, mat, inflate=0.015, z_min=None, z_max=None, flare=0.0):
     # The RPM torso top is a few huge triangles spanning chest->jaw; cutting at the
     # nominal neckline kills them and leaves a bare band. Extend the cap 11cm so
@@ -513,22 +616,21 @@ def build_adult_outfit(arm, is_male, outfit, m_top, m_bot, m_acc, m_white, m_dar
             add_rigid_box(arm, "Spine2", f"AdultLapel_{sx}", (0.040, 0.022, 0.24), (sp2.x + sx, sp2.y - 0.120, sp2.z - 0.02), m_top, rot=(0, 0, -sx * 2.2), bevel=0.006)
         copy_skinned_region(arm, pants_src, "AdultSuitSlacks", legs_full, m_bot, inflate=pants_inf, z_min=ankle_z + 0.02, z_max=hips_z + 0.10)
     elif outfit == "womens_blazer_skirt":
-        copy_skinned_region(arm, top_src, "AdultBlazer", upper_full, m_top, inflate=top_inf + 0.005, z_min=hips_z - 0.05, z_max=neck_z - 0.01)
-        add_skinned_skirt(arm, "AdultPencilSkirt", m_bot, hips_z + 0.06, knee_z + 0.10, (0.190, 0.145), (0.240, 0.200))
+        copy_skinned_region(arm, top_src, "AdultBlazer", upper_full, m_top, inflate=top_inf + 0.005, z_min=hips_z - 0.04, z_max=neck_z - 0.01)
+        add_skinned_skirt(arm, "AdultPencilSkirt", m_bot, hips_z + 0.04, knee_z + 0.08, (0.158, 0.122), (0.210, 0.172))
     elif outfit == "trench_coat":
-        copy_skinned_region(arm, top_src, "AdultTrenchTop", upper_full | {"Hips"}, m_top, inflate=top_inf + 0.010, z_min=hips_z - 0.12, z_max=neck_z - 0.01)
-        add_skinned_skirt(arm, "AdultTrenchSkirt", m_top, hips_z + 0.08, knee_z - 0.16, (0.190, 0.145), (0.275, 0.235))
-        add_rigid_cyl(arm, "Spine", "AdultTrenchBelt", 0.182, 0.044, (0, 0.005, hips_z + 0.08), m_acc)
-        copy_skinned_region(arm, pants_src, "AdultTrenchPants", legs_full, m_bot, inflate=pants_inf, z_min=ankle_z + 0.03, z_max=hips_z + 0.10)
+        copy_skinned_region(arm, top_src, "AdultTrenchTop", upper_full | {"Hips"}, m_top, inflate=top_inf + 0.008, z_min=hips_z - 0.08, z_max=neck_z - 0.01)
+        add_skinned_skirt(arm, "AdultTrenchSkirt", m_top, hips_z + 0.05, knee_z + 0.02, (0.165, 0.128), (0.235, 0.195))
+        copy_skinned_region(arm, pants_src, "AdultTrenchPants", legs_full, m_bot, inflate=pants_inf, z_min=ankle_z + 0.03, z_max=hips_z + 0.08)
     elif outfit == "miami_resort_shirt":
-        copy_skinned_region(arm, top_src, "AdultResortShirt", upper_short, m_top, inflate=top_inf + 0.004, z_min=hips_z - 0.08, z_max=neck_z - 0.01)
-        copy_skinned_region(arm, pants_src, "AdultChinoShorts", legs_full, m_bot, inflate=pants_inf, z_min=(ankle_z + 0.12 if is_male else knee_z - 0.09), z_max=hips_z + 0.10)
+        copy_skinned_region(arm, top_src, "AdultResortShirt", upper_short, m_top, inflate=top_inf + 0.004, z_min=hips_z - 0.04, z_max=neck_z - 0.01)
+        copy_skinned_region(arm, pants_src, "AdultChinoShorts", legs_full, m_bot, inflate=pants_inf, z_min=(ankle_z + 0.12 if is_male else knee_z - 0.09), z_max=hips_z + 0.08)
     elif outfit == "summer_sundress":
-        copy_skinned_region(arm, "Wolf3D_Body", "AdultSundressTop", upper_sleeveless | {"Hips"}, m_top, inflate=0.019, z_min=hips_z - 0.03, z_max=neck_z - 0.03)
-        add_skinned_skirt(arm, "AdultSundressSkirt", m_top, hips_z + 0.04, knee_z + 0.05, (0.185, 0.140), (0.270, 0.230))
+        copy_skinned_region(arm, "Wolf3D_Body", "AdultSundressTop", upper_sleeveless | {"Hips"}, m_top, inflate=0.018, z_min=hips_z - 0.02, z_max=neck_z - 0.03)
+        add_skinned_skirt(arm, "AdultSundressSkirt", m_top, hips_z + 0.04, knee_z + 0.05, (0.155, 0.120), (0.245, 0.205))
     elif outfit == "maxi_dress":
-        copy_skinned_region(arm, "Wolf3D_Body", "AdultMaxiTop", upper_short | {"Hips"}, m_top, inflate=0.018, z_min=hips_z - 0.04, z_max=neck_z - 0.02)
-        add_skinned_skirt(arm, "AdultMaxiSkirt", m_top, hips_z + 0.06, ankle_z + 0.12, (0.185, 0.140), (0.300, 0.260))
+        copy_skinned_region(arm, "Wolf3D_Body", "AdultMaxiTop", upper_short | {"Hips"}, m_top, inflate=0.017, z_min=hips_z - 0.02, z_max=neck_z - 0.02)
+        add_skinned_skirt(arm, "AdultMaxiSkirt", m_top, hips_z + 0.05, ankle_z + 0.12, (0.155, 0.120), (0.265, 0.225))
     elif outfit == "hoodie_jeans":
         copy_skinned_region(arm, top_src, "AdultHoodie", upper_full, m_top, inflate=top_inf + 0.008, z_min=hips_z - 0.12, z_max=neck_z - 0.01)
         add_rigid_sphere(arm, "Spine2", "AdultHoodBack", 0.112, (sp2.x, sp2.y + 0.088, neck_z - 0.05), m_top, scale=(1.15, 0.72, 0.80))
@@ -551,45 +653,41 @@ def build_adult_outfit(arm, is_male, outfit, m_top, m_bot, m_acc, m_white, m_dar
         copy_skinned_region(arm, top_src, "AdultTrackTop", upper_full, m_top, inflate=top_inf + 0.005, z_min=hips_z - 0.08, z_max=neck_z - 0.01)
         copy_skinned_region(arm, pants_src, "AdultJoggers", legs_full, m_bot, inflate=pants_inf, z_min=ankle_z + 0.03, z_max=hips_z + 0.10)
     elif outfit == "puffer_vest_shirt":
-        copy_skinned_region(arm, top_src, "AdultBaseLongSleeve", upper_full, m_acc, inflate=top_inf + 0.003, z_min=hips_z - 0.08, z_max=neck_z - 0.01)
-        copy_skinned_region(arm, top_src, "AdultPufferVest", torso_only, m_top, inflate=top_inf + 0.019, z_min=hips_z - 0.12, z_max=neck_z - 0.015)
-        copy_skinned_region(arm, pants_src, "AdultVestJeans", legs_full, m_bot, inflate=pants_inf, z_min=ankle_z + 0.02, z_max=hips_z + 0.10)
+        # Miami breathable coastal gilet + shirt (zero marshmallow winter coat)
+        copy_skinned_region(arm, top_src, "AdultBaseShirt", upper_short, m_acc, inflate=top_inf + 0.003, z_min=hips_z - 0.03, z_max=neck_z - 0.01)
+        copy_skinned_region(arm, top_src, "AdultVestGilet", torso_only, m_top, inflate=top_inf + 0.010, z_min=hips_z - 0.04, z_max=neck_z - 0.02)
+        copy_skinned_region(arm, pants_src, "AdultVestJeans", legs_full, m_bot, inflate=pants_inf, z_min=ankle_z + 0.02, z_max=hips_z + 0.08)
     elif outfit == "sweater_jeans":
-        copy_skinned_region(arm, top_src, "AdultSweater", upper_full, m_top, inflate=top_inf + 0.008, z_min=hips_z - 0.12, z_max=neck_z - 0.005)
-        add_rigid_cyl(arm, "Neck", "AdultTurtleneck", 0.078, 0.065, (sp2.x, sp2.y + 0.004, neck_z + 0.01), m_top)
-        copy_skinned_region(arm, pants_src, "AdultSweaterJeans", legs_full, m_bot, inflate=pants_inf, z_min=ankle_z + 0.02, z_max=hips_z + 0.10)
+        copy_skinned_region(arm, top_src, "AdultSweater", upper_full, m_top, inflate=top_inf + 0.007, z_min=hips_z - 0.04, z_max=neck_z - 0.005)
+        copy_skinned_region(arm, pants_src, "AdultSweaterJeans", legs_full, m_bot, inflate=pants_inf, z_min=ankle_z + 0.02, z_max=hips_z + 0.08)
 
-    # Female RPM bodies have NO abdomen verts (gap ~0.82-1.17m; that band lives in
-    # Outfit_Top). Bridge it with waist copies from Outfit_Top so tops/bottoms meet!
     if not is_male:
-        # Neckline/shoulder overlay: body-copied tops can dip into the torso at concave
-        # necklines (white body texture pokes through). A second shell at higher inflate
-        # guarantees coverage over the upper chest/shoulders.
         overlay_groups = (
             upper_sleeveless if outfit == "summer_sundress"
-            else upper_short if outfit in ("miami_resort_shirt", "polo_chinos", "athleisure_track", "maxi_dress")
-            else torso_only if outfit == "puffer_vest_shirt"
+            else upper_short if outfit in ("miami_resort_shirt", "polo_chinos", "athleisure_track", "maxi_dress", "puffer_vest_shirt")
             else upper_full
         )
         copy_skinned_region(arm, top_src, "AdultTopOverlay", overlay_groups, m_top,
-                            inflate=0.034, z_min=hips_z + 0.18, z_max=neck_z + 0.05)
-        # Shoulder caps close the deltoid skin wedges the torso copies leave at the
-        # shoulder tops (majority-rule face deletion at the torso/arm boundary).
+                            inflate=0.022, z_min=hips_z + 0.18, z_max=neck_z + 0.04)
         if outfit != "summer_sundress":
             shoulder_z = (arm.matrix_world @ arm.data.bones["LeftShoulder"].head_local).z
             copy_skinned_region(arm, "Wolf3D_Body", "AdultShoulderCaps",
                                 {b.name for b in arm.data.bones},
-                                m_top, inflate=0.030, z_min=shoulder_z - 0.20, z_max=neck_z + 0.02)
+                                m_top, inflate=0.024, z_min=shoulder_z - 0.16, z_max=neck_z + 0.02)
     if not is_male and orig_top is not None:
-        waist_groups = {"Spine", "Spine1", "Spine2", "Hips", "LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg"}
-        # Skirt outfits: end the bridge at the waist — extending it to mid-thigh pokes
-        # teal patches through the skirt cone sides.
-        bridge_zmin = hips_z - 0.02 if outfit in ("womens_blazer_skirt", "summer_sundress", "maxi_dress") else hips_z - 0.24
+        waist_groups = {"Spine", "Spine1", "Spine2", "Hips", "LeftUpLeg", "RightUpLeg"}
+        # End tops cleanly at waist belt line so trousers never get covered by flared skirt
         copy_skinned_region(arm, "Wolf3D_Outfit_Top", "AdultTopBridge", waist_groups, m_top,
-                            inflate=0.004, z_min=bridge_zmin, z_max=hips_z + 0.30)
-        if outfit not in ("womens_blazer_skirt", "summer_sundress", "maxi_dress"):
-            copy_skinned_region(arm, "Wolf3D_Outfit_Top", "AdultBotBridge", waist_groups, m_bot,
-                                inflate=0.012, z_min=hips_z - 0.24, z_max=hips_z + 0.16)
+                            inflate=0.006, z_min=hips_z - 0.02, z_max=hips_z + 0.28)
+        if outfit not in ("womens_blazer_skirt", "summer_sundress", "maxi_dress", "trench_coat"):
+            # Graft fitted trousers covering full thigh+waist without gaps or flared dresses!
+            pants_min = (knee_z - 0.09) if outfit == "miami_resort_shirt" else (ankle_z + 0.02)
+            graft_fitted_trousers(arm, "AdultGraftedTrousers", m_bot, pants_min, hips_z + 0.04, x_scale=1.02, y_scale=1.02, inflate=0.012)
+            # Remove exposed body-leg pants duplicates on pants outfits when full length
+            if outfit != "miami_resort_shirt":
+                for leg_o in list(bpy.context.scene.objects):
+                    if leg_o.type == "MESH" and any(k in leg_o.name for k in ("AdultJeans", "AdultDenimPants", "AdultMotoJeans", "AdultCardiganSlacks", "AdultChinos", "AdultJoggers", "AdultVestJeans", "AdultSweaterJeans")):
+                        bpy.data.objects.remove(leg_o, do_unlink=True)
 
     # Avatar_4's Outfit_Top is a short-sleeve tee: add tapered rigid sleeve cones so
     # long-sleeve outfits (suit, trench, hoodie, sweater...) actually reach the wrists!
@@ -786,28 +884,26 @@ def add_adult_accessory(arm, accessory, acc_mat, dark_mat):
     sp2 = arm.matrix_world @ arm.data.bones["Spine2"].head_local
     hips_p = arm.matrix_world @ arm.data.bones["Hips"].head_local
 
-    if accessory in ("sunglasses", "eyeglasses"):
-        # Intentionally bare-faced: rigid lens boxes float off the face and read as toys.
-        pass
+    if accessory == "sunglasses":
+        shade_mat = make_mat("AdultShades", (0.04, 0.05, 0.065), roughness=0.09, metallic=0.14)
+        for sx in (-1.0, 1.0):
+            add_rigid_box(arm, "Head", f"AdultShade_{sx}", (0.046, 0.008, 0.025), (hp.x + sx * 0.035, hp.y - 0.104, hp.z + 0.072), shade_mat, rot=(0, 0, sx * -0.10), bevel=0.003)
+            add_rigid_box(arm, "Head", f"AdultTemple_{sx}", (0.006, 0.095, 0.007), (hp.x + sx * 0.060, hp.y - 0.052, hp.z + 0.076), dark_mat, bevel=0.002)
+        add_rigid_box(arm, "Head", "AdultShadeBridge", (0.020, 0.008, 0.006), (hp.x, hp.y - 0.106, hp.z + 0.078), dark_mat, bevel=0.002)
     elif accessory == "backpack":
-        add_rigid_box(arm, "Spine2", "AdultPackBody", (0.28, 0.13, 0.34), (sp2.x, sp2.y + 0.165, sp2.z - 0.04), acc_mat, bevel=0.035)
-        add_rigid_box(arm, "Spine2", "AdultPackPocket", (0.20, 0.045, 0.14), (sp2.x, sp2.y + 0.225, sp2.z - 0.10), dark_mat, bevel=0.016)
-        for sx in (-0.10, 0.10):
-            add_rigid_box(arm, "Spine2", f"AdultPackStrap_{sx}", (0.038, 0.18, 0.026), (sp2.x + sx, sp2.y + 0.045, sp2.z + 0.14), dark_mat, bevel=0.007)
+        add_rigid_box(arm, "Spine2", "AdultPackBody", (0.21, 0.085, 0.26), (sp2.x, sp2.y + 0.130, sp2.z - 0.03), acc_mat, bevel=0.030)
+        add_rigid_box(arm, "Spine2", "AdultPackPocket", (0.15, 0.035, 0.11), (sp2.x, sp2.y + 0.172, sp2.z - 0.08), dark_mat, bevel=0.014)
+        for sx in (-0.075, 0.075):
+            add_rigid_box(arm, "Spine2", f"AdultPackStrap_{sx}", (0.022, 0.095, 0.014), (sp2.x + sx, sp2.y + 0.055, sp2.z + 0.112), dark_mat, bevel=0.004)
     elif accessory == "messenger":
-        # Hip satchel without the floating diagonal strap bar.
-        add_rigid_box(arm, "Hips", "AdultMsgBag", (0.09, 0.21, 0.19), (hips_p.x + 0.20, hips_p.y + 0.03, hips_p.z - 0.03), acc_mat, bevel=0.020)
+        add_rigid_box(arm, "Hips", "AdultMsgBag", (0.070, 0.18, 0.16), (hips_p.x + 0.170, hips_p.y + 0.02, hips_p.z - 0.03), acc_mat, bevel=0.024)
     elif accessory == "tote":
-        add_rigid_box(arm, "Hips", "AdultToteBag", (0.09, 0.19, 0.20), (hips_p.x - 0.20, hips_p.y + 0.02, hips_p.z - 0.05), acc_mat, bevel=0.018)
-    elif accessory == "scarf":
-        neck_p = arm.matrix_world @ arm.data.bones["Neck"].head_local
-        add_rigid_cyl(arm, "Neck", "AdultScarfLoop", 0.098, 0.080, (neck_p.x, neck_p.y + 0.004, neck_p.z + 0.002), acc_mat)
-        add_rigid_box(arm, "Spine2", "AdultScarfTail", (0.062, 0.024, 0.24), (sp2.x - 0.040, sp2.y - 0.118, sp2.z + 0.03), acc_mat, bevel=0.007)
+        add_rigid_box(arm, "Hips", "AdultToteBag", (0.068, 0.17, 0.17), (hips_p.x - 0.168, hips_p.y + 0.02, hips_p.z - 0.04), acc_mat, bevel=0.022)
     elif accessory == "headphones":
         for sx in (-1.0, 1.0):
-            add_rigid_cyl(arm, "Head", f"AdultHpCup_{sx}", 0.042, 0.032, (hp.x + sx * 0.126, hp.y + 0.006, hp.z + 0.052), acc_mat, rot=(0, math.pi * 0.5, 0))
-            add_rigid_box(arm, "Head", f"AdultHpArm_{sx}", (0.016, 0.024, 0.135), (hp.x + sx * 0.122, hp.y + 0.006, hp.z + 0.128), dark_mat, bevel=0.004)
-        add_rigid_box(arm, "Head", "AdultHpBand", (0.245, 0.028, 0.020), (hp.x, hp.y + 0.006, hp.z + 0.184), acc_mat, bevel=0.006)
+            add_rigid_cyl(arm, "Head", f"AdultHpCup_{sx}", 0.025, 0.015, (hp.x + sx * 0.106, hp.y + 0.004, hp.z + 0.052), acc_mat, rot=(0, math.pi * 0.5, 0))
+            add_rigid_box(arm, "Head", f"AdultHpArm_{sx}", (0.010, 0.013, 0.102), (hp.x + sx * 0.105, hp.y + 0.004, hp.z + 0.112), dark_mat, bevel=0.003)
+        add_rigid_box(arm, "Head", "AdultHpBand", (0.210, 0.015, 0.012), (hp.x, hp.y + 0.004, hp.z + 0.160), acc_mat, bevel=0.004)
 
 
 # 40 Hand-Curated Distinct Adult Archetypes (20 Women + 20 Men)
@@ -837,25 +933,25 @@ ADULT_SPECS = [
 
     # --- 20 Diverse Men (adult_21..adult_40) ---
     ("adult_21.glb", "avatar_4.glb", True, "average",  "light_warm", "short_sidepart", (0.20, 0.13, 0.08), "none",       "business_suit",      (0.14, 0.18, 0.30), (0.14, 0.18, 0.30), (0.78, 0.16, 0.20), "loafers",  (0.22, 0.14, 0.10), "messenger"),
-    ("adult_22.glb", "avatar_2.glb", True, "broad",    "warm_brown", "fade_buzz",      (0.08, 0.06, 0.06), "full_beard", "miami_resort_shirt", (0.16, 0.66, 0.74), (0.78, 0.70, 0.54), (0.96, 0.48, 0.24), "sandals",  (0.48, 0.32, 0.20), "sunglasses"),
+    ("adult_22.glb", "avatar_4.glb", True, "broad",    "warm_brown", "fade_buzz",      (0.08, 0.06, 0.06), "full_beard", "miami_resort_shirt", (0.16, 0.66, 0.74), (0.78, 0.70, 0.54), (0.96, 0.48, 0.24), "sandals",  (0.48, 0.32, 0.20), "sunglasses"),
     ("adult_23.glb", "avatar_4.glb", True, "athletic", "golden_tan", "curly_top",      (0.14, 0.09, 0.06), "goatee",     "athleisure_track",   (0.18, 0.42, 0.78), (0.16, 0.18, 0.24), (0.96, 0.74, 0.16), "sneakers", (0.92, 0.92, 0.96), "headphones"),
-    ("adult_24.glb", "avatar_2.glb", True, "average",  "fair",       "short_sidepart", (0.78, 0.78, 0.82), "mustache",   "cardigan_slacks",    (0.32, 0.46, 0.38), (0.68, 0.62, 0.50), (0.86, 0.76, 0.56), "loafers",  (0.34, 0.22, 0.14), "eyeglasses"), # Senior man!
+    ("adult_24.glb", "avatar_4.glb", True, "average",  "fair",       "short_sidepart", (0.78, 0.78, 0.82), "mustache",   "cardigan_slacks",    (0.32, 0.46, 0.38), (0.68, 0.62, 0.50), (0.86, 0.76, 0.56), "loafers",  (0.34, 0.22, 0.14), "eyeglasses"), # Senior man!
     ("adult_25.glb", "avatar_4.glb", True, "average",  "deep_brown", "bald_clean",     (0.08, 0.06, 0.06), "full_beard", "business_suit",      (0.28, 0.30, 0.34), (0.26, 0.28, 0.32), (0.18, 0.54, 0.74), "loafers",  (0.14, 0.14, 0.16), "sunglasses"),
-    ("adult_26.glb", "avatar_2.glb", True, "slim",     "olive",      "swept_back",     (0.18, 0.11, 0.07), "none",       "leather_jacket",     (0.28, 0.16, 0.12), (0.18, 0.24, 0.38), (0.92, 0.90, 0.86), "boots",    (0.24, 0.14, 0.10), "sunglasses"),
+    ("adult_26.glb", "avatar_4.glb", True, "slim",     "olive",      "swept_back",     (0.18, 0.11, 0.07), "none",       "leather_jacket",     (0.28, 0.16, 0.12), (0.18, 0.24, 0.38), (0.92, 0.90, 0.86), "boots",    (0.24, 0.14, 0.10), "sunglasses"),
     ("adult_27.glb", "avatar_4.glb", True, "broad",    "light_warm", "baseball_cap",   (0.34, 0.22, 0.12), "goatee",     "hoodie_jeans",       (0.76, 0.22, 0.24), (0.20, 0.30, 0.48), (0.16, 0.24, 0.42), "sneakers", (0.92, 0.92, 0.95), "backpack"),
-    ("adult_28.glb", "avatar_2.glb", True, "average",  "golden_tan", "fedora_hat",     (0.14, 0.10, 0.07), "mustache",   "miami_resort_shirt", (0.94, 0.44, 0.36), (0.92, 0.88, 0.78), (0.86, 0.76, 0.56), "loafers",  (0.62, 0.44, 0.26), "sunglasses"),
+    ("adult_28.glb", "avatar_4.glb", True, "average",  "golden_tan", "fedora_hat",     (0.14, 0.10, 0.07), "mustache",   "miami_resort_shirt", (0.94, 0.44, 0.36), (0.92, 0.88, 0.78), (0.86, 0.76, 0.56), "loafers",  (0.62, 0.44, 0.26), "sunglasses"),
     ("adult_29.glb", "avatar_4.glb", True, "slim",     "fair",       "beanie_casual",  (0.68, 0.30, 0.12), "full_beard", "denim_jacket_tee",   (0.24, 0.40, 0.64), (0.22, 0.22, 0.26), (0.94, 0.66, 0.18), "boots",    (0.44, 0.28, 0.16), "backpack"),
-    ("adult_30.glb", "avatar_2.glb", True, "athletic", "deep_brown", "fade_buzz",      (0.07, 0.06, 0.06), "none",       "polo_chinos",        (0.96, 0.76, 0.18), (0.18, 0.24, 0.36), (0.14, 0.18, 0.28), "sneakers", (0.94, 0.94, 0.96), "backpack"),
+    ("adult_30.glb", "avatar_4.glb", True, "athletic", "deep_brown", "fade_buzz",      (0.07, 0.06, 0.06), "none",       "polo_chinos",        (0.96, 0.76, 0.18), (0.18, 0.24, 0.36), (0.14, 0.18, 0.28), "sneakers", (0.94, 0.94, 0.96), "backpack"),
     ("adult_31.glb", "avatar_4.glb", True, "average",  "olive",      "short_sidepart", (0.16, 0.10, 0.07), "none",       "trench_coat",        (0.22, 0.24, 0.28), (0.18, 0.20, 0.24), (0.76, 0.20, 0.24), "loafers",  (0.14, 0.14, 0.16), "scarf"),
-    ("adult_32.glb", "avatar_2.glb", True, "broad",    "warm_brown", "curly_top",      (0.10, 0.07, 0.06), "full_beard", "puffer_vest_shirt",  (0.16, 0.48, 0.36), (0.20, 0.28, 0.44), (0.86, 0.36, 0.20), "boots",    (0.32, 0.20, 0.14), "backpack"),
+    ("adult_32.glb", "avatar_4.glb", True, "broad",    "warm_brown", "curly_top",      (0.10, 0.07, 0.06), "full_beard", "puffer_vest_shirt",  (0.16, 0.48, 0.36), (0.20, 0.28, 0.44), (0.86, 0.36, 0.20), "boots",    (0.32, 0.20, 0.14), "backpack"),
     ("adult_33.glb", "avatar_4.glb", True, "average",  "light_warm", "swept_back",     (0.64, 0.48, 0.24), "none",       "polo_chinos",        (0.20, 0.56, 0.78), (0.74, 0.66, 0.52), (0.94, 0.92, 0.88), "loafers",  (0.48, 0.32, 0.20), "sunglasses"),
-    ("adult_34.glb", "avatar_2.glb", True, "slim",     "fair",       "curly_top",      (0.28, 0.18, 0.10), "none",       "sweater_jeans",      (0.54, 0.22, 0.28), (0.18, 0.24, 0.36), (0.92, 0.88, 0.80), "sneakers", (0.88, 0.88, 0.90), "eyeglasses"),
+    ("adult_34.glb", "avatar_4.glb", True, "slim",     "fair",       "curly_top",      (0.28, 0.18, 0.10), "none",       "sweater_jeans",      (0.54, 0.22, 0.28), (0.18, 0.24, 0.36), (0.92, 0.88, 0.80), "sneakers", (0.88, 0.88, 0.90), "eyeglasses"),
     ("adult_35.glb", "avatar_4.glb", True, "athletic", "warm_brown", "baseball_cap",   (0.09, 0.07, 0.06), "goatee",     "athleisure_track",   (0.22, 0.68, 0.52), (0.16, 0.18, 0.22), (0.98, 0.82, 0.22), "sneakers", (0.22, 0.68, 0.52), "backpack"),
-    ("adult_36.glb", "avatar_2.glb", True, "average",  "olive",      "bald_clean",     (0.76, 0.76, 0.80), "mustache",   "cardigan_slacks",    (0.22, 0.32, 0.54), (0.30, 0.32, 0.36), (0.84, 0.66, 0.30), "loafers",  (0.26, 0.18, 0.14), "eyeglasses"), # Senior man!
+    ("adult_36.glb", "avatar_4.glb", True, "average",  "olive",      "bald_clean",     (0.76, 0.76, 0.80), "mustache",   "cardigan_slacks",    (0.22, 0.32, 0.54), (0.30, 0.32, 0.36), (0.84, 0.66, 0.30), "loafers",  (0.26, 0.18, 0.14), "eyeglasses"), # Senior man!
     ("adult_37.glb", "avatar_4.glb", True, "broad",    "golden_tan", "fade_buzz",      (0.14, 0.09, 0.06), "full_beard", "hoodie_jeans",       (0.22, 0.24, 0.30), (0.26, 0.38, 0.58), (0.96, 0.52, 0.18), "sneakers", (0.94, 0.52, 0.20), "headphones"),
-    ("adult_38.glb", "avatar_2.glb", True, "average",  "deep_brown", "fedora_hat",     (0.08, 0.06, 0.06), "goatee",     "business_suit",      (0.68, 0.62, 0.52), (0.64, 0.58, 0.48), (0.18, 0.44, 0.56), "loafers",  (0.42, 0.26, 0.16), "messenger"),
+    ("adult_38.glb", "avatar_4.glb", True, "average",  "deep_brown", "fedora_hat",     (0.08, 0.06, 0.06), "goatee",     "business_suit",      (0.68, 0.62, 0.52), (0.64, 0.58, 0.48), (0.18, 0.44, 0.56), "loafers",  (0.42, 0.26, 0.16), "messenger"),
     ("adult_39.glb", "avatar_4.glb", True, "slim",     "light_warm", "short_sidepart", (0.24, 0.14, 0.08), "none",       "denim_jacket_tee",   (0.18, 0.28, 0.44), (0.72, 0.62, 0.46), (0.22, 0.70, 0.62), "sneakers", (0.92, 0.92, 0.94), "messenger"),
-    ("adult_40.glb", "avatar_2.glb", True, "athletic", "fair",       "swept_back",     (0.76, 0.76, 0.80), "full_beard", "sweater_jeans",      (0.24, 0.36, 0.52), (0.20, 0.22, 0.28), (0.82, 0.34, 0.22), "boots",    (0.36, 0.24, 0.16), "scarf"), # Distinguished silver-haired traveler!
+    ("adult_40.glb", "avatar_4.glb", True, "athletic", "fair",       "swept_back",     (0.76, 0.76, 0.80), "full_beard", "sweater_jeans",      (0.24, 0.36, 0.52), (0.20, 0.22, 0.28), (0.82, 0.34, 0.22), "boots",    (0.36, 0.24, 0.16), "scarf"), # Distinguished silver-haired traveler!
 ]
 
 

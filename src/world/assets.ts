@@ -480,6 +480,7 @@ export interface LoadedGameAssets {
   cloneCarModel: (kind: CarModelKind) => THREE.Group | null;
   clonePoliceCar: (kind: PoliceVehicleModelKind) => THREE.Group | null;
   clonePoliceHelicopter: () => THREE.Group | null;
+  cloneTowTruck: () => THREE.Group | null;
   cloneBoatModel: (kind: BoatModelKind) => THREE.Group | null;
   /** Releases one-shot GLTF template wrappers after boot while keeping carGltfs intact for vehicle hijacking. */
   releasePostBootTemplates: () => void;
@@ -1424,6 +1425,7 @@ export async function loadGameAssets(
     bikeCruiserGltf,
     bikeRoadGltf,
     bikeBeachGltf,
+    towtruckGltf,
   ] = await Promise.all([
     loadGltfSafe('/assets/models/ferrari.glb', 'Loading exotic vehicles…'),
     loadGltfSafe('/assets/models/car_spyder.glb', 'Loading exotic vehicles…'),
@@ -1503,6 +1505,7 @@ export async function loadGameAssets(
     loadGltfSafe('/assets/models/bike_cruiser.glb', 'Inflating bicycle tires…'),
     loadGltfSafe('/assets/models/bike_road.glb', 'Inflating bicycle tires…'),
     loadGltfSafe('/assets/models/bike_beach.glb', 'Inflating bicycle tires…'),
+    loadGltfSafe('/assets/models/towtruck.glb', 'Readying City Tow rollback truck…'),
   ]);
 
   pmrem?.dispose();
@@ -1710,6 +1713,10 @@ export async function loadGameAssets(
     clonePoliceHelicopter() {
       if (!policeHelicopterGltf) return null;
       return policeHelicopterGltf.scene.clone(true);
+    },
+    cloneTowTruck() {
+      if (!towtruckGltf) return null;
+      return towtruckGltf.scene.clone(true);
     },
     cloneBoatModel(kind: BoatModelKind) {
       const g = boatGltfs[kind];

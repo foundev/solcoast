@@ -20,6 +20,7 @@ Run:
 """
 import math
 import os
+import sys
 import bpy
 import bmesh
 from mathutils import Vector
@@ -27,6 +28,10 @@ from mathutils import Vector
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROPS_DIR = os.path.normpath(os.path.join(SCRIPT_DIR, "..", "public", "assets", "props"))
 os.makedirs(PROPS_DIR, exist_ok=True)
+
+
+def srgb_to_lin(c):
+    return tuple((x / 12.92) if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c)
 
 
 def clear_scene():
@@ -43,23 +48,50 @@ def make_mat(
     emission=None,
     emission_strength=0.0,
     alpha=1.0,
+    srgb=False,
 ):
     mat = bpy.data.materials.new(name=name)
     mat.use_nodes = True
     bsdf = mat.node_tree.nodes.get("Principled BSDF")
-    bsdf.inputs["Base Color"].default_value = (*color, 1.0)
+    col = srgb_to_lin(color) if srgb else color
+    bsdf.inputs["Base Color"].default_value = (*col, 1.0)
     bsdf.inputs["Roughness"].default_value = roughness
     bsdf.inputs["Metallic"].default_value = metallic
     if coat > 0 and "Coat Weight" in bsdf.inputs:
         bsdf.inputs["Coat Weight"].default_value = coat
         bsdf.inputs["Coat Roughness"].default_value = coat_roughness
     if emission is not None and emission_strength > 0 and "Emission Color" in bsdf.inputs:
-        bsdf.inputs["Emission Color"].default_value = (*emission, 1.0)
+        ecol = srgb_to_lin(emission) if srgb else emission
+        bsdf.inputs["Emission Color"].default_value = (*ecol, 1.0)
         bsdf.inputs["Emission Strength"].default_value = emission_strength
     if alpha < 0.999:
         bsdf.inputs["Alpha"].default_value = alpha
         mat.blend_method = "BLEND"
     return mat
+
+
+def add_curve_tube(name, pts, radius, mat, res=8):
+    curve_data = bpy.data.curves.new(name=f"{name}_Curve", type="CURVE")
+    curve_data.dimensions = "3D"
+    curve_data.bevel_depth = radius
+    curve_data.bevel_resolution = 3
+    curve_data.use_fill_caps = True
+    spline = curve_data.splines.new("NURBS")
+    spline.points.add(len(pts) - 1)
+    for idx, p in enumerate(pts):
+        spline.points[idx].co = (p[0], p[1], p[2], 1.0)
+    spline.use_endpoint_u = True
+    spline.resolution_u = res
+    obj = bpy.data.objects.new(name, curve_data)
+    bpy.context.collection.objects.link(obj)
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.ops.object.convert(target="MESH")
+    mesh_obj = bpy.context.active_object
+    mesh_obj.data.materials.append(mat)
+    set_smooth(mesh_obj)
+    return mesh_obj
 
 
 def set_smooth(obj):
@@ -352,40 +384,83 @@ def build_jetbridge():
 # ─── 3. AIRCRAFT PUSHBACK TRACTOR & BAGGAGE DOLLY ────────────────────────────
 def build_pushback_tug():
     clear_scene()
-    yellow = make_mat("Tug_Yellow", (0.94, 0.72, 0.12), roughness=0.35, coat=0.45)
-    steel = make_mat("Tug_Steel", (0.18, 0.21, 0.25), roughness=0.48, metallic=0.72)
-    glass = make_mat("Tug_Glass", (0.06, 0.10, 0.16), roughness=0.08, metallic=0.4, coat=0.9)
-    rubber = make_mat("Tug_Rubber", (0.07, 0.07, 0.08), roughness=0.88)
-    amber = make_mat("Tug_Amber", (1.0, 0.62, 0.06), roughness=0.2, emission=(1.0, 0.62, 0.06), emission_strength=2.8)
-    lug1 = make_mat("Tug_LugBlue", (0.12, 0.28, 0.54), roughness=0.42)
-    lug2 = make_mat("Tug_LugRed", (0.74, 0.16, 0.18), roughness=0.42)
-    lug3 = make_mat("Tug_LugTeal", (0.12, 0.52, 0.50), roughness=0.42)
+    yellow = make_mat("Tug_Yellow", (0.94, 0.72, 0.12), roughness=0.34, coat=0.45, srgb=True)
+    steel = make_mat("Tug_Steel", (0.17, 0.20, 0.24), roughness=0.44, metallic=0.78, srgb=True)
+    alum = make_mat("Tug_Alum", (0.74, 0.78, 0.82), roughness=0.28, metallic=0.86, srgb=True)
+    red = make_mat("Tug_ClampRed", (0.80, 0.14, 0.12), roughness=0.35, srgb=True)
+    glass = make_mat("Tug_Glass", (0.07, 0.11, 0.16), roughness=0.06, metallic=0.25, coat=0.92, srgb=True)
+    rubber = make_mat("Tug_Rubber", (0.06, 0.06, 0.07), roughness=0.88, srgb=True)
+    amber = make_mat("Tug_Amber", (1.0, 0.62, 0.04), roughness=0.18, emission=(1.0, 0.60, 0.05), emission_strength=2.8, srgb=True)
+    lamp = make_mat("Tug_HeadLamp", (0.98, 0.96, 0.90), roughness=0.12, emission=(0.98, 0.96, 0.90), emission_strength=1.6, srgb=True)
+    lug1 = make_mat("Tug_LugNavy", (0.10, 0.22, 0.44), roughness=0.36, metallic=0.15, srgb=True)
+    lug2 = make_mat("Tug_LugBurg", (0.58, 0.12, 0.16), roughness=0.36, metallic=0.12, srgb=True)
+    lug3 = make_mat("Tug_LugOlive", (0.24, 0.30, 0.18), roughness=0.78, srgb=True)
+    carton = make_mat("Tug_Carton", (0.64, 0.48, 0.30), roughness=0.78, srgb=True)
 
-    # Low-profile heavy pushback tractor (y = +0.5 .. +5.2)
-    add_box("TugBody", (0, 2.8, 0.85), (2.45, 4.6, 0.88), yellow, bevel=0.08)
-    add_box("TugCab", (0, 3.3, 1.55), (2.05, 1.85, 0.78), steel, bevel=0.06)
-    add_box("TugWindshield", (0, 3.35, 1.60), (2.10, 1.65, 0.56), glass)
-    add_cyl("TugBeacon", (0, 3.3, 2.06), 0.12, 0.18, amber, verts=12)
-    add_box("Towbar", (0, 6.2, 0.42), (0.22, 2.4, 0.18), yellow)
-    for wy in (1.2, 4.3):
-        for side in (-1, 1):
-            add_cyl(f"TugWheel_{wy}_{side}", (side * 1.18, wy, 0.48), 0.48, 0.34, rubber, rot=(0, math.pi * 0.5, 0), verts=14)
+    # Stepped low-profile pushback chassis & ballast cowls (y = +0.55 .. +5.05)
+    add_box("TugBellyFrame", (0, 2.80, 0.56), (2.28, 4.35, 0.34), steel, bevel=0.03)
+    add_box("TugDeckHoodF", (0, 4.32, 0.92), (2.36, 1.38, 0.44), yellow, bevel=0.07, smooth=True)
+    add_box("TugDeckHoodR", (0, 1.32, 0.96), (2.36, 1.52, 0.52), yellow, bevel=0.07, smooth=True)
+    add_box("TugCenterSideDeck", (0, 2.80, 0.88), (2.40, 1.65, 0.36), yellow, bevel=0.05)
+    add_box("TugGrilleVentR", (0, 0.56, 0.94), (1.58, 0.05, 0.36), steel, bevel=0.01)
+    add_box("TugHeadLampBar", (0, 5.02, 0.98), (1.72, 0.06, 0.12), steel, bevel=0.01)
+    for sx in (-0.68, 0.68):
+        add_box(f"TugSpotLamp_{sx}", (sx, 5.04, 0.98), (0.24, 0.04, 0.10), lamp, bevel=0.008)
+    add_cyl("TugExhaust", (-0.82, 1.68, 1.48), 0.055, 0.68, alum, verts=12)
 
-    # Linked Baggage Dolly Cart behind tractor (y = -3.8 .. -0.6)
-    add_box("DollyHitch", (0, -0.1, 0.38), (0.12, 1.3, 0.10), steel)
-    add_box("DollyDeck", (0, -2.2, 0.48), (1.85, 3.1, 0.16), steel, bevel=0.02)
-    add_box("DollyRailF", (0, -0.7, 0.95), (1.85, 0.08, 0.85), yellow)
-    add_box("DollyRailR", (0, -3.7, 0.95), (1.85, 0.08, 0.85), yellow)
-    for wy in (-1.2, -3.2):
+    # Framed open-view panoramic cab with thin steel mullions, recessed seat & amber beacon
+    add_box("CabGlassCore", (0, 3.00, 1.46), (1.82, 1.44, 0.68), glass, bevel=0.04)
+    add_box("CabRoof", (0, 2.98, 1.88), (1.96, 1.58, 0.10), yellow, bevel=0.03)
+    for cx in (-0.90, 0.90):
+        for cy in (2.26, 3.70):
+            add_cyl(f"CabPost_{cx}_{cy}", (cx, cy, 1.44), 0.038, 0.84, steel, verts=10)
+    add_box("CabDash", (0, 3.55, 1.24), (1.42, 0.24, 0.18), steel, bevel=0.01)
+    add_cyl("TugBeacon", (0, 2.98, 2.02), 0.11, 0.16, amber, verts=14)
+
+    # Heavy earthmover tractor wheels with yellow hubcaps
+    for wy in (1.24, 4.30):
         for side in (-1, 1):
-            add_cyl(f"DollyWheel_{wy}_{side}", (side * 0.86, wy, 0.24), 0.24, 0.16, rubber, rot=(0, math.pi * 0.5, 0), verts=12)
-    # 6 stacked suitcases on the dolly
-    lug_mats = [lug1, lug2, lug3]
-    for i, (lx, ly, lz, rotz) in enumerate([
-        (-0.42, -1.4, 0.78, 0.1), (0.38, -1.5, 0.78, -0.15), (-0.35, -2.5, 0.78, 0.05),
-        (0.40, -2.6, 0.78, 0.2), (-0.1, -1.9, 1.24, -0.08), (0.15, -2.8, 1.22, 0.12),
-    ]):
-        add_box(f"DollyBag_{i}", (lx, ly, lz), (0.68, 0.88, 0.38), lug_mats[i % 3], rot=(0, 0, rotz), bevel=0.05)
+            add_cyl(f"TugTire_{wy}_{side}", (side * 1.10, wy, 0.48), 0.48, 0.34, rubber, rot=(0, math.pi * 0.5, 0), verts=22)
+            add_cyl(f"TugRim_{wy}_{side}", (side * 1.18, wy, 0.48), 0.26, 0.24, yellow, rot=(0, math.pi * 0.5, 0), verts=14)
+            add_cyl(f"TugHub_{wy}_{side}", (side * 1.25, wy, 0.48), 0.10, 0.12, steel, rot=(0, math.pi * 0.5, 0), verts=10)
+
+    # A-frame steel aircraft nose-wheel bypass towbar + locking red hydraulic clamp head (y = 5.0 .. 6.85)
+    for sx in (-0.28, 0.28):
+        add_box(f"TowbarArm_{sx}", (sx * 0.5, 5.88, 0.42), (0.08, 1.78, 0.08), yellow, rot=(0, 0, -sx * 0.28), bevel=0.01)
+    add_box("TowbarHead", (0, 6.72, 0.42), (0.34, 0.32, 0.20), red, bevel=0.02)
+
+    # Linked Baggage Dolly Trailer with pipe-mesh end cages & detailed cargo (y = -3.85 .. -0.60)
+    for sx in (-0.20, 0.20):
+        add_box(f"DollyHitch_{sx}", (sx * 0.5, -0.05, 0.38), (0.06, 1.28, 0.06), steel, rot=(0, 0, sx * 0.45), bevel=0.008)
+    add_box("DollyDeck", (0, -2.20, 0.46), (1.84, 3.12, 0.14), steel, bevel=0.02)
+    add_box("DollyDeckTrimF", (0, -2.20, 0.54), (1.88, 3.14, 0.03), yellow, bevel=0.005)
+    for ry in (-0.68, -3.72):
+        add_curve_tube(
+            f"DollyCageFrame_{ry}",
+            [(-0.90, ry, 0.50), (-0.90, ry, 1.38), (0.90, ry, 1.38), (0.90, ry, 0.50)],
+            0.024,
+            yellow,
+            res=4,
+        )
+        for bx in (-0.54, -0.18, 0.18, 0.54):
+            add_cyl(f"CageBar_{ry}_{bx}", (bx, ry, 0.94), 0.014, 0.86, steel, verts=8)
+    for wy in (-1.22, -3.18):
+        for side in (-1, 1):
+            add_cyl(f"DollyTire_{wy}_{side}", (side * 0.84, wy, 0.24), 0.24, 0.16, rubber, rot=(0, math.pi * 0.5, 0), verts=16)
+            add_cyl(f"DollyRim_{wy}_{side}", (side * 0.88, wy, 0.24), 0.12, 0.12, alum, rot=(0, math.pi * 0.5, 0), verts=10)
+
+    # Realistic cargo load: ribbed hardshell spinners (with zip bands), olive duffel barrel, cargo carton
+    cargo_specs = [
+        ("CaseNavy1", (-0.42, -1.35, 0.72), (0.64, 0.86, 0.32), lug1, 0.10),
+        ("CaseBurg1", (0.38, -1.48, 0.72), (0.62, 0.82, 0.30), lug2, -0.14),
+        ("CaseBurg2", (-0.36, -2.48, 0.71), (0.60, 0.78, 0.28), lug2, 0.06),
+        ("FreightBox", (0.40, -2.56, 0.74), (0.62, 0.74, 0.36), carton, 0.18),
+        ("CaseTop", (-0.08, -1.92, 1.04), (0.56, 0.76, 0.28), lug1, -0.09),
+    ]
+    for cname, cloc, cdim, cmat, cyaw in cargo_specs:
+        add_box(cname, cloc, cdim, cmat, rot=(0, 0, cyaw), bevel=0.028)
+        add_box(f"{cname}_Zip", cloc, (cdim[0] + 0.015, cdim[1] + 0.015, 0.03), steel, rot=(0, 0, cyaw), bevel=0.005)
+    add_cyl("CargoDuffel", (0.18, -2.84, 1.08), 0.18, 0.68, lug3, rot=(0, math.pi * 0.5, 0.22), verts=16)
 
     export_glb("aviation_pushback_tug.glb")
 
@@ -426,36 +501,62 @@ def build_checkin_desk():
 # ─── 5. TSA X-RAY BAGGAGE SCREENING TUNNEL & ROLLER CONVEYOR ─────────────────
 def build_tsa_scanner():
     clear_scene()
-    slate = make_mat("TSA_SlateBlue", (0.24, 0.34, 0.46), roughness=0.42, metallic=0.25)
-    body_w = make_mat("TSA_OffWhite", (0.86, 0.88, 0.90), roughness=0.38)
-    steel = make_mat("TSA_Steel", (0.72, 0.76, 0.80), roughness=0.28, metallic=0.84)
-    belt = make_mat("TSA_Belt", (0.10, 0.11, 0.13), roughness=0.86)
-    tray = make_mat("TSA_TrayGrey", (0.45, 0.50, 0.56), roughness=0.55)
-    xray_scr = make_mat("TSA_XrayGlow", (0.14, 0.82, 0.76), roughness=0.15, emission=(0.14, 0.82, 0.76), emission_strength=1.7)
-    amber = make_mat("TSA_Amber", (1.0, 0.65, 0.08), roughness=0.2, emission=(1.0, 0.65, 0.08), emission_strength=2.2)
+    slate = make_mat("TSA_SlateBlue", (0.18, 0.26, 0.38), roughness=0.40, metallic=0.24, srgb=True)
+    body_w = make_mat("TSA_OffWhite", (0.86, 0.88, 0.91), roughness=0.34, srgb=True)
+    steel = make_mat("TSA_Steel", (0.72, 0.76, 0.81), roughness=0.24, metallic=0.86, srgb=True)
+    belt = make_mat("TSA_Belt", (0.08, 0.09, 0.11), roughness=0.86, srgb=True)
+    tray = make_mat("TSA_TrayGrey", (0.40, 0.45, 0.52), roughness=0.48, srgb=True)
+    red_btn = make_mat("TSA_EStop", (0.86, 0.12, 0.10), roughness=0.30, srgb=True)
+    xray_scr = make_mat("TSA_XrayGlow", (0.14, 0.82, 0.76), roughness=0.15, emission=(0.14, 0.82, 0.76), emission_strength=1.7, srgb=True)
+    amber = make_mat("TSA_Amber", (1.0, 0.64, 0.06), roughness=0.18, emission=(1.0, 0.64, 0.06), emission_strength=2.2, srgb=True)
 
-    # Runs along Y (4.5m long x 1.25m wide)
-    add_box("TunnelLower", (0, 0, 0.45), (1.18, 2.15, 0.90), slate, bevel=0.04)
-    add_box("TunnelArchTop", (0, 0, 1.38), (1.16, 1.75, 0.62), body_w, bevel=0.06)
-    for sx in (-0.48, 0.48):
-        add_box(f"TunnelSide_{sx}", (sx, 0, 1.05), (0.20, 1.75, 0.68), body_w)
-    # Dark lead curtain strips at both ends of tunnel
-    for ly in (-0.86, 0.86):
-        add_box(f"LeadCurtain_{ly}", (0, ly, 1.05), (0.76, 0.04, 0.54), belt)
-    # Intake & exit stainless roller tables + conveyor belt
-    add_box("BeltTrack", (0, 0, 0.82), (0.82, 4.45, 0.10), belt)
-    for ty in (-1.62, 1.62):
-        add_box(f"RollerFrame_{ty}", (0, ty, 0.76), (0.96, 1.25, 0.14), steel)
-        for lx in (-0.42, 0.42):
-            add_cyl(f"Leg_{ty}_{lx}", (lx, ty + (0.45 if ty > 0 else -0.45), 0.38), 0.035, 0.76, steel, verts=8)
-    # Plastic TSA security trays on intake/exit rollers
-    for by in (-1.85, 1.55):
-        add_box(f"Tray_{by}", (0, by, 0.94), (0.56, 0.42, 0.14), tray, bevel=0.02)
-    # X-Ray status beacon & side operator monitor stand
-    add_cyl("XrayLight", (0, 0, 1.76), 0.08, 0.14, amber, verts=10)
-    add_cyl("OpStand", (0.78, -0.35, 0.65), 0.045, 1.30, steel, verts=10)
-    add_box("OpMonitor", (0.78, -0.35, 1.38), (0.48, 0.08, 0.36), slate, rot=(0, 0, 0.35), bevel=0.02)
-    add_box("OpScreen", (0.77, -0.31, 1.38), (0.42, 0.03, 0.28), xray_scr, rot=(0, 0, 0.35))
+    # Tapered Rapiscan X-ray tunnel housing along Y (4.48m total length)
+    add_box("TunnelLower", (0, 0, 0.44), (1.16, 2.08, 0.88), slate, bevel=0.04)
+    add_box("TunnelKickPlate", (0, 0, 0.06), (1.18, 2.10, 0.12), steel, bevel=0.01)
+    # Tapered white upper shield shroud & chamfered steel portal frames
+    shroud_rings = [
+        [(-0.58, -0.88, 0.88), (0.58, -0.88, 0.88), (0.48, -0.78, 1.62), (-0.48, -0.78, 1.62)],
+        [(-0.58, 0.88, 0.88), (0.58, 0.88, 0.88), (0.48, 0.78, 1.62), (-0.48, 0.78, 1.62)],
+    ]
+    make_loft("TunnelShroud", shroud_rings, body_w, cap_ends=True)
+    for ly in (-0.89, 0.89):
+        add_box(f"PortalCowlTop_{ly}", (0, ly, 1.38), (0.94, 0.07, 0.08), steel, bevel=0.012)
+        for sx in (-0.45, 0.45):
+            add_box(f"PortalCowlSide_{ly}_{sx}", (sx, ly, 1.12), (0.07, 0.07, 0.56), steel, bevel=0.01)
+        # 7 Individual hanging black lead-vinyl curtain strips across portal opening
+        for ci in range(7):
+            cx = -0.34 + ci * 0.113
+            add_box(f"LeadStrip_{ly}_{ci}", (cx, ly * 0.96, 1.12), (0.10, 0.016, 0.44), belt, bevel=0.002)
+        # Emergency-stop red mushroom button & status plaque on tunnel cheek
+        add_cyl(f"EStop_{ly}", (-0.58, ly * 0.76, 0.78), 0.032, 0.04, red_btn, rot=(0, math.pi * 0.5, 0), verts=12)
+
+    # Intake & exit stainless roller tables with transverse spinning metal feed rollers & belt bed
+    add_box("BeltTrack", (0, 0, 0.83), (0.78, 4.42, 0.08), belt, bevel=0.01)
+    for ty in (-1.56, 1.56):
+        add_box(f"TableTrayBed_{ty}", (0, ty, 0.77), (0.94, 1.24, 0.11), steel, bevel=0.015)
+        for sx in (-0.44, 0.44):
+            add_box(f"SideGuideRail_{ty}_{sx}", (sx, ty, 0.87), (0.035, 1.22, 0.08), steel, bevel=0.006)
+        for lx in (-0.41, 0.41):
+            add_cyl(f"Leg_{ty}_{lx}", (lx, ty + (0.44 if ty > 0 else -0.44), 0.39), 0.034, 0.76, steel, verts=10)
+        for ri in range(6):
+            ry_pos = (1.06 + ri * 0.21) * (1 if ty > 0 else -1)
+            add_cyl(f"Roller_{ty}_{ri}", (0, ry_pos, 0.84), 0.022, 0.80, steel, rot=(0, math.pi * 0.5, 0), verts=10)
+
+    # Molded gray TSA trays on intake & exit conveyor rollers
+    for by in (-1.82, 1.54):
+        add_box(f"TrayWall_{by}", (0, by, 0.93), (0.54, 0.40, 0.11), tray, bevel=0.015)
+        add_box(f"TrayWell_{by}", (0, by, 0.98), (0.44, 0.30, 0.02), belt, bevel=0.004)
+
+    # Overhead X-Ray status beacon bar + articulated dual-screen operator console on pivot arm
+    add_cyl("XrayBeaconL", (-0.18, 0, 1.66), 0.045, 0.10, amber, verts=12)
+    add_cyl("XrayBeaconR", (0.18, 0, 1.66), 0.045, 0.10, amber, verts=12)
+    add_cyl("OpStand", (0.68, -0.35, 0.64), 0.038, 1.28, steel, verts=12)
+    add_box("OpKeyboardDeck", (0.68, -0.32, 0.96), (0.42, 0.24, 0.04), slate, rot=(0, 0, 0.25), bevel=0.008)
+    for mx, m_yaw in [(-0.18, 0.18), (0.18, 0.42)]:
+        px = 0.68 + mx * 0.90
+        py = -0.36 + mx * 0.35
+        add_box(f"OpMon_{mx}", (px, py, 1.38), (0.34, 0.05, 0.26), slate, rot=(0, 0, m_yaw), bevel=0.012)
+        add_box(f"OpScr_{mx}", (px - 0.01, py + 0.025, 1.38), (0.30, 0.015, 0.21), xray_scr, rot=(0, 0, m_yaw), bevel=0.003)
 
     export_glb("airport_tsa_scanner.glb")
 
@@ -616,15 +717,22 @@ def build_stanchion():
 
 
 if __name__ == "__main__":
-    build_airliner()
-    build_jetbridge()
-    build_pushback_tug()
-    build_checkin_desk()
-    build_tsa_scanner()
-    build_metal_detector()
-    build_baggage_carousel()
-    build_gate_seating()
-    build_gate_podium()
-    build_fids_board()
-    build_stanchion()
-    print("[blender-terminal] All 11 major-airport & terminal GLBs generated successfully!")
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    builders = {
+        "airliner": build_airliner,
+        "jetbridge": build_jetbridge,
+        "pushback_tug": build_pushback_tug,
+        "checkin_desk": build_checkin_desk,
+        "tsa_scanner": build_tsa_scanner,
+        "metal_detector": build_metal_detector,
+        "baggage_carousel": build_baggage_carousel,
+        "gate_seating": build_gate_seating,
+        "gate_podium": build_gate_podium,
+        "fids_board": build_fids_board,
+        "stanchion": build_stanchion,
+    }
+    targets = argv if argv else list(builders.keys())
+    for key in targets:
+        if key in builders:
+            builders[key]()
+    print(f"[blender-terminal] Generated {len(targets)} major-airport & terminal GLB(s) successfully!")

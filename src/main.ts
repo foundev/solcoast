@@ -836,6 +836,8 @@ async function bootstrap(): Promise<void> {
   cityHandles.attachParkedLotCars((kind) => assets.cloneCarModel(kind));
   cityHandles.attachPrecinctLotCars((kind) => assets.clonePoliceCar(kind));
   boatMeshes.attachGltfBoats((kind) => assets.cloneBoatModel(kind));
+  const towTruckModel = assets.cloneTowTruck();
+  if (towTruckModel) towTruckMesh.attachGltf?.(towTruckModel);
 
   const playerPerson = assets.cloneProtagonist();
   if (playerPerson) {

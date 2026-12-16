@@ -599,12 +599,15 @@ export class TowSystem {
 
 export interface TowTruckRenderer {
   root: THREE.Group;
+  attachGltf?: (gltfRoot: THREE.Group) => void;
   sync: (truck: TowTruckState, elapsed: number, dt: number, focusX?: number, focusZ?: number) => void;
 }
 
 /** Procedural city flatbed tow truck (cab + deck + crane + amber beacon; local -Z forward). */
 export function createTowTruckMesh(scene: THREE.Scene): TowTruckRenderer {
   const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
   const cabMat = new THREE.MeshStandardMaterial({ color: 0xf59b23, metalness: 0.35, roughness: 0.42 });
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x22262e, metalness: 0.55, roughness: 0.6 });
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x8b95a3, metalness: 0.85, roughness: 0.38 });
@@ -620,7 +623,7 @@ export function createTowTruckMesh(scene: THREE.Scene): TowTruckRenderer {
   const headMat = new THREE.MeshStandardMaterial({ color: 0xfff3c4, emissive: 0xffedb0, emissiveIntensity: 0.9 });
   const tailRedMat = new THREE.MeshStandardMaterial({ color: 0x7a101c, emissive: 0xff2038, emissiveIntensity: 0.5 });
 
-  const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = root) => {
+  const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = bodyGroup) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     m.position.set(x, y, z);
     parent.add(m);
@@ -631,35 +634,37 @@ export function createTowTruckMesh(scene: THREE.Scene): TowTruckRenderer {
   box(2.3, 0.42, 7.6, darkMat, 0, 0.68, 0);
   box(2.36, 0.14, 4.9, steelMat, 0, 0.96, 1.25);
   for (const sx of [-1.12, 1.12]) box(0.08, 0.3, 4.9, darkMat, sx, 1.18, 1.25);
-  // Cab + hood + glass band
+  // Cab + hood + glass band + roof cap
   box(2.28, 0.95, 1.9, cabMat, 0, 1.32, -2.35);
   box(2.05, 0.62, 1.75, glassMat, 0, 2.02, -2.35);
   box(2.14, 0.62, 1.5, cabMat, 0, 0.98, -3.55);
-  box(2.3, 0.16, 0.14, darkMat, 0, 2.38, -2.35);
+  box(2.20, 0.14, 1.84, cabMat, 0, 2.38, -2.35);
   // Livery stripe + beacon bar
   box(2.32, 0.22, 1.92, darkMat, 0, 1.12, -2.35);
   const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.42, 0.26, 12), beaconMat);
   beacon.position.set(0, 2.58, -2.35);
-  root.add(beacon);
+  bodyGroup.add(beacon);
   // Crane post behind cab + angled boom + cable/hook over the deck
   box(0.34, 1.5, 0.34, cabMat, 0, 1.85, -1.15);
   const boom = box(0.2, 0.24, 2.7, steelMat, 0, 2.72, 0.05);
   boom.rotation.x = 0.42;
   const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.1, 6), darkMat);
   cable.position.set(0, 2.55, 1.05);
-  root.add(cable);
+  bodyGroup.add(cable);
   box(0.22, 0.3, 0.22, darkMat, 0, 1.95, 1.05);
   // Fuel tank + lights
   const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 1.5, 12), steelMat);
   tank.rotation.x = Math.PI / 2;
   tank.position.set(0.95, 0.62, -1.2);
-  root.add(tank);
+  bodyGroup.add(tank);
   for (const sx of [-0.72, 0.72]) {
     box(0.5, 0.18, 0.08, headMat, sx, 1.02, -4.32);
     box(0.5, 0.16, 0.08, tailRedMat, sx, 0.92, 3.82);
   }
   // Wheels (front pair steered visually by truck yaw only; all spin with speed)
-  const wheels: THREE.Mesh[] = [];
+  const wheels: THREE.Object3D[] = [];
+  let wheelRadius = 0.52;
+  const beaconMats: THREE.MeshStandardMaterial[] = [beaconMat];
   const wheelGeo = new THREE.CylinderGeometry(0.52, 0.52, 0.34, 16);
   wheelGeo.rotateZ(Math.PI / 2);
   const hubGeo = new THREE.CylinderGeometry(0.26, 0.26, 0.38, 10);
@@ -667,11 +672,11 @@ export function createTowTruckMesh(scene: THREE.Scene): TowTruckRenderer {
   for (const [wx, wz] of [[-1.06, -2.7], [1.06, -2.7], [-1.06, 2.35], [1.06, 2.35]] as const) {
     const w = new THREE.Mesh(wheelGeo, tireMat);
     w.position.set(wx, 0.52, wz);
-    root.add(w);
+    bodyGroup.add(w);
     wheels.push(w);
     const hub = new THREE.Mesh(hubGeo, rimMat);
     hub.position.set(wx, 0.52, wz);
-    root.add(hub);
+    bodyGroup.add(hub);
     wheels.push(hub);
   }
 
@@ -680,6 +685,43 @@ export function createTowTruckMesh(scene: THREE.Scene): TowTruckRenderer {
 
   return {
     root,
+    attachGltf(gltfRoot) {
+      bodyGroup.clear();
+      wheels.length = 0;
+      beaconMats.length = 0;
+      wheelRadius = 0.46;
+      gltfRoot.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (!(m instanceof THREE.MeshStandardMaterial)) continue;
+          const mname = (m.name || '').toLowerCase();
+          if (mname === 'glass') {
+            m.transparent = true;
+            m.opacity = 0.78;
+            m.roughness = 0.08;
+            m.needsUpdate = true;
+          } else if (mname === 'amberbeacon') {
+            m.emissive.setHex(0xff9500);
+            m.emissiveIntensity = 0.4;
+            beaconMats.push(m);
+          } else if (mname === 'clearlens') {
+            m.emissive.setHex(0xffedb0);
+            m.emissiveIntensity = 0.85;
+          } else if (mname === 'redlens') {
+            m.emissive.setHex(0xff2038);
+            m.emissiveIntensity = 0.45;
+          }
+        }
+      });
+      for (const wn of ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr']) {
+        const wPivot = gltfRoot.getObjectByName(wn);
+        if (wPivot) wheels.push(wPivot);
+      }
+      bodyGroup.add(gltfRoot);
+    },
     sync(truck, elapsed, dt, focusX, focusZ) {
       if (focusX !== undefined && focusZ !== undefined) {
         const dx = truck.x - focusX;
@@ -692,8 +734,9 @@ export function createTowTruckMesh(scene: THREE.Scene): TowTruckRenderer {
       root.position.set(truck.x, truck.y, truck.z);
       root.rotation.set(0, -truck.yaw, 0);
       const active = truck.mode !== 'idle';
-      beaconMat.emissiveIntensity = active ? (Math.sin(elapsed * 9) > 0 ? 2.6 : 0.25) : 0.35;
-      const spin = (truck.speed * dt) / 0.52;
+      const intensity = active ? (Math.sin(elapsed * 9) > 0 ? 2.6 : 0.25) : 0.35;
+      for (const bm of beaconMats) bm.emissiveIntensity = intensity;
+      const spin = (truck.speed * dt) / wheelRadius;
       for (const w of wheels) w.rotation.x -= spin;
     },
   };

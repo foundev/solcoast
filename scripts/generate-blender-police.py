@@ -842,14 +842,116 @@ def build_police_helicopter():
 # traffic vest. The game picks by spawn variant index (assets.ts
 # POLICE_MODEL_FILES), so pursuit cops and airport officers all differ.
 
+def _srgb_to_lin(c):
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def make_officer_mat(name, color, roughness=0.5, metallic=0.0, coat=0.0, coat_roughness=0.08):
+    return make_mat(
+        name,
+        tuple(_srgb_to_lin(c) for c in color),
+        roughness=roughness,
+        metallic=metallic,
+        coat=coat,
+        coat_roughness=coat_roughness,
+    )
+
+
+def build_curved_aviators(arm, hp, lens_mat, frame_mat):
+    """Build sleek curved dual-lens aviator sunglasses with metallic brow bar & temples."""
+    bm_l = bmesh.new()
+    bm_f = bmesh.new()
+    for sx in (-1.0, 1.0):
+        # Curved teardrop lens grid per eye wrapped closely across cheekbone/brow
+        cx = hp.x + sx * 0.036
+        cz = hp.z + 0.072
+        grid = []
+        nu, nv = 6, 4
+        for iu in range(nu + 1):
+            u = iu / nu
+            lx = cx + sx * (u - 0.45) * 0.052
+            bow_y = hp.y - 0.104 + 0.014 * ((u - 0.25) ** 2)
+            col = []
+            for iv in range(nv + 1):
+                v = iv / nv
+                # Teardrop vertical profile: narrower toward outer cheek
+                h_span = 0.034 - 0.008 * abs(u - 0.4)
+                lz = cz + (v - 0.52) * h_span
+                col.append(bm_l.verts.new((lx, bow_y, lz)))
+            grid.append(col)
+        for iu in range(nu):
+            for iv in range(nv):
+                bm_l.faces.new((grid[iu][iv], grid[iu + 1][iv], grid[iu + 1][iv + 1], grid[iu][iv + 1]))
+
+    bmesh.ops.recalc_face_normals(bm_l, faces=bm_l.faces)
+    l_mesh = bpy.data.meshes.new("PoliceAviatorsLensMesh")
+    bm_l.to_mesh(l_mesh)
+    bm_l.free()
+    for p in l_mesh.polygons:
+        p.use_smooth = True
+    l_obj = bpy.data.objects.new("PoliceAviators", l_mesh)
+    l_obj.data.materials.append(lens_mat)
+    bpy.context.collection.objects.link(l_obj)
+    # Give lenses subtle thickness via solidify
+    sol = l_obj.modifiers.new("Solidify", "SOLIDIFY")
+    sol.thickness = 0.0035
+    bpy.context.view_layer.objects.active = l_obj
+    bpy.ops.object.modifier_apply(modifier="Solidify")
+    # Bind cleanly to Head bone
+    vg = l_obj.vertex_groups.new(name="Head")
+    vg.add([v.index for v in l_obj.data.vertices], 1.0, "REPLACE")
+    l_obj.parent = arm
+    mod = l_obj.modifiers.new("Armature", "ARMATURE")
+    mod.object = arm
+
+    # Slim metallic brow bar, nose bridge & ear temples
+    def add_seg(a, b, r):
+        va, vb = Vector(a), Vector(b)
+        d = vb - va
+        if d.length < 1e-5:
+            return
+        z_ax = d.normalized()
+        up = Vector((0, 0, 1)) if abs(z_ax.z) < 0.9 else Vector((1, 0, 0))
+        x_ax = up.cross(z_ax).normalized()
+        y_ax = z_ax.cross(x_ax).normalized()
+        r0, r1 = [], []
+        for k in range(6):
+            th = 2.0 * math.pi * k / 6
+            rad = (x_ax * math.cos(th) + y_ax * math.sin(th)) * r
+            r0.append(bm_f.verts.new(va + rad))
+            r1.append(bm_f.verts.new(vb + rad))
+        for k in range(6):
+            nk = (k + 1) % 6
+            bm_f.faces.new((r0[k], r0[nk], r1[nk], r1[k]))
+
+    # Twin bridge bars + rim outlines + temples to ears
+    add_seg((hp.x - 0.062, hp.y - 0.097, hp.z + 0.090), (hp.x + 0.062, hp.y - 0.097, hp.z + 0.090), 0.0022)
+    add_seg((hp.x - 0.015, hp.y - 0.104, hp.z + 0.080), (hp.x + 0.015, hp.y - 0.104, hp.z + 0.080), 0.0020)
+    for sx in (-1.0, 1.0):
+        add_seg((hp.x + sx * 0.060, hp.y - 0.097, hp.z + 0.084), (hp.x + sx * 0.072, hp.y - 0.010, hp.z + 0.078), 0.0020)
+
+    bmesh.ops.recalc_face_normals(bm_f, faces=bm_f.faces)
+    f_mesh = bpy.data.meshes.new("PoliceAviatorFrameMesh")
+    bm_f.to_mesh(f_mesh)
+    bm_f.free()
+    f_obj = bpy.data.objects.new("PoliceAviatorFrame", f_mesh)
+    f_obj.data.materials.append(frame_mat)
+    bpy.context.collection.objects.link(f_obj)
+    vgf = f_obj.vertex_groups.new(name="Head")
+    vgf.add([v.index for v in f_obj.data.vertices], 1.0, "REPLACE")
+    f_obj.parent = arm
+    modf = f_obj.modifiers.new("Armature", "ARMATURE")
+    modf.object = arm
+
+
 POLICE_OFFICER_SPECS = [
     # file, base, male, build, skin, hair, hair_rgb, beard, cap, shades, tie, hivis
     ("police_off_01.glb", "avatar_4", True,  "average",  "light_warm", "short_sidepart", (0.16, 0.11, 0.07), "none",       "peaked",   True,  True,  False),
-    ("police_off_02.glb", "avatar_2", True,  "broad",    "deep_brown", "fade_buzz",      (0.07, 0.06, 0.06), "full_beard", "peaked",   False, True,  False),
+    ("police_off_02.glb", "avatar_4", True,  "broad",    "deep_brown", "fade_buzz",      (0.07, 0.06, 0.06), "full_beard", "peaked",   False, True,  False),
     ("police_off_03.glb", "avatar_1", False, "slim",     "golden_tan", "high_bun",       (0.10, 0.07, 0.05), "none",       "peaked",   True,  True,  False),
     ("police_off_04.glb", "avatar_1", False, "average",  "fair",       "sleek_ponytail", (0.35, 0.20, 0.10), "none",       "none",     False, False, False),
     ("police_off_05.glb", "avatar_4", True,  "athletic", "olive",      "curly_top",      (0.12, 0.09, 0.07), "mustache",   "baseball", True,  False, False),
-    ("police_off_06.glb", "avatar_4", True,  "slim",     "warm_brown", "short_sidepart", (0.62, 0.60, 0.58), "goatee",     "peaked",   False, False, True),
+    ("police_off_06.glb", "avatar_4", True,  "slim",     "warm_brown", "fade_buzz",      (0.62, 0.60, 0.58), "goatee",     "peaked",   False, False, True),
     ("police_off_07.glb", "avatar_1", False, "average",  "deep_brown", "long_wavy",      (0.08, 0.07, 0.07), "none",       "none",     True,  True,  False),
     ("police_off_08.glb", "avatar_1", False, "athletic", "light_warm", "chin_bob",       (0.55, 0.38, 0.20), "none",       "peaked",   False, True,  False),
 ]
@@ -885,17 +987,16 @@ def build_police_officer(spec, staff, adults):
     adults.optimize_and_tint_skin(skin)
     adults.clean_face_paint()  # avatar_1 pink makeup (no-op on other bases)
 
-    navy_shirt = make_mat("PoliceNavyShirt", (0.055, 0.095, 0.19), roughness=0.68)
-    navy_pants = make_mat("PoliceNavyPants", (0.04, 0.068, 0.135), roughness=0.72)
-    black_tie = make_mat("PoliceBlackTie", (0.03, 0.035, 0.05), roughness=0.35)
-    leather_rgb = (0.30, 0.19, 0.11) if filename[-3] in "46" else (0.04, 0.042, 0.048)
-    leather = make_mat("PoliceLeather", leather_rgb, roughness=0.26, coat=0.55)
-    gold = make_mat("PoliceGoldShield", (0.96, 0.78, 0.28), roughness=0.16, metallic=0.96)
-    silver = make_mat("PoliceSilverBuckle", (0.86, 0.90, 0.96), roughness=0.16, metallic=0.95)
-    shades = make_mat("PoliceAviators", (0.02, 0.03, 0.05), roughness=0.04, metallic=0.45, coat=1.0)
-    cap_navy = make_mat("PoliceCapNavy", (0.045, 0.08, 0.165), roughness=0.58)
-    patent_visor = make_mat("PoliceCapVisor", (0.02, 0.025, 0.035), roughness=0.1, metallic=0.15, coat=1.0)
-    hair_mat = make_mat("PoliceHair", hair_rgb, roughness=0.64)
+    navy_shirt = make_officer_mat("PoliceNavyShirt", (0.13, 0.21, 0.36), roughness=0.68)
+    navy_pants = make_officer_mat("PoliceNavyPants", (0.07, 0.11, 0.19), roughness=0.72)
+    black_tie = make_officer_mat("PoliceBlackTie", (0.04, 0.045, 0.06), roughness=0.38)
+    leather = make_officer_mat("PoliceLeather", (0.045, 0.048, 0.055), roughness=0.32, coat=0.45)
+    gold = make_officer_mat("PoliceGoldShield", (0.94, 0.76, 0.26), roughness=0.18, metallic=0.95)
+    silver = make_officer_mat("PoliceSilverBuckle", (0.85, 0.89, 0.94), roughness=0.18, metallic=0.95)
+    shades = make_officer_mat("PoliceAviators", (0.04, 0.055, 0.075), roughness=0.08, metallic=0.12, coat=0.9)
+    cap_navy = make_officer_mat("PoliceCapNavy", (0.08, 0.13, 0.23), roughness=0.58)
+    patent_visor = make_officer_mat("PoliceCapVisor", (0.03, 0.035, 0.045), roughness=0.10, metallic=0.15, coat=1.0)
+    hair_mat = make_officer_mat("PoliceHair", hair_rgb, roughness=0.64)
 
     top_mesh = staff.find_mesh("Wolf3D_Outfit_Top")
     bot_mesh = staff.find_mesh("Wolf3D_Outfit_Bottom")
@@ -906,8 +1007,7 @@ def build_police_officer(spec, staff, adults):
         if bot_mesh is not None:
             staff.set_mesh_mat(bot_mesh, navy_pants)
     else:
-        # Female base tops are dresses with open necklines — unusable as duty
-        # shirts. Build shirt + trousers as body copies and delete the dress top.
+        # Build tailored tucked patrol shirt & fitted slacks cleanly ending at the belt!
         hips_z = (arm.matrix_world @ arm.data.bones["Hips"].head_local).z
         neck_z = (arm.matrix_world @ arm.data.bones["Neck"].head_local).z
         ankle_z = (arm.matrix_world @ arm.data.bones["LeftFoot"].head_local).z
@@ -915,44 +1015,43 @@ def build_police_officer(spec, staff, adults):
             arm, "Wolf3D_Body", "PoliceShirt",
             {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "LeftArm", "LeftForeArm",
              "RightArm", "RightForeArm", "Hips", "Neck", "Head"},
-            navy_shirt, inflate=0.024, z_min=hips_z - 0.10, z_max=neck_z - 0.01,
+            navy_shirt, inflate=0.019, z_min=hips_z + 0.01, z_max=neck_z - 0.01,
         )
-        adults.copy_skinned_region(
-            arm, "Wolf3D_Body", "PoliceTrousers",
-            {"Hips", "LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg", "Spine", "LeftFoot", "RightFoot"},
-            navy_pants, inflate=0.020, z_min=ankle_z + 0.03, z_max=hips_z + 0.08,
+        # Fit real contoured navy patrol slacks (grafted from avatar_4 trousers -> zero thigh gap, zero skirt!)
+        adults.graft_fitted_trousers(
+            arm, "PoliceTrousers", navy_pants, ankle_z + 0.02, hips_z + 0.04, x_scale=1.02, y_scale=1.02, inflate=0.012,
         )
-        # Abdomen bridge from the base top (female bodies have no midsection verts):
-        # covers the waist gap between the shirt copy and the trousers.
+        # Abdomen shirt ends cleanly at waist belt (hips_z - 0.02, NO skirt!)
         adults.copy_skinned_region(
             arm, "Wolf3D_Outfit_Top", "PoliceShirtBridge",
-            {"Spine", "Spine1", "Spine2", "Hips", "LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg"},
-            navy_shirt, inflate=0.012, z_min=hips_z - 0.14, z_max=hips_z + 0.30,
-        )
-        # Trouser waistband bridge: body-copy trousers end at the thigh (no waist
-        # verts survive in the female body mesh), so bridge from the base top.
-        adults.copy_skinned_region(
-            arm, "Wolf3D_Outfit_Top", "PoliceTrouserBridge",
-            {"Spine", "Spine1", "Spine2", "Hips", "LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg"},
-            navy_pants, inflate=0.018, z_min=hips_z - 0.30, z_max=hips_z + 0.10,
+            {"Spine", "Spine1", "Spine2", "Hips"},
+            navy_shirt, inflate=0.008, z_min=hips_z - 0.02, z_max=hips_z + 0.28,
         )
         if top_mesh is not None:
             bpy.data.objects.remove(top_mesh, do_unlink=True)
+        if bot_mesh is not None:
+            bpy.data.objects.remove(bot_mesh, do_unlink=True)
     if shoe_mesh is not None:
         staff.set_mesh_mat(shoe_mesh, leather)
 
     # Tailored rigged police uniform sleeves matching navy duty shirt
-    staff.create_rigged_sleeves_from_body(arm, navy_shirt, navy_shirt, inflate=0.011)
+    staff.create_rigged_sleeves_from_body(arm, navy_shirt, navy_shirt, inflate=0.010)
 
     if hivis:
-        hivis_mat = make_mat("PoliceHiVis", (0.72, 0.85, 0.18), roughness=0.7)
+        hivis_mat = make_officer_mat("PoliceHiVis", (0.76, 0.90, 0.10), roughness=0.62)
+        refl_mat = make_officer_mat("PoliceReflective", (0.86, 0.89, 0.92), roughness=0.22, metallic=0.55)
         hips_z = (arm.matrix_world @ arm.data.bones["Hips"].head_local).z
         neck_z = (arm.matrix_world @ arm.data.bones["Neck"].head_local).z
         adults.copy_skinned_region(
             arm, "Wolf3D_Outfit_Top", "PoliceHiVisVest",
-            {"Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder", "LeftArm", "LeftForeArm",
-             "RightArm", "RightForeArm", "Hips", "Neck", "Head"},
-            hivis_mat, inflate=0.030, z_min=hips_z - 0.06, z_max=neck_z - 0.02,
+            {"Spine", "Spine1", "Spine2", "Hips"},
+            hivis_mat, inflate=0.022, z_min=hips_z - 0.01, z_max=neck_z - 0.04,
+        )
+        # Dual horizontal reflective safety chest/waist stripe bands
+        adults.copy_skinned_region(
+            arm, "Wolf3D_Outfit_Top", "PoliceHiVisStripe",
+            {"Spine1", "Spine2"},
+            refl_mat, inflate=0.025, z_min=hips_z + 0.14, z_max=hips_z + 0.21,
         )
 
     # Crisp navy duty collar (+ black police tie on tie variants)
@@ -979,33 +1078,50 @@ def build_police_officer(spec, staff, adults):
     staff.add_bone_part(arm, "Spine2", "PoliceNameplate", "box", (0.048, 0.009, 0.016), (-0.080, -0.130, 0.068), gold, bevel=0.002)
     staff.add_bone_part(arm, "Spine2", "PoliceRadioMic", "box", (0.028, 0.022, 0.044), (0.115, -0.095, 0.115), leather, bevel=0.004)
 
-    # Tactical leather duty belt with silver buckle, radio pouch, cuff case & baton holder
-    staff.add_bone_part(arm, "Hips", "PoliceDutyBelt", "cyl", (0.172, 0.048, 0.78), (0, -0.008, 0.025), leather)
-    staff.add_bone_part(arm, "Hips", "PoliceBeltBuckle", "box", (0.046, 0.016, 0.044), (0, -0.142, 0.025), silver, bevel=0.003)
-    staff.add_bone_part(arm, "Hips", "PoliceBeltPouchL", "box", (0.048, 0.044, 0.075), (0.165, -0.045, 0.018), leather, bevel=0.005)
-    staff.add_bone_part(arm, "Hips", "PoliceBeltPouchR", "box", (0.044, 0.044, 0.068), (-0.165, -0.035, 0.020), leather, bevel=0.005)
-    staff.add_bone_part(arm, "Hips", "PoliceBatonHolster", "cyl", (0.016, 0.24), (-0.172, 0.02, -0.065), leather, rot=(0.14, 0.06, 0))
+    # Tactical leather duty belt hugged tightly around waist + buckle, pouches & holster
+    belt_rx = 0.145 if not is_male else 0.156
+    staff.add_bone_part(arm, "Hips", "PoliceDutyBelt", "cyl", (belt_rx, 0.044, 0.78), (0, -0.005, 0.022), leather)
+    staff.add_bone_part(arm, "Hips", "PoliceBeltBuckle", "box", (0.042, 0.014, 0.040), (0, -belt_rx * 0.78 - 0.005, 0.022), silver, bevel=0.003)
+    staff.add_bone_part(arm, "Hips", "PoliceBeltPouchL", "box", (0.038, 0.038, 0.068), (belt_rx + 0.008, -0.035, 0.018), leather, bevel=0.006)
+    staff.add_bone_part(arm, "Hips", "PoliceBeltHolster", "box", (0.040, 0.060, 0.115), (-belt_rx - 0.010, -0.015, -0.025), leather, rot=(0.08, 0.08, 0), bevel=0.008)
 
+    hp = arm.matrix_world @ arm.data.bones["Head"].head_local
     if shades_on:
-        staff.add_bone_part(arm, "Head", "PoliceAviators", "box", (0.130, 0.018, 0.036), (0, -0.106, 0.088), shades, bevel=0.004)
+        build_curved_aviators(arm, hp, shades, silver)
 
-    # Per-officer hair & facial hair (clipped shells, jaw-hugging beards)
-    adults.add_adult_hair_and_beard(arm, hair_style, beard_style, hair_mat, cap_navy, gold)
+    # Per-officer hair & facial hair; clamp crown verts down when wearing a cap so zero hair pokes out
+    effective_hair = "fade_buzz" if (cap_kind != "none" and not hair_style in ("high_bun", "chin_bob")) else hair_style
+    adults.add_adult_hair_and_beard(arm, effective_hair, beard_style, hair_mat, cap_navy, gold)
+    if cap_kind != "none":
+        for o in bpy.context.scene.objects:
+            if o.type == "MESH" and o.data and o.data.materials and "hair" in o.data.materials[0].name.lower():
+                cap_ceil = hp.z + 0.125
+                for v in o.data.vertices:
+                    wz = (o.matrix_world @ v.co).z
+                    if wz > cap_ceil:
+                        dx = v.co.x - hp.x
+                        dy = v.co.y - hp.y
+                        d = math.hypot(dx, dy)
+                        if d > 0.088:
+                            s_f = 0.088 / d
+                            v.co.x = hp.x + dx * s_f
+                            v.co.y = hp.y + dy * s_f
+                        v.co.z = min(v.co.z, cap_ceil)
+                o.data.update()
     if beard_style == "full_beard":
-        # Chin filler: the jaw sphere alone can leave a skin patch at the chin front.
-        staff.add_bone_part(arm, "Head", "PoliceBeardChin", "sphere", (0.052,), (0, -0.082, -0.005), hair_mat)
+        staff.add_bone_part(arm, "Head", "PoliceBeardChin", "sphere", (0.048,), (0, -0.080, -0.005), hair_mat)
 
     if cap_kind == "peaked":
-        # Sculpted 8-point Metro Police peaked cap with glossy visor, gold cord & front emblem
-        staff.add_bone_part(arm, "Head", "PoliceCapBand", "cyl", (0.104, 0.042, 1.08), (0, -0.006, 0.155), cap_navy)
-        staff.add_bone_part(arm, "Head", "PoliceCapCrown", "cone", (0.102, 0.122, 0.056), (0, -0.002, 0.195), cap_navy)
-        staff.add_bone_part(arm, "Head", "PoliceCapVisor", "box", (0.158, 0.088, 0.014), (0, -0.118, 0.138), patent_visor, rot=(0.18, 0, 0), bevel=0.004)
-        staff.add_bone_part(arm, "Head", "PoliceCapGoldCord", "box", (0.145, 0.012, 0.012), (0, -0.108, 0.156), gold, bevel=0.003)
-        staff.add_bone_part(arm, "Head", "PoliceCapEmblem", "cyl", (0.019, 0.008), (0, -0.114, 0.186), gold, rot=(math.pi * 0.5, 0, 0))
+        # Sculpted 8-point Metro Police peaked cap sitting snugly down over forehead temple
+        staff.add_bone_part(arm, "Head", "PoliceCapBand", "cyl", (0.106, 0.038, 1.12), (0, -0.002, 0.138), cap_navy)
+        staff.add_bone_part(arm, "Head", "PoliceCapCrown", "cone", (0.106, 0.128, 0.052), (0, 0.002, 0.178), cap_navy)
+        staff.add_bone_part(arm, "Head", "PoliceCapVisor", "box", (0.148, 0.084, 0.012), (0, -0.114, 0.122), patent_visor, rot=(0.22, 0, 0), bevel=0.004)
+        staff.add_bone_part(arm, "Head", "PoliceCapGoldCord", "box", (0.136, 0.010, 0.010), (0, -0.112, 0.138), gold, bevel=0.003)
+        staff.add_bone_part(arm, "Head", "PoliceCapEmblem", "cyl", (0.018, 0.008), (0, -0.118, 0.168), gold, rot=(math.pi * 0.5, 0, 0))
     elif cap_kind == "baseball":
-        staff.add_bone_part(arm, "Head", "PoliceBaseballDome", "cyl", (0.118, 0.080, 1.06), (0, -0.004, 0.148), cap_navy)
-        staff.add_bone_part(arm, "Head", "PoliceBaseballBrim", "box", (0.150, 0.105, 0.013), (0, -0.112, 0.128), cap_navy, rot=(0.16, 0, 0), bevel=0.005)
-        staff.add_bone_part(arm, "Head", "PoliceBaseballEmblem", "cyl", (0.018, 0.008), (0, -0.108, 0.168), gold, rot=(math.pi * 0.5, 0, 0))
+        adults.add_hair_shell(arm, "PoliceBaseballDome", (hp.x, hp.y + 0.006, hp.z + 0.112), 0.118, (1.03, 1.07, 0.85), cap_navy, front_clip=None, bottom_drop=-0.06)
+        staff.add_bone_part(arm, "Head", "PoliceBaseballBrim", "box", (0.144, 0.098, 0.012), (0, -0.110, 0.124), cap_navy, rot=(0.20, 0, 0), bevel=0.005)
+        staff.add_bone_part(arm, "Head", "PoliceBaseballEmblem", "cyl", (0.016, 0.008), (0, -0.112, 0.158), gold, rot=(math.pi * 0.5, 0, 0))
 
     export_glb(filename, with_skins=True)
 

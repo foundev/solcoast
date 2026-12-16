@@ -2451,36 +2451,68 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         crane.add(mesh);
         return mesh;
       };
-      // Bogies + sill beams + portal legs
+      const addBeam = (
+        x1: number, y1: number, z1: number,
+        x2: number, y2: number, z2: number,
+        thick: number, m: THREE.Material,
+      ): THREE.Mesh => {
+        const p1 = new THREE.Vector3(x1, y1, z1);
+        const p2 = new THREE.Vector3(x2, y2, z2);
+        const len = p1.distanceTo(p2);
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(thick, thick, len), m);
+        mesh.position.copy(p1).add(p2).multiplyScalar(0.5);
+        mesh.lookAt(p2);
+        mesh.castShadow = true;
+        crane.add(mesh);
+        return mesh;
+      };
+      // Bogies + sill beams + portal legs + diagonal shear struts
       for (const sx of [-6.8, 6.8]) {
         addPart(new THREE.BoxGeometry(1.5, 1.2, 11.4), craneDarkMat, sx, 0.6, 0);
         addPart(new THREE.BoxGeometry(1.0, 1.0, 14.0), craneDarkMat, sx, 1.7, 0);
         for (const sz of [-4.6, 4.6]) {
           addPart(new THREE.BoxGeometry(1.15, 15.5, 1.15), craneSteelMat, sx, 8.9, sz);
         }
+        // Portal X-bracing & sill tie gussets between front/rear legs
+        addBeam(sx, 2.2, -4.6, sx, 9.2, 4.6, 0.42, craneSteelMat);
+        addBeam(sx, 2.2, 4.6, sx, 9.2, -4.6, 0.42, craneSteelMat);
+        addBeam(sx, 9.2, -4.6, sx, 16.4, 4.6, 0.42, craneSteelMat);
+        addBeam(sx, 9.2, 4.6, sx, 16.4, -4.6, 0.42, craneSteelMat);
         addPart(new THREE.BoxGeometry(1.1, 1.1, 11.2), craneSteelMat, sx, 16.9, 0);
       }
       for (const sz of [-4.6, 4.6]) {
         addPart(new THREE.BoxGeometry(14.6, 1.15, 1.15), craneSteelMat, 0, 16.9, sz);
+        // Transverse K-braces stiffening main portal beam
+        addBeam(-6.6, 11.5, sz, -2.5, 16.9, sz, 0.40, craneSteelMat);
+        addBeam(6.6, 11.5, sz, 2.5, 16.9, sz, 0.40, craneSteelMat);
       }
-      // Boom rails, boom end, apex tower & crown beam
+      // Boom rails, cross ties, boom end, A-frame apex & angled forestay/backstay tension rods
       for (const sx of [-1.35, 1.35]) {
         addPart(new THREE.BoxGeometry(0.55, 0.65, 36.0), craneSteelMat, sx, 21.55, 4.8);
+      }
+      for (let tz = -11.0; tz <= 21.0; tz += 4.5) {
+        addPart(new THREE.BoxGeometry(3.2, 0.36, 0.36), craneSteelMat, 0, 21.85, tz);
       }
       addPart(new THREE.BoxGeometry(3.4, 1.1, 2.2), craneDarkMat, 0, 21.7, 22.8);
       addPart(new THREE.BoxGeometry(0.62, 0.62, 0.62), craneSteelMat, -1.35, 22.35, 22.8);
       addPart(new THREE.BoxGeometry(0.62, 0.62, 0.62), craneSteelMat, 1.35, 22.35, 22.8);
       for (const sx of [-2.6, 2.6]) {
         addPart(new THREE.BoxGeometry(0.48, 9.2, 0.48), craneSteelMat, sx, 26.1, -2.5);
+        // Angled Post-Panamax forestay & backstay cable-bars holding cantilever boom
+        addBeam(sx, 30.5, -2.5, sx * 0.52, 21.8, 19.5, 0.28, craneSteelMat);
+        addBeam(sx, 30.5, -2.5, sx * 0.52, 21.8, 9.5, 0.24, craneSteelMat);
+        addBeam(sx, 30.5, -2.5, sx * 0.52, 21.8, -12.4, 0.28, craneSteelMat);
       }
       addPart(new THREE.BoxGeometry(5.6, 0.55, 0.55), craneSteelMat, 0, 30.5, -2.5);
       const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.3, 8, 8), craneBeaconMat);
       beacon.position.set(2.9, 30.9, -2.5);
       crane.add(beacon);
-      // Machinery house on the landside backreach
+      // Machinery house + access stair walkway on landside backreach
       addPart(new THREE.BoxGeometry(6.4, 3.4, 8.0), new THREE.MeshStandardMaterial({ color: 0x7d868e, roughness: 0.6, metalness: 0.45 }), 0, 19.4, -7.5);
+      addPart(new THREE.BoxGeometry(6.8, 0.3, 8.4), craneDarkMat, 0, 17.6, -7.5);
+      addBeam(-3.4, 18.8, -11.4, 3.4, 18.8, -11.4, 0.14, craneSteelMat);
 
-      // Animated hoist: trolley + cab ride the boom; cables/spreader/container cycle.
+      // Animated hoist: trolley + glazed operator cab ride the boom; cables/spreader/container cycle.
       const hoist = new THREE.Group();
       hoist.position.set(0, 0, 10);
       crane.add(hoist);
@@ -2494,6 +2526,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       hoistMesh(new THREE.BoxGeometry(3.4, 1.5, 4.2), craneDarkMat, 0, 21.0, 0);
       hoistMesh(new THREE.BoxGeometry(2.2, 2.2, 2.6), craneSteelMat, 0, 18.9, 1.4);
       hoistMesh(new THREE.BoxGeometry(2.0, 0.9, 0.12), craneGlassMat, 0, 19.4, 2.75);
+      hoistMesh(new THREE.BoxGeometry(2.3, 0.25, 2.9), spreaderYellowMat, 0, 20.1, 1.4);
       const cableGeo = new THREE.CylinderGeometry(0.06, 0.06, 1, 6);
       cableGeo.translate(0, -0.5, 0);
       const cableL = hoistMesh(cableGeo, craneDarkMat, -2.4, 21.0, 0);
@@ -3822,27 +3855,52 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       pondWater.receiveShadow = true;
       town.add(pondWater);
 
-      // Shade trees (trunk OBBs in cityData): trunk + clustered flat-shaded canopies.
+      // Shade trees (trunk OBBs in cityData): forked trunks + AO-shaded organic multi-cluster canopies.
       const trunkGeos: THREE.BufferGeometry[] = [];
       const canopyGeosA: THREE.BufferGeometry[] = [];
       const canopyGeosB: THREE.BufferGeometry[] = [];
+      const addCanopyCluster = (
+        list: THREE.BufferGeometry[],
+        r: number,
+        cx: number, cy: number, cz: number,
+        sx: number, sy: number, sz: number,
+        yaw: number,
+      ): void => {
+        const g = new THREE.IcosahedronGeometry(r, 1);
+        g.scale(sx, sy, sz);
+        const pos = g.attributes.position;
+        const cols = new Float32Array(pos.count * 3);
+        const rxMax = Math.max(0.01, r * sy);
+        for (let vi = 0; vi < pos.count; vi++) {
+          const vy = pos.getY(vi);
+          const normH = THREE.MathUtils.clamp((vy / rxMax + 1) * 0.5, 0, 1);
+          const shade = 0.55 + 0.45 * normH;
+          cols[vi * 3] = shade;
+          cols[vi * 3 + 1] = shade;
+          cols[vi * 3 + 2] = shade;
+        }
+        g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+        if (yaw !== 0) g.rotateY(yaw);
+        g.translate(cx, cy, cz);
+        list.push(g);
+      };
       TOWN_TREES.forEach((tree, i) => {
         const s = tree.scale;
-        cylInto(trunkGeos, 0.13 * s, 0.2 * s, 2.7 * s, 7, tree.x, 1.35 * s, tree.z);
+        cylInto(trunkGeos, 0.14 * s, 0.23 * s, 2.65 * s, 7, tree.x, 1.32 * s, tree.z);
+        const ang = (i * 1.37) % (Math.PI * 2);
+        const ca = Math.cos(ang);
+        const sa = Math.sin(ang);
+        cylInto(trunkGeos, 0.08 * s, 0.13 * s, 1.5 * s, 6, tree.x + 0.48 * s * ca, 2.75 * s, tree.z + 0.48 * s * sa, 0, -ang, -0.45);
+        cylInto(trunkGeos, 0.07 * s, 0.12 * s, 1.35 * s, 6, tree.x - 0.44 * s * ca, 2.65 * s, tree.z - 0.44 * s * sa, 0, -ang, 0.42);
         const canopy = i % 2 === 0 ? canopyGeosA : canopyGeosB;
-        const c1 = new THREE.IcosahedronGeometry(1.9 * s, 1);
-        c1.translate(tree.x, 3.9 * s, tree.z);
-        canopy.push(c1);
-        const c2 = new THREE.IcosahedronGeometry(1.35 * s, 1);
-        c2.translate(tree.x + 1.1 * s, 3.1 * s, tree.z + 0.5 * s);
-        canopy.push(c2);
-        const c3 = new THREE.IcosahedronGeometry(1.2 * s, 1);
-        c3.translate(tree.x - 1.0 * s, 3.3 * s, tree.z - 0.6 * s);
-        canopy.push(c3);
+        addCanopyCluster(canopy, 1.75 * s, tree.x, 4.05 * s, tree.z, 1.14, 0.78, 1.08, ang);
+        addCanopyCluster(canopy, 1.30 * s, tree.x + 1.12 * s * ca, 3.25 * s, tree.z + 1.12 * s * sa, 1.10, 0.76, 1.02, ang + 0.6);
+        addCanopyCluster(canopy, 1.24 * s, tree.x - 1.02 * s * ca, 3.35 * s, tree.z - 1.02 * s * sa, 1.08, 0.74, 1.06, ang - 0.5);
+        addCanopyCluster(canopy, 1.05 * s, tree.x - 0.35 * s * sa, 4.55 * s, tree.z + 0.35 * s * ca, 1.12, 0.72, 1.04, ang + 1.1);
       });
       addMergedGroup(town, trunkGeos, std(0x6b4e33, 0.95, 0), true, false);
-      const canopyMatA = new THREE.MeshStandardMaterial({ color: 0x4a7d3a, roughness: 1.0, flatShading: true });
-      const canopyMatB = new THREE.MeshStandardMaterial({ color: 0x5d8a44, roughness: 1.0, flatShading: true });
+      const canopyMatA = new THREE.MeshStandardMaterial({ color: 0x4f843d, roughness: 0.92, flatShading: true, vertexColors: true });
+      const canopyMatB = new THREE.MeshStandardMaterial({ color: 0x629047, roughness: 0.92, flatShading: true, vertexColors: true });
       addMergedGroup(town, canopyGeosA, canopyMatA, true, false);
       addMergedGroup(town, canopyGeosB, canopyMatB, true, false);
 
@@ -4173,47 +4231,109 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       // South-strip fills (RV/boat storage, gardens, pavilion, court, dumpsters, mailboxes)
       {
         const rvBody: THREE.BufferGeometry[] = [];
+        const rvShellGeos: THREE.BufferGeometry[] = [];
+        const rvStripeGeos: THREE.BufferGeometry[] = [];
+        const rvAwningGeos: THREE.BufferGeometry[] = [];
         const rvGlass: THREE.BufferGeometry[] = [];
         const darkList: THREE.BufferGeometry[] = [];
         const woodGeos: THREE.BufferGeometry[] = [];
         const gardenSoil: THREE.BufferGeometry[] = [];
         const gardenGreen: THREE.BufferGeometry[] = [];
         const dumpsterGeos: THREE.BufferGeometry[] = [];
-        // Camper vans stored along the south fence
+        // Sculpted Class-C Motorhomes / RVs stored along the south fence (cabover nose, sloped hood, AC shroud, awning & rims)
+        const rvProfileShape = new THREE.Shape();
+        rvProfileShape.moveTo(-3.75, 0.44);
+        rvProfileShape.lineTo(5.32, 0.44);
+        rvProfileShape.lineTo(5.38, 1.12);
+        rvProfileShape.lineTo(4.78, 1.38);
+        rvProfileShape.lineTo(4.06, 2.15);
+        rvProfileShape.lineTo(4.56, 2.34);
+        rvProfileShape.quadraticCurveTo(4.72, 2.74, 4.18, 2.94);
+        rvProfileShape.lineTo(3.40, 3.04);
+        rvProfileShape.lineTo(-3.55, 3.04);
+        rvProfileShape.quadraticCurveTo(-3.78, 2.98, -3.78, 2.70);
+        rvProfileShape.closePath();
         for (let i = 0; i < 5; i++) {
           const cx = -465 + i * 17;
           const cz = -944;
-          boxInto(rvBody, 7.5, 2.4, 2.4, cx, 1.65, cz);
-          boxInto(rvBody, 1.9, 1.7, 2.3, cx + 4.5, 1.3, cz);
-          boxInto(rvBody, 7.7, 0.3, 2.5, cx, 2.95, cz);
-          boxInto(rvGlass, 6.8, 0.75, 0.08, cx, 2.05, cz + 1.24);
-          boxInto(rvGlass, 6.8, 0.75, 0.08, cx, 2.05, cz - 1.24);
-          boxInto(rvGlass, 0.08, 0.7, 2.0, cx + 5.48, 1.75, cz);
-          for (const [wx, wz] of [[3.4, 1.15], [3.4, -1.15], [-2.8, 1.15], [-2.8, -1.15]] as const) {
-            cylInto(darkList, 0.38, 0.38, 0.24, 12, cx + wx, 0.38, cz + wz, Math.PI / 2, 0, 0);
+          const shell = new THREE.ExtrudeGeometry(rvProfileShape, {
+            depth: 2.24,
+            bevelEnabled: true,
+            bevelThickness: 0.08,
+            bevelSize: 0.06,
+            bevelSegments: 2,
+          });
+          shell.translate(cx, 0, cz - 1.12);
+          rvShellGeos.push(shell);
+          // Rooftop low-profile AC shroud + skylight vent + side patio awning tube
+          boxInto(rvBody, 1.35, 0.24, 1.05, cx - 0.6, 3.16, cz);
+          boxInto(rvBody, 0.72, 0.14, 0.72, cx + 1.5, 3.12, cz);
+          boxInto(rvStripeGeos, 7.6, 0.22, 2.40, cx + 0.15, 1.35, cz);
+          cylInto(rvAwningGeos, 0.12, 0.12, 5.4, 10, cx - 0.2, 2.74, cz + 1.24, 0, 0, Math.PI * 0.5);
+          // Flush windshield, cab door windows & segmented camper side windows
+          boxInto(rvGlass, 0.14, 0.68, 1.88, cx + 4.38, 1.76, cz, 0);
+          for (const wx of [-2.4, -0.5, 1.35]) {
+            boxInto(rvGlass, 1.18, 0.62, 0.06, cx + wx, 2.08, cz + 1.19);
+            boxInto(rvGlass, 1.18, 0.62, 0.06, cx + wx, 2.08, cz - 1.19);
+          }
+          for (const sz of [1.19, -1.19]) {
+            boxInto(rvGlass, 0.78, 0.52, 0.06, cx + 3.72, 1.82, cz + sz);
+            boxInto(rvBody, 0.24, 0.14, 0.12, cx + 4.25, 1.76, cz + sz * 1.08);
+          }
+          // Chrome front/rear bumpers, lower mudskirts, black tires & recessed steel rims
+          boxInto(rvStripeGeos, 0.22, 0.24, 2.44, cx + 5.42, 0.52, cz);
+          boxInto(rvStripeGeos, 0.22, 0.24, 2.44, cx - 3.82, 0.52, cz);
+          for (const [wx, wz] of [[3.35, 1.12], [3.35, -1.12], [-2.15, 1.12], [-2.15, -1.12]] as const) {
+            cylInto(darkList, 0.40, 0.40, 0.26, 16, cx + wx, 0.40, cz + wz, Math.PI / 2, 0, 0);
+            cylInto(rvStripeGeos, 0.21, 0.21, 0.28, 12, cx + wx, 0.40, cz + wz, Math.PI / 2, 0, 0);
           }
         }
-        // Fishing boats on trailers stored beside the campers
-        const boatColors = [0xdfe5e8, 0xbfd4de, 0xe8d9b8];
+        // Contoured Center-Console V-Hull Fishing Boats on Galvanized Tandem Boat Trailers
+        const boatColors = [0xe8edf0, 0xc3d8e2, 0xeadcc0];
+        const hullPlan = new THREE.Shape();
+        hullPlan.moveTo(-2.55, -0.96);
+        hullPlan.lineTo(0.85, -1.04);
+        hullPlan.quadraticCurveTo(2.75, -0.92, 4.15, 0.0);
+        hullPlan.quadraticCurveTo(2.75, 0.92, 0.85, 1.04);
+        hullPlan.lineTo(-2.55, 0.96);
+        hullPlan.closePath();
         boatColors.forEach((color, bi) => {
           const bx = -352 + bi * 21;
           const bz = -941;
-          const hullGeos: THREE.BufferGeometry[] = [];
-          boxInto(hullGeos, 5.2, 1.0, 2.1, bx, 1.1, bz);
-          const bow = new THREE.ConeGeometry(1.12, 1.9, 4);
-          bow.rotateZ(-Math.PI / 2);
-          bow.rotateY(Math.PI / 4);
-          bow.scale(1, 0.62, 1);
-          bow.translate(bx + 3.45, 1.1, bz);
-          hullGeos.push(bow);
-          boxInto(hullGeos, 1.1, 0.5, 1.7, bx + 1.2, 1.75, bz); // console/windshield base
-          addMergedGroup(town, hullGeos, std(color, 0.4, 0.35), true, true);
-          // trailer frame + wheels + motor
-          boxInto(darkList, 6.4, 0.16, 0.16, bx, 0.45, bz + 0.85);
-          boxInto(darkList, 6.4, 0.16, 0.16, bx, 0.45, bz - 0.85);
-          boxInto(darkList, 0.5, 0.85, 0.5, bx - 3.1, 1.05, bz);
-          for (const wz of [1.05, -1.05]) {
-            cylInto(darkList, 0.34, 0.34, 0.2, 12, bx - 0.6, 0.34, bz + wz, Math.PI / 2, 0, 0);
+          const hullExt = new THREE.ExtrudeGeometry(hullPlan, {
+            depth: 0.72,
+            bevelEnabled: true,
+            bevelThickness: 0.16,
+            bevelSize: 0.08,
+            bevelSegments: 2,
+          });
+          hullExt.rotateX(Math.PI / 2);
+          hullExt.translate(bx, 1.38, bz);
+          const hullMesh = new THREE.Mesh(hullExt, std(color, 0.34, 0.28));
+          hullMesh.castShadow = true;
+          hullMesh.receiveShadow = true;
+          town.add(hullMesh);
+
+          // Recessed cockpit floor & gunwale trim + center console helm & tilted wraparound windshield + cooler seat
+          boxInto(rvBody, 4.1, 0.10, 1.54, bx + 0.1, 1.41, bz);
+          boxInto(rvBody, 0.88, 0.86, 0.86, bx + 0.55, 1.78, bz); // center console helm
+          boxInto(rvGlass, 0.46, 0.48, 0.88, bx + 0.68, 2.38, bz); // smoked acrylic windshield
+          boxInto(rvBody, 0.52, 0.52, 0.96, bx - 0.55, 1.65, bz); // helm bench / bait cooler
+          // Cowled outboard engine housing + lower skeg at transom
+          boxInto(darkList, 0.56, 0.78, 0.48, bx - 2.86, 1.48, bz);
+          boxInto(darkList, 0.34, 0.58, 0.14, bx - 2.88, 0.88, bz);
+          // Galvanized V-tongue tandem boat trailer with winch post, side fenders & 4 tires
+          boxInto(darkList, 5.2, 0.13, 0.13, bx - 0.1, 0.46, bz + 0.82);
+          boxInto(darkList, 5.2, 0.13, 0.13, bx - 0.1, 0.46, bz - 0.82);
+          boxInto(darkList, 1.9, 0.12, 0.12, bx + 3.25, 0.46, bz + 0.42, -0.40);
+          boxInto(darkList, 1.9, 0.12, 0.12, bx + 3.25, 0.46, bz - 0.42, 0.40);
+          boxInto(darkList, 0.14, 0.82, 0.14, bx + 4.02, 0.86, bz); // bow winch stanchion
+          for (const sz of [1.06, -1.06]) {
+            boxInto(darkList, 1.65, 0.08, 0.28, bx - 0.55, 0.68, bz + sz);
+            for (const wx of [-0.95, -0.15]) {
+              cylInto(darkList, 0.31, 0.31, 0.20, 12, bx + wx, 0.31, bz + sz, Math.PI / 2, 0, 0);
+              cylInto(rvStripeGeos, 0.16, 0.16, 0.22, 10, bx + wx, 0.31, bz + sz, Math.PI / 2, 0, 0);
+            }
           }
         });
         // Community garden plots (east section south strip)
@@ -4268,6 +4388,9 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         boxInto(darkList, 0.14, 1.5, 0.14, -267.5, 0.75, -1059);
         boxInto(rvBody, 3.4, 1.15, 0.55, -269, 1.65, -1059);
         addMergedGroup(town, rvBody, std(0xe9e7e0, 0.5, 0.3), true, true);
+        addMergedGroup(town, rvShellGeos, std(0xece9e2, 0.45, 0.25), true, true);
+        addMergedGroup(town, rvStripeGeos, std(0x88939e, 0.32, 0.72), false, false);
+        addMergedGroup(town, rvAwningGeos, std(0x6e4e38, 0.72, 0.08), true, false);
         addMergedGroup(town, rvGlass, glassMat, false, false);
         addMergedGroup(town, darkList, tireMat, true, false);
         addMergedGroup(town, woodGeos, std(0x8a6a48, 0.9, 0), true, true);

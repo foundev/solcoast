@@ -20,6 +20,7 @@ Run:
 """
 import math
 import os
+import sys
 import bpy
 import bmesh
 from mathutils import Vector, Matrix
@@ -27,6 +28,10 @@ from mathutils import Vector, Matrix
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROPS_DIR = os.path.normpath(os.path.join(SCRIPT_DIR, "..", "public", "assets", "props"))
 os.makedirs(PROPS_DIR, exist_ok=True)
+
+
+def srgb_to_lin(c):
+    return tuple((x / 12.92) if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c)
 
 
 def clear_scene():
@@ -43,23 +48,50 @@ def make_mat(
     emission=None,
     emission_strength=0.0,
     alpha=1.0,
+    srgb=False,
 ):
     mat = bpy.data.materials.new(name=name)
     mat.use_nodes = True
     bsdf = mat.node_tree.nodes.get("Principled BSDF")
-    bsdf.inputs["Base Color"].default_value = (*color, 1.0)
+    col = srgb_to_lin(color) if srgb else color
+    bsdf.inputs["Base Color"].default_value = (*col, 1.0)
     bsdf.inputs["Roughness"].default_value = roughness
     bsdf.inputs["Metallic"].default_value = metallic
     if coat > 0 and "Coat Weight" in bsdf.inputs:
         bsdf.inputs["Coat Weight"].default_value = coat
         bsdf.inputs["Coat Roughness"].default_value = coat_roughness
     if emission is not None and emission_strength > 0 and "Emission Color" in bsdf.inputs:
-        bsdf.inputs["Emission Color"].default_value = (*emission, 1.0)
+        ecol = srgb_to_lin(emission) if srgb else emission
+        bsdf.inputs["Emission Color"].default_value = (*ecol, 1.0)
         bsdf.inputs["Emission Strength"].default_value = emission_strength
     if alpha < 0.999:
         bsdf.inputs["Alpha"].default_value = alpha
         mat.blend_method = "BLEND"
     return mat
+
+
+def add_curve_tube(name, pts, radius, mat, res=8):
+    curve_data = bpy.data.curves.new(name=f"{name}_Curve", type="CURVE")
+    curve_data.dimensions = "3D"
+    curve_data.bevel_depth = radius
+    curve_data.bevel_resolution = 3
+    curve_data.use_fill_caps = True
+    spline = curve_data.splines.new("NURBS")
+    spline.points.add(len(pts) - 1)
+    for idx, p in enumerate(pts):
+        spline.points[idx].co = (p[0], p[1], p[2], 1.0)
+    spline.use_endpoint_u = True
+    spline.resolution_u = res
+    obj = bpy.data.objects.new(name, curve_data)
+    bpy.context.collection.objects.link(obj)
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.ops.object.convert(target="MESH")
+    mesh_obj = bpy.context.active_object
+    mesh_obj.data.materials.append(mat)
+    set_smooth(mesh_obj)
+    return mesh_obj
 
 
 def set_smooth(obj):
@@ -694,40 +726,124 @@ def build_turboprop():
 # ─── 5. JET-A AIRPORT REFUELING TANKER TRUCK ─────────────────────────────────
 def build_fuel_truck():
     clear_scene()
-    white = make_mat("Fuel_White", (0.92, 0.93, 0.94), roughness=0.32, metallic=0.1, coat=0.5)
-    red_band = make_mat("Fuel_HazardRed", (0.78, 0.12, 0.14), roughness=0.35)
-    steel = make_mat("Fuel_Steel", (0.24, 0.27, 0.31), roughness=0.48, metallic=0.72)
-    alum = make_mat("Fuel_Alum", (0.74, 0.78, 0.82), roughness=0.28, metallic=0.82)
-    glass = make_mat("Fuel_Glass", (0.06, 0.10, 0.16), roughness=0.08, metallic=0.35, coat=0.9)
-    rubber = make_mat("Fuel_Rubber", (0.07, 0.07, 0.08), roughness=0.88)
-    amber = make_mat("Fuel_Amber", (1.0, 0.65, 0.05), roughness=0.2, emission=(1.0, 0.62, 0.06), emission_strength=2.8)
+    white = make_mat("Fuel_White", (0.91, 0.92, 0.94), roughness=0.28, metallic=0.10, coat=0.55, srgb=True)
+    navy = make_mat("Fuel_Navy", (0.08, 0.16, 0.30), roughness=0.34, metallic=0.18, coat=0.4, srgb=True)
+    red_band = make_mat("Fuel_HazardRed", (0.76, 0.10, 0.12), roughness=0.32, coat=0.35, srgb=True)
+    steel = make_mat("Fuel_Steel", (0.19, 0.22, 0.26), roughness=0.42, metallic=0.78, srgb=True)
+    alum = make_mat("Fuel_Alum", (0.76, 0.80, 0.84), roughness=0.24, metallic=0.88, srgb=True)
+    grille_dk = make_mat("Fuel_GrilleDark", (0.07, 0.08, 0.10), roughness=0.55, metallic=0.45, srgb=True)
+    glass = make_mat("Fuel_Glass", (0.07, 0.11, 0.16), roughness=0.06, metallic=0.25, coat=0.95, srgb=True)
+    rubber = make_mat("Fuel_Rubber", (0.06, 0.06, 0.07), roughness=0.88, srgb=True)
+    hose_mat = make_mat("Fuel_Hose", (0.09, 0.09, 0.10), roughness=0.72, srgb=True)
+    amber = make_mat("Fuel_Amber", (1.0, 0.62, 0.04), roughness=0.18, emission=(1.0, 0.60, 0.05), emission_strength=2.8, srgb=True)
+    headlamp = make_mat("Fuel_Lamp", (0.98, 0.96, 0.90), roughness=0.12, emission=(0.98, 0.96, 0.90), emission_strength=1.8, srgb=True)
+    taillamp = make_mat("Fuel_Tail", (0.92, 0.10, 0.08), roughness=0.18, emission=(0.90, 0.08, 0.06), emission_strength=1.4, srgb=True)
 
-    # Chassis rails (y = -3.9 .. +3.9 -> 7.8m long)
-    add_box("Chassis", (0, -0.1, 0.62), (2.15, 7.6, 0.38), steel, bevel=0.03)
-    # Cab-over forward truck cab (y = +2.1 .. +3.85)
-    add_box("CabBody", (0, 2.95, 1.65), (2.32, 1.85, 1.85), white, bevel=0.08)
-    add_box("CabWindshield", (0, 3.84, 1.92), (2.08, 0.14, 0.78), glass, bevel=0.02)
-    add_box("CabGrille", (0, 3.88, 1.18), (1.75, 0.10, 0.45), steel, bevel=0.02)
-    add_box("CabBumper", (0, 3.96, 0.56), (2.38, 0.24, 0.28), steel, bevel=0.03)
-    add_cyl("CabBeacon", (0, 3.1, 2.68), 0.14, 0.22, amber, verts=12)
+    # Heavy twin C-channel frame rails & fuel tank cradle saddle (y = -3.85 .. +3.95)
+    for sx in (-0.52, 0.52):
+        add_box(f"FrameRail_{sx}", (sx, 0.0, 0.62), (0.16, 7.65, 0.28), steel, bevel=0.02)
+    add_box("CrossDeckFront", (0, 2.85, 0.72), (1.92, 1.85, 0.14), steel, bevel=0.02)
+    for cy in (-3.2, -1.1, 1.0):
+        add_box(f"TankSaddle_{cy}", (0, cy, 0.86), (1.42, 0.36, 0.28), steel, bevel=0.02)
 
-    # Oval aluminum Jet-A fuel tanker barrel (y = -3.7 .. +1.5)
-    tank = add_cyl("FuelTank", (0, -1.1, 1.76), 1.08, 5.15, white, rot=(math.pi * 0.5, 0, 0), verts=22)
-    tank.scale = (1.12, 1.0, 0.82)
-    bpy.ops.object.transform_apply(scale=True)
-    # Red hazard stripes around barrel + rear pumping cabinet
-    for ry in (-2.8, 0.5):
-        band = add_cyl(f"TankStripe_{ry}", (0, ry, 1.76), 1.10, 0.42, red_band, rot=(math.pi * 0.5, 0, 0), verts=22)
-        band.scale = (1.12, 1.0, 0.82)
-        bpy.ops.object.transform_apply(scale=True)
-    add_box("TankCatwalk", (0, -1.1, 2.68), (0.92, 4.6, 0.10), alum)
-    add_box("PumpCabinet", (0, 1.68, 1.38), (2.22, 0.65, 1.25), alum, bevel=0.04)
+    # Framed cab-over-engine aerodynamic nose with pillars, flush recessed glazing, slatted grille & headlamps
+    add_box("CabLower", (0, 2.96, 1.12), (2.28, 1.88, 0.82), white, bevel=0.07, smooth=True)
+    add_box("CabBellyTrim", (0, 2.96, 0.80), (2.30, 1.90, 0.16), navy, bevel=0.03)
+    add_box("CabBackWall", (0, 2.16, 1.98), (2.26, 0.28, 1.04), white, bevel=0.06, smooth=True)
+    add_box("CabRoof", (0, 2.94, 2.52), (2.22, 1.80, 0.20), white, bevel=0.07, smooth=True)
+    # Recessed cabin interior backing + flush curved dark glass windshield & side door windows
+    add_box("CabGlassCore", (0, 3.04, 1.96), (2.06, 1.56, 0.82), glass, bevel=0.04)
+    add_box("CabWindshield", (0, 3.84, 1.96), (1.98, 0.12, 0.78), glass, rot=(math.radians(9), 0, 0), bevel=0.02)
+    for side in (-1, 1):
+        # A-pillars & B-pillars framing the glazing
+        add_box(f"APillar_{side}", (side * 1.07, 3.74, 1.98), (0.11, 0.14, 0.96), white, rot=(math.radians(9), 0, 0), bevel=0.02)
+        add_box(f"SideWinTrim_{side}", (side * 1.08, 2.94, 1.48), (0.10, 1.54, 0.06), grille_dk, bevel=0.01)
+        add_box(f"DoorHandle_{side}", (side * 1.15, 2.52, 1.30), (0.04, 0.14, 0.04), steel, bevel=0.008)
+        # Euro wing mirror assembly on arched bracket arms
+        add_curve_tube(
+            f"MirrorArm_{side}",
+            [(side * 1.10, 3.62, 2.28), (side * 1.24, 3.68, 2.28), (side * 1.24, 3.68, 1.72), (side * 1.10, 3.62, 1.72)],
+            0.016,
+            steel,
+            res=4,
+        )
+        add_box(f"MirrorHousing_{side}", (side * 1.26, 3.66, 2.00), (0.09, 0.16, 0.36), grille_dk, bevel=0.02)
 
-    # 6 Heavy truck wheels (grounded at z = 0)
+    # Open recessed black radiator grille cavity + horizontal brushed chrome louvers + lamps
+    add_box("GrilleRecess", (0, 3.88, 1.14), (1.58, 0.08, 0.44), grille_dk, bevel=0.015)
+    add_box("GrilleSurround", (0, 3.87, 1.14), (1.66, 0.05, 0.50), alum, bevel=0.012)
+    for gz in (1.02, 1.14, 1.26):
+        add_box(f"GrilleSlat_{gz}", (0, 3.91, gz), (1.46, 0.03, 0.03), alum, bevel=0.006)
+    add_box("CabBumper", (0, 3.95, 0.58), (2.34, 0.26, 0.28), steel, bevel=0.035)
+    for side in (-1, 1):
+        add_box(f"Headlamp_{side}", (side * 0.90, 3.92, 0.96), (0.28, 0.08, 0.16), headlamp, bevel=0.015)
+        add_box(f"Signal_{side}", (side * 0.90, 3.92, 1.12), (0.28, 0.08, 0.08), amber, bevel=0.01)
+        add_box(f"CabStep_{side}", (side * 1.10, 2.86, 0.52), (0.20, 0.56, 0.06), alum, bevel=0.01)
+    # Cab roof air deflector visor & amber beacon lightbar
+    add_box("SunVisor", (0, 3.84, 2.48), (2.14, 0.18, 0.10), navy, rot=(math.radians(-18), 0, 0), bevel=0.02)
+    add_box("BeaconBase", (0, 3.22, 2.64), (0.64, 0.20, 0.06), steel, bevel=0.01)
+    add_box("BeaconLens", (0, 3.22, 2.71), (0.58, 0.16, 0.09), amber, bevel=0.02)
+
+    # Pumping & Hose Reel Control Module between cab and tanker (y = 1.40 .. 1.98)
+    add_box("PumpModule", (0, 1.72, 1.38), (2.18, 0.62, 1.24), alum, bevel=0.035)
+    for side in (-1, 1):
+        add_box(f"PumpBayRecess_{side}", (side * 1.07, 1.72, 1.38), (0.06, 0.52, 0.96), grille_dk, bevel=0.01)
+        add_cyl(f"HoseReel_{side}", (side * 0.88, 1.72, 1.54), 0.22, 0.24, hose_mat, rot=(0, math.pi * 0.5, 0), verts=16)
+        add_box(f"GaugePanel_{side}", (side * 1.08, 1.54, 1.12), (0.04, 0.14, 0.22), white, bevel=0.005)
+    add_cyl("FireExtinguisher", (-0.98, 2.02, 1.18), 0.085, 0.44, red_band, verts=12)
+
+    # Smooth elliptical Jet-A fuel barrel (y = -3.72 .. +1.34) with dished bulkheads & ring stiffeners
+    tank_pts = []
+    segs_n = 28
+    for si in range(segs_n):
+        ang = (si / segs_n) * 2.0 * math.pi
+        tank_pts.append((math.cos(ang) * 1.16, math.sin(ang) * 0.86 + 1.80))
+    rings = []
+    for y_pos, r_sc in [(-3.72, 0.55), (-3.58, 0.88), (-3.35, 1.0), (1.15, 1.0), (1.32, 0.88), (1.42, 0.55)]:
+        rings.append([(x * r_sc, y_pos, 1.80 + (z - 1.80) * r_sc) for x, z in tank_pts])
+    make_loft_mesh("FuelTankLoft", rings, white, cap_ends=True)
+
+    # Circumferential hazard bands, stiffening ribs, roof perforated catwalk & safety rails
+    for ry, mat_b, w_b in [(-3.0, red_band, 0.34), (-2.62, navy, 0.10), (0.55, red_band, 0.34), (0.93, navy, 0.10)]:
+        band_ring = [
+            [(x * 1.012, ry - w_b * 0.5, z) for x, z in tank_pts],
+            [(x * 1.012, ry + w_b * 0.5, z) for x, z in tank_pts],
+        ]
+        make_loft_mesh(f"TankBand_{ry}", band_ring, mat_b, cap_ends=False)
+    for rr in (-2.0, -0.8, 0.1):
+        rib_ring = [
+            [(x * 1.018, rr - 0.03, z) for x, z in tank_pts],
+            [(x * 1.018, rr + 0.03, z) for x, z in tank_pts],
+        ]
+        make_loft_mesh(f"TankRib_{rr}", rib_ring, alum, cap_ends=False)
+
+    add_box("TankCatwalk", (0, -1.10, 2.70), (0.86, 4.35, 0.07), alum, bevel=0.01)
+    for dy in (-2.9, -1.1, 0.7):
+        add_cyl(f"ManwayHatch_{dy}", (0, dy, 2.76), 0.26, 0.08, steel, verts=16)
+    for sx in (-0.42, 0.42):
+        add_curve_tube(
+            f"TopSafetyRail_{sx}",
+            [(sx, -3.20, 2.72), (sx, -3.20, 3.04), (sx, 1.02, 3.04), (sx, 1.02, 2.72)],
+            0.018,
+            alum,
+            res=4,
+        )
+
+    # Rear safety underride bumper & tail lamps + curved side fender mudguards over tandem wheels
+    add_box("RearCrashBar", (0, -3.92, 0.48), (2.28, 0.16, 0.18), steel, bevel=0.02)
+    for side in (-1, 1):
+        add_box(f"TailLamp_{side}", (side * 0.88, -3.86, 0.66), (0.28, 0.06, 0.12), taillamp, bevel=0.01)
+        add_box(f"TandemFender_{side}", (side * 1.06, -2.15, 0.96), (0.36, 2.38, 0.08), steel, bevel=0.02)
+        add_box(f"RearMudflap_{side}", (side * 1.06, -3.32, 0.42), (0.34, 0.03, 0.56), rubber, bevel=0.005)
+        add_box(f"FrontFender_{side}", (side * 1.10, 2.85, 0.94), (0.28, 1.04, 0.08), grille_dk, bevel=0.02)
+
+    # 6 Heavy truck tires + aluminum dished rims & hub caps (grounded at z = 0)
     for wy in (2.85, -1.55, -2.75):
+        w_thick = 0.28 if wy > 0 else 0.36
         for side in (-1, 1):
-            add_cyl(f"Wheel_{wy}_{side}", (side * 1.12, wy, 0.46), 0.46, 0.28, rubber, rot=(0, math.pi * 0.5, 0), verts=16)
-            add_cyl(f"Rim_{wy}_{side}", (side * 1.15, wy, 0.46), 0.25, 0.24, alum, rot=(0, math.pi * 0.5, 0), verts=12)
+            add_cyl(f"Tire_{wy}_{side}", (side * 1.08, wy, 0.46), 0.46, w_thick, rubber, rot=(0, math.pi * 0.5, 0), verts=22)
+            add_cyl(f"Rim_{wy}_{side}", (side * (1.08 + side * 0.05), wy, 0.46), 0.26, w_thick * 0.72, alum, rot=(0, math.pi * 0.5, 0), verts=16)
+            add_cyl(f"Hub_{wy}_{side}", (side * (1.16 + side * 0.05), wy, 0.46), 0.10, 0.12, steel, rot=(0, math.pi * 0.5, 0), verts=12)
 
     export_glb("aviation_fuel_truck.glb")
 
@@ -735,39 +851,124 @@ def build_fuel_truck():
 # ─── 6. MOBILE PASSENGER BOARDING AIRSTAIRS ──────────────────────────────────
 def build_boarding_stairs():
     clear_scene()
-    white = make_mat("Stairs_White", (0.90, 0.92, 0.94), roughness=0.35)
-    navy = make_mat("Stairs_Navy", (0.09, 0.18, 0.32), roughness=0.4)
-    alum = make_mat("Stairs_Alum", (0.74, 0.78, 0.82), roughness=0.32, metallic=0.8)
-    steel = make_mat("Stairs_Steel", (0.18, 0.21, 0.26), roughness=0.45, metallic=0.72)
-    yellow = make_mat("Stairs_Yellow", (0.94, 0.74, 0.12), roughness=0.35)
-    rubber = make_mat("Stairs_Rubber", (0.07, 0.07, 0.08), roughness=0.88)
+    white = make_mat("Stairs_White", (0.90, 0.92, 0.94), roughness=0.32, coat=0.35, srgb=True)
+    navy = make_mat("Stairs_Navy", (0.08, 0.16, 0.30), roughness=0.38, metallic=0.22, srgb=True)
+    alum = make_mat("Stairs_Alum", (0.76, 0.80, 0.84), roughness=0.24, metallic=0.88, srgb=True)
+    steel = make_mat("Stairs_Steel", (0.17, 0.20, 0.24), roughness=0.44, metallic=0.76, srgb=True)
+    yellow = make_mat("Stairs_Yellow", (0.94, 0.72, 0.10), roughness=0.36, srgb=True)
+    rubber = make_mat("Stairs_Rubber", (0.06, 0.06, 0.07), roughness=0.88, srgb=True)
 
-    # Wheeled towable base frame (y = -2.2 .. +2.2)
-    add_box("StairsBase", (0, 0, 0.42), (1.72, 4.2, 0.26), steel, bevel=0.02)
-    for wy in (-1.55, 1.55):
-        for side in (-1, 1):
-            add_cyl(f"StairWheel_{wy}_{side}", (side * 0.82, wy, 0.22), 0.22, 0.14, rubber, rot=(0, math.pi * 0.5, 0), verts=14)
-    # Tow bar at rear (-Y)
-    add_box("TowBar", (0, -2.55, 0.34), (0.14, 1.0, 0.10), yellow)
+    # Towable wide chassis frame + 4 pneumatic tires + 4 hydraulic outrigger stabilizer jacks
+    for sx in (-0.72, 0.72):
+        add_box(f"ChassisRail_{sx}", (sx, 0.0, 0.34), (0.14, 4.15, 0.20), steel, bevel=0.02)
+        for wy in (-1.55, 1.55):
+            add_cyl(f"StairTire_{wy}_{sx}", (sx * 1.12, wy, 0.22), 0.22, 0.14, rubber, rot=(0, math.pi * 0.5, 0), verts=18)
+            add_cyl(f"StairRim_{wy}_{sx}", (sx * 1.15, wy, 0.22), 0.11, 0.11, alum, rot=(0, math.pi * 0.5, 0), verts=12)
+        for jy in (-1.92, 1.92):
+            add_cyl(f"JackCol_{sx}_{jy}", (sx * 1.06, jy, 0.20), 0.045, 0.38, steel, verts=10)
+            add_box(f"JackPad_{sx}_{jy}", (sx * 1.06, jy, 0.02), (0.18, 0.18, 0.04), yellow, bevel=0.008)
+    add_box("ChassisDeckFront", (0, 1.45, 0.34), (1.36, 1.15, 0.14), steel, bevel=0.02)
+    add_box("ChassisDeckRear", (0, -1.45, 0.34), (1.36, 1.05, 0.14), steel, bevel=0.02)
 
-    # 10 climbing ribbed aluminum steps from y = -1.9 (z=0.35) up to y = +1.0 (z=2.15)
-    n_steps = 10
+    # Tow bar A-frame at rear (-Y) with draw eye
+    for sx in (-0.32, 0.32):
+        add_box(f"TowArm_{sx}", (sx * 0.5, -2.55, 0.32), (0.07, 1.05, 0.07), yellow, rot=(0, 0, sx * 0.65), bevel=0.01)
+    add_cyl("TowRing", (0, -3.05, 0.32), 0.08, 0.05, steel, verts=14)
+
+    # 11 Corrugated aluminum non-slip steps rising smoothly from y=-1.82 (z=0.38) to y=+0.92 (z=2.14)
+    y_bot, z_bot = -1.82, 0.38
+    y_top, z_top = 0.92, 2.14
+    n_steps = 11
     for i in range(n_steps):
         t = i / (n_steps - 1)
-        sy = -1.75 + t * 2.55
-        sz = 0.45 + t * 1.65
-        add_box(f"Step_{i}", (0, sy, sz), (1.28, 0.32, 0.08), alum)
-    # Upper boarding platform + yellow fuselage bumper pad (+Y)
-    add_box("UpperDeck", (0, 1.55, 2.15), (1.52, 1.35, 0.16), alum, bevel=0.02)
-    add_box("BumperPad", (0, 2.24, 2.20), (1.56, 0.14, 0.24), yellow, bevel=0.03)
-    # Side skirt panels & stainless handrails
+        sy = y_bot + t * (y_top - y_bot)
+        sz = z_bot + t * (z_top - z_bot)
+        add_box(f"Step_{i}", (0, sy, sz), (1.28, 0.28, 0.06), alum, bevel=0.008)
+        add_box(f"StepNose_{i}", (0, sy - 0.13, sz + 0.024), (1.26, 0.032, 0.016), yellow, bevel=0.004)
+
+    # Upper aircraft boarding landing (y = 0.92 .. 2.24) + yellow accordion fuselage bumper cushion (+Y)
+    add_box("UpperDeck", (0, 1.58, 2.14), (1.50, 1.32, 0.14), alum, bevel=0.02)
+    add_box("UpperDeckMat", (0, 1.58, 2.215), (1.32, 1.18, 0.02), rubber, bevel=0.005)
+    add_box("FuselageBumper", (0, 2.29, 2.20), (1.56, 0.16, 0.24), rubber, bevel=0.04, smooth=True)
+    add_box("BumperStripe", (0, 2.29, 2.20), (1.58, 0.12, 0.08), yellow, bevel=0.02)
+    # Structural elevator column + diagonal scissors lift struts supporting upper deck
     for side in (-1, 1):
-        add_box(f"SideSkirt_{side}", (side * 0.72, -0.1, 1.25), (0.10, 3.6, 1.25), white, rot=(math.radians(31), 0, 0), bevel=0.02)
-        add_box(f"SideAccent_{side}", (side * 0.76, -0.1, 1.22), (0.04, 3.4, 0.22), navy, rot=(math.radians(31), 0, 0))
-        add_cyl(f"HandrailSlope_{side}", (side * 0.72, -0.35, 2.18), 0.035, 3.35, alum, rot=(math.radians(59), 0, 0), verts=10)
-        add_box(f"DeckRail_{side}", (side * 0.72, 1.55, 3.02), (0.06, 1.32, 0.06), alum)
-        for py in (1.0, 2.12):
-            add_cyl(f"DeckPost_{side}_{py}", (side * 0.72, py, 2.60), 0.035, 0.90, alum, verts=8)
+        add_box(f"DeckLiftPost_{side}", (side * 0.66, 1.58, 1.24), (0.14, 0.24, 1.78), steel, bevel=0.015)
+
+    # Angled continuous side stringer aprons & mathematically aligned seamless curved stainless handrails!
+    dx_stair = y_top - y_bot
+    dz_stair = z_top - z_bot
+    slope_len = math.hypot(dx_stair, dz_stair)
+    slope_pitch = math.atan2(dz_stair, dx_stair)
+    mid_y = (y_bot + y_top) * 0.5
+    mid_z = (z_bot + z_top) * 0.5
+    rail_h = 0.92
+
+    for side in (-1, 1):
+        px = side * 0.72
+        # Continuous inclined white aluminum stringer skirt + Sol Coast navy livery band
+        add_box(
+            f"Stringer_{side}",
+            (side * 0.69, mid_y, mid_z),
+            (0.08, slope_len + 0.35, 0.68),
+            white,
+            rot=(slope_pitch, 0, 0),
+            bevel=0.02,
+        )
+        add_box(
+            f"StringerNavy_{side}",
+            (side * 0.735, mid_y, mid_z + 0.04),
+            (0.02, slope_len + 0.15, 0.18),
+            navy,
+            rot=(slope_pitch, 0, 0),
+        )
+        # Upper platform side skirt & navy accent
+        add_box(f"DeckApron_{side}", (side * 0.70, 1.58, 2.14), (0.08, 1.32, 0.38), white, bevel=0.015)
+        # Stanchion vertical balusters cleanly joining stringer/deck to continuous rail height
+        for u in (0.0, 0.33, 0.67):
+            sy = y_bot + u * dx_stair
+            sz = z_bot + u * dz_stair
+            add_cyl(f"BalusterS_{side}_{u:.1f}", (px, sy, sz + rail_h * 0.5), 0.022, rail_h, alum, verts=10)
+        for py in (0.94, 1.56, 2.18):
+            add_cyl(f"BalusterD_{side}_{py}", (px, py, z_top + rail_h * 0.5), 0.024, rail_h, alum, verts=10)
+        # ONE continuous seamless stainless top handrail + mid-rail (NO disconnected segments!)
+        add_curve_tube(
+            f"ContinuousTopRail_{side}",
+            [
+                (px, y_bot, z_bot),
+                (px, y_bot, z_bot + 0.15),
+                (px, y_bot, z_bot + rail_h - 0.10),
+                (px, y_bot, z_bot + rail_h),
+                (px, y_bot + 0.15, z_bot + rail_h + 0.10),
+                (px, mid_y, mid_z + rail_h),
+                (px, y_top - 0.15, z_top + rail_h - 0.10),
+                (px, y_top, z_top + rail_h),
+                (px, y_top + 0.25, z_top + rail_h),
+                (px, 1.56, z_top + rail_h),
+                (px, 2.04, z_top + rail_h),
+                (px, 2.18, z_top + rail_h),
+                (px, 2.18, z_top + rail_h - 0.10),
+                (px, 2.18, z_top + 0.15),
+                (px, 2.18, z_top),
+            ],
+            0.028,
+            alum,
+            res=4,
+        )
+        add_curve_tube(
+            f"ContinuousMidRail_{side}",
+            [
+                (px, y_bot, z_bot + rail_h * 0.50),
+                (px, mid_y, mid_z + rail_h * 0.50),
+                (px, y_top - 0.08, z_top + rail_h * 0.50),
+                (px, y_top, z_top + rail_h * 0.50),
+                (px, 1.56, z_top + rail_h * 0.50),
+                (px, 2.18, z_top + rail_h * 0.50),
+            ],
+            0.016,
+            alum,
+            res=4,
+        )
 
     export_glb("aviation_boarding_stairs.glb")
 
@@ -824,11 +1025,18 @@ def build_fuel_farm():
 
 
 if __name__ == "__main__":
-    build_atc_tower()
-    build_hangar()
-    build_bizjet()
-    build_turboprop()
-    build_fuel_truck()
-    build_boarding_stairs()
-    build_fuel_farm()
-    print("[blender-airport] All 7 airport GLBs generated successfully!")
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    builders = {
+        "atc_tower": build_atc_tower,
+        "hangar": build_hangar,
+        "bizjet": build_bizjet,
+        "turboprop": build_turboprop,
+        "fuel_truck": build_fuel_truck,
+        "boarding_stairs": build_boarding_stairs,
+        "fuel_farm": build_fuel_farm,
+    }
+    targets = argv if argv else list(builders.keys())
+    for key in targets:
+        if key in builders:
+            builders[key]()
+    print(f"[blender-airport] Generated {len(targets)} airport GLB(s) successfully!")

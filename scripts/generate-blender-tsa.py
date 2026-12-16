@@ -18,11 +18,17 @@ Then Draco-compress:
 import math
 import os
 import bpy
+import bmesh
+from mathutils import Vector
 
 OUT_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "public", "assets", "props")
 )
 os.makedirs(OUT_DIR, exist_ok=True)
+
+
+def srgb_to_lin(c):
+    return tuple((x / 12.92) if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c)
 
 
 def clear_scene():
@@ -33,11 +39,11 @@ def make_mat(name, color, roughness=0.40, metallic=0.0, emission=None, emission_
     mat = bpy.data.materials.new(name=name)
     mat.use_nodes = True
     bsdf = mat.node_tree.nodes.get("Principled BSDF")
-    bsdf.inputs["Base Color"].default_value = (*color, 1.0)
+    bsdf.inputs["Base Color"].default_value = (*srgb_to_lin(color), 1.0)
     bsdf.inputs["Roughness"].default_value = roughness
     bsdf.inputs["Metallic"].default_value = metallic
     if emission is not None:
-        bsdf.inputs["Emission Color"].default_value = (*emission, 1.0)
+        bsdf.inputs["Emission Color"].default_value = (*srgb_to_lin(emission), 1.0)
         bsdf.inputs["Emission Strength"].default_value = emission_strength
     if alpha < 0.99:
         bsdf.inputs["Alpha"].default_value = alpha
@@ -82,13 +88,19 @@ def ground_and_export(filename):
         if obj.type != "MESH":
             continue
         for v in obj.bound_box:
-            wz = (obj.matrix_world @ bpy.context.scene.cursor.location.__class__(v)).z
+            wz = (obj.matrix_world @ Vector(v)).z
             if wz < min_z:
                 min_z = wz
     if min_z < 1e8 and abs(min_z) > 1e-4:
         for obj in bpy.data.objects:
             if obj.type == "MESH" and obj.parent is None:
                 obj.location.z -= min_z
+    bpy.context.view_layer.update()
+    bpy.ops.object.select_all(action="DESELECT")
+    for obj in bpy.data.objects:
+        if obj.type == "MESH" and obj.parent is None:
+            obj.select_set(True)
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 
     out_path = os.path.join(OUT_DIR, filename)
     bpy.ops.export_scene.gltf(
@@ -155,31 +167,44 @@ def build_body_scanner():
 # 2. TSA Travel Document Checker (TDC) ID & Boarding Pass Podium (`airport_tsa_tdc_podium.glb`)
 def build_tsa_tdc_podium():
     clear_scene()
-    navy = make_mat("TDC_Navy", (0.08, 0.16, 0.30), roughness=0.38, metallic=0.25)
-    steel = make_mat("TDC_Steel", (0.76, 0.80, 0.84), roughness=0.26, metallic=0.84)
-    dark = make_mat("TDC_Dark", (0.14, 0.17, 0.22), roughness=0.45)
-    gold = make_mat("TDC_Gold", (0.94, 0.76, 0.22), roughness=0.25, metallic=0.78)
+    navy = make_mat("TDC_Navy", (0.07, 0.14, 0.28), roughness=0.38, metallic=0.25)
+    steel = make_mat("TDC_Steel", (0.72, 0.76, 0.81), roughness=0.24, metallic=0.86)
+    dark = make_mat("TDC_Dark", (0.12, 0.14, 0.18), roughness=0.44, metallic=0.35)
+    gold = make_mat("TDC_Gold", (0.88, 0.68, 0.20), roughness=0.26, metallic=0.78)
     cyan = make_mat("TDC_Cyan", (0.16, 0.86, 0.98), roughness=0.18, emission=(0.16, 0.86, 0.98), emission_strength=1.5)
-    glass = make_mat("TDC_Glass", (0.76, 0.88, 0.96), roughness=0.10, alpha=0.30)
+    platen = make_mat("TDC_Platen", (0.04, 0.08, 0.12), roughness=0.08, metallic=0.2)
+    glass = make_mat("TDC_Glass", (0.74, 0.88, 0.96), roughness=0.10, alpha=0.28)
 
-    # Compact weighted podium body (0.96m W × 0.70m D × 1.12m H)
-    add_box("BasePlinth", (0, 0, 0.06), (1.00, 0.74, 0.12), dark, bevel=0.015)
-    add_box("Pedestal", (0, 0, 0.58), (0.88, 0.62, 0.94), navy, bevel=0.025)
-    add_box("GoldStripe", (0, 0.315, 0.78), (0.78, 0.02, 0.07), gold, bevel=0.005)
-    add_box("CounterTop", (0, 0, 1.09), (1.02, 0.76, 0.08), steel, bevel=0.018)
+    # Compact weighted podium body with steel kickplate, navy front shroud & overhanging ledge
+    add_box("BasePlinth", (0, 0, 0.05), (1.00, 0.74, 0.10), dark, bevel=0.015)
+    add_box("KickTrim", (0, 0, 0.115), (0.94, 0.68, 0.03), steel, bevel=0.006)
+    add_box("Pedestal", (0, 0, 0.58), (0.88, 0.62, 0.92), navy, bevel=0.028)
+    add_box("FrontAccentPanel", (0, 0.305, 0.58), (0.74, 0.03, 0.72), dark, bevel=0.012)
+    add_box("GoldStripe", (0, 0.324, 0.80), (0.76, 0.018, 0.065), gold, bevel=0.005)
+    add_box("CounterTop", (0, 0.02, 1.07), (1.02, 0.76, 0.07), steel, bevel=0.018)
+    # Recessed back compartment lip for officer supplies
+    add_box("OfficerRearShelf", (0, -0.24, 0.66), (0.68, 0.22, 0.03), steel, bevel=0.006)
 
-    # CAT-2 Biometric ID / Passport Optical Scanner & Boarding-Pass Reader on passenger side (+Y)
-    add_box("CatScanner", (-0.22, 0.16, 1.24), (0.28, 0.24, 0.22), dark, bevel=0.015)
-    add_box("CatSlot", (-0.22, 0.285, 1.23), (0.18, 0.02, 0.04), cyan, bevel=0.004)
-    add_box("CatDisplay", (0.22, 0.04, 1.28), (0.34, 0.06, 0.24), dark, rot=(-0.22, 0, 0), bevel=0.012)
-    add_box("CatScreen", (0.22, 0.005, 1.28), (0.29, 0.02, 0.19), cyan, rot=(-0.22, 0, 0), bevel=0.004)
+    # CAT-2 Biometric ID / Passport Optical Scanner with angled smoked-glass platen & alignment bar
+    add_box("CatScannerBase", (-0.22, 0.16, 1.18), (0.28, 0.26, 0.14), dark, bevel=0.016)
+    add_box("CatScannerHood", (-0.22, 0.14, 1.27), (0.26, 0.20, 0.06), navy, rot=(math.radians(18), 0, 0), bevel=0.012)
+    add_box("CatGlassPlaten", (-0.22, 0.16, 1.24), (0.19, 0.14, 0.015), platen, rot=(math.radians(18), 0, 0), bevel=0.003)
+    add_box("CatScanGlow", (-0.22, 0.28, 1.20), (0.18, 0.016, 0.028), cyan, bevel=0.004)
+    # Articulated rear TSA Agent Touchscreen
+    add_cyl("MonitorArm", (0.22, 0.02, 1.18), 0.022, 0.16, steel, rot=(math.radians(24), 0, 0), verts=10)
+    add_box("CatDisplay", (0.22, -0.02, 1.31), (0.34, 0.045, 0.23), dark, rot=(-0.28, 0, 0), bevel=0.012)
+    add_box("CatScreen", (0.22, -0.046, 1.31), (0.30, 0.014, 0.185), cyan, rot=(-0.28, 0, 0), bevel=0.003)
 
-    # Clear Acrylic Officer Safety Shield + Overhead Lane Number / Open Status Bar
+    # Framed Acrylic Officer Safety Shield with stainless spider standoff clamps + dual-sided status sign
     for sx in (-0.46, 0.46):
-        add_cyl(f"ShieldPost_{sx}", (sx, 0.28, 1.50), 0.022, 0.82, steel, verts=10)
-    add_box("AcrylicGuard", (0, 0.28, 1.54), (0.90, 0.022, 0.68), glass, bevel=0.005)
-    add_box("SignHeader", (0, 0.28, 1.92), (0.96, 0.07, 0.12), navy, bevel=0.012)
-    add_box("SignLED", (0, 0.32, 1.92), (0.80, 0.02, 0.05), cyan, bevel=0.004)
+        add_cyl(f"ShieldPost_{sx}", (sx, 0.28, 1.50), 0.022, 0.84, steel, verts=12)
+        for sz in (1.30, 1.72):
+            add_cyl(f"ShieldClamp_{sx}_{sz}", (sx, 0.28, sz), 0.024, 0.044, steel, rot=(math.pi * 0.5, 0, 0), verts=10)
+    add_cyl("ShieldTopRail", (0, 0.28, 1.88), 0.018, 0.94, steel, rot=(0, math.pi * 0.5, 0), verts=10)
+    add_box("AcrylicGuard", (0, 0.28, 1.54), (0.88, 0.022, 0.66), glass, bevel=0.006)
+    add_box("SignHeader", (0, 0.28, 1.94), (0.98, 0.075, 0.12), navy, bevel=0.014)
+    for sy in (0.32, 0.24):
+        add_box(f"SignLED_{sy}", (0, sy, 1.94), (0.82, 0.016, 0.05), cyan, bevel=0.004)
 
     ground_and_export("airport_tsa_tdc_podium.glb")
 
@@ -187,25 +212,49 @@ def build_tsa_tdc_podium():
 # 3. Packed Molded Gray TSA Security Bin / Tray (`airport_tsa_tray.glb`)
 def build_tsa_tray():
     clear_scene()
-    tray_grey = make_mat("Tray_Plastic", (0.46, 0.51, 0.58), roughness=0.52)
-    tray_rim = make_mat("Tray_Rim", (0.34, 0.39, 0.46), roughness=0.48)
-    laptop_al = make_mat("Tray_Laptop", (0.80, 0.83, 0.87), roughness=0.22, metallic=0.86)
-    fabric = make_mat("Tray_Jacket", (0.14, 0.22, 0.34), roughness=0.82)
-    leather = make_mat("Tray_Wallet", (0.28, 0.16, 0.10), roughness=0.62)
+    tray_grey = make_mat("Tray_Plastic", (0.40, 0.45, 0.52), roughness=0.50)
+    tray_rim = make_mat("Tray_Rim", (0.28, 0.33, 0.40), roughness=0.46)
+    laptop_al = make_mat("Tray_Laptop", (0.76, 0.79, 0.84), roughness=0.22, metallic=0.88)
+    laptop_dk = make_mat("Tray_LaptopDark", (0.10, 0.11, 0.13), roughness=0.45)
+    fabric = make_mat("Tray_Jacket", (0.12, 0.20, 0.34), roughness=0.84)
+    leather = make_mat("Tray_Wallet", (0.26, 0.14, 0.09), roughness=0.58)
+    paper = make_mat("Tray_Ticket", (0.92, 0.92, 0.88), roughness=0.65)
+    pouch = make_mat("Tray_ClearBag", (0.78, 0.88, 0.94), roughness=0.25, alpha=0.48)
 
-    # Hollow-styled tray base + 4 tapered walls + ergonomic lip (0.54m × 0.40m × 0.13m)
-    add_box("TrayFloor", (0, 0, 0.015), (0.50, 0.36, 0.03), tray_grey, bevel=0.006)
-    for sx in (-0.255, 0.255):
-        add_box(f"TrayWallX_{sx}", (sx, 0, 0.07), (0.028, 0.38, 0.11), tray_grey, bevel=0.006)
-    for sy in (-0.185, 0.185):
-        add_box(f"TrayWallY_{sy}", (0, sy, 0.07), (0.54, 0.028, 0.11), tray_grey, bevel=0.006)
-    add_box("TrayLipF", (0, 0.198, 0.125), (0.56, 0.038, 0.02), tray_rim, bevel=0.005)
-    add_box("TrayLipB", (0, -0.198, 0.125), (0.56, 0.038, 0.02), tray_rim, bevel=0.005)
+    # Molded tapered hollow polypropylene TSA bin via bmesh (clean inside + outside, zero overlap)
+    bm = bmesh.new()
+    # Bottom outer & inner rings + top flare rim outer & inner
+    b_out = [bm.verts.new(p) for p in [(-0.23, -0.16, 0.0), (0.23, -0.16, 0.0), (0.23, 0.16, 0.0), (-0.23, 0.16, 0.0)]]
+    t_out = [bm.verts.new(p) for p in [(-0.27, -0.195, 0.12), (0.27, -0.195, 0.12), (0.27, 0.195, 0.12), (-0.27, 0.195, 0.12)]]
+    t_in = [bm.verts.new(p) for p in [(-0.252, -0.178, 0.12), (0.252, -0.178, 0.12), (0.252, 0.178, 0.12), (-0.252, 0.178, 0.12)]]
+    b_in = [bm.verts.new(p) for p in [(-0.215, -0.145, 0.018), (0.215, -0.145, 0.018), (0.215, 0.145, 0.018), (-0.215, 0.145, 0.018)]]
+    bm.faces.new(list(reversed(b_out)))
+    bm.faces.new(b_in)
+    for i in range(4):
+        ni = (i + 1) % 4
+        bm.faces.new([b_out[i], b_out[ni], t_out[ni], t_out[i]])
+        bm.faces.new([t_out[i], t_out[ni], t_in[ni], t_in[i]])
+        bm.faces.new([t_in[i], t_in[ni], b_in[ni], b_in[i]])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    mesh = bpy.data.meshes.new("TrayBodyMesh")
+    bm.to_mesh(mesh)
+    bm.free()
+    tray_obj = bpy.data.objects.new("TrayShell", mesh)
+    bpy.context.collection.objects.link(tray_obj)
+    tray_obj.data.materials.append(tray_grey)
+    add_box("TrayGrabF", (0, 0.194, 0.114), (0.24, 0.026, 0.014), tray_rim, bevel=0.004)
+    add_box("TrayGrabB", (0, -0.194, 0.114), (0.24, 0.026, 0.014), tray_rim, bevel=0.004)
 
-    # Realistic passenger contents inside the tray: sleek silver laptop + folded navy jacket + travel pouch!
-    add_box("Laptop", (-0.06, -0.02, 0.042), (0.31, 0.22, 0.018), laptop_al, rot=(0, 0, 0.06), bevel=0.005)
-    add_box("FoldedJacket", (0.15, 0.04, 0.072), (0.16, 0.22, 0.075), fabric, rot=(0, 0, -0.12), bevel=0.018)
-    add_box("TravelPouch", (-0.12, 0.11, 0.056), (0.14, 0.08, 0.048), leather, rot=(0, 0, 0.20), bevel=0.010)
+    # Machined silver laptop with hinge bevel & rubber feet
+    add_box("LaptopBase", (-0.07, -0.02, 0.028), (0.30, 0.21, 0.014), laptop_al, rot=(0, 0, 0.06), bevel=0.004)
+    add_box("LaptopHinge", (-0.075, -0.115, 0.035), (0.24, 0.018, 0.010), laptop_dk, rot=(0, 0, 0.06), bevel=0.002)
+
+    # Folded jacket with collar layer & travel passport wallet + boarding pass
+    add_box("FoldedJacket", (0.15, 0.03, 0.056), (0.15, 0.22, 0.068), fabric, rot=(0, 0, -0.12), bevel=0.020)
+    add_box("JacketCollar", (0.145, 0.08, 0.095), (0.12, 0.11, 0.024), fabric, rot=(0, 0, -0.12), bevel=0.008)
+    add_box("PassportWallet", (-0.12, 0.10, 0.044), (0.135, 0.085, 0.024), leather, rot=(0, 0, 0.22), bevel=0.006)
+    add_box("BoardingPass", (-0.11, 0.11, 0.057), (0.12, 0.045, 0.004), paper, rot=(0, 0, 0.16), bevel=0.001)
+    add_box("LiquidBag311", (-0.01, 0.07, 0.050), (0.11, 0.08, 0.040), pouch, rot=(0, 0, -0.08), bevel=0.010)
 
     ground_and_export("airport_tsa_tray.glb")
 
