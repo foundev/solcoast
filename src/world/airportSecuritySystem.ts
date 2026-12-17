@@ -495,9 +495,11 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
   }
 
   // C. Continuous Retractable-Belt Chrome Stanchion Rope Corrals (TSA Serpentine Queues + Passport Queues!)
+  // Instance all ~111 stanchion posts (333 meshes -> 3 InstancedMeshes = 330 draw calls saved on Airport 2F!)
   const postBaseGeo = new THREE.CylinderGeometry(0.16, 0.17, 0.04, 12);
   const postShaftGeo = new THREE.CylinderGeometry(0.030, 0.032, 0.94, 10);
   const postCapGeo = new THREE.CylinderGeometry(0.042, 0.042, 0.10, 10);
+  const postPositions: Array<{ x: number; z: number }> = [];
 
   for (const rb of TSA_ROPE_BARRIERS) {
     const dx = rb.maxX - rb.minX;
@@ -527,14 +529,30 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
       const f = pi / (posts - 1);
       const px = isX ? rb.minX + f * dx : midX;
       const pz = isX ? midZ : rb.minZ + f * dz;
-      const base = new THREE.Mesh(postBaseGeo, baseTrimMat);
-      base.position.set(px, floor1Y + 0.02, pz);
-      const shaft = new THREE.Mesh(postShaftGeo, postMat);
-      shaft.position.set(px, floor1Y + 0.50, pz);
-      const cap = new THREE.Mesh(postCapGeo, baseTrimMat);
-      cap.position.set(px, floor1Y + 0.94, pz);
-      group.add(base, shaft, cap);
+      postPositions.push({ x: px, z: pz });
     }
+  }
+  if (postPositions.length > 0) {
+    const baseInst = new THREE.InstancedMesh(postBaseGeo, baseTrimMat, postPositions.length);
+    const shaftInst = new THREE.InstancedMesh(postShaftGeo, postMat, postPositions.length);
+    const capInst = new THREE.InstancedMesh(postCapGeo, baseTrimMat, postPositions.length);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < postPositions.length; i++) {
+      const p = postPositions[i];
+      dummy.position.set(p.x, floor1Y + 0.02, p.z);
+      dummy.updateMatrix();
+      baseInst.setMatrixAt(i, dummy.matrix);
+      dummy.position.set(p.x, floor1Y + 0.50, p.z);
+      dummy.updateMatrix();
+      shaftInst.setMatrixAt(i, dummy.matrix);
+      dummy.position.set(p.x, floor1Y + 0.94, p.z);
+      dummy.updateMatrix();
+      capInst.setMatrixAt(i, dummy.matrix);
+    }
+    baseInst.instanceMatrix.needsUpdate = true;
+    shaftInst.instanceMatrix.needsUpdate = true;
+    capInst.instanceMatrix.needsUpdate = true;
+    group.add(baseInst, shaftInst, capInst);
   }
 
   // D. Architectural Checkpoint Signage & Plaques

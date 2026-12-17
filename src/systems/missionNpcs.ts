@@ -45,6 +45,7 @@ interface DoorwayBadgeInstance {
   missions: MissionDef[];
   venueId: InteriorId;
   x: number;
+  y: number;
   z: number;
   marker: THREE.Group;
 }
@@ -133,20 +134,24 @@ function applyMarkerState(marker: THREE.Group, state: QuestMarkerState, elapsed:
   excl.visible = !isQuestion;
   quest.visible = isQuestion;
 
-  const colorHex =
-    state === 'available' || state === 'turn_in'
-      ? 0xffcf5c
-      : state === 'replayable'
-        ? 0x46f7b4
-        : 0xa8b8d4;
-  const emissiveIntensity = state === 'turn_in' ? 1.35 : state === 'available' ? 1.15 : 0.85;
+  const prevState = marker.userData.lastState as QuestMarkerState | undefined;
+  if (prevState !== state) {
+    marker.userData.lastState = state;
+    const colorHex =
+      state === 'available' || state === 'turn_in'
+        ? 0xffcf5c
+        : state === 'replayable'
+          ? 0x46f7b4
+          : 0xa8b8d4;
+    const emissiveIntensity = state === 'turn_in' ? 1.35 : state === 'available' ? 1.15 : 0.85;
 
-  const activeGroup = isQuestion ? quest : excl;
-  for (const child of activeGroup.children) {
-    const mat = (child as THREE.Mesh).material as THREE.MeshStandardMaterial;
-    mat.color.setHex(colorHex);
-    mat.emissive.setHex(colorHex);
-    mat.emissiveIntensity = emissiveIntensity;
+    const activeGroup = isQuestion ? quest : excl;
+    for (const child of activeGroup.children) {
+      const mat = (child as THREE.Mesh).material as THREE.MeshStandardMaterial;
+      mat.color.setHex(colorHex);
+      mat.emissive.setHex(colorHex);
+      mat.emissiveIntensity = emissiveIntensity;
+    }
   }
 
   marker.position.y = baseY + Math.sin(elapsed * 3.2) * 0.11;
@@ -211,6 +216,7 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
           missions: [m],
           venueId: m.giver.indoorVenueId,
           x: m.startX,
+          y: gy,
           z: m.startZ,
           marker: badge,
         };
@@ -371,7 +377,7 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
           cloned.scene.position.y = 0;
           cloned.scene.traverse((obj) => {
             if (obj instanceof THREE.Mesh) {
-              obj.castShadow = true;
+              obj.castShadow = false;
               obj.receiveShadow = false;
             }
           });
@@ -387,7 +393,7 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
         cloned.scene.position.y = 0;
         cloned.scene.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {
-            obj.castShadow = true;
+            obj.castShadow = false;
             obj.receiveShadow = false;
           }
         });
@@ -573,8 +579,7 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
             bestState = st;
           }
         }
-        const gy = getGroundHeight(db.x, db.z);
-        applyMarkerState(db.marker, bestState, elapsed, gy + 3.25);
+        applyMarkerState(db.marker, bestState, elapsed, db.y + 3.25);
       }
 
       // 3. Update indoor overhead markers + floating nameplates for indoor NPCs on the player's CURRENT floor!

@@ -457,22 +457,24 @@ function formatSimTime(totalMinutes: number): string {
   return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 }
 
+const AIRLINE_BADGE_PALETTE: Record<string, string> = {
+  SC: '#00b4d8',
+  AA: '#dc2626',
+  UA: '#1d4ed8',
+  JB: '#0284c7',
+  BA: '#b91c1c',
+  IB: '#f59e0b',
+  AF: '#2563eb',
+  LH: '#eab308',
+  JL: '#dc2626',
+  AV: '#e11d48',
+  DL: '#1e3a8a',
+};
+
 function getAirlineBadge(flightCode: string): { code: string; color: string } {
-  const prefix = flightCode.split('-')[0] || 'SC';
-  const palette: Record<string, string> = {
-    SC: '#00b4d8',
-    AA: '#dc2626',
-    UA: '#1d4ed8',
-    JB: '#0284c7',
-    BA: '#b91c1c',
-    IB: '#f59e0b',
-    AF: '#2563eb',
-    LH: '#eab308',
-    JL: '#dc2626',
-    AV: '#e11d48',
-    DL: '#1e3a8a',
-  };
-  return { code: prefix, color: palette[prefix] ?? '#0ea5e9' };
+  const dash = flightCode.indexOf('-');
+  const prefix = dash > 0 ? flightCode.slice(0, dash) : flightCode || 'SC';
+  return { code: prefix, color: AIRLINE_BADGE_PALETTE[prefix] ?? '#0ea5e9' };
 }
 
 export function evaluateGateState(cfg: GateScheduleConfig, elapsed: number): GateRuntimeState {
@@ -862,8 +864,14 @@ const SCHEDULED_EXTRA_DEPARTURES: readonly { offsetMin: number; flightCode: stri
   { offsetMin: 78, flightCode: 'BA-208', city: 'LONDON LHR',      gate: 'B1' },
 ];
 
+let _cachedAirportSimElapsed = -1;
+let _cachedAirportSimSnapshot: AirportSimSnapshot | null = null;
+
 export function evaluateAirportSimulation(elapsed: number): AirportSimSnapshot {
   const safeElapsed = Math.max(0, elapsed);
+  if (_cachedAirportSimSnapshot && _cachedAirportSimElapsed === safeElapsed) {
+    return _cachedAirportSimSnapshot;
+  }
   const simNowMin = SIM_BASE_MINUTES + safeElapsed / SEC_PER_SIM_MIN;
   const simClockStr = formatSimTime(simNowMin);
 
@@ -1037,7 +1045,7 @@ export function evaluateAirportSimulation(elapsed: number): AirportSimSnapshot {
     if (g.phase === 'QUIET_STANDBY') activeDepartures += 0.18;
   }
 
-  return {
+  const snapshot: AirportSimSnapshot = {
     elapsed: safeElapsed,
     simClockStr,
     gates,
@@ -1047,4 +1055,7 @@ export function evaluateAirportSimulation(elapsed: number): AirportSimSnapshot {
     arrivalsCurbIntensity: Math.min(1, activeArrivals),
     departuresCurbIntensity: Math.min(1, activeDepartures),
   };
+  _cachedAirportSimElapsed = safeElapsed;
+  _cachedAirportSimSnapshot = snapshot;
+  return snapshot;
 }

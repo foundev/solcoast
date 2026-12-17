@@ -1372,7 +1372,7 @@ export function buildAirportScene(
       if (!car) continue;
       car.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
-          obj.castShadow = true;
+          obj.castShadow = false;
           obj.receiveShadow = true;
         }
       });
@@ -2109,6 +2109,8 @@ export function buildAirportScene(
   };
 
   // ─── 14. PER-FRAME ANIMATION ───────────────────────────────────────────────
+  const termCX = (AIRFIELD_LAYOUT.terminal.minX + AIRFIELD_LAYOUT.terminal.maxX) * 0.5;
+  const termCZ = (AIRFIELD_LAYOUT.terminal.minZ + AIRFIELD_LAYOUT.terminal.maxZ) * 0.5;
   const update = (elapsed: number, nightFactor: number, focusX: number, focusZ: number) => {
     const dx = afCX - focusX;
     const dz = afCZ - focusZ;
@@ -2118,7 +2120,17 @@ export function buildAirportScene(
 
     const dt = lastAnimElapsed < 0 ? 0.016 : Math.max(0.004, Math.min(0.05, elapsed - lastAnimElapsed));
     lastAnimElapsed = elapsed;
-    updateDynamicActivity(elapsed, dt);
+
+    // Keep the macro airfield/runway/airliners visible out to 1050m, but gate the 37 rigged NPCs,
+    // animated curbside cars, and ~100 luggage props to within 275m of the terminal so Downtown/Midtown
+    // never pays ~400-600 skinned draw calls & AnimationMixer updates for tiny distant airport people!
+    const tdx = termCX - focusX;
+    const tdz = termCZ - focusZ;
+    const nearTerminalActivity = tdx * tdx + tdz * tdz < 275 * 275;
+    activityRoot.visible = nearTerminalActivity;
+    if (nearTerminalActivity) {
+      updateDynamicActivity(elapsed, dt);
+    }
 
     radarBar.rotation.y = elapsed * 1.45;
     beaconSpin.rotation.y = elapsed * 1.25;

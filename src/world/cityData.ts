@@ -1397,8 +1397,14 @@ function resprayGarageLotRect(g: ResprayGarageSpec): { minX: number; maxX: numbe
  * Hill fronts are wide (220-270m) so off-road grades stay under ~4%; flat-pad transitions
  * widen with local height so pad edges never cliff-drop beside streets.
  */
+const _rawTerrainOut = { height: 0, padFactor: 1 };
+
 function getRawTerrain(x: number, z: number): { height: number; padFactor: number } {
-  if (x >= 104 || z >= 154 || x <= -772 || z <= -755) return { height: 0, padFactor: 1 };
+  if (x >= 104 || z >= 154 || x <= -772 || z <= -755) {
+    _rawTerrainOut.height = 0;
+    _rawTerrainOut.padFactor = 1;
+    return _rawTerrainOut;
+  }
 
   // Smooth coastal & seawall edge falloff so shorelines and waterfront promenades stay cleanly at sea level.
   // West/north rims are wide (215-252m) so the full NW hill height never cliffs at the map edge.
@@ -1407,7 +1413,11 @@ function getRawTerrain(x: number, z: number): { height: number; padFactor: numbe
   const northRimMask = smoothstep(-755, -540, z);
   const westRimMask = smoothstep(-772, -520, x);
   const mask = eastMask * southMask * northRimMask * westRimMask;
-  if (mask <= 0.0005) return { height: 0, padFactor: 1 };
+  if (mask <= 0.0005) {
+    _rawTerrainOut.height = 0;
+    _rawTerrainOut.padFactor = 1;
+    return _rawTerrainOut;
+  }
 
   // 1. Subtle rolling urban variance across Downtown, Midtown, Wynwood & Coral Heights (0.4..2.8m)
   const urbanRoll =
@@ -1437,21 +1447,25 @@ function getRawTerrain(x: number, z: number): { height: number; padFactor: numbe
 
   // Level out around enterable venues & flat landmark parks. Transition width grows with
   // local height (26m on flat ground -> ~110m in the hills) so pad edges grade gently
-  // instead of cliff-dropping beside streets. padFactor (0 inside a pad) is returned so
-  // the road-corridor blend can re-apply the same wide falloff instead of punching
-  // pad interiors back up toward smoothed road profiles. Computed unconditionally —
-  // skipping it where hPre~0 would discontinuity-jump beside pad corners.
+  // instead of cliff-dropping beside streets.
   const padWidth = Math.min(110, 26 + hPre * 10);
+  const padWidthSq = padWidth * padWidth;
   let padFactor = 1;
-  for (const pad of TERRAIN_FLAT_PADS) {
+  for (let i = 0; i < TERRAIN_FLAT_PADS.length; i++) {
+    const pad = TERRAIN_FLAT_PADS[i];
     const dx = x < pad.minX ? pad.minX - x : x > pad.maxX ? x - pad.maxX : 0;
+    if (dx >= padWidth) continue;
     const dz = z < pad.minZ ? pad.minZ - z : z > pad.maxZ ? z - pad.maxZ : 0;
-    const d = Math.hypot(dx, dz);
-    if (d < padWidth) {
-      padFactor *= smoothstep(0, padWidth, d);
+    if (dz >= padWidth) continue;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < padWidthSq) {
+      padFactor *= smoothstep(0, padWidth, Math.sqrt(dSq));
+      if (padFactor === 0) break;
     }
   }
-  return { height: Math.max(0, hPre * padFactor), padFactor };
+  _rawTerrainOut.height = Math.max(0, hPre * padFactor);
+  _rawTerrainOut.padFactor = padFactor;
+  return _rawTerrainOut;
 }
 
 function getRawTerrainHeight(x: number, z: number): number {

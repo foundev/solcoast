@@ -2172,14 +2172,12 @@ kbd {
   min-height: 36px;
   padding: 6px 12px;
   border-radius: 999px;
-  background: rgba(11, 15, 28, 0.72);
+  background: rgba(11, 15, 28, 0.84);
   border: 1px solid rgba(255, 255, 255, 0.22);
   color: #edf2ff;
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.08em;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34);
   cursor: pointer;
   touch-action: none;
@@ -2221,11 +2219,9 @@ kbd {
   width: 138px;
   height: 138px;
   border-radius: 50%;
-  background: radial-gradient(circle at center, rgba(16, 22, 40, 0.58) 0%, rgba(10, 14, 26, 0.76) 100%);
+  background: radial-gradient(circle at center, rgba(16, 22, 40, 0.72) 0%, rgba(10, 14, 26, 0.86) 100%);
   border: 2px solid rgba(255, 255, 255, 0.24);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), inset 0 0 18px rgba(44, 243, 255, 0.08);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
   touch-action: none;
   transition: border-color 0.12s ease, box-shadow 0.12s ease;
 }
@@ -2293,11 +2289,9 @@ kbd {
   width: 196px;
   height: 86px;
   border-radius: 22px;
-  background: rgba(11, 15, 28, 0.74);
+  background: rgba(11, 15, 28, 0.84);
   border: 2px solid rgba(255, 255, 255, 0.24);
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.44);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2454,7 +2448,7 @@ kbd {
   width: 64px;
   height: 64px;
   border-radius: 50%;
-  background: rgba(12, 16, 30, 0.74);
+  background: rgba(12, 16, 30, 0.84);
   border: 2px solid rgba(255, 255, 255, 0.28);
   color: #f4f7ff;
   font-size: 11px;
@@ -2463,8 +2457,6 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: center;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.42);
   touch-action: none;
   cursor: pointer;
@@ -2576,8 +2568,6 @@ kbd {
   justify-content: center;
   gap: 3px;
   border: 2px solid rgba(255, 255, 255, 0.28);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   box-shadow: 0 10px 24px rgba(0, 0, 0, 0.44);
   touch-action: none;
   cursor: pointer;

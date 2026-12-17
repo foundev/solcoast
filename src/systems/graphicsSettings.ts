@@ -138,7 +138,7 @@ export const GRAPHICS_PRESETS: Record<GraphicsPresetId, GraphicsSettings> = {
   ultra: {
     version: GRAPHICS_SETTINGS_VERSION,
     preset: 'ultra',
-    resolutionScale: 1.5,
+    resolutionScale: 1.25,
     dynamicResolution: false,
     antialias: true,
     fpsLimit: 0,
@@ -164,7 +164,7 @@ export const GRAPHICS_PRESETS: Record<GraphicsPresetId, GraphicsSettings> = {
   high: {
     version: GRAPHICS_SETTINGS_VERSION,
     preset: 'high',
-    resolutionScale: 1.25,
+    resolutionScale: 1.0,
     dynamicResolution: false,
     antialias: true,
     fpsLimit: 0,

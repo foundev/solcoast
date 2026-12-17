@@ -1013,7 +1013,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
   const streetPointLights: THREE.PointLight[] = [];
   for (let i = 0; i < STREET_POINT_LIGHT_COUNT; i++) {
     const pl = new THREE.PointLight(0xfff0d4, 0, 24, 1.75);
-    pl.visible = true;
+    pl.visible = false;
     root.add(pl);
     streetPointLights.push(pl);
   }
@@ -1113,6 +1113,36 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
     return count;
   };
 
+  interface CulledInstPropGroup {
+    entries: Array<{ x: number; z: number; matrix: THREE.Matrix4; color?: THREE.Color; visible: boolean }>;
+    maxDistSq: number;
+    meshes: Array<{ inst: THREE.InstancedMesh; useInstanceColor: boolean }>;
+    dirty: boolean;
+  }
+  const culledInstPropGroups: CulledInstPropGroup[] = [];
+
+  interface InstancedTrafficSignalSystem {
+    intersections: Array<{
+      x: number;
+      z: number;
+      phaseOffset: number;
+      nsMatrix: THREE.Matrix4;
+      ewMatrix: THREE.Matrix4;
+      visible: boolean;
+      lastNsCode: number;
+      lastEwCode: number;
+    }>;
+    staticMeshes: THREE.InstancedMesh[];
+    redInst: THREE.InstancedMesh | null;
+    amberInst: THREE.InstancedMesh | null;
+    greenInst: THREE.InstancedMesh | null;
+    visibleIndices: number[];
+    dirty: boolean;
+    lastBoost: number;
+  }
+  let instancedSignals: InstancedTrafficSignalSystem | null = null;
+  const sigTmpColor = new THREE.Color();
+
   let gfxPropScaleSq = 1.0;
   let gfxStreetPropsEnabled = true;
   let gfxBirdsEnabled = true;
@@ -1190,8 +1220,16 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
       haloPoints.visible = opts.streetProps;
       groundPoolsInst.visible = opts.streetProps;
       for (const pl of streetPointLights) {
-        pl.visible = opts.streetProps;
-        if (!opts.streetProps) pl.intensity = 0;
+        if (!opts.streetProps) {
+          pl.visible = false;
+          pl.intensity = 0;
+        }
+      }
+      for (let i = 0; i < culledInstPropGroups.length; i++) {
+        culledInstPropGroups[i].dirty = true;
+      }
+      if (instancedSignals) {
+        instancedSignals.dirty = true;
       }
 
       if (!opts.fountainsAndBirds) {
@@ -1280,66 +1318,103 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
         disposeSubtree(fallbackCafesRoot);
       }
 
-      // 5 New Real-City Streetscape Blender GLBs: Restaurant Terraces, Bike Racks, Bus Shelters, Parking Meters & Trash Bins!
+      // 5 New Real-City Streetscape Blender GLBs: Restaurant Terraces, Bus Shelters, Bike Racks, Parking Meters & Trash Bins!
+      // Instance all 81 terrace patios (1,053 meshes -> 13 InstancedMeshes with per-patio canopy instanceColor!)
       const terraceSrc = propsMap.get('prop_terrace_patio');
       if (terraceSrc && blueprint.terracePatios.length > 0) {
+        terraceSrc.updateMatrixWorld(true);
+        const entries = blueprint.terracePatios.map((tp) => {
+          dummy.position.set(tp.x, tp.y, tp.z);
+          dummy.rotation.set(0, tp.yaw, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          return {
+            x: tp.x,
+            z: tp.z,
+            matrix: dummy.matrix.clone(),
+            color: new THREE.Color(tp.color),
+            visible: false,
+          };
+        });
         let sharedCandleMat: THREE.MeshStandardMaterial | null = null;
-        for (const tp of blueprint.terracePatios) {
-          const inst = terraceSrc.clone(true);
-          inst.position.set(tp.x, tp.y, tp.z);
-          inst.rotation.y = tp.yaw;
-          inst.traverse((obj) => {
-            if (!(obj instanceof THREE.Mesh)) return;
-            obj.castShadow = false;
-            obj.receiveShadow = true;
-            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-            const cloned = mats.map((m) => {
-              if (!(m instanceof THREE.MeshStandardMaterial)) return m;
-              if (/TintCanopy/i.test(m.name)) {
-                return getTinted(m, tp.color);
+        const meshes: Array<{ inst: THREE.InstancedMesh; useInstanceColor: boolean }> = [];
+        terraceSrc.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh)) return;
+          const geo = obj.geometry.clone();
+          geo.applyMatrix4(obj.matrixWorld);
+          const rawMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+          let mat: THREE.Material = rawMat;
+          let useInstanceColor = false;
+          if (rawMat instanceof THREE.MeshStandardMaterial) {
+            if (/TintCanopy/i.test(rawMat.name)) {
+              const base = rawMat.clone();
+              base.color.setHex(0xffffff);
+              mat = base;
+              useInstanceColor = true;
+            } else if (/TerraceGlow/i.test(rawMat.name)) {
+              if (!sharedCandleMat) {
+                sharedCandleMat = rawMat.clone();
+                signMaterials.push(sharedCandleMat);
               }
-              if (/TerraceGlow/i.test(m.name)) {
-                if (!sharedCandleMat) {
-                  sharedCandleMat = m.clone();
-                  signMaterials.push(sharedCandleMat);
-                }
-                return sharedCandleMat;
-              }
-              return m;
-            });
-            obj.material = Array.isArray(obj.material) ? cloned : cloned[0];
-          });
+              mat = sharedCandleMat;
+            }
+          }
+          const inst = new THREE.InstancedMesh(geo, mat, entries.length);
+          inst.castShadow = false;
+          inst.receiveShadow = true;
+          inst.frustumCulled = false;
+          inst.count = 0;
+          inst.visible = false;
           gltfStreetPropsRoot.add(inst);
-          culledProps.push({ obj: inst, x: tp.x, z: tp.z, maxDistSq: 165 * 165 });
+          meshes.push({ inst, useInstanceColor });
+        });
+        if (meshes.length > 0) {
+          culledInstPropGroups.push({ entries, maxDistSq: 165 * 165, meshes, dirty: true });
         }
       }
 
+      // Instance all 14 bus shelters (84 meshes -> 6 InstancedMeshes, distance-culled at 180m!)
       const shelterSrc = propsMap.get('prop_bus_shelter');
       if (shelterSrc && blueprint.busShelters.length > 0) {
+        shelterSrc.updateMatrixWorld(true);
+        const entries = blueprint.busShelters.map((bs) => {
+          dummy.position.set(bs.x, bs.y, bs.z);
+          dummy.rotation.set(0, bs.yaw, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          return {
+            x: bs.x,
+            z: bs.z,
+            matrix: dummy.matrix.clone(),
+            visible: false,
+          };
+        });
         let sharedAdMat: THREE.MeshStandardMaterial | null = null;
-        for (const bs of blueprint.busShelters) {
-          const inst = shelterSrc.clone(true);
-          inst.position.set(bs.x, bs.y, bs.z);
-          inst.rotation.y = bs.yaw;
-          inst.traverse((obj) => {
-            if (!(obj instanceof THREE.Mesh)) return;
-            obj.castShadow = false;
-            obj.receiveShadow = true;
-            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-            const cloned = mats.map((m) => {
-              if (m instanceof THREE.MeshStandardMaterial && /ShelterGlow/i.test(m.name)) {
-                if (!sharedAdMat) {
-                  sharedAdMat = m.clone();
-                  signMaterials.push(sharedAdMat);
-                }
-                return sharedAdMat;
-              }
-              return m;
-            });
-            obj.material = Array.isArray(obj.material) ? cloned : cloned[0];
-          });
+        const meshes: Array<{ inst: THREE.InstancedMesh; useInstanceColor: boolean }> = [];
+        shelterSrc.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh)) return;
+          const geo = obj.geometry.clone();
+          geo.applyMatrix4(obj.matrixWorld);
+          const rawMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+          let mat: THREE.Material = rawMat;
+          if (rawMat instanceof THREE.MeshStandardMaterial && /ShelterGlow/i.test(rawMat.name)) {
+            if (!sharedAdMat) {
+              sharedAdMat = rawMat.clone();
+              signMaterials.push(sharedAdMat);
+            }
+            mat = sharedAdMat;
+          }
+          const inst = new THREE.InstancedMesh(geo, mat, entries.length);
+          inst.castShadow = false;
+          inst.receiveShadow = true;
+          inst.frustumCulled = false;
+          inst.count = 0;
+          inst.visible = false;
           gltfStreetPropsRoot.add(inst);
-          culledProps.push({ obj: inst, x: bs.x, z: bs.z, maxDistSq: 180 * 180 });
+          meshes.push({ inst, useInstanceColor: false });
+        });
+        if (meshes.length > 0) {
+          culledInstPropGroups.push({ entries, maxDistSq: 180 * 180, meshes, dirty: true });
         }
       }
 
@@ -1381,6 +1456,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
         }
       }
 
+      // Instance all 61 traffic signal intersections x 2 arms (854 meshes + 366 cloned mats -> 7 InstancedMeshes!)
       const signalSrc = propsMap.get('prop_traffic_signal');
       if (signalSrc && blueprint.trafficSignals.length > 0) {
         signals.length = 0;
@@ -1390,73 +1466,86 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
             culledProps.splice(i, 1);
           }
         }
-        const bindSignalMaterials = (rootObj: THREE.Object3D) => {
-          let rMat: THREE.MeshStandardMaterial | null = null;
-          let aMat: THREE.MeshStandardMaterial | null = null;
-          let gMat: THREE.MeshStandardMaterial | null = null;
-          rootObj.traverse((obj) => {
-            if (!(obj instanceof THREE.Mesh)) return;
-            obj.castShadow = false;
-            obj.receiveShadow = true;
-            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-            const cloned = mats.map((m) => {
-              if (!(m instanceof THREE.MeshStandardMaterial)) return m;
-              if (/SigRed/i.test(m.name)) {
-                rMat = rMat ?? m.clone();
-                return rMat;
-              }
-              if (/SigAmber/i.test(m.name)) {
-                aMat = aMat ?? m.clone();
-                return aMat;
-              }
-              if (/SigGreen/i.test(m.name)) {
-                gMat = gMat ?? m.clone();
-                return gMat;
-              }
-              return m;
-            });
-            obj.material = Array.isArray(obj.material) ? cloned : cloned[0];
-          });
-          return { rMat, aMat, gMat };
-        };
+        signalSrc.updateMatrixWorld(true);
+        const maxArms = blueprint.trafficSignals.length * 2;
+        const intersections = blueprint.trafficSignals.map((sigSpec) => {
+          dummy.position.set(sigSpec.x, sigSpec.y, sigSpec.z);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          const nsMatrix = dummy.matrix.clone();
+          dummy.rotation.set(0, -Math.PI * 0.5, 0);
+          dummy.updateMatrix();
+          const ewMatrix = dummy.matrix.clone();
+          return {
+            x: sigSpec.x,
+            z: sigSpec.z,
+            phaseOffset: sigSpec.phaseOffset,
+            nsMatrix,
+            ewMatrix,
+            visible: false,
+            lastNsCode: -1,
+            lastEwCode: -1,
+          };
+        });
 
-        for (const sigSpec of blueprint.trafficSignals) {
-          const cluster = new THREE.Group();
-          cluster.position.set(sigSpec.x, sigSpec.y, sigSpec.z);
+        const staticMeshes: THREE.InstancedMesh[] = [];
+        let redInst: THREE.InstancedMesh | null = null;
+        let amberInst: THREE.InstancedMesh | null = null;
+        let greenInst: THREE.InstancedMesh | null = null;
 
-          // N-S avenue signal arm (+X over avenue, lenses facing +/-Z)
-          const nsInst = signalSrc.clone(true);
-          const nsMats = bindSignalMaterials(nsInst);
-          cluster.add(nsInst);
-
-          // E-W street signal arm (+Z over cross-street, lenses facing +/-X)
-          const ewInst = signalSrc.clone(true);
-          ewInst.rotation.y = -Math.PI * 0.5;
-          const ewMats = bindSignalMaterials(ewInst);
-          cluster.add(ewInst);
-
-          if (
-            nsMats.rMat &&
-            nsMats.aMat &&
-            nsMats.gMat &&
-            ewMats.rMat &&
-            ewMats.aMat &&
-            ewMats.gMat
-          ) {
-            signals.push({
-              group: cluster,
-              nsRedMat: nsMats.rMat,
-              nsAmberMat: nsMats.aMat,
-              nsGreenMat: nsMats.gMat,
-              ewRedMat: ewMats.rMat,
-              ewAmberMat: ewMats.aMat,
-              ewGreenMat: ewMats.gMat,
-              phaseOffset: sigSpec.phaseOffset,
-            });
+        signalSrc.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh)) return;
+          const geo = obj.geometry.clone();
+          geo.applyMatrix4(obj.matrixWorld);
+          const rawMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+          const matName = rawMat && 'name' in rawMat ? rawMat.name : '';
+          if (/SigRed/i.test(matName)) {
+            const m = new THREE.MeshBasicMaterial({ color: 0xffffff });
+            const inst = new THREE.InstancedMesh(geo, m, maxArms);
+            inst.frustumCulled = false;
+            inst.count = 0;
+            inst.visible = false;
+            gltfStreetPropsRoot.add(inst);
+            redInst = inst;
+          } else if (/SigAmber/i.test(matName)) {
+            const m = new THREE.MeshBasicMaterial({ color: 0xffffff });
+            const inst = new THREE.InstancedMesh(geo, m, maxArms);
+            inst.frustumCulled = false;
+            inst.count = 0;
+            inst.visible = false;
+            gltfStreetPropsRoot.add(inst);
+            amberInst = inst;
+          } else if (/SigGreen/i.test(matName)) {
+            const m = new THREE.MeshBasicMaterial({ color: 0xffffff });
+            const inst = new THREE.InstancedMesh(geo, m, maxArms);
+            inst.frustumCulled = false;
+            inst.count = 0;
+            inst.visible = false;
+            gltfStreetPropsRoot.add(inst);
+            greenInst = inst;
+          } else {
+            const inst = new THREE.InstancedMesh(geo, rawMat, maxArms);
+            inst.castShadow = false;
+            inst.receiveShadow = true;
+            inst.frustumCulled = false;
+            inst.count = 0;
+            inst.visible = false;
+            gltfStreetPropsRoot.add(inst);
+            staticMeshes.push(inst);
           }
-          gltfStreetPropsRoot.add(cluster);
-          culledProps.push({ obj: cluster, x: sigSpec.x, z: sigSpec.z, maxDistSq: 175 * 175 });
-        }
+        });
+
+        instancedSignals = {
+          intersections,
+          staticMeshes,
+          redInst,
+          amberInst,
+          greenInst,
+          visibleIndices: [],
+          dirty: true,
+          lastBoost: -1,
+        };
         disposeSubtree(fallbackSignalsRoot);
       }
     },
@@ -1528,17 +1617,151 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
           cp.obj.visible = dx * dx + dz * dz < cp.maxDistSq * gfxPropScaleSq;
         }
 
+        // Distance-cull instanced terrace patios & bus shelters (repack GPU buffers ONLY when visibility changes!)
+        for (let gi = 0; gi < culledInstPropGroups.length; gi++) {
+          const grp = culledInstPropGroups[gi];
+          const limSq = grp.maxDistSq * gfxPropScaleSq;
+          let changed = grp.dirty;
+          for (let ei = 0; ei < grp.entries.length; ei++) {
+            const e = grp.entries[ei];
+            const dx = e.x - focusX;
+            const dz = e.z - focusZ;
+            const vis = dx * dx + dz * dz < limSq;
+            if (vis !== e.visible) {
+              e.visible = vis;
+              changed = true;
+            }
+          }
+          if (changed) {
+            grp.dirty = false;
+            for (let mi = 0; mi < grp.meshes.length; mi++) {
+              const { inst, useInstanceColor } = grp.meshes[mi];
+              let count = 0;
+              for (let ei = 0; ei < grp.entries.length; ei++) {
+                const e = grp.entries[ei];
+                if (!e.visible) continue;
+                inst.setMatrixAt(count, e.matrix);
+                if (useInstanceColor && e.color) {
+                  inst.setColorAt(count, e.color);
+                }
+                count++;
+              }
+              inst.count = count;
+              inst.visible = count > 0;
+              if (count > 0) {
+                inst.instanceMatrix.needsUpdate = true;
+                if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+              }
+            }
+          }
+        }
+
         // Live 4-phase traffic signal cycle synchronized with TrafficSignalController (N-S vs E-W + All-Red!)
         const boost = 0.95 + nightFactor * 0.75;
-        for (const sig of signals) {
-          if (!sig.group.visible) continue;
-          const phase = evaluateSignalPhase(elapsed, sig.phaseOffset);
-          sig.nsGreenMat.emissiveIntensity = phase.nsLight === 'green' ? boost : 0.05;
-          sig.nsAmberMat.emissiveIntensity = phase.nsLight === 'yellow' ? boost : 0.05;
-          sig.nsRedMat.emissiveIntensity = phase.nsLight === 'red' ? boost : 0.05;
-          sig.ewGreenMat.emissiveIntensity = phase.ewLight === 'green' ? boost : 0.05;
-          sig.ewAmberMat.emissiveIntensity = phase.ewLight === 'yellow' ? boost : 0.05;
-          sig.ewRedMat.emissiveIntensity = phase.ewLight === 'red' ? boost : 0.05;
+        if (instancedSignals) {
+          const sys = instancedSignals;
+          const sigLimSq = 175 * 175 * gfxPropScaleSq;
+          let visChanged = sys.dirty;
+          for (let i = 0; i < sys.intersections.length; i++) {
+            const inter = sys.intersections[i];
+            const dx = inter.x - focusX;
+            const dz = inter.z - focusZ;
+            const vis = dx * dx + dz * dz < sigLimSq;
+            if (vis !== inter.visible) {
+              inter.visible = vis;
+              visChanged = true;
+            }
+          }
+          if (visChanged) {
+            sys.dirty = false;
+            sys.visibleIndices.length = 0;
+            for (let i = 0; i < sys.intersections.length; i++) {
+              const inter = sys.intersections[i];
+              if (!inter.visible) continue;
+              const slot = sys.visibleIndices.length;
+              sys.visibleIndices.push(i);
+              const nsIdx = slot * 2;
+              const ewIdx = nsIdx + 1;
+              for (let sm = 0; sm < sys.staticMeshes.length; sm++) {
+                sys.staticMeshes[sm].setMatrixAt(nsIdx, inter.nsMatrix);
+                sys.staticMeshes[sm].setMatrixAt(ewIdx, inter.ewMatrix);
+              }
+              sys.redInst?.setMatrixAt(nsIdx, inter.nsMatrix);
+              sys.redInst?.setMatrixAt(ewIdx, inter.ewMatrix);
+              sys.amberInst?.setMatrixAt(nsIdx, inter.nsMatrix);
+              sys.amberInst?.setMatrixAt(ewIdx, inter.ewMatrix);
+              sys.greenInst?.setMatrixAt(nsIdx, inter.nsMatrix);
+              sys.greenInst?.setMatrixAt(ewIdx, inter.ewMatrix);
+              inter.lastNsCode = -1;
+              inter.lastEwCode = -1;
+            }
+            const armCount = sys.visibleIndices.length * 2;
+            for (let sm = 0; sm < sys.staticMeshes.length; sm++) {
+              const m = sys.staticMeshes[sm];
+              m.count = armCount;
+              m.visible = armCount > 0;
+              if (armCount > 0) m.instanceMatrix.needsUpdate = true;
+            }
+            for (const lens of [sys.redInst, sys.amberInst, sys.greenInst]) {
+              if (!lens) continue;
+              lens.count = armCount;
+              lens.visible = armCount > 0;
+              if (armCount > 0) lens.instanceMatrix.needsUpdate = true;
+            }
+          }
+
+          if (sys.visibleIndices.length > 0) {
+            const boostChanged = Math.abs(boost - sys.lastBoost) > 0.015;
+            if (boostChanged) sys.lastBoost = boost;
+            let colorsDirty = false;
+            for (let slot = 0; slot < sys.visibleIndices.length; slot++) {
+              const inter = sys.intersections[sys.visibleIndices[slot]];
+              const phase = evaluateSignalPhase(elapsed, inter.phaseOffset);
+              const nsCode = phase.nsLight === 'green' ? 2 : phase.nsLight === 'yellow' ? 1 : 0;
+              const ewCode = phase.ewLight === 'green' ? 2 : phase.ewLight === 'yellow' ? 1 : 0;
+              if (!boostChanged && nsCode === inter.lastNsCode && ewCode === inter.lastEwCode) continue;
+              inter.lastNsCode = nsCode;
+              inter.lastEwCode = ewCode;
+              colorsDirty = true;
+
+              const nsIdx = slot * 2;
+              const ewIdx = nsIdx + 1;
+              if (sys.redInst) {
+                sigTmpColor.setRGB(nsCode === 0 ? 1.15 * boost : 0.14, nsCode === 0 ? 0.14 * boost : 0.03, nsCode === 0 ? 0.12 * boost : 0.03);
+                sys.redInst.setColorAt(nsIdx, sigTmpColor);
+                sigTmpColor.setRGB(ewCode === 0 ? 1.15 * boost : 0.14, ewCode === 0 ? 0.14 * boost : 0.03, ewCode === 0 ? 0.12 * boost : 0.03);
+                sys.redInst.setColorAt(ewIdx, sigTmpColor);
+              }
+              if (sys.amberInst) {
+                sigTmpColor.setRGB(nsCode === 1 ? 1.15 * boost : 0.16, nsCode === 1 ? 0.78 * boost : 0.11, nsCode === 1 ? 0.08 * boost : 0.02);
+                sys.amberInst.setColorAt(nsIdx, sigTmpColor);
+                sigTmpColor.setRGB(ewCode === 1 ? 1.15 * boost : 0.16, ewCode === 1 ? 0.78 * boost : 0.11, ewCode === 1 ? 0.08 * boost : 0.02);
+                sys.amberInst.setColorAt(ewIdx, sigTmpColor);
+              }
+              if (sys.greenInst) {
+                sigTmpColor.setRGB(nsCode === 2 ? 0.12 * boost : 0.02, nsCode === 2 ? 1.15 * boost : 0.13, nsCode === 2 ? 0.44 * boost : 0.06);
+                sys.greenInst.setColorAt(nsIdx, sigTmpColor);
+                sigTmpColor.setRGB(ewCode === 2 ? 0.12 * boost : 0.02, ewCode === 2 ? 1.15 * boost : 0.13, ewCode === 2 ? 0.44 * boost : 0.06);
+                sys.greenInst.setColorAt(ewIdx, sigTmpColor);
+              }
+            }
+            if (colorsDirty) {
+              if (sys.redInst?.instanceColor) sys.redInst.instanceColor.needsUpdate = true;
+              if (sys.amberInst?.instanceColor) sys.amberInst.instanceColor.needsUpdate = true;
+              if (sys.greenInst?.instanceColor) sys.greenInst.instanceColor.needsUpdate = true;
+            }
+          }
+        } else {
+          for (const sig of signals) {
+            if (!sig.group.visible) continue;
+            const phase = evaluateSignalPhase(elapsed, sig.phaseOffset);
+            sig.nsGreenMat.emissiveIntensity = phase.nsLight === 'green' ? boost : 0.05;
+            sig.nsAmberMat.emissiveIntensity = phase.nsLight === 'yellow' ? boost : 0.05;
+            sig.nsRedMat.emissiveIntensity = phase.nsLight === 'red' ? boost : 0.05;
+            sig.ewGreenMat.emissiveIntensity = phase.ewLight === 'green' ? boost : 0.05;
+            sig.ewAmberMat.emissiveIntensity = phase.ewLight === 'yellow' ? boost : 0.05;
+            sig.ewRedMat.emissiveIntensity = phase.ewLight === 'red' ? boost : 0.05;
+          }
         }
       }
 
@@ -1590,6 +1813,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
         const baseIntensity = lampFade * 12.0;
         for (let k = 0; k < STREET_POINT_LIGHT_COUNT; k++) {
           const pl = streetPointLights[k];
+          pl.visible = true;
           const idx = nearestLampIdx[k];
           if (idx >= 0) {
             const lh = lampHeads[idx];
@@ -1605,6 +1829,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
         }
       } else {
         for (let k = 0; k < STREET_POINT_LIGHT_COUNT; k++) {
+          streetPointLights[k].visible = false;
           streetPointLights[k].intensity = 0;
         }
       }

@@ -159,14 +159,14 @@ function renderFidsBoard(
   rows: readonly FidsBoardEntry[],
   blinkOn: boolean,
 ): void {
-  const key =
-    kind +
-    '|' +
-    clockStr +
-    '|' +
-    (blinkOn ? '1' : '0') +
-    '|' +
-    rows.map((r) => `${r.time}:${r.flightCode}:${r.gate}:${r.status}`).join(';');
+  let anyBlinking = false;
+  let rowKey = '';
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (r.blinking) anyBlinking = true;
+    rowKey += `${r.time}:${r.flightCode}:${r.gate}:${r.status};`;
+  }
+  const key = `${kind}|${clockStr}|${anyBlinking && blinkOn ? '1' : '0'}|${rowKey}`;
   if (key === board.lastKey) return;
   board.lastKey = key;
 
@@ -284,7 +284,7 @@ function renderGatePodiumDisplay(
   clockStr: string,
   blinkOn: boolean,
 ): void {
-  const key = `${disp.gateLabel}|${disp.flightCode}|${disp.statusLabel}|${disp.zoneLabel}|${clockStr}|${blinkOn ? 1 : 0}`;
+  const key = `${disp.gateLabel}|${disp.flightCode}|${disp.statusLabel}|${disp.zoneLabel}|${clockStr}|${disp.blinking && blinkOn ? 1 : 0}`;
   if (key === board.lastKey) return;
   board.lastKey = key;
 

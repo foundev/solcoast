@@ -1105,9 +1105,11 @@ export function applyLuggageTransferPose(
   _ikParentInv.copy(_ikParentMat).invert();
 
   // Convert start & end bag positions from shared parent space -> personRoot local space!
+  // Use updateWorldMatrix(true, false) so we update only sharedParent & its ancestors,
+  // NOT recursively all ~6,000 sibling nodes inside airportSecurity.group / baggageClaim.group!
   const sharedParent = personRoot.parent;
   if (sharedParent) {
-    sharedParent.updateMatrixWorld(true);
+    sharedParent.updateWorldMatrix(true, false);
     _ikFromLocal.copy(opts.fromPos).applyMatrix4(sharedParent.matrixWorld).applyMatrix4(_ikParentInv);
     _ikToLocal.copy(opts.toPos).applyMatrix4(sharedParent.matrixWorld).applyMatrix4(_ikParentInv);
   } else {

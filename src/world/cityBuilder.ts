@@ -220,14 +220,17 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
 
     vec3 normal;
     float waveAtten = 1.0 - smoothstep(85.0, 340.0, dist);
-    if (uQuality < 0.5) {
+    if (waveAtten < 0.01) {
+      // Distant horizon ocean (>340m): waves are sub-pixel, skip all procedural noise octaves!
+      normal = vec3(0.0, 1.0, 0.0);
+    } else if (uQuality < 0.5) {
       // Ultra-fast analytic wave normal (zero per-pixel procedural noise loops for mobile GPUs!)
       float nx = cos(vWorldPos.x * 0.12 + uTime * 1.15) * 0.12 + sin(vWorldPos.z * 0.18 - uTime * 0.85) * 0.08;
       float nz = sin(vWorldPos.z * 0.13 - uTime * 0.95) * 0.12 + cos(vWorldPos.x * 0.16 + uTime * 0.72) * 0.08;
       normal = normalize(vec3(nx * waveAtten, 1.0, nz * waveAtten));
     } else {
       // Distance-LOD wave normal: sharp near shore, smoothly attenuated at horizon to eliminate moire checkerboards
-      float detailWeight = uQuality > 1.5 ? (1.0 - smoothstep(70.0, 165.0, dist)) : 0.0;
+      float detailWeight = uQuality > 1.5 ? (1.0 - smoothstep(60.0, 145.0, dist)) : 0.0;
       float eps = 0.28;
       float hC = waveHeight(vWorldPos.xz, detailWeight);
       float hX = waveHeight(vWorldPos.xz + vec2(eps, 0.0), detailWeight);
@@ -480,7 +483,7 @@ function createCanonicalPalmTrunkGeometry(): { geo: THREE.BufferGeometry; tipOff
   const nutOrigin = curve.getPointAt(0.92);
   for (let c = 0; c < 6; c++) {
     const a = (c / 6) * Math.PI * 2 + 0.35;
-    const nut = new THREE.SphereGeometry(0.145, 7, 5);
+    const nut = new THREE.SphereGeometry(0.145, 5, 3);
     nut.scale(0.92, 1.16, 0.92);
     nut.translate(
       nutOrigin.x + Math.cos(a) * 0.28,
@@ -675,10 +678,26 @@ interface BuiltBuildingLod {
   detailVisible: boolean;
   shadowMeshes: THREE.Mesh[];
   shadowVisible: boolean;
+  visible?: boolean;
+  isInstancedKit?: boolean;
   x: number;
   z: number;
   maxDistSq: number;
   isShowcase: boolean;
+}
+
+interface BuildingInstEntry {
+  lodIdx: number;
+  matrix: THREE.Matrix4;
+  color?: THREE.Color;
+}
+
+interface BuildingInstBatch {
+  inst: THREE.InstancedMesh;
+  entries: BuildingInstEntry[];
+  isCloseDetail: boolean;
+  isPrimaryShell: boolean;
+  hasColors: boolean;
 }
 
 interface SharedBuildingMaterials {
@@ -2212,11 +2231,12 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   // yard, white ship-to-shore cranes working berthed container ships on a
   // load/discharge cycle, on-dock rail spur, warehouses, chassis lanes and
   // floodlight masts. Container instances are instanced for performance.
+  const portDeckGroup = new THREE.Group();
+  root.add(portDeckGroup);
   {
     const PB = PORT_SOL_BOUNDS;
     const baseY = PB.baseY;
-    const deckGroup = new THREE.Group();
-    scene.add(deckGroup);
+    const deckGroup = portDeckGroup;
 
     const portDeck = createShapedQuayDeck(
       PORT_PENINSULA,
@@ -2750,12 +2770,14 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   // 5c2. Biscayne Expressway corridor + Palmetto Estates / Sunset Village town (north plains):
   // divided-highway median & sound walls, stucco-walled gated estates with
   // McMansions on manicured lawns, and a fenced trailer park on gravel streets.
+  const civicGroup = new THREE.Group();
+  root.add(civicGroup);
+  const townGroup = new THREE.Group();
+  townGroup.position.y = 0.35; // north-plains plateau height (matches getTerrainHeight)
+  root.add(townGroup);
   {
-    const civic = new THREE.Group();
-    root.add(civic);
-    const town = new THREE.Group();
-    town.position.y = 0.35; // north-plains plateau height (matches getTerrainHeight)
-    root.add(town);
+    const civic = civicGroup;
+    const town = townGroup;
     const matCache = new Map<string, THREE.MeshStandardMaterial>();
     const std = (color: number, roughness = 0.85, metalness = 0.05): THREE.MeshStandardMaterial => {
       const key = `${color}|${roughness}|${metalness}`;
@@ -3658,7 +3680,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         for (const [key, geos] of furnByMat) {
           if (geos.length === 0) continue;
           const [c, r, m] = key.split('|').map(Number);
-          addMergedGroup(g, geos, std(c, r, m), true, true);
+          addMergedGroup(g, geos, std(c, r, m), false, true);
         }
         addMergedGroup(g, lampGeos, lampShadeMat, false, false);
         addMergedGroup(g, canopyGeos, std(0x4a7d3a, 1, 0), true, false);
@@ -3672,7 +3694,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
             const mesh = new THREE.Mesh(geo, mat);
             mesh.position.set(x, y, z);
             mesh.rotation.y = ry;
-            mesh.castShadow = true;
+            mesh.castShadow = false;
             return mesh;
           };
           for (const item of ESTATE_LOOT) {
@@ -5001,7 +5023,10 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
 
   // 10b. Architectural Urban Plazas on Biscayne Reserve Bank & Wynwood Art Gallery aprons
   //      (replaces bare empty concrete pads while staying strictly clear of venue entrances, roads & mission markers!)
+  const plazasGroup = new THREE.Group();
+  root.add(plazasGroup);
   (() => {
+    const plazaRoot = plazasGroup;
     const plazaStoneMat = new THREE.MeshStandardMaterial({ color: 0xcbc2b4, roughness: 0.84 });
     const plazaDarkGraniteMat = new THREE.MeshStandardMaterial({ color: 0x2b3036, roughness: 0.34, metalness: 0.22 });
     const plazaWaterMat = new THREE.MeshStandardMaterial({
@@ -5039,11 +5064,11 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       wall.position.set(cx, yBase + 0.28, cz);
       wall.castShadow = true;
       wall.receiveShadow = true;
-      root.add(wall);
+      plazaRoot.add(wall);
       const soil = new THREE.Mesh(new THREE.BoxGeometry(w - 0.5, 0.08, d - 0.5), plazaSoilMat);
       soil.position.set(cx, yBase + 0.54, cz);
       soil.receiveShadow = true;
-      root.add(soil);
+      plazaRoot.add(soil);
       // Curved botanical tropical agave/fan-palm foliage sprays inside planter
       for (let s = 0; s < shrubCount; s++) {
         const fx = cx + ((s + 0.5) / shrubCount - 0.5) * (w - 1.6);
@@ -5056,10 +5081,10 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           const blade = new THREE.Mesh(new THREE.ConeGeometry(0.14, leafLen, 4), plazaFoliageMat);
           blade.position.set(Math.cos(ang) * 0.24, leafLen * 0.36, Math.sin(ang) * 0.24);
           blade.rotation.set(Math.sin(ang) * 0.62, ang, -Math.cos(ang) * 0.62);
-          blade.castShadow = true;
+          blade.castShadow = false;
           cluster.add(blade);
         }
-        root.add(cluster);
+        plazaRoot.add(cluster);
       }
     };
 
@@ -5076,7 +5101,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         leg.position.set(lx, 0.22, 0);
         g.add(leg);
       }
-      root.add(g);
+      plazaRoot.add(g);
     };
 
     // A) Biscayne Reserve Financial Plaza (west & north sides of bank, clear of entrance at -125.5, -65)
@@ -5087,17 +5112,17 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     const basinRim = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.42, 16.0), plazaDarkGraniteMat);
     basinRim.position.set(-174, SIDEWALK_HEIGHT + 0.21, -64);
     basinRim.receiveShadow = true;
-    root.add(basinRim);
+    plazaRoot.add(basinRim);
     const basinWater = new THREE.Mesh(new THREE.PlaneGeometry(10.4, 14.8), plazaWaterMat);
     basinWater.rotation.x = -Math.PI * 0.5;
     basinWater.position.set(-174, SIDEWALK_HEIGHT + 0.43, -64);
-    root.add(basinWater);
+    plazaRoot.add(basinWater);
     // Sculptural brushed-bronze monolith spire in the reflecting pool
     const monolith = new THREE.Mesh(new THREE.BoxGeometry(1.1, 4.4, 0.55), plazaBronzeMat);
     monolith.position.set(-174, SIDEWALK_HEIGHT + 2.2, -64);
     monolith.rotation.y = 0.35;
     monolith.castShadow = true;
-    root.add(monolith);
+    plazaRoot.add(monolith);
     addPlazaBench(-165.5, -70, Math.PI * 0.5);
     addPlazaBench(-165.5, -58, Math.PI * 0.5);
     addPlazaBench(-182.5, -64, Math.PI * 0.5);
@@ -5160,23 +5185,23 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     muralWall0.position.set(-129, SIDEWALK_HEIGHT + 2.1, -234);
     muralWall0.castShadow = true;
     muralWall0.receiveShadow = true;
-    root.add(muralWall0);
+    plazaRoot.add(muralWall0);
     const muralWall1 = new THREE.Mesh(new THREE.BoxGeometry(11.0, 3.8, 0.45), muralMat1);
     muralWall1.position.set(-140, SIDEWALK_HEIGHT + 1.9, -218);
     muralWall1.castShadow = true;
     muralWall1.receiveShadow = true;
-    root.add(muralWall1);
+    plazaRoot.add(muralWall1);
 
     // Brushed stainless-steel contemporary ribbon sculpture on honed travertine plinth
     const plinth = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.72, 3.8), plazaStoneMat);
     plinth.position.set(-140, SIDEWALK_HEIGHT + 0.36, -234);
     plinth.castShadow = true;
     plinth.receiveShadow = true;
-    root.add(plinth);
-    const knot = new THREE.Mesh(new THREE.TorusKnotGeometry(1.15, 0.24, 64, 14, 2, 3), plazaStainlessMat);
+    plazaRoot.add(plinth);
+    const knot = new THREE.Mesh(new THREE.TorusKnotGeometry(1.15, 0.24, 48, 10, 2, 3), plazaStainlessMat);
     knot.position.set(-140, SIDEWALK_HEIGHT + 2.35, -234);
     knot.castShadow = true;
-    root.add(knot);
+    plazaRoot.add(knot);
 
     addPlanterIsland(-138, -250, 11.5, 4.0, plazaCortenMat, 5);
     addPlanterIsland(-168, -214, 12.0, 3.8, plazaCortenMat, 5);
@@ -5188,7 +5213,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     muralWallNorth.position.set(-154, SIDEWALK_HEIGHT + 1.95, -264);
     muralWallNorth.castShadow = true;
     muralWallNorth.receiveShadow = true;
-    root.add(muralWallNorth);
+    plazaRoot.add(muralWallNorth);
     addPlanterIsland(-146, -274, 11.0, 3.8, plazaCortenMat, 5);
     addPlanterIsland(-174, -268, 10.5, 3.8, plazaCortenMat, 4);
     addPlazaBench(-154, -268.5, 0);
@@ -5220,7 +5245,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           tg.add(tuft);
         }
       }
-      root.add(tg);
+      plazaRoot.add(tg);
     };
     addPlazaTree(-174, -82, 5.4);
     addPlazaTree(-174, -46, 5.8);
@@ -5430,6 +5455,8 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   let fallbackLighthouseSpec: BuildingSpec | null = null;
   let hasGltfLighthouse = false;
   const buildingLods: BuiltBuildingLod[] = [];
+  const buildingInstBatches: BuildingInstBatch[] = [];
+  let buildingInstDirty = true;
 
   for (const b of blueprint.buildings) {
     const built = buildBuildingMesh(
@@ -5650,9 +5677,24 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           '#include <begin_vertex>',
           `#include <begin_vertex>
           vIntUv = uv;
-          vec4 intWp = modelMatrix * vec4(transformed, 1.0);
+          vec4 intLocalPos = vec4(transformed, 1.0);
+          vec3 intLocalNorm = objectNormal;
+          #ifdef USE_INSTANCING
+            intLocalPos = instanceMatrix * intLocalPos;
+            // Exact inverse-transpose normal scaling for non-uniformly scaled instanced buildings!
+            vec3 c0 = instanceMatrix[0].xyz;
+            vec3 c1 = instanceMatrix[1].xyz;
+            vec3 c2 = instanceMatrix[2].xyz;
+            mat3 instNormMat = mat3(
+              c0 / max(dot(c0, c0), 1e-6),
+              c1 / max(dot(c1, c1), 1e-6),
+              c2 / max(dot(c2, c2), 1e-6)
+            );
+            intLocalNorm = instNormMat * intLocalNorm;
+          #endif
+          vec4 intWp = modelMatrix * intLocalPos;
           vIntWorldPos = intWp.xyz;
-          vIntWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`,
+          vIntWorldNormal = normalize(mat3(modelMatrix) * intLocalNorm);`,
         );
 
       shader.fragmentShader = shader.fragmentShader
@@ -5681,8 +5723,9 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
             vec3 N = normalize(vIntWorldNormal);
             vec3 upRef = abs(N.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
             vec3 T = normalize(cross(upRef, N));
-            vec3 B = cross(N, T);
-            vec3 V = normalize(cameraPosition - vIntWorldPos);
+            vec3 toCam = cameraPosition - vIntWorldPos;
+            float camDistSq = dot(toCam, toCam);
+            vec3 V = toCam * inversesqrt(max(camDistSq, 1e-6));
 
             // Per-window deterministic seed in world space so adjacent windows NEVER clone!
             vec2 winCell = floor(vec2(dot(vIntWorldPos, T) * 0.42, vIntWorldPos.y * 0.34));
@@ -5690,53 +5733,60 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
             float seedB = intHash21(winCell + vec2(19.3, 41.9));
             float seedC = intHash21(winCell + vec2(73.1, 11.4));
 
-            // Raycast virtual 3D room box behind glass pane (room coords [-1..1] x [-1..1] x [0..-depth])
-            vec2 pUv = fract(vIntUv);
-            vec2 roomXY = pUv * 2.0 - 1.0;
-            float roomDepth = mix(0.95, 1.45, uIsStorefront);
-            vec3 rayDir = vec3(-dot(V, T), -dot(V, B), -max(abs(dot(V, N)), 0.12));
+            vec3 roomCol;
+            if (camDistSq < 165.0 * 165.0) {
+              vec3 B = cross(N, T);
+              // Raycast virtual 3D room box behind glass pane (room coords [-1..1] x [-1..1] x [0..-depth])
+              vec2 pUv = fract(vIntUv);
+              vec2 roomXY = pUv * 2.0 - 1.0;
+              float roomDepth = mix(0.95, 1.45, uIsStorefront);
+              vec3 rayDir = vec3(-dot(V, T), -dot(V, B), -max(abs(dot(V, N)), 0.12));
 
-            vec3 tMax;
-            tMax.x = (sign(rayDir.x) - roomXY.x) / (rayDir.x + 1e-4 * (step(0.0, rayDir.x) * 2.0 - 1.0));
-            tMax.y = (sign(rayDir.y) - roomXY.y) / (rayDir.y + 1e-4 * (step(0.0, rayDir.y) * 2.0 - 1.0));
-            tMax.z = -roomDepth / rayDir.z;
-            float tHit = min(min(tMax.x, tMax.y), tMax.z);
-            vec3 hitPos = vec3(roomXY, 0.0) + rayDir * tHit;
-            float depthFade = clamp(1.0 + hitPos.z * 0.45, 0.22, 1.0);
+              vec3 tMax;
+              tMax.x = (sign(rayDir.x) - roomXY.x) / (rayDir.x + 1e-4 * (step(0.0, rayDir.x) * 2.0 - 1.0));
+              tMax.y = (sign(rayDir.y) - roomXY.y) / (rayDir.y + 1e-4 * (step(0.0, rayDir.y) * 2.0 - 1.0));
+              tMax.z = -roomDepth / rayDir.z;
+              float tHit = min(min(tMax.x, tMax.y), tMax.z);
+              vec3 hitPos = vec3(roomXY, 0.0) + rayDir * tHit;
+              float depthFade = clamp(1.0 + hitPos.z * 0.45, 0.22, 1.0);
 
-            // Distinguish ceiling, floor, back wall, and side walls inside virtual room
-            bool isCeiling = tHit >= tMax.y - 0.002 && rayDir.y > 0.0;
-            bool isFloor = tHit >= tMax.y - 0.002 && rayDir.y < 0.0;
-            bool isBack = tHit >= tMax.z - 0.002;
+              // Distinguish ceiling, floor, back wall, and side walls inside virtual room
+              bool isCeiling = tHit >= tMax.y - 0.002 && rayDir.y > 0.0;
+              bool isFloor = tHit >= tMax.y - 0.002 && rayDir.y < 0.0;
+              bool isBack = tHit >= tMax.z - 0.002;
 
-            vec3 wallBase = mix(vec3(0.56, 0.50, 0.43), vec3(0.42, 0.48, 0.54), seedB);
-            vec3 roomCol = wallBase * (0.55 + 0.35 * depthFade);
-            if (isCeiling) {
-              roomCol = vec3(0.74, 0.72, 0.68);
-              // Recessed ceiling light fixture panel
-              float panel = step(abs(hitPos.x), 0.45) * step(abs(hitPos.z + roomDepth * 0.52), 0.26);
-              roomCol += vec3(1.15, 1.02, 0.84) * panel;
-            } else if (isFloor) {
-              roomCol = mix(vec3(0.24, 0.18, 0.14), vec3(0.26, 0.28, 0.32), seedC) * 0.72;
-            } else if (isBack) {
-              // Subtle interior furniture / desk / framed art silhouette band on back wall
-              float lowerDesk = smoothstep(-0.25, -0.35, hitPos.y);
-              float artFrame = step(abs(hitPos.x - (seedA - 0.5) * 0.6), 0.28) * step(abs(hitPos.y - 0.18), 0.24);
-              roomCol = mix(roomCol, roomCol * 0.52, lowerDesk * 0.7);
-              roomCol = mix(roomCol, vec3(0.22, 0.28, 0.35) + seedC * 0.2, artFrame * 0.65);
+              vec3 wallBase = mix(vec3(0.56, 0.50, 0.43), vec3(0.42, 0.48, 0.54), seedB);
+              roomCol = wallBase * (0.55 + 0.35 * depthFade);
+              if (isCeiling) {
+                roomCol = vec3(0.74, 0.72, 0.68);
+                // Recessed ceiling light fixture panel
+                float panel = step(abs(hitPos.x), 0.45) * step(abs(hitPos.z + roomDepth * 0.52), 0.26);
+                roomCol += vec3(1.15, 1.02, 0.84) * panel;
+              } else if (isFloor) {
+                roomCol = mix(vec3(0.24, 0.18, 0.14), vec3(0.26, 0.28, 0.32), seedC) * 0.72;
+              } else if (isBack) {
+                // Subtle interior furniture / desk / framed art silhouette band on back wall
+                float lowerDesk = smoothstep(-0.25, -0.35, hitPos.y);
+                float artFrame = step(abs(hitPos.x - (seedA - 0.5) * 0.6), 0.28) * step(abs(hitPos.y - 0.18), 0.24);
+                roomCol = mix(roomCol, roomCol * 0.52, lowerDesk * 0.7);
+                roomCol = mix(roomCol, vec3(0.22, 0.28, 0.35) + seedC * 0.2, artFrame * 0.65);
+              }
+
+              // Venetian blinds & side drapery variation per window
+              float blindDrop = mix(0.18, 0.78, seedA);
+              float hasBlinds = step(0.32, seedB) * (1.0 - uIsStorefront * 0.85);
+              float inBlind = hasBlinds * step(1.0 - blindDrop, pUv.y);
+              float slat = 0.78 + 0.22 * sin(pUv.y * 62.0);
+              roomCol = mix(roomCol, vec3(0.76, 0.73, 0.67) * slat, inBlind * 0.76);
+
+              // Side curtains on ~30% of residential windows
+              float hasCurtain = step(0.68, seedC) * (1.0 - uIsStorefront);
+              float inCurtain = hasCurtain * (1.0 - smoothstep(0.14, 0.22, min(pUv.x, 1.0 - pUv.x)));
+              roomCol = mix(roomCol, vec3(0.22, 0.20, 0.22), inCurtain * 0.82);
+            } else {
+              // Distant windows (>165m): skip 3D room raycast & blinds trig; keep matching per-cell tone & night glow
+              roomCol = mix(vec3(0.45, 0.40, 0.34), vec3(0.34, 0.39, 0.44), seedB);
             }
-
-            // Venetian blinds & side drapery variation per window
-            float blindDrop = mix(0.18, 0.78, seedA);
-            float hasBlinds = step(0.32, seedB) * (1.0 - uIsStorefront * 0.85);
-            float inBlind = hasBlinds * step(1.0 - blindDrop, pUv.y);
-            float slat = 0.78 + 0.22 * sin(pUv.y * 62.0);
-            roomCol = mix(roomCol, vec3(0.76, 0.73, 0.67) * slat, inBlind * 0.76);
-
-            // Side curtains on ~30% of residential windows
-            float hasCurtain = step(0.68, seedC) * (1.0 - uIsStorefront);
-            float inCurtain = hasCurtain * (1.0 - smoothstep(0.14, 0.22, min(pUv.x, 1.0 - pUv.x)));
-            roomCol = mix(roomCol, vec3(0.22, 0.20, 0.22), inCurtain * 0.82);
 
             // Room illumination (warm residential tungsten, cool office daylight, or dark unlit room)
             float occupied = step(1.0 - uLitBias, seedA);
@@ -5752,8 +5802,10 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
             float fres = 0.06 + 0.94 * (om2 * om2);
             vec3 interiorOut = roomCol * lightTint * (roomVis + occupied * 0.08 * (1.0 - uParallaxNight));
             // Gritty dust/water-spot patina on distressed windows
-            float grime = uGlassGrime * (0.35 + 0.65 * (1.0 - pUv.y));
-            interiorOut *= (1.0 - grime * 0.55);
+            if (uGlassGrime > 0.01) {
+              float grime = uGlassGrime * (0.35 + 0.65 * (1.0 - fract(vIntUv.y)));
+              interiorOut *= (1.0 - grime * 0.55);
+            }
 
             diffuseColor.rgb = mix(diffuseColor.rgb * 0.55 + interiorOut * 0.65, diffuseColor.rgb, fres * 0.72);
             totalEmissiveRadiance = interiorOut * (1.0 - fres * 0.58) * mix(0.55, 1.45, uParallaxNight);
@@ -5773,6 +5825,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     gfxPropScaleSq = opts.propScale * opts.propScale;
     gfxStreetPropsEnabled = opts.streetProps;
     gfxFountainsEnabled = opts.fountainsAndBirds;
+    buildingInstDirty = true;
 
     // Palm trees & dune grass toggle + palm trunk shadow casting (only on High shadows)
     trunkInst.visible = opts.palmTrees;
@@ -5783,7 +5836,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
 
     // Toggle clearcoat BRDF lobe on physical materials (major mobile fragment speedup when off!)
     const wantClearcoat = opts.reflections === 'full' ? 1.0 : 0.0;
-    for (const mat of [lobbyGlassMat, sharedBuildingMats.villaPoolMat, fountainWaterMat]) {
+    for (const mat of [lobbyGlassMat, sharedBuildingMats.balconyGlassMat, sharedBuildingMats.villaPoolMat, fountainWaterMat]) {
       if (mat.clearcoat !== wantClearcoat) {
         mat.clearcoat = wantClearcoat;
         mat.needsUpdate = true;
@@ -5802,6 +5855,16 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     }
   };
 
+  const CRANE_KEYS: ReadonlyArray<readonly [number, number, number, boolean]> = [
+    [0.0, 10.0, 13.3, false],
+    [0.16, 10.0, 15.4, true],
+    [0.42, -3.1, 15.4, true],
+    [0.56, -3.1, 3.9, true],
+    [0.66, -3.1, 15.4, false],
+    [0.88, 10.0, 15.4, false],
+    [1.0, 10.0, 13.3, false],
+  ];
+
   const updateAnimation = (
     elapsed: number,
     nightFactor: number,
@@ -5817,99 +5880,118 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     waterUniforms.uFogColor.value.copy(fogColor);
     waterUniforms.uNightFactor.value = nightFactor;
 
-    // Palmetto Estates alarm lamps: armed blink, disabled green, tripped steady
-    for (const lamp of estateAlarmLamps.values()) {
-      if (lamp.state === 'armed') {
-        lamp.mat.emissiveIntensity = elapsed % 1 < 0.55 ? 2.4 : 0.15;
-      } else if (lamp.state === 'tripped') {
-        lamp.mat.emissive.setHex(0xff2a2a);
-        lamp.mat.emissiveIntensity = 2.2;
-      } else if (lamp.state === 'disabled') {
-        lamp.mat.emissive.setHex(0x2aff7a);
-        lamp.mat.emissiveIntensity = 0.9;
-      } else {
-        lamp.mat.emissiveIntensity = 0.12;
-      }
-    }
+    // Zone-level distance culling for far-north town (Palmetto Estates + Sunset Village ~3,000 meshes),
+    // Biscayne Expressway corridor, Port Sol crane yard, Metro Precinct parked cars, & Urban Plazas.
+    const townDx = -260 - focusX;
+    const townDz = -1100 - focusZ;
+    const showTown = townDx * townDx + townDz * townDz < 760 * 760 * Math.max(0.55, gfxBuildingScaleSq);
+    townGroup.visible = showTown;
 
-    // Palmetto Estates doors ease toward their open/closed targets
-    for (const anim of estateDoorAnims.values()) {
-      if (Math.abs(anim.t - anim.target) > 0.0005) {
-        anim.t += (anim.target - anim.t) * 0.18;
-        if (Math.abs(anim.t - anim.target) <= 0.0005) anim.t = anim.target;
-        anim.apply(anim.t);
+    const civicDx = -200 - focusX;
+    const civicDz = -780 - focusZ;
+    civicGroup.visible = civicDx * civicDx + civicDz * civicDz < 720 * 720 * Math.max(0.55, gfxBuildingScaleSq);
+
+    const portDx = -475 - focusX;
+    const portDz = 290 - focusZ;
+    const showPort = portDx * portDx + portDz * portDz < 740 * 740 * Math.max(0.55, gfxBuildingScaleSq);
+    portDeckGroup.visible = showPort;
+
+    const precinctDx = -264 - focusX;
+    const precinctDz = -345 - focusZ;
+    const precinctDistSq = precinctDx * precinctDx + precinctDz * precinctDz;
+    precinctGroup.visible = precinctDistSq < 460 * 460 * Math.max(0.5, gfxBuildingScaleSq);
+    precinctParkedRoot.visible = precinctDistSq < 250 * 250 * Math.max(0.5, gfxPropScaleSq);
+
+    const plazaDx = -155 - focusX;
+    const plazaDz = -165 - focusZ;
+    plazasGroup.visible = plazaDx * plazaDx + plazaDz * plazaDz < 360 * 360 * Math.max(0.5, gfxPropScaleSq);
+
+    // Palmetto Estates alarm lamps & doors: only tick when northern town is in range
+    if (showTown) {
+      for (const lamp of estateAlarmLamps.values()) {
+        if (lamp.state === 'armed') {
+          lamp.mat.emissiveIntensity = elapsed % 1 < 0.55 ? 2.4 : 0.15;
+        } else if (lamp.state === 'tripped') {
+          lamp.mat.emissive.setHex(0xff2a2a);
+          lamp.mat.emissiveIntensity = 2.2;
+        } else if (lamp.state === 'disabled') {
+          lamp.mat.emissive.setHex(0x2aff7a);
+          lamp.mat.emissiveIntensity = 0.9;
+        } else {
+          lamp.mat.emissiveIntensity = 0.12;
+        }
+      }
+
+      for (const anim of estateDoorAnims.values()) {
+        if (Math.abs(anim.t - anim.target) > 0.0005) {
+          anim.t += (anim.target - anim.t) * 0.18;
+          if (Math.abs(anim.t - anim.target) <= 0.0005) anim.t = anim.target;
+          anim.apply(anim.t);
+        }
       }
     }
 
     // Metro Precinct yard gate: panels slide open along the fence, barrier arm rises;
     // the front-plaza flag sways gently in the coastal breeze.
-    if (precinctGateAnim.panelW && precinctGateAnim.panelE) {
-      if (Math.abs(precinctGateAnim.t - precinctGateAnim.target) > 0.0005) {
-        precinctGateAnim.t += (precinctGateAnim.target - precinctGateAnim.t) * 0.09;
-        if (Math.abs(precinctGateAnim.t - precinctGateAnim.target) <= 0.0005) {
-          precinctGateAnim.t = precinctGateAnim.target;
-        }
-      }
-      const gt = precinctGateAnim.t;
-      precinctGateAnim.panelW.position.x = -267.0 - 6.0 * gt;
-      precinctGateAnim.panelE.position.x = -261.0 + 6.0 * gt;
-      if (precinctGateAnim.barrier) precinctGateAnim.barrier.rotation.z = -1.25 * gt;
-    }
-    if (precinctGateAnim.flag) {
-      precinctGateAnim.flag.rotation.y = Math.sin(elapsed * 0.7) * 0.09;
-      precinctGateAnim.flag.rotation.z = Math.sin(elapsed * 1.7) * 0.02;
-    }
-
-    // STS crane load/discharge cycles (16 s): pick from the berthed ship,
-    // trolley landside, set down on the yard, return empty. Parked when no
-    // ship is berthed. RTGs creep slowly along their blocks.
-    for (const ca of craneAnims) {
-      // Keyframes are in crane-local units (crane scaled 1.15/1.5/1.3):
-      // tz 10 = over the ship's near-side rows, tz -3.1 = landside setdown.
-      let tz = -3.1;
-      let sy = 15.4;
-      let cont = false;
-      if (containershipBerthed) {
-        const cyc = ((elapsed * 0.0625 + ca.phase) % 1 + 1) % 1;
-        const keys: Array<[number, number, number, boolean]> = [
-          [0.0, 10.0, 13.3, false],
-          [0.16, 10.0, 15.4, true],
-          [0.42, -3.1, 15.4, true],
-          [0.56, -3.1, 3.9, true],
-          [0.66, -3.1, 15.4, false],
-          [0.88, 10.0, 15.4, false],
-          [1.0, 10.0, 13.3, false],
-        ];
-        tz = keys[0][1];
-        sy = keys[0][2];
-        cont = keys[0][3];
-        for (let ki = 0; ki < keys.length - 1; ki++) {
-          const [t0, z0, y0, c0] = keys[ki];
-          const [t1, z1, y1] = keys[ki + 1];
-          if (cyc >= t0 && cyc <= t1) {
-            const f = t1 > t0 ? (cyc - t0) / (t1 - t0) : 0;
-            const e = f * f * (3 - 2 * f);
-            tz = z0 + (z1 - z0) * e;
-            sy = y0 + (y1 - y0) * e;
-            cont = c0;
-            break;
+    if (precinctGroup.visible) {
+      if (precinctGateAnim.panelW && precinctGateAnim.panelE) {
+        if (Math.abs(precinctGateAnim.t - precinctGateAnim.target) > 0.0005) {
+          precinctGateAnim.t += (precinctGateAnim.target - precinctGateAnim.t) * 0.09;
+          if (Math.abs(precinctGateAnim.t - precinctGateAnim.target) <= 0.0005) {
+            precinctGateAnim.t = precinctGateAnim.target;
           }
         }
+        const gt = precinctGateAnim.t;
+        precinctGateAnim.panelW.position.x = -267.0 - 6.0 * gt;
+        precinctGateAnim.panelE.position.x = -261.0 + 6.0 * gt;
+        if (precinctGateAnim.barrier) precinctGateAnim.barrier.rotation.z = -1.25 * gt;
       }
-      ca.hoist.position.z = tz;
-      ca.spreader.position.y = sy;
-      const cableLen = Math.max(0.5, 21.0 - sy);
-      ca.cables[0].scale.y = cableLen;
-      ca.cables[1].scale.y = cableLen;
-      ca.container.visible = cont;
-    }
-    for (const rtg of rtgAnims) {
-      rtg.group.position.x = rtg.baseX + Math.sin(elapsed * 0.008 + rtg.phase) * rtg.travel;
+      if (precinctGateAnim.flag) {
+        precinctGateAnim.flag.rotation.y = Math.sin(elapsed * 0.7) * 0.09;
+        precinctGateAnim.flag.rotation.z = Math.sin(elapsed * 1.7) * 0.02;
+      }
     }
 
-    // Dynamic building distance & LOD culling (~80% fewer draw calls & shadow checks across the 9x9 metropolis!)
+    // STS crane load/discharge cycles (16 s) — only tick when Port Sol is visible
+    if (showPort) {
+      for (const ca of craneAnims) {
+        let tz = -3.1;
+        let sy = 15.4;
+        let cont = false;
+        if (containershipBerthed) {
+          const cyc = ((elapsed * 0.0625 + ca.phase) % 1 + 1) % 1;
+          tz = CRANE_KEYS[0][1];
+          sy = CRANE_KEYS[0][2];
+          cont = CRANE_KEYS[0][3];
+          for (let ki = 0; ki < CRANE_KEYS.length - 1; ki++) {
+            const [t0, z0, y0, c0] = CRANE_KEYS[ki];
+            const [t1, z1, y1] = CRANE_KEYS[ki + 1];
+            if (cyc >= t0 && cyc <= t1) {
+              const f = t1 > t0 ? (cyc - t0) / (t1 - t0) : 0;
+              const e = f * f * (3 - 2 * f);
+              tz = z0 + (z1 - z0) * e;
+              sy = y0 + (y1 - y0) * e;
+              cont = c0;
+              break;
+            }
+          }
+        }
+        ca.hoist.position.z = tz;
+        ca.spreader.position.y = sy;
+        const cableLen = Math.max(0.5, 21.0 - sy);
+        ca.cables[0].scale.y = cableLen;
+        ca.cables[1].scale.y = cableLen;
+        ca.container.visible = cont;
+      }
+      for (const rtg of rtgAnims) {
+        rtg.group.position.x = rtg.baseX + Math.sin(elapsed * 0.008 + rtg.phase) * rtg.travel;
+      }
+    }
+
+    // Dynamic building distance & LOD culling (~90% fewer draw calls & shadow checks across the 9x9 metropolis!)
     const DETAIL_DIST_SQ = gfxDetailDistSq;
     const SHADOW_DIST_SQ = gfxShadowDistSq;
+    let anyInstLodChanged = buildingInstDirty;
     for (let i = 0; i < buildingLods.length; i++) {
       const bl = buildingLods[i];
       if (bl.isShowcase) continue;
@@ -5920,6 +6002,17 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       const dz = bl.z - focusZ;
       const dSq = dx * dx + dz * dz;
       const visible = dSq < bl.maxDistSq * gfxBuildingScaleSq;
+      if (bl.isInstancedKit) {
+        const showDetail = visible && dSq < DETAIL_DIST_SQ;
+        const castSh = visible && gfxShadowsEnabled && dSq < SHADOW_DIST_SQ;
+        if (visible !== bl.visible || showDetail !== bl.detailVisible || castSh !== bl.shadowVisible) {
+          bl.visible = visible;
+          bl.detailVisible = showDetail;
+          bl.shadowVisible = castSh;
+          anyInstLodChanged = true;
+        }
+        continue;
+      }
       bl.group.visible = visible;
       if (visible) {
         const showDetail = dSq < DETAIL_DIST_SQ;
@@ -5938,6 +6031,38 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           for (let s = 0; s < bl.shadowMeshes.length; s++) {
             bl.shadowMeshes[s].castShadow = castSh;
           }
+        }
+      }
+    }
+    // Repack instanced building kit batches ONLY when at least one building crosses a culling/LOD boundary!
+    if (anyInstLodChanged && buildingInstBatches.length > 0) {
+      buildingInstDirty = false;
+      for (let bi = 0; bi < buildingInstBatches.length; bi++) {
+        const batch = buildingInstBatches[bi];
+        const entries = batch.entries;
+        const inst = batch.inst;
+        let activeCount = 0;
+        let anyShadow = false;
+        for (let ei = 0; ei < entries.length; ei++) {
+          const e = entries[ei];
+          const bl = buildingLods[e.lodIdx];
+          if (!bl.visible) continue;
+          if (batch.isCloseDetail && !bl.detailVisible) continue;
+          inst.setMatrixAt(activeCount, e.matrix);
+          if (batch.hasColors && e.color) {
+            inst.setColorAt(activeCount, e.color);
+          }
+          if (batch.isPrimaryShell && bl.shadowVisible) {
+            anyShadow = true;
+          }
+          activeCount++;
+        }
+        inst.count = activeCount;
+        inst.visible = activeCount > 0;
+        inst.castShadow = batch.isPrimaryShell && gfxShadowsEnabled && anyShadow;
+        if (activeCount > 0) {
+          inst.instanceMatrix.needsUpdate = true;
+          if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
         }
       }
     }
@@ -6119,9 +6244,6 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     const SUBURB_WALLS = [0xe4dac6, 0xd8cbb6, 0xd4dcd2, 0xe6d3bc, 0xdad4c8];
     const AWNING_PALETTE = [0x264b42, 0x8a3f2f, 0x263f5a, 0x6c4c34, 0x34524a];
 
-    // Shared PBR material cache so all 160+ modular buildings reuse a compact pool of GPU shaders & Poly Haven maps!
-    const matPool = new Map<string, THREE.Material>();
-
     const makeTexturedStd = (
       texKey: keyof InteriorTextureMap,
       colorHex: number,
@@ -6211,12 +6333,22 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     const kitRoofMembraneMat = sharedBuildingMats.roofMembraneMat.clone();
     kitRoofMembraneMat.vertexColors = true;
 
-    const resolveSemanticMaterial = (
+    // Shared base PBR materials for InstancedMesh building kit batching:
+    // Tintable semantic materials use a white (0xffffff) base and per-building `instanceColor`,
+    // collapsing ~231 cloned buildings (~2,800 meshes / ~650-1,200 draws) into ~65-130 instanced draws!
+    const instPlasterWallMat = makeTexturedStd('plaster', 0xffffff, 0.82, 0.02, 0.42, true, false);
+    const instWeatheredStuccoMat = makeTexturedStd('concrete', 0xffffff, 0.88, 0.02, 0.52, true, false);
+    const instAccentTrimMat = makeTexturedStd('plaster', 0xffffff, 0.72, 0.04, 0.4, true, false);
+    const instAwningFabricMat = makeTexturedStd('plaster', 0xffffff, 0.84, 0.02, 0.45, true, false);
+    const instConcreteDarkMat = makeTexturedStd('concrete', 0xffffff, 0.44, 0.16, 0.42, false, false);
+    const instBrickWallMat = makeTexturedStd('brick', 0xffffff, 0.88, 0.03, 0.75);
+
+    const resolveInstancedSemantic = (
       semName: string,
       spec: BuildingSpec,
       tier: 'luxury' | 'urban' | 'suburb' | 'slum',
       seed: number,
-    ): THREE.Material => {
+    ): { mat: THREE.Material; matKey: string; color?: THREE.Color } => {
       const effectiveWallColor =
         tier === 'slum'
           ? SLUM_WALLS[seed % SLUM_WALLS.length]
@@ -6229,103 +6361,82 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       switch (semName) {
         case 'PBR_Plaster_Wall': {
           const sunLift = tier === 'luxury' ? 0.34 : tier === 'slum' ? 0.08 : 0.24;
-          const k = `plaster_${effectiveWallColor}_${sunLift}`;
-          let m = matPool.get(k);
-          if (!m) {
-            const c = new THREE.Color(effectiveWallColor).lerp(new THREE.Color(0xfcf7ee), sunLift);
-            m = makeTexturedStd('plaster', c.getHex(), 0.82, 0.02, 0.42, true, false);
-            matPool.set(k, m);
-          }
-          return m;
+          return {
+            mat: instPlasterWallMat,
+            matKey: 'PBR_Plaster_Wall',
+            color: new THREE.Color(effectiveWallColor).lerp(new THREE.Color(0xfcf7ee), sunLift),
+          };
         }
-        case 'PBR_Weathered_Stucco': {
-          const k = `weathered_${effectiveWallColor}`;
-          let m = matPool.get(k);
-          if (!m) {
-            const c = new THREE.Color(effectiveWallColor).lerp(new THREE.Color(0xf0e7d8), 0.18);
-            m = makeTexturedStd('concrete', c.getHex(), 0.88, 0.02, 0.52, true, false);
-            matPool.set(k, m);
-          }
-          return m;
-        }
+        case 'PBR_Weathered_Stucco':
+          return {
+            mat: instWeatheredStuccoMat,
+            matKey: 'PBR_Weathered_Stucco',
+            color: new THREE.Color(effectiveWallColor).lerp(new THREE.Color(0xf0e7d8), 0.18),
+          };
         case 'PBR_Plaster_Trim':
-          return plasterTrimMat;
-        case 'PBR_Accent_Trim': {
-          const k = `accent_${effectiveAccent}`;
-          let m = matPool.get(k);
-          if (!m) {
-            const c = new THREE.Color(effectiveAccent).lerp(new THREE.Color(0xf6efe4), 0.15);
-            m = makeTexturedStd('plaster', c.getHex(), 0.72, 0.04, 0.4, true, false);
-            matPool.set(k, m);
-          }
-          return m;
-        }
-        case 'PBR_Awning_Fabric': {
-          const col = AWNING_PALETTE[seed % AWNING_PALETTE.length];
-          const k = `awning_${col}`;
-          let m = matPool.get(k);
-          if (!m) {
-            m = makeTexturedStd('plaster', col, 0.84, 0.02, 0.45, true, false);
-            matPool.set(k, m);
-          }
-          return m;
-        }
+          return { mat: plasterTrimMat, matKey: 'PBR_Plaster_Trim' };
+        case 'PBR_Accent_Trim':
+          return {
+            mat: instAccentTrimMat,
+            matKey: 'PBR_Accent_Trim',
+            color: new THREE.Color(effectiveAccent).lerp(new THREE.Color(0xf6efe4), 0.15),
+          };
+        case 'PBR_Awning_Fabric':
+          return {
+            mat: instAwningFabricMat,
+            matKey: 'PBR_Awning_Fabric',
+            color: new THREE.Color(AWNING_PALETTE[seed % AWNING_PALETTE.length]),
+          };
         case 'PBR_Concrete_Base':
-          return concreteBaseMat;
-        case 'PBR_Concrete_Dark': {
-          const k = `darkconc_${effectiveWallColor}`;
-          let m = matPool.get(k);
-          if (!m) {
-            const c = new THREE.Color(effectiveWallColor).lerp(new THREE.Color(0x8fa1b5), 0.56);
-            m = makeTexturedStd('concrete', c.getHex(), 0.44, 0.16, 0.42, false, false);
-            matPool.set(k, m);
-          }
-          return m;
-        }
-        case 'PBR_Brick_Wall': {
-          const k = `brick_${spec.wallColor}`;
-          let m = matPool.get(k);
-          if (!m) {
-            const c = new THREE.Color(spec.wallColor).lerp(new THREE.Color(0xfaf0ea), 0.68);
-            m = makeTexturedStd('brick', c.getHex(), 0.88, 0.03, 0.75);
-            matPool.set(k, m);
-          }
-          return m;
-        }
+          return { mat: concreteBaseMat, matKey: 'PBR_Concrete_Base' };
+        case 'PBR_Concrete_Dark':
+          return {
+            mat: instConcreteDarkMat,
+            matKey: 'PBR_Concrete_Dark',
+            color: new THREE.Color(effectiveWallColor).lerp(new THREE.Color(0x8fa1b5), 0.56),
+          };
+        case 'PBR_Brick_Wall':
+          return {
+            mat: instBrickWallMat,
+            matKey: 'PBR_Brick_Wall',
+            color: new THREE.Color(spec.wallColor).lerp(new THREE.Color(0xfaf0ea), 0.68),
+          };
         case 'PBR_Terracotta_Roof':
-          return kitTerracottaMat;
+          return { mat: kitTerracottaMat, matKey: 'PBR_Terracotta_Roof' };
         case 'PBR_Shingle_Roof':
-          return shingleRoofMat;
+          return { mat: shingleRoofMat, matKey: 'PBR_Shingle_Roof' };
         case 'PBR_Corrugated_Metal':
-          return corrugatedMetalMat;
+          return { mat: corrugatedMetalMat, matKey: 'PBR_Corrugated_Metal' };
         case 'PBR_Rust_Metal':
-          return rustMetalMat;
+          return { mat: rustMetalMat, matKey: 'PBR_Rust_Metal' };
         case 'PBR_Marble_Trim':
-          return marbleTrimMat;
+          return { mat: marbleTrimMat, matKey: 'PBR_Marble_Trim' };
         case 'PBR_Wood_Cedar':
-          return cedarWoodMat;
+          return { mat: cedarWoodMat, matKey: 'PBR_Wood_Cedar' };
         case 'Roof_Membrane':
-          return kitRoofMembraneMat;
+          return { mat: kitRoofMembraneMat, matKey: 'Roof_Membrane' };
         case 'Metal_Dark':
-          return kitDarkMetalMat;
+          return { mat: kitDarkMetalMat, matKey: 'Metal_Dark' };
         case 'Metal_Hvac':
-          return kitHvacMat;
+          return { mat: kitHvacMat, matKey: 'Metal_Hvac' };
         case 'Glass_Window_Dark':
-          return darkGlassMat;
+          return { mat: darkGlassMat, matKey: 'Glass_Window_Dark' };
         case 'Glass_Window_Lit':
-          return litWarmGlassMat;
+          return { mat: litWarmGlassMat, matKey: 'Glass_Window_Lit' };
         case 'Glass_Window_CoolLit':
-          return litCoolGlassMat;
+          return { mat: litCoolGlassMat, matKey: 'Glass_Window_CoolLit' };
         case 'Glass_Storefront':
-          return storefrontGlassMat;
+          return { mat: storefrontGlassMat, matKey: 'Glass_Storefront' };
         case 'Glass_Window_Barred':
-          return barredGlassMat;
+          return { mat: barredGlassMat, matKey: 'Glass_Window_Barred' };
         case 'Glass_Balcony':
-          return sharedBuildingMats.balconyGlassMat;
+          return { mat: sharedBuildingMats.balconyGlassMat, matKey: 'Glass_Balcony' };
         case 'Pool_Water':
-          return sharedBuildingMats.villaPoolMat;
+          return { mat: sharedBuildingMats.villaPoolMat, matKey: 'Pool_Water' };
         case 'Neon_Accent': {
-          if (spec.neonColor === undefined || tier === 'slum' || tier === 'suburb') return kitDarkMetalMat;
+          if (spec.neonColor === undefined || tier === 'slum' || tier === 'suburb') {
+            return { mat: kitDarkMetalMat, matKey: 'Metal_Dark' };
+          }
           let nm = sharedBuildingMats.neonCache.get(spec.neonColor);
           if (!nm) {
             nm = new THREE.MeshStandardMaterial({
@@ -6337,15 +6448,76 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
             sharedBuildingMats.neonCache.set(spec.neonColor, nm);
             neonMaterials.push(nm);
           }
-          return nm;
+          return { mat: nm, matKey: `Neon_${spec.neonColor}` };
         }
         default:
-          return plasterTrimMat;
+          return { mat: plasterTrimMat, matKey: 'PBR_Plaster_Trim' };
       }
     };
 
     const buildingKitRoot = new THREE.Group();
     root.add(buildingKitRoot);
+
+    // Pre-extract baked child geometries & semantic tags once per loaded building kit GLB
+    interface ExtractedKitPart {
+      geo: THREE.BufferGeometry;
+      semName: string;
+      isPrimaryShell: boolean;
+      isCloseDetail: boolean;
+    }
+    const extractedKits = new Map<
+      BuildingKitKind,
+      { nativeW: number; nativeH: number; nativeD: number; parts: ExtractedKitPart[] }
+    >();
+    for (const [kind, src] of kitMap) {
+      src.updateMatrixWorld(true);
+      const metaNode = src.children[0];
+      const nativeW = Number(metaNode?.userData?.nativeWidth) || 18;
+      const nativeH = Number(metaNode?.userData?.nativeHeight) || 18;
+      const nativeD = Number(metaNode?.userData?.nativeDepth) || 18;
+      const parts: ExtractedKitPart[] = [];
+      src.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        const rawMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+        const semName = (rawMat && 'name' in rawMat ? rawMat.name : '') || obj.name;
+        const geo = obj.geometry.clone();
+        geo.applyMatrix4(obj.matrixWorld);
+        const isPrimaryShell =
+          semName === 'PBR_Plaster_Wall' ||
+          semName === 'PBR_Weathered_Stucco' ||
+          semName === 'PBR_Concrete_Dark' ||
+          semName === 'PBR_Concrete_Base' ||
+          semName === 'PBR_Brick_Wall' ||
+          semName === 'PBR_Plaster_Trim' ||
+          semName === 'PBR_Terracotta_Roof' ||
+          semName === 'PBR_Shingle_Roof';
+        const isCloseDetail =
+          semName === 'Metal_Dark' ||
+          semName === 'Metal_Hvac' ||
+          semName === 'PBR_Rust_Metal' ||
+          semName === 'PBR_Awning_Fabric' ||
+          semName === 'PBR_Wood_Cedar' ||
+          semName === 'Glass_Balcony' ||
+          semName === 'Pool_Water' ||
+          semName === 'Neon_Accent';
+        parts.push({ geo, semName, isPrimaryShell, isCloseDetail });
+      });
+      extractedKits.set(kind, { nativeW, nativeH, nativeD, parts });
+    }
+
+    // Group building instances into InstancedMesh buckets keyed by (kind, partIndex, matKey)
+    const batchBuckets = new Map<
+      string,
+      {
+        geo: THREE.BufferGeometry;
+        mat: THREE.Material;
+        isPrimaryShell: boolean;
+        isCloseDetail: boolean;
+        hasColors: boolean;
+        entries: BuildingInstEntry[];
+      }
+    >();
+    const kitDummy = new THREE.Object3D();
 
     for (let i = 0; i < buildingLods.length; i++) {
       const bl = buildingLods[i];
@@ -6386,72 +6558,84 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
 
       if (!variants || variants.length === 0) continue;
       const kind = variants[seed % variants.length];
-      const src = kitMap.get(kind);
-      if (!src) continue;
+      const kit = extractedKits.get(kind);
+      if (!kit) continue;
 
-      const metaNode = src.children[0];
-      const nativeW = Number(metaNode?.userData?.nativeWidth) || 18;
-      const nativeH = Number(metaNode?.userData?.nativeHeight) || 18;
-      const nativeD = Number(metaNode?.userData?.nativeDepth) || 18;
-
-      const inst = src.clone(true);
-      inst.position.set(b.x, b.baseY, b.z);
-      // Cap suburban & slum vertical scale so houses/tenements keep authentic realistic story heights!
       const targetH =
         tier === 'suburb'
           ? Math.min(b.height, 10.2 + (seed % 3) * 0.6)
           : tier === 'slum'
             ? Math.min(b.height, 11.8 + (seed % 3) * 0.8)
             : b.height;
-      inst.scale.set(b.width / nativeW, targetH / nativeH, b.depth / nativeD);
-      // Rotate square-footprint buildings in 90-degree increments for extra skyline variety (exact collider preservation!)
+      let rotY = 0;
       if (Math.abs(b.width - b.depth) < 1.2) {
-        inst.rotation.y = ((seed >> 2) % 4) * (Math.PI * 0.5);
+        rotY = ((seed >> 2) % 4) * (Math.PI * 0.5);
       } else if ((seed & 4) !== 0) {
-        inst.rotation.y = Math.PI;
+        rotY = Math.PI;
+      }
+      kitDummy.position.set(b.x, b.baseY, b.z);
+      kitDummy.rotation.set(0, rotY, 0);
+      kitDummy.scale.set(b.width / kit.nativeW, targetH / kit.nativeH, b.depth / kit.nativeD);
+      kitDummy.updateMatrix();
+      const bMat = kitDummy.matrix.clone();
+
+      for (let pi = 0; pi < kit.parts.length; pi++) {
+        const part = kit.parts[pi];
+        const resolved = resolveInstancedSemantic(part.semName, b, tier, seed);
+        const bucketKey = `${kind}|${pi}|${resolved.matKey}`;
+        let bucket = batchBuckets.get(bucketKey);
+        if (!bucket) {
+          bucket = {
+            geo: part.geo,
+            mat: resolved.mat,
+            isPrimaryShell: part.isPrimaryShell,
+            isCloseDetail: part.isCloseDetail,
+            hasColors: Boolean(resolved.color),
+            entries: [],
+          };
+          batchBuckets.set(bucketKey, bucket);
+        }
+        bucket.entries.push({ lodIdx: i, matrix: bMat, color: resolved.color });
       }
 
-      const kitShadows: THREE.Mesh[] = [];
-      const kitDetails: THREE.Mesh[] = [];
-      inst.traverse((obj) => {
-        if (!(obj instanceof THREE.Mesh)) return;
-        const rawMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
-        const semName = (rawMat && 'name' in rawMat ? rawMat.name : '') || obj.name;
-        obj.material = resolveSemanticMaterial(semName, b, tier, seed);
-        const isPrimaryShell =
-          semName === 'PBR_Plaster_Wall' ||
-          semName === 'PBR_Weathered_Stucco' ||
-          semName === 'PBR_Concrete_Dark' ||
-          semName === 'PBR_Concrete_Base' ||
-          semName === 'PBR_Brick_Wall' ||
-          semName === 'PBR_Plaster_Trim' ||
-          semName === 'PBR_Terracotta_Roof' ||
-          semName === 'PBR_Shingle_Roof';
-        const isCloseDetail =
-          semName === 'Metal_Dark' ||
-          semName === 'Metal_Hvac' ||
-          semName === 'PBR_Rust_Metal' ||
-          semName === 'PBR_Awning_Fabric' ||
-          semName === 'PBR_Wood_Cedar' ||
-          semName === 'Glass_Balcony' ||
-          semName === 'Pool_Water' ||
-          semName === 'Neon_Accent';
-        obj.castShadow = isPrimaryShell;
-        obj.receiveShadow = true;
-        if (isPrimaryShell) kitShadows.push(obj);
-        if (isCloseDetail) kitDetails.push(obj);
-      });
-
-      // Dispose procedural fallback geometry & wire the 3D GLB kit instance directly into distance/shadow/detail LOD tracking!
+      // Dispose procedural fallback geometry & mark this building as driven by instanced kit batches!
       disposeSubtree(bl.group);
-      buildingKitRoot.add(inst);
-      bl.group = inst;
+      bl.isInstancedKit = true;
+      bl.visible = undefined;
       bl.detailGroup = new THREE.Group();
-      bl.detailMeshes = kitDetails.length > 0 ? kitDetails : undefined;
-      bl.detailVisible = true;
-      bl.shadowMeshes = kitShadows;
-      bl.shadowVisible = true;
+      bl.detailMeshes = undefined;
+      bl.detailVisible = false;
+      bl.shadowMeshes = [];
+      bl.shadowVisible = false;
     }
+
+    // Materialize one InstancedMesh per (kit, part, semanticMat) bucket
+    for (const bucket of batchBuckets.values()) {
+      const count = bucket.entries.length;
+      if (count === 0) continue;
+      const inst = new THREE.InstancedMesh(bucket.geo, bucket.mat, count);
+      inst.receiveShadow = true;
+      inst.castShadow = bucket.isPrimaryShell && gfxShadowsEnabled;
+      inst.frustumCulled = false;
+      for (let idx = 0; idx < count; idx++) {
+        const e = bucket.entries[idx];
+        inst.setMatrixAt(idx, e.matrix);
+        if (bucket.hasColors && e.color) {
+          inst.setColorAt(idx, e.color);
+        }
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      buildingKitRoot.add(inst);
+      buildingInstBatches.push({
+        inst,
+        entries: bucket.entries,
+        isCloseDetail: bucket.isCloseDetail,
+        isPrimaryShell: bucket.isPrimaryShell,
+        hasColors: bucket.hasColors,
+      });
+    }
+    buildingInstDirty = true;
     // Dispose any procedural fallback wall materials & canvas textures now superseded by GLB kits!
     for (const [k, mat] of facadeCache.entries()) {
       if (k.startsWith('pavilion-')) continue;
@@ -7377,7 +7561,10 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       clone.rotation.y = car.yaw;
       clone.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
-          obj.castShadow = true;
+          const isDetail = /brake|caliper|led|light|lamp|lens|emblem|badge|logo|mirror|interior|seat|dash|grille|chrome|trim|exhaust|rim|alloy/i.test(
+            `${obj.name} ${!Array.isArray(obj.material) ? obj.material?.name ?? '' : ''}`,
+          );
+          obj.castShadow = !isDetail;
           obj.receiveShadow = true;
         }
       });

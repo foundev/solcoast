@@ -169,7 +169,7 @@ function renderCarouselDisplay(disp: DynamicCarouselDisplay, gate: GateRuntimeSt
 }
 
 interface LiveBeltCleat {
-  mesh: THREE.Mesh;
+  index: number;
   carouselIdx: 0 | 1;
   offsetS: number;
   isFeeder?: boolean;
@@ -241,25 +241,29 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
   const beaconGeo = new THREE.SphereGeometry(0.085, 10, 8);
   const screenGeo = new THREE.PlaneGeometry(2.52, 0.48);
 
+  const cleatCount = 26;
+  const feedCleatCount = 7;
+  const totalCleats = CAROUSEL_SPECS.length * (cleatCount + feedCleatCount);
+  const cleatInst = new THREE.InstancedMesh(cleatGeo, cleatMat, totalCleats);
+  cleatInst.frustumCulled = false;
+  group.add(cleatInst);
+  const cleatDummy = new THREE.Object3D();
+  const lastBeltDist = [-1, -1];
+  let cleatIdx = 0;
+
   for (let ci = 0; ci < CAROUSEL_SPECS.length; ci++) {
     const spec = CAROUSEL_SPECS[ci];
-    const cleatCount = 26;
     for (let k = 0; k < cleatCount; k++) {
-      const m = new THREE.Mesh(cleatGeo, cleatMat);
-      group.add(m);
       cleats.push({
-        mesh: m,
+        index: cleatIdx++,
         carouselIdx: spec.carouselIdx,
         offsetS: (k / cleatCount) * OVAL_PERIMETER,
       });
     }
     // Moving cleats strictly along the straight feeder section (zero overlap with west semicircle!)
-    const feedCleatCount = 7;
     for (let k = 0; k < feedCleatCount; k++) {
-      const m = new THREE.Mesh(cleatGeo, cleatMat);
-      group.add(m);
       cleats.push({
-        mesh: m,
+        index: cleatIdx++,
         carouselIdx: spec.carouselIdx,
         offsetS: (k / feedCleatCount) * FEEDER_CLEAT_SPAN,
         isFeeder: true,
@@ -402,22 +406,34 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
       }
     }
 
-    // 2. Position Moving Conveyor Cleats using exact analytical `beltDistanceM`
-    //    -> Completely FROZEN when carousel is in STANDBY, smoothly accelerating on startup!
-    for (let i = 0; i < cleats.length; i++) {
-      const c = cleats[i];
-      const spec = CAROUSEL_SPECS[c.carouselIdx];
-      const gate = sim.carousels[c.carouselIdx];
-      if (c.isFeeder) {
-        const fs = ((c.offsetS + gate.beltDistanceM) % FEEDER_CLEAT_SPAN + FEEDER_CLEAT_SPAN) % FEEDER_CLEAT_SPAN;
-        c.mesh.position.set(spec.cx + TRACK_RADIUS, 0.556, spec.cz - FEEDER_CLEAT_START + fs);
-        c.mesh.rotation.y = 0;
-      } else {
-        const s = c.offsetS + gate.beltDistanceM;
-        const pt = sampleOvalBelt(spec.cx, spec.cz, s);
-        c.mesh.position.set(pt.x, 0.556, pt.z);
-        c.mesh.rotation.y = pt.yaw;
+    // 2. Position Moving Conveyor Cleats using 1 InstancedMesh (66 draws -> 1 draw!)
+    //    Skip matrix rebuild entirely for any carousel whose beltDistanceM hasn't changed (STANDBY)!
+    let cleatsDirty = false;
+    for (let ci = 0; ci < CAROUSEL_SPECS.length; ci++) {
+      const gate = sim.carousels[ci];
+      if (Math.abs(gate.beltDistanceM - lastBeltDist[ci]) <= 1e-5) continue;
+      lastBeltDist[ci] = gate.beltDistanceM;
+      cleatsDirty = true;
+      const spec = CAROUSEL_SPECS[ci];
+      for (let i = 0; i < cleats.length; i++) {
+        const c = cleats[i];
+        if (c.carouselIdx !== ci) continue;
+        if (c.isFeeder) {
+          const fs = ((c.offsetS + gate.beltDistanceM) % FEEDER_CLEAT_SPAN + FEEDER_CLEAT_SPAN) % FEEDER_CLEAT_SPAN;
+          cleatDummy.position.set(spec.cx + TRACK_RADIUS, 0.556, spec.cz - FEEDER_CLEAT_START + fs);
+          cleatDummy.rotation.set(0, 0, 0);
+        } else {
+          const s = c.offsetS + gate.beltDistanceM;
+          const pt = sampleOvalBelt(spec.cx, spec.cz, s);
+          cleatDummy.position.set(pt.x, 0.556, pt.z);
+          cleatDummy.rotation.set(0, pt.yaw, 0);
+        }
+        cleatDummy.updateMatrix();
+        cleatInst.setMatrixAt(c.index, cleatDummy.matrix);
       }
+    }
+    if (cleatsDirty) {
+      cleatInst.instanceMatrix.needsUpdate = true;
     }
 
     // 3. Position each of the 8 tracked Flight Bags & their matching Arriving Travelers!
@@ -426,9 +442,11 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
       const spec = CAROUSEL_SPECS[slot.carouselIdx];
       const gate = sim.carousels[slot.carouselIdx];
       const bagState = gate.bags[slot.bagIdx];
-      const trav = travelerSlots.find(
-        (t) => t.carouselIdx === slot.carouselIdx && t.bagIdx === slot.bagIdx,
-      );
+      const directTrav = travelerSlots[i];
+      const trav =
+        directTrav && directTrav.carouselIdx === slot.carouselIdx && directTrav.bagIdx === slot.bagIdx
+          ? directTrav
+          : travelerSlots.find((t) => t.carouselIdx === slot.carouselIdx && t.bagIdx === slot.bagIdx);
 
       // Compute exact waiting spot along the carousel rail matching `bagState.pickupS`!
       const pickupPt = sampleOvalBelt(spec.cx, spec.cz, bagState.pickupS);

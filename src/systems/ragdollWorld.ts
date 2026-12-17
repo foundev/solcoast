@@ -364,12 +364,16 @@ export class RagdollPhysicsWorld {
       rig.body.setNextKinematicRotation({ x: _qTmp.x, y: _qTmp.y, z: _qTmp.z, w: _qTmp.w });
     };
 
-    for (const v of vehicles) {
-      syncCar(`v:${v.id}`, v.x, v.y, v.z, v.yaw);
-    }
-
-    // Only keep kinematic colliders active for nearby AI traffic cars & police cruisers (within 95m)
+    // Only keep kinematic colliders active for nearby fleet vehicles, traffic cars & police cruisers (within 95m)
     const activeDynamicKeys = new Set<string>();
+    for (const v of vehicles) {
+      const dSq = (v.x - focusX) * (v.x - focusX) + (v.z - focusZ) * (v.z - focusZ);
+      if (dSq <= 95 * 95) {
+        const key = `v:${v.id}`;
+        activeDynamicKeys.add(key);
+        syncCar(key, v.x, v.y, v.z, v.yaw);
+      }
+    }
     for (const tc of trafficCars) {
       const dSq = (tc.x - focusX) * (tc.x - focusX) + (tc.z - focusZ) * (tc.z - focusZ);
       if (dSq <= 95 * 95) {
@@ -389,7 +393,7 @@ export class RagdollPhysicsWorld {
       }
     }
     for (const [key, rig] of this.carRigs) {
-      if ((key.startsWith('t:') || key.startsWith('p:')) && !activeDynamicKeys.has(key)) {
+      if (!activeDynamicKeys.has(key)) {
         this.world.removeRigidBody(rig.body);
         this.carRigs.delete(key);
       }

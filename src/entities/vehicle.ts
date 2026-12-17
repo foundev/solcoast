@@ -992,16 +992,25 @@ export function stepVehiclePhysics(
  * physically shunts, spins, and jolts both vehicles with true mass & lever-arm physics!).
  */
 export function resolveVehiclePairCollisions(vehicles: VehicleState[]): void {
-  for (let i = 0; i < vehicles.length; i++) {
-    for (let j = i + 1; j < vehicles.length; j++) {
-      const a = vehicles[i];
+  const n = vehicles.length;
+  for (let i = 0; i < n; i++) {
+    const a = vehicles[i];
+    const aMoving = Math.abs(a.vx) > 0.02 || Math.abs(a.vz) > 0.02 || Math.abs(a.yawRate) > 0.02;
+    for (let j = i + 1; j < n; j++) {
       const b = vehicles[j];
+      if (!aMoving && Math.abs(b.vx) <= 0.02 && Math.abs(b.vz) <= 0.02 && Math.abs(b.yawRate) <= 0.02) {
+        // Two stationary parked vehicles — quick AABB pre-check only if someone spawned/teleported overlapping
+        if (Math.abs(a.x - b.x) > 6.5 || Math.abs(a.z - b.z) > 6.5) continue;
+      } else if (Math.abs(a.x - b.x) > 8.0 || Math.abs(a.z - b.z) > 8.0) {
+        continue;
+      }
       const contact = resolveCarVsCarSAT(a, b);
       if (!contact.hit) continue;
 
       if (contact.closingSpeed > 0.25) {
         const impact = contact.closingSpeed;
-        for (const car of [a, b]) {
+        for (let ci = 0; ci < 2; ci++) {
+          const car = ci === 0 ? a : b;
           if (impact > car.lastCollisionImpact) {
             car.lastCollisionImpact = impact;
             car.lastImpactX = contact.contactX;
@@ -1011,7 +1020,7 @@ export function resolveVehiclePairCollisions(vehicles: VehicleState[]): void {
           }
           car.suspVel -= clamp(impact * 0.08, 0, 1.5);
           car.pitchVel -= clamp(impact * 0.045, 0, 0.9);
-          car.rollVel += clamp((car === a ? 1 : -1) * impact * 0.05, -0.9, 0.9);
+          car.rollVel += clamp((ci === 0 ? 1 : -1) * impact * 0.05, -0.9, 0.9);
           const cf = forwardFromYaw(car.yaw);
           car.speed = car.vx * cf.x + car.vz * cf.z;
         }
@@ -1864,14 +1873,23 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
 
     carRoot.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
-      obj.castShadow = lastCastShadow;
-      obj.receiveShadow = true;
-      shadowCasterMeshes.push(obj);
-
       const name = obj.name.toLowerCase();
       const matName = Array.isArray(obj.material)
         ? ''
         : (obj.material?.name ?? '').toLowerCase();
+      // Only cast shadows from primary exterior silhouette meshes (body/cabin/roof/tires/frame);
+      // skipping tiny trim/caliper/interior/light/emblem submeshes cuts vehicle shadow draw calls ~60-75%
+      // with zero visible change to the car's ground shadow.
+      const isTinyDetail =
+        /brake|caliper|led|light|lamp|lens|emblem|badge|logo|mirror|interior|seat|dash|steer|console|grille|chrome|trim|exhaust|spoke|bolt|handle|wiper|plate|rim|alloy/i.test(
+          `${name} ${matName}`,
+        );
+      const shouldShadow = !isTinyDetail;
+      obj.castShadow = shouldShadow && lastCastShadow;
+      obj.receiveShadow = true;
+      if (shouldShadow) {
+        shadowCasterMeshes.push(obj);
+      }
 
       if (
         name === 'body' ||

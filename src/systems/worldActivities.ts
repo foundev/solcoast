@@ -732,10 +732,11 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
     emissive: 0xffdf9e,
     emissiveIntensity: 2.4,
   });
-  // One shared interior light, repositioned to the nearest closing/closed bay in update().
+  // One shared interior light, visible only while the player is right at a closing/servicing bay.
   const bayInteriorLight = new THREE.PointLight(0xffd9a8, 0, 22, 1.4);
+  bayInteriorLight.visible = false;
   root.add(bayInteriorLight);
-  const bayHandles: { id: string; x: number; z: number; gy: number; door: THREE.Group; ringMat: THREE.MeshBasicMaterial }[] = [];
+  const bayHandles: { id: string; group: THREE.Group; x: number; z: number; gy: number; door: THREE.Group; ringMat: THREE.MeshBasicMaterial }[] = [];
   const garagePropSlots = new Map<string, { lift: THREE.Group; toolbox: THREE.Group; tireRack: THREE.Group; spray: THREE.Group }>();
   const paintBayTokens: { texture: THREE.CanvasTexture; canvas: HTMLCanvasElement }[] = [];
   for (const bay of RESPRAY_BAYS) {
@@ -872,30 +873,35 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
     spray.position.set(4.8, 0.12, -3.4);
     g.add(lift, toolbox, tireRack, spray);
     garagePropSlots.set(bay.id, { lift, toolbox, tireRack, spray });
-    bayHandles.push({ id: bay.id, x: bay.x, z: bay.z, gy, door: doorGroup, ringMat });
+    bayHandles.push({ id: bay.id, group: g, x: bay.x, z: bay.z, gy, door: doorGroup, ringMat });
     root.add(g);
   }
 
-  // 4. Speed Trap Radar Cameras (roadside poles with cyan sensor flash)
+  // 4. Speed Trap Radar Cameras (roadside poles with cyan sensor flash — shared geometries + distance-culled)
   const trapPoleMat = new THREE.MeshStandardMaterial({ color: 0x262e3d, metalness: 0.8, roughness: 0.3 });
   const trapGlowMat = new THREE.MeshStandardMaterial({
     color: 0x2cf3ff,
     emissive: 0x2cf3ff,
     emissiveIntensity: 2.0,
   });
+  const trapPoleGeo = new THREE.CylinderGeometry(0.12, 0.16, 4.4, 8);
+  const trapCamBoxGeo = new THREE.BoxGeometry(0.65, 0.5, 0.55);
+  const trapLensGeo = new THREE.CylinderGeometry(0.16, 0.16, 0.15, 12);
+  const speedTrapHandles: { group: THREE.Group; x: number; z: number }[] = [];
   for (const trap of SPEED_TRAPS) {
     const g = new THREE.Group();
     const gy = getGroundHeight(trap.x, trap.z);
     g.position.set(trap.x + 8.8, gy, trap.z);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 4.4, 8), trapPoleMat);
+    const pole = new THREE.Mesh(trapPoleGeo, trapPoleMat);
     pole.position.y = 2.2;
-    const camBox = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.5, 0.55), trapPoleMat);
+    const camBox = new THREE.Mesh(trapCamBoxGeo, trapPoleMat);
     camBox.position.y = 4.45;
-    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.15, 12), trapGlowMat);
+    const lens = new THREE.Mesh(trapLensGeo, trapGlowMat);
     lens.rotation.z = Math.PI * 0.5;
     lens.position.set(-0.32, 4.45, 0);
     g.add(pole, camBox, lens);
     root.add(g);
+    speedTrapHandles.push({ group: g, x: trap.x + 8.8, z: trap.z });
   }
 
   // 5. Interactive Street Stations (ATMs, Kiosks, Ferry Docks, Coral Park Hoops ring)
@@ -930,9 +936,12 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
 
   // 6. Everglade Junkyard & Salvage (fenced lot: office, repair shed, junk stacks, garbage)
   const junkPropSlots: THREE.Group[] = [];
+  const junkyardGroup = new THREE.Group();
+  const junkyardCx = (JUNK_YARD.fenceMinX + JUNK_YARD.fenceMaxX) * 0.5;
+  const junkyardCz = (JUNK_YARD.fenceMinZ + JUNK_YARD.fenceMaxZ) * 0.5;
   {
     const jy = getGroundHeight(JUNK_YARD.depot.x, JUNK_YARD.depot.z);
-    const yard = new THREE.Group();
+    const yard = junkyardGroup;
     yard.position.set(0, jy, 0);
     const { fenceMinX: fx0, fenceMaxX: fx1, fenceMinZ: fz0, fenceMaxZ: fz1 } = JUNK_YARD;
     const yardW = fx1 - fx0;
@@ -1304,28 +1313,61 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
       // Respray sectional doors follow manager doorT (slides up behind the header);
       // the shared interior light rides the nearest bay the player is interacting with.
       let lightBay: { x: number; z: number; gy: number; t: number } | null = null;
-      let lightBayD = 48 * 48;
+      let lightBayD = 26 * 26;
+      const bayCullSq = 340 * 340;
       for (const handle of bayHandles) {
+        const dx = handle.x - focusX;
+        const dz = handle.z - focusZ;
+        const dSq = dx * dx + dz * dz;
+        const vis = dSq < bayCullSq;
+        handle.group.visible = vis;
+        if (!vis) continue;
         const rt = manager.getResprayRuntime(handle.id);
         const t = rt?.doorT ?? 0;
         handle.door.position.y = 0.06 + t * (RESPRAY_DOOR_HEIGHT - 0.55);
         handle.door.rotation.x = t * 0.16;
         const busy = rt !== null && rt.serviceLeft > 0;
         handle.ringMat.opacity = busy ? 0.8 + 0.2 * Math.sin(elapsed * 10) : 0.65;
-        const dx = handle.x - focusX;
-        const dz = handle.z - focusZ;
-        const dSq = dx * dx + dz * dz;
         if (dSq < lightBayD && (t < 0.98 || busy)) {
           lightBayD = dSq;
           lightBay = { x: handle.x, z: handle.z, gy: handle.gy, t };
         }
       }
       if (lightBay) {
+        bayInteriorLight.visible = true;
         bayInteriorLight.position.set(lightBay.x, lightBay.gy + 4.1, lightBay.z);
         bayInteriorLight.intensity = 55 * (1 - lightBay.t * 0.45);
       } else {
+        bayInteriorLight.visible = false;
         bayInteriorLight.intensity = 0;
       }
+
+      // Distance-cull Everglade Junkyard (~145 meshes), Stunt Ramps, Speed Traps, & Street Stations
+      const jdx = junkyardCx - focusX;
+      const jdz = junkyardCz - focusZ;
+      junkyardGroup.visible = jdx * jdx + jdz * jdz < 360 * 360;
+
+      const rampCullSq = 320 * 320;
+      for (const rg of rampGroups.values()) {
+        const dx = rg.spec.x - focusX;
+        const dz = rg.spec.z - focusZ;
+        rg.group.visible = dx * dx + dz * dz < rampCullSq;
+      }
+      const trapCullSq = 260 * 260;
+      for (let i = 0; i < speedTrapHandles.length; i++) {
+        const st = speedTrapHandles[i];
+        const dx = st.x - focusX;
+        const dz = st.z - focusZ;
+        st.group.visible = dx * dx + dz * dz < trapCullSq;
+      }
+      const stationCullSq = 240 * 240;
+      for (let i = 0; i < stationHandles.length; i++) {
+        const sh = stationHandles[i];
+        const dx = sh.spec.x - focusX;
+        const dz = sh.spec.z - focusZ;
+        sh.group.visible = dx * dx + dz * dz < stationCullSq;
+      }
+
       const cullSq = 240 * 240;
       for (const sh of stashHandles) {
         const collected = manager.collectedStashes.has(sh.id);

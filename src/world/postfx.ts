@@ -52,12 +52,17 @@ const CINEMATIC_GRADE_SHADER = {
       vec2 centered = vUv - 0.5;
       float r2 = dot(centered, centered);
 
-      // Very subtle radial edge CA only at extreme top speeds
-      float ca = uSpeedNorm * 0.0006 * r2;
-      float r = texture2D(tDiffuse, vUv + centered * ca).r;
-      float g = texture2D(tDiffuse, vUv).g;
-      float b = texture2D(tDiffuse, vUv - centered * ca).b;
-      vec3 col = vec3(r, g, b);
+      // Very subtle radial edge CA only at high speeds (skip 2 extra texture fetches when stationary/cruising!)
+      vec3 col;
+      if (uSpeedNorm > 0.04) {
+        float ca = uSpeedNorm * 0.0006 * r2;
+        float r = texture2D(tDiffuse, vUv + centered * ca).r;
+        float g = texture2D(tDiffuse, vUv).g;
+        float b = texture2D(tDiffuse, vUv - centered * ca).b;
+        col = vec3(r, g, b);
+      } else {
+        col = texture2D(tDiffuse, vUv).rgb;
+      }
 
       // Gentle 4-tap luma-only micro-clarity sharpening to keep architecture & road markings crisp
       vec3 nN = texture2D(tDiffuse, vUv + vec2(0.0, uTexelSize.y)).rgb;

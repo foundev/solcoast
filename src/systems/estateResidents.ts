@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createHumanRigController, type HumanRigController } from '../entities/humanRig';
 import { clamp, distXZ, lerpAngle, yawFromDir, type AABB } from '../core/math';
+import { forEachNearbyAABB } from '../core/spatialGrid';
 import {
   ESTATE_HOUSES,
   ESTATE_LOTS,
@@ -104,7 +105,7 @@ export class EstateResidents {
       cloned.scene.position.y = 0;
       cloned.scene.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
-          obj.castShadow = true;
+          obj.castShadow = false;
           obj.receiveShadow = false;
         }
       });
@@ -161,19 +162,25 @@ export class EstateResidents {
       const dot = fx * dx + fz * dz;
       if (dot < Math.cos(SEE_HALF_ANGLE)) return false;
     }
-    // Sample the sight line: walls/furniture between you block the view
+    // Sample the sight line: walls/furniture between you block the view (O(1) spatial grid lookup)
     const steps = Math.max(2, Math.ceil(d / 0.8));
-    for (let i = 1; i < steps; i++) {
-      const t = i / steps;
-      const sx = inst.x + (playerX - inst.x) * t;
-      const sz = inst.z + (playerZ - inst.z) * t;
-      for (const box of this.colliders) {
+    let blocked = false;
+    const midX = (inst.x + playerX) * 0.5;
+    const midZ = (inst.z + playerZ) * 0.5;
+    const queryRadius = d * 0.5 + 0.5;
+    forEachNearbyAABB(this.colliders, midX, midZ, queryRadius, (box) => {
+      if (blocked) return;
+      for (let i = 1; i < steps; i++) {
+        const t = i / steps;
+        const sx = inst.x + (playerX - inst.x) * t;
+        const sz = inst.z + (playerZ - inst.z) * t;
         if (sx > box.minX - 0.15 && sx < box.maxX + 0.15 && sz > box.minZ - 0.15 && sz < box.maxZ + 0.15) {
-          return false;
+          blocked = true;
+          return;
         }
       }
-    }
-    return true;
+    });
+    return !blocked;
   }
 
   update(

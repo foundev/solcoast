@@ -398,8 +398,8 @@ export function buildRebootedParks(
   b.register('aluminum', aluminumMat, true, true);
   b.register('mulch', mulchMat, false, true);
   b.register('bark', barkMat, true, true);
-  b.register('oakCard', oakCardMat, true, true);
-  b.register('poincianaCard', poincianaCardMat, true, true);
+  b.register('oakCard', oakCardMat, false, true);
+  b.register('poincianaCard', poincianaCardMat, false, true);
   b.register('bougainvilleaCard', bougainvilleaCardMat, false, true);
   b.register('hibiscusCard', hibiscusCardMat, false, true);
   b.register('fernCard', fernCardMat, false, true);
@@ -1068,8 +1068,21 @@ export function buildRebootedParks(
   // Merge all static park geometry into compact material-batched GPU draw calls!
   b.flush(parksGroup);
 
+  const disposeOldMatTextures = (mat: THREE.MeshStandardMaterial) => {
+    for (const tex of [mat.map, mat.normalMap, mat.roughnessMap]) {
+      if (!tex) continue;
+      const img = tex.image as unknown;
+      if (typeof HTMLCanvasElement !== 'undefined' && img instanceof HTMLCanvasElement) {
+        img.width = 0;
+        img.height = 0;
+        tex.dispose();
+      }
+    }
+  };
+
   const applyPhotoTextures = (textures: LoadedGameAssets['textures']) => {
     if (textures.grass) {
+      disposeOldMatTextures(grassMat);
       grassMat.map = textures.grass.map;
       grassMat.normalMap = textures.grass.normalMap;
       grassMat.normalScale.set(1.2, 1.2);
@@ -1079,6 +1092,7 @@ export function buildRebootedParks(
       grassMat.needsUpdate = true;
     }
     if (textures.paverStone) {
+      disposeOldMatTextures(travertineMat);
       travertineMat.map = textures.paverStone.map;
       travertineMat.normalMap = textures.paverStone.normalMap;
       travertineMat.normalScale.set(1.05, 1.05);
@@ -1094,6 +1108,7 @@ export function buildRebootedParks(
       boulderMat.needsUpdate = true;
     }
     if (textures.paverBrick) {
+      disposeOldMatTextures(terracottaMat);
       terracottaMat.map = textures.paverBrick.map;
       terracottaMat.normalMap = textures.paverBrick.normalMap;
       terracottaMat.normalScale.set(1.1, 1.1);
@@ -1110,6 +1125,7 @@ export function buildRebootedParks(
       limestoneMat.needsUpdate = true;
     }
     if (textures.sand) {
+      disposeOldMatTextures(gravelMat);
       const gMap = textures.sand.map.clone();
       gMap.repeat.set(1, 1);
       gMap.needsUpdate = true;
@@ -1128,6 +1144,7 @@ export function buildRebootedParks(
       gravelMat.needsUpdate = true;
     }
     if (textures.bark) {
+      disposeOldMatTextures(barkMat);
       barkMat.map = textures.bark.map;
       barkMat.normalMap = textures.bark.normalMap;
       barkMat.normalScale.set(1.35, 1.35);

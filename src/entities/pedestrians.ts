@@ -810,6 +810,7 @@ function recyclePedestrianNearFocus(
 
 const pedGrid = new DynamicPointGrid(6, 256, 1024);
 const pedTrafficGrid = new DynamicPointGrid(10, 128, 512);
+const pedVehicleGrid = new DynamicPointGrid(12, 128, 512);
 const _pedTcHull: OrientedCarHull = {
   x: 0,
   z: 0,
@@ -849,8 +850,12 @@ export function stepPedestrians(
   const effectiveObbs = context?.propObbs ?? propObbs;
   const poiHash = getPedPoiHash(graph);
 
-  // Build spatial grids once per tick to eliminate O(N^2) ped-ped, ped-traffic, and TTC crowd scans (active slots only!)
+  // Build spatial grids once per tick to eliminate O(N^2) ped-ped, ped-vehicle, ped-traffic, and TTC crowd scans (active slots only!)
   pedGrid.rebuild(peds, count);
+  const hasVehicles = vehicles.length > 0;
+  if (hasVehicles) {
+    pedVehicleGrid.rebuild(vehicles, vehicles.length);
+  }
   const tCount =
     context?.activeTrafficCount !== undefined
       ? Math.min(trafficCars.length, Math.max(0, context.activeTrafficCount))
@@ -884,23 +889,25 @@ export function stepPedestrians(
     const isNearFocus = focusX === undefined || distFocusSq <= activeSimSq;
 
     // 1. Check solid oriented vehicle collisions against player vehicles & nearby AI traffic cars!
-    for (let vi = 0; vi < vehicles.length; vi++) {
-      const v = vehicles[vi];
-      if (p.ragdollMode === 'airborne' && p.y > v.y + 2.0) continue;
-      const dxv = p.x - v.x;
-      const dzv = p.z - v.z;
-      if (dxv * dxv + dzv * dzv > 12) continue;
-      const hit = resolveCircleOrientedCar(p.x, p.z, pedRadius, v);
-      if (hit.hit) {
-        const impact = applyCarHitToHuman(p, v, hit, false);
-        if (impact > 2.0) {
-          const damp = clamp(1 - impact * 0.0035, 0.9, 0.99);
-          v.vx *= damp;
-          v.vz *= damp;
-          v.pitchTilt = clamp(v.pitchTilt + 0.018, -0.065, 0.065);
-          v.lastCollisionImpact = Math.max(v.lastCollisionImpact, impact * 0.65);
+    if (isNearFocus && hasVehicles) {
+      pedVehicleGrid.forEachIndexInRadius(p.x, p.z, 4.5, (vi) => {
+        const v = vehicles[vi];
+        if (p.ragdollMode === 'airborne' && p.y > v.y + 2.0) return;
+        const dxv = p.x - v.x;
+        const dzv = p.z - v.z;
+        if (dxv * dxv + dzv * dzv > 12) return;
+        const hit = resolveCircleOrientedCar(p.x, p.z, pedRadius, v);
+        if (hit.hit) {
+          const impact = applyCarHitToHuman(p, v, hit, false);
+          if (impact > 2.0) {
+            const damp = clamp(1 - impact * 0.0035, 0.9, 0.99);
+            v.vx *= damp;
+            v.vz *= damp;
+            v.pitchTilt = clamp(v.pitchTilt + 0.018, -0.065, 0.065);
+            v.lastCollisionImpact = Math.max(v.lastCollisionImpact, impact * 0.65);
+          }
         }
-      }
+      });
     }
 
     if (isNearFocus && hasTraffic) {
@@ -1252,9 +1259,11 @@ export function stepPedestrians(
         speedBoost = Math.max(speedBoost, 1.25);
       };
 
-      for (let vi = 0; vi < vehicles.length; vi++) {
-        const v = vehicles[vi];
-        steerAroundCar(v.x, v.z, v.vx, v.vz, 4.4);
+      if (hasVehicles) {
+        pedVehicleGrid.forEachIndexInRadius(p.x, p.z, 5.2, (vi) => {
+          const v = vehicles[vi];
+          steerAroundCar(v.x, v.z, v.vx, v.vz, 4.4);
+        });
       }
       if (hasTraffic) {
         pedTrafficGrid.forEachIndexInRadius(p.x, p.z, 3.9, (ti) => {
@@ -1386,7 +1395,9 @@ export function stepPedestrians(
         p.x = nextX;
         p.z = nextZ;
       }
-      p.y = getGroundHeight(p.x, p.z);
+      if (isNearFocus) {
+        p.y = getGroundHeight(p.x, p.z);
+      }
 
       const movedX = p.x - prevX;
       const movedZ = p.z - prevZ;

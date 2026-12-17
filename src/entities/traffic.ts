@@ -519,6 +519,7 @@ function ensureSyncedLaneState(car: TrafficCarState, graph: LaneGraph): RoadLane
 
 const trafficGrid = new DynamicPointGrid(20, 128, 512);
 const trafficPedGrid = new DynamicPointGrid(14, 256, 512);
+const trafficPlayerVehicleGrid = new DynamicPointGrid(16, 128, 512);
 
 export function stepTraffic(
   cars: TrafficCarState[],
@@ -552,8 +553,11 @@ export function stepTraffic(
       ? Math.min(pedestrians.length, Math.max(0, context.activePedCount))
       : (pedestrians?.length ?? 0);
 
-  // Build O(N) spatial hashes once per tick for active neighbor/pedestrian/SAT lookups!
+  // Build O(N) spatial hashes once per tick for active neighbor/pedestrian/vehicle/SAT lookups!
   trafficGrid.rebuild(cars, count);
+  if (playerVehicles.length > 0) {
+    trafficPlayerVehicleGrid.rebuild(playerVehicles, playerVehicles.length);
+  }
   if (pedestrians && pedLim > 0) {
     trafficPedGrid.rebuild(pedestrians, pedLim);
   }
@@ -932,34 +936,36 @@ export function stepTraffic(
     // 1d. Brake cleanly for player vehicles (parked or moving), supporting smooth parked-car bypass!
     let stationaryBlockerOnLane = false;
     const bypassWidthThreshold = Math.abs(car.lateralOffset) > 1.0 ? 2.15 : 2.95;
-    for (let pvIdx = 0; pvIdx < playerVehicles.length; pvIdx++) {
-      const pv = playerVehicles[pvIdx];
-      const dx = pv.x - car.x;
-      const dz = pv.z - car.z;
-      const dSq = dx * dx + dz * dz;
-      if (dSq > 22 * 22) continue;
-      const fwdProj = dx * fx + dz * fz;
-      const latProj = Math.abs(dx * rx + dz * rz);
-      const pvSpeed = Math.hypot(pv.vx, pv.vz);
-      if (pvSpeed < 0.7 && !activeConn) {
-        // Track whether the parked car is still beside or ahead of us on the original lane centerline
-        const laneDx = pv.x - (activeLane.startX + activeLane.dirX * car.distAlong);
-        const laneDz = pv.z - (activeLane.startZ + activeLane.dirZ * car.distAlong);
-        const laneFwd = laneDx * activeLane.dirX + laneDz * activeLane.dirZ;
-        const laneLat = Math.abs(laneDx * activeLane.rightX + laneDz * activeLane.rightZ);
-        if (laneFwd > -5.5 && laneFwd < 15.0 && laneLat < 2.6) {
-          stationaryBlockerOnLane = true;
+    if (playerVehicles.length > 0) {
+      trafficPlayerVehicleGrid.forEachIndexInRadius(car.x, car.z, 22.0, (pvIdx) => {
+        const pv = playerVehicles[pvIdx];
+        const dx = pv.x - car.x;
+        const dz = pv.z - car.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq > 22 * 22) return;
+        const fwdProj = dx * fx + dz * fz;
+        const latProj = Math.abs(dx * rx + dz * rz);
+        const pvSpeed = Math.hypot(pv.vx, pv.vz);
+        if (pvSpeed < 0.7 && !activeConn) {
+          // Track whether the parked car is still beside or ahead of us on the original lane centerline
+          const laneDx = pv.x - (activeLane.startX + activeLane.dirX * car.distAlong);
+          const laneDz = pv.z - (activeLane.startZ + activeLane.dirZ * car.distAlong);
+          const laneFwd = laneDx * activeLane.dirX + laneDz * activeLane.dirZ;
+          const laneLat = Math.abs(laneDx * activeLane.rightX + laneDz * activeLane.rightZ);
+          if (laneFwd > -5.5 && laneFwd < 15.0 && laneLat < 2.6) {
+            stationaryBlockerOnLane = true;
+          }
         }
-      }
-      const effLatThresh = pvSpeed < 0.7 ? bypassWidthThreshold : 2.95;
-      if (fwdProj > 0.4 && latProj < effLatThresh) {
-        const netGap = fwdProj - HALF_CAR_LEN * 2;
-        if (pvSpeed < 0.7) {
-          stationaryBlockerAhead = true;
+        const effLatThresh = pvSpeed < 0.7 ? bypassWidthThreshold : 2.95;
+        if (fwdProj > 0.4 && latProj < effLatThresh) {
+          const netGap = fwdProj - HALF_CAR_LEN * 2;
+          if (pvSpeed < 0.7) {
+            stationaryBlockerAhead = true;
+          }
+          const vLead = Math.max(0, pv.vx * fx + pv.vz * fz);
+          applyConstraint(netGap, vLead, 3.2, 1.35);
         }
-        const vLead = Math.max(0, pv.vx * fx + pv.vz * fz);
-        applyConstraint(netGap, vLead, 3.2, 1.35);
-      }
+      });
     }
 
     // 1e. Yield calmly for active pedestrians AND the on-foot player crossing directly in front of our bumper
@@ -1119,7 +1125,10 @@ export function stepTraffic(
       car.vz = rawVz;
     }
 
-    car.y = getGroundHeight(car.x, car.z);
+    const isVisibleCar = focusX === undefined || distFocusSq <= renderDistSq;
+    if (isVisibleCar) {
+      car.y = getGroundHeight(car.x, car.z);
+    }
 
     // Pure Pursuit lookahead steering: smoothly aims nose along Bezier turn arcs!
     const lookDist = clamp(3.0 + car.speed * 0.36, 3.0, 8.2);
@@ -1139,7 +1148,6 @@ export function stepTraffic(
     car.yawRate = 0;
 
     // Only compute 4-point terrain slope pitch/roll for visible cars on sloped inland/bridge terrain!
-    const isVisibleCar = focusX === undefined || distFocusSq <= renderDistSq;
     if (isVisibleCar) {
       const isFlatCoastal = car.x >= 106 && car.x <= 148 && car.z > -190 && car.z < 154;
       let tPitch = 0;
@@ -1533,8 +1541,6 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
         hubGeo.dispose();
         headBarGeo.dispose();
         tailBarGeo.dispose();
-        tireMat.dispose();
-        rimMat.dispose();
       }
     },
 

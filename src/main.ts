@@ -300,7 +300,8 @@ async function bootstrap(): Promise<void> {
   };
   const ensureComposer = () => {
     if (composer) return;
-    const fboSamples = activeWebGLAntialias ? (hwProfile.isMobileOrTablet ? 2 : 4) : 0;
+    // 2x MSAA on HalfFloat FBO cuts MSAA bandwidth in half while keeping razor-sharp edges
+    const fboSamples = activeWebGLAntialias ? 2 : 0;
     const renderTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
       type: THREE.HalfFloatType,
       samples: fboSamples,
@@ -334,11 +335,14 @@ async function bootstrap(): Promise<void> {
       return;
     }
     ensureComposer();
-    const useBloom = graphicsSettings.postProcessing === 'full';
+    // Skip the 16-pass UnrealBloomPass during bright daylight (where bloomStrength is 0.03 and
+    // threshold 1.32 is virtually invisible); seamlessly activates at dusk/night for neon & headlights!
+    const bloomStrength = computeBloomStrength(nightFactor);
+    const useBloom = graphicsSettings.postProcessing === 'full' && nightFactor > 0.12;
     if (bloomPass) {
       bloomPass.enabled = useBloom;
       if (useBloom) {
-        bloomPass.strength = computeBloomStrength(nightFactor);
+        bloomPass.strength = bloomStrength;
       }
     }
     if (cinematicPass) {
@@ -2787,7 +2791,7 @@ async function bootstrap(): Promise<void> {
             hud.showToast(indoorPursuitEv.message, 'info');
           }
         }
-        pursuitRenderer.sync(pursuit, elapsed, dt, skyRes.nightFactor);
+        pursuitRenderer.sync(pursuit, elapsed, dt, skyRes.nightFactor, pWorld.x, pWorld.z);
         sound.updatePoliceSiren(false, elapsed, 0, 0, pursuit.heatLevel);
         sound.updateHelicopterRotor(false, 0, 0);
         crashEffects.update(dt);
@@ -3729,7 +3733,9 @@ async function bootstrap(): Promise<void> {
         Math.abs(v.yawRate) > 0.04 ||
         !v.grounded ||
         Math.abs(v.suspOffset) > 0.004 ||
-        Math.abs(v.pitchTilt) > 0.004
+        Math.abs(v.suspVel) > 0.01 ||
+        Math.abs(v.pitchVel) > 0.01 ||
+        Math.abs(v.rollVel) > 0.01
       ) {
         // Unoccupied rammed car skids & coasts naturally to a stop instead of freezing rigidly
         stepVehiclePhysics(
@@ -4352,7 +4358,7 @@ async function bootstrap(): Promise<void> {
     boatMeshes.update(elapsed, dt, skyRes.nightFactor, player.x, player.z);
     beaconRenderer.update(elapsed, missions, null);
     worldActivityVisuals.update(elapsed, worldActivities, player.x, player.z);
-    pursuitRenderer.sync(pursuit, elapsed, dt, skyRes.nightFactor);
+    pursuitRenderer.sync(pursuit, elapsed, dt, skyRes.nightFactor, player.x, player.z);
     if (pursuit.heatLevel > 0 && pursuit.phase !== 'dispatched' && pursuit.nearestChasingCruiser) {
       const nc = pursuit.nearestChasingCruiser;
       const sirenSp = computeSpatialPanGain(player.x, player.z, cameraCtrl.yaw, nc.x, nc.z, 135);

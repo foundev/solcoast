@@ -2993,7 +2993,14 @@ export interface PursuitRenderer {
   attachGltfOfficers: (
     clonePerson: (variantIndex?: number, uniform?: NpcUniformKind) => ClonedPerson | null,
   ) => void;
-  sync: (manager: PursuitManager, elapsed: number, dt?: number, nightFactor?: number) => void;
+  sync: (
+    manager: PursuitManager,
+    elapsed: number,
+    dt?: number,
+    nightFactor?: number,
+    focusX?: number,
+    focusZ?: number,
+  ) => void;
 }
 
 /** Exact roof mount & grille coordinates measured directly from car_suv.glb, car_ev.glb, and car_gt.glb. */
@@ -3280,6 +3287,8 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
       grilleGroup,
       redCoreMat,
       blueCoreMat,
+      redHalo,
+      blueHalo,
       redHaloMat,
       blueHaloMat,
       headLeft,
@@ -3354,7 +3363,7 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
   const heliSpotTarget = new THREE.Object3D();
   root.add(heliSpotTarget);
   const heliSpotLight = new THREE.SpotLight(0xeef6ff, 0, 145, 0.175, 0.52, 1.15);
-  heliSpotLight.visible = true;
+  heliSpotLight.visible = false;
   heliSpotLight.target = heliSpotTarget;
   root.add(heliSpotLight);
 
@@ -3621,17 +3630,28 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
       });
     },
 
-    sync(manager, elapsed, dt = 1 / 60, nightFactor = 0.35) {
+    sync(manager, elapsed, dt = 1 / 60, nightFactor = 0.35, focusX?: number, focusZ?: number) {
       const flashFast = Math.sin(elapsed * 20) > 0;
       const flashSearch = Math.sin(elapsed * 9) > 0;
       const isSearching = manager.phase === 'searching';
+      const hasFocus = focusX !== undefined && focusZ !== undefined;
+      const pursuitCullSq = 320 * 320;
+      const patrolCullSq = 240 * 240;
+      const officerCullSq = 125 * 125;
+      const officerAnimSq = 85 * 85;
 
       // 1. Active Pursuit Interceptor Cruisers
       for (let i = 0; i < pursuitHandles.length; i++) {
         const c = manager.cruisers[i];
         const h = pursuitHandles[i];
-        h.group.visible = c.active;
-        if (!c.active) continue;
+        let vis = c.active;
+        if (vis && hasFocus) {
+          const dx = c.x - focusX!;
+          const dz = c.z - focusZ!;
+          vis = dx * dx + dz * dz < pursuitCullSq;
+        }
+        h.group.visible = vis;
+        if (!vis) continue;
         h.group.position.set(c.x, c.y, c.z);
         h.group.rotation.y = -c.yaw;
         h.bodyPivot.rotation.set(c.pitchTilt, 0, c.rollTilt);
@@ -3641,6 +3661,8 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
         const blueHex = flash ? 0x0b2a42 : 0x1ee0ff;
         h.redCoreMat.color.setHex(redHex);
         h.blueCoreMat.color.setHex(blueHex);
+        h.redHalo.visible = true;
+        h.blueHalo.visible = true;
         h.redHaloMat.opacity = flash ? (isSearching ? 0.55 : 0.85) : 0.04;
         h.blueHaloMat.opacity = flash ? 0.04 : isSearching ? 0.55 : 0.85;
         h.brakeLeft.visible = c.braking;
@@ -3651,8 +3673,14 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
       for (let i = 0; i < patrolHandles.length; i++) {
         const c = manager.patrolCruisers[i];
         const h = patrolHandles[i];
-        h.group.visible = c.active;
-        if (!c.active) continue;
+        let vis = c.active;
+        if (vis && hasFocus) {
+          const dx = c.x - focusX!;
+          const dz = c.z - focusZ!;
+          vis = dx * dx + dz * dz < patrolCullSq;
+        }
+        h.group.visible = vis;
+        if (!vis) continue;
         h.group.position.set(c.x, c.y, c.z);
         h.group.rotation.y = -c.yaw;
         h.bodyPivot.rotation.set(c.pitchTilt, 0, c.rollTilt);
@@ -3661,24 +3689,34 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
         if (lightsHot) {
           h.redCoreMat.color.setHex(flashFast ? 0xff1e44 : 0x3b0b16);
           h.blueCoreMat.color.setHex(flashFast ? 0x0b2a42 : 0x1ee0ff);
+          h.redHalo.visible = true;
+          h.blueHalo.visible = true;
           h.redHaloMat.opacity = flashFast ? 0.8 : 0.04;
           h.blueHaloMat.opacity = flashFast ? 0.04 : 0.8;
         } else {
           h.redCoreMat.color.setHex(0x4c1120);
           h.blueCoreMat.color.setHex(0x164a66);
-          h.redHaloMat.opacity = 0;
-          h.blueHaloMat.opacity = 0;
+          h.redHalo.visible = false;
+          h.blueHalo.visible = false;
         }
         h.brakeLeft.visible = c.braking;
         h.brakeRight.visible = c.braking;
       }
 
-      // 3. Uniformed Police Officers on foot (grounded tumblePivot + foot-synced actualSpeed!)
+      // 3. Uniformed Police Officers on foot (distance-culled + skip distant AnimationMixer!)
       for (let i = 0; i < officerHandles.length && i < manager.officers.length; i++) {
         const off = manager.officers[i];
         const h = officerHandles[i];
-        h.group.visible = off.active;
-        if (!off.active) continue;
+        let vis = off.active;
+        let dSq = 0;
+        if (vis && hasFocus) {
+          const dx = off.x - focusX!;
+          const dz = off.z - focusZ!;
+          dSq = dx * dx + dz * dz;
+          vis = dSq < officerCullSq;
+        }
+        h.group.visible = vis;
+        if (!vis) continue;
 
         h.group.position.set(off.x, off.y, off.z);
         h.group.rotation.y = -off.yaw;
@@ -3688,7 +3726,7 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
         h.tumblePivot.position.y = computeTumblePivotY(off.fallPitch, 0, mode);
         h.tumblePivot.rotation.set(off.fallPitch, 0, 0);
 
-        if (h.rig) {
+        if (h.rig && (!hasFocus || dSq < officerAnimSq)) {
           if (off.pendingHitReact) {
             off.pendingHitReact = false;
             h.rig.playCombatAction('hitReact');
@@ -3747,6 +3785,7 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
         const beamEndRadius = clamp(beamLen * Math.tan(halfAngle), 3.2, 11.2);
 
         // Real Three.js SpotLight casting directional light onto asphalt, buildings, vehicles & player
+        heliSpotLight.visible = true;
         heliSpotLight.position.copy(_beamFrom);
         heliSpotLight.angle = halfAngle + 0.015;
         heliSpotLight.intensity = lerp(16, 125, nf);
@@ -3777,6 +3816,7 @@ export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
         spotPoolMesh.scale.set(minorR * poolPulse, 1, majorR * poolPulse);
         spotPoolMat.opacity = lerp(0.055, 0.24, nf);
       } else {
+        heliSpotLight.visible = false;
         heliSpotLight.intensity = 0;
       }
     },

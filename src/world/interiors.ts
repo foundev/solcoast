@@ -6394,7 +6394,12 @@ function createFloorTileTexture(colA: string, colB: string, grid = 4): THREE.Can
   return tex;
 }
 
+const signTextureCache = new Map<string, THREE.CanvasTexture>();
+
 function createSignTexture(title: string, subtitle: string, bg: string, fg: string, accent: string): THREE.CanvasTexture {
+  const cacheKey = `${title}|${subtitle}|${bg}|${fg}|${accent}`;
+  const cached = signTextureCache.get(cacheKey);
+  if (cached) return cached;
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 128;
@@ -6438,6 +6443,7 @@ function createSignTexture(title: string, subtitle: string, bg: string, fg: stri
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
+  signTextureCache.set(cacheKey, tex);
   return tex;
 }
 
@@ -6498,6 +6504,8 @@ interface OutdoorStorefrontHandle {
   thresholdRing: THREE.Mesh;
   propMountSlots: { kind: InteriorPropKind; pos: THREE.Vector3; rotY: number; scale: number }[];
   phase: number;
+  x: number;
+  z: number;
 }
 
 function buildArchitecturalStorefront(def: InteriorDef, index: number): OutdoorStorefrontHandle {
@@ -6721,7 +6729,7 @@ function buildArchitecturalStorefront(def: InteriorDef, index: number): OutdoorS
   thresholdRing.position.set(0, 0.06, 2.5);
   group.add(thresholdRing);
 
-  return { group, thresholdRing, propMountSlots, phase: index * 1.3 };
+  return { group, thresholdRing, propMountSlots, phase: index * 1.3, x: def.entranceX, z: def.entranceZ };
 }
 
 // ─── MULTI-ROOM INTERIOR ARCHITECTURE BUILDER ─────────────────────────────────
@@ -9036,18 +9044,19 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
   const storefronts: OutdoorStorefrontHandle[] = [];
 
   // Shared fixed-size pool of 8 PointLights + 1 interior HemisphereLight.
-  // Keep `.visible` constant at runtime (only changed when lightBudget changes in Settings) and
-  // zero `.intensity` when inactive so Three.js NEVER recompiles shaders when driving past storefronts!
+  // Keep `.visible = false` whenever outdoors so Three.js runs a ZERO-PointLight PBR fragment
+  // shader across the entire outdoor city; only turn on the active floor's lights when stepping
+  // inside an interior (discrete [E] doorway transition, cached by WebGLPrograms after 1st visit).
   const LIGHT_POOL_SIZE = 8;
   const lightPool: THREE.PointLight[] = [];
   for (let i = 0; i < LIGHT_POOL_SIZE; i++) {
     const pt = new THREE.PointLight(0xfff1dc, 0, 28, 1.35);
-    pt.visible = true;
+    pt.visible = false;
     scene.add(pt);
     lightPool.push(pt);
   }
   const interiorHemi = new THREE.HemisphereLight(0xfff1dc, 0x2a2834, 0);
-  interiorHemi.visible = true;
+  interiorHemi.visible = false;
   scene.add(interiorHemi);
 
   let gfxLightBudget: 2 | 4 | 8 = 8;
@@ -9086,9 +9095,10 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
       gfxBuildingScaleSq = opts.buildingScale * opts.buildingScale;
       gfxFountainsEnabled = opts.fountainsAndBirds;
       for (let i = 0; i < LIGHT_POOL_SIZE; i++) {
-        const enabled = i < gfxLightBudget;
-        lightPool[i].visible = enabled;
-        if (!enabled) lightPool[i].intensity = 0;
+        if (i >= gfxLightBudget) {
+          lightPool[i].visible = false;
+          lightPool[i].intensity = 0;
+        }
       }
     },
 
@@ -9262,14 +9272,6 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
       ownedKeycards?: ReadonlySet<string>,
       flightTicket?: PlayerFlightTicket | null,
     ) {
-      if (activeId === null) {
-        for (const sf of storefronts) {
-          sf.thresholdRing.visible = true;
-          const s = 1 + Math.sin(elapsed * 3.0 + sf.phase) * 0.08;
-          sf.thresholdRing.scale.set(s, s, 1);
-        }
-      }
-
       const exitPulse = 1 + Math.sin(elapsed * 3.6) * 0.1;
 
       // Compute player world coordinates & active floor for deterministic, rock-steady interior lighting
@@ -9284,9 +9286,27 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
         pWorldZ = pw.z;
       }
 
-      // Track the single closest nearby venue outdoors for smooth window peek-through glow (no flashing swaps!)
-      let closestOutdoorVenue: BuiltVenue | null = null;
-      let closestOutdoorDist = 48;
+      // Distance-cull outdoor architectural storefronts (~250+ meshes across 22 venues)
+      const storefrontCullSq = 300 * 300 * Math.max(0.5, gfxBuildingScaleSq);
+      const ringPulseSq = 120 * 120;
+      for (let i = 0; i < storefronts.length; i++) {
+        const sf = storefronts[i];
+        const sdx = sf.x - pWorldX;
+        const sdz = sf.z - pWorldZ;
+        const sdSq = sdx * sdx + sdz * sdz;
+        const showSf = sdSq < storefrontCullSq;
+        sf.group.visible = showSf;
+        if (showSf && activeId === null) {
+          const showRing = sdSq < ringPulseSq;
+          sf.thresholdRing.visible = showRing;
+          if (showRing) {
+            const s = 1 + Math.sin(elapsed * 3.0 + sf.phase) * 0.08;
+            sf.thresholdRing.scale.set(s, s, 1);
+          }
+        } else if (activeId !== null) {
+          sf.thresholdRing.visible = false;
+        }
+      }
 
       for (const [vid, venue] of venues) {
         const isActive = vid === activeId;
@@ -9302,9 +9322,11 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
             ? Math.max(620 * 620, 460 * 460 * gfxBuildingScaleSq)
             : 460 * 460 * gfxBuildingScaleSq;
         const showShell = isActive || distSq < shellDistSq;
-        const outdoorPeekDistSq = gfxWindowPeek === 'full' ? 75 * 75 : gfxWindowPeek === 'nearby' ? 42 * 42 : 0;
+        const outdoorPeekDistSq = gfxWindowPeek === 'full' ? 68 * 68 : gfxWindowPeek === 'nearby' ? 42 * 42 : 0;
         const showInside = isActive || (outdoorPeekDistSq > 0 && distSq < outdoorPeekDistSq);
-        const outdoorGroundFloorOnly = !isActive && gfxWindowPeek === 'nearby';
+        // When outdoors peeking through street-level windows, only render ground floor (floor 0) —
+        // upper floors (e.g. Airport 2F gates, Hotel 2F/3F suites) aren't visible from the street anyway!
+        const outdoorGroundFloorOnly = !isActive;
         venue.group.visible = showShell;
         venue.propsRoot.visible = showInside;
 
@@ -9341,11 +9363,6 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
           venue.baggageClaim?.update(elapsed, dt, false);
           venue.airportLive?.update(elapsed, dt, false, false);
           venue.airportSecurity?.update(elapsed, dt, false);
-        }
-
-        if (activeId === null && gfxWindowPeek !== 'inside-only' && distSq < closestOutdoorDist * closestOutdoorDist) {
-          closestOutdoorDist = Math.sqrt(distSq);
-          closestOutdoorVenue = venue;
         }
 
         if (!showInside) continue;
@@ -9499,23 +9516,13 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
         }
       }
 
-      // Assign the fixed light pool in deterministic floor-locked order.
-      // Outdoors away from venues (or in inside-only mode), hide ALL point lights & interior hemi
-      // so Three.js runs a zero-PointLight PBR fragment shader across the entire city!
-      let assignedSpecs: RoomLightSpec[] = EMPTY_ROOM_LIGHTS;
-      let lightFade = 1.0;
-      if (activeVenue) {
-        assignedSpecs = activeVenue.roomLightsByFloor.get(activeFloor) ?? EMPTY_ROOM_LIGHTS;
-      } else if (closestOutdoorVenue && gfxWindowPeek !== 'inside-only') {
-        assignedSpecs = closestOutdoorVenue.roomLightsByFloor.get(0) ?? EMPTY_ROOM_LIGHTS;
-        // Smooth distance fade (1.0 within 28m -> 0.0 at 48m) so approaching storefronts never snaps
-        const t = clamp((48 - closestOutdoorDist) / 20, 0, 1);
-        lightFade = t * t * (3 - 2 * t);
-      } else {
-        lightFade = 0;
-      }
-
-      const lightsActive = assignedSpecs.length > 0 && lightFade > 0.005;
+      // Assign the fixed light pool ONLY when inside an interior.
+      // Outdoors, keep ALL interior point lights & interior hemi hidden (`visible = false`)
+      // so Three.js runs without an 8-PointLight PBR fragment shader across the entire city!
+      const assignedSpecs: RoomLightSpec[] = activeVenue
+        ? activeVenue.roomLightsByFloor.get(activeFloor) ?? EMPTY_ROOM_LIGHTS
+        : EMPTY_ROOM_LIGHTS;
+      const lightsActive = Boolean(activeVenue) && assignedSpecs.length > 0;
       const budget = gfxLightBudget;
       const budgetBoost = budget === 2 ? 1.35 : budget === 4 ? 1.15 : 1.0;
 
@@ -9524,11 +9531,13 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
         const enabledSlot = lightsActive && i < budget;
         const spec = enabledSlot ? assignedSpecs[i] : undefined;
         if (spec) {
+          pt.visible = true;
           pt.position.set(spec.worldX, spec.worldY, spec.worldZ);
           pt.color.setHex(spec.color);
-          pt.intensity = spec.intensity * lightFade * budgetBoost;
+          pt.intensity = spec.intensity * budgetBoost;
           pt.distance = spec.distance;
         } else {
+          pt.visible = false;
           pt.intensity = 0;
         }
       }
@@ -9539,10 +9548,12 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
           activeVenue.def.id === 'neon-arcade' ||
           activeVenue.def.id === 'bayview-penthouse' ||
           activeVenue.def.id === 'emerald-casino';
+        interiorHemi.visible = true;
         interiorHemi.color.setHex(pr.lightColor);
         interiorHemi.groundColor.setHex(isDarkClub ? 0x2c2436 : 0xa6b0be);
         interiorHemi.intensity = pr.ambientIntensity * (budget === 2 ? 1.45 : budget === 4 ? 1.2 : 1.0);
       } else {
+        interiorHemi.visible = false;
         interiorHemi.intensity = 0;
       }
     },

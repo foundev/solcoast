@@ -1420,6 +1420,10 @@ const CORE_MISSIONS: MissionDef[] = [
 
 export const MISSIONS: MissionDef[] = [...CORE_MISSIONS, ...EXTRA_MISSIONS, ...EXPANSION_MISSIONS];
 
+const MISSION_BY_GIVER_NPC_ID = new Map<string, MissionDef>(
+  MISSIONS.map((m) => [m.giver.npcId, m]),
+);
+
 export type QuestMarkerState = 'available' | 'replayable' | 'in_progress' | 'turn_in' | 'none';
 
 export interface ActiveMissionState {
@@ -1527,7 +1531,7 @@ export class MissionManager {
       }
       return 'none';
     }
-    const offered = MISSIONS.find((m) => m.giver.npcId === npcId);
+    const offered = MISSION_BY_GIVER_NPC_ID.get(npcId);
     if (!offered) return 'none';
     return this.completedIds.has(offered.id) ? 'replayable' : 'available';
   }

@@ -380,9 +380,15 @@ export class SoundEngine {
   private npcVoiceCache = new Map<string, AudioBuffer>();
   private npcVoicePending = new Map<string, Promise<AudioBuffer | null>>();
   private activeNpcVoiceSource: AudioBufferSourceNode | null = null;
+  private activeNpcVoiceGain: GainNode | null = null;
   private activeNpcVoiceOnEnd: (() => void) | null = null;
   private npcVoiceRequestSeq = 0;
   public npcVoicesEnabled = true;
+
+  // Idle flags avoid flooding 12-32 redundant WebAudio setTargetAtTime(0, ...) calls every frame
+  private drivingSilenced = true;
+  private sirenSilenced = true;
+  private heliSilenced = true;
 
   private lastImpactTime = 0;
   private lastPlayerStepTime = 0;
@@ -806,6 +812,15 @@ export class SoundEngine {
         // ignore
       }
     }
+    if (this.activeNpcVoiceGain) {
+      const g = this.activeNpcVoiceGain;
+      this.activeNpcVoiceGain = null;
+      try {
+        g.disconnect();
+      } catch {
+        // ignore
+      }
+    }
     const cb = this.activeNpcVoiceOnEnd;
     this.activeNpcVoiceOnEnd = null;
     cb?.();
@@ -872,6 +887,7 @@ export class SoundEngine {
       src.connect(g);
       g.connect(ctx.destination);
       this.activeNpcVoiceSource = src;
+      this.activeNpcVoiceGain = g;
       this.activeNpcVoiceOnEnd = opts?.onEnd ?? null;
       src.onended = () => {
         src.onended = null;
@@ -883,6 +899,7 @@ export class SoundEngine {
         }
         if (this.activeNpcVoiceSource === src) {
           this.activeNpcVoiceSource = null;
+          this.activeNpcVoiceGain = null;
           const cb = this.activeNpcVoiceOnEnd;
           this.activeNpcVoiceOnEnd = null;
           cb?.();
@@ -930,10 +947,14 @@ export class SoundEngine {
     if (!this.ctx || !this.enabled || !this.sirenOsc || !this.sirenGain || !this.sirenPanner) return;
     const now = this.ctx.currentTime;
     if (!active || gainNorm <= 0.004) {
-      this.sirenGain.gain.setTargetAtTime(0, now, 0.09);
-      this.sirenMp3Gain?.gain.setTargetAtTime(0, now, 0.09);
+      if (!this.sirenSilenced) {
+        this.sirenSilenced = true;
+        this.sirenGain.gain.setTargetAtTime(0, now, 0.09);
+        this.sirenMp3Gain?.gain.setTargetAtTime(0, now, 0.09);
+      }
       return;
     }
+    this.sirenSilenced = false;
 
     const wantMode: 'wail' | 'yelp' = heatLevel >= 3 ? 'yelp' : 'wail';
     const mp3Buf = this.policeAudioCache.get(wantMode === 'yelp' ? 'siren_yelp' : 'siren_wail');
@@ -981,9 +1002,13 @@ export class SoundEngine {
     if (!this.ctx || !this.enabled || !this.heliGain || !this.heliPanner) return;
     const now = this.ctx.currentTime;
     if (!active || gainNorm <= 0.004) {
-      this.heliGain.gain.setTargetAtTime(0, now, 0.14);
+      if (!this.heliSilenced) {
+        this.heliSilenced = true;
+        this.heliGain.gain.setTargetAtTime(0, now, 0.14);
+      }
       return;
     }
+    this.heliSilenced = false;
 
     const heliBuf = this.policeAudioCache.get('heli_rotor');
     if (heliBuf) {
@@ -1111,14 +1136,18 @@ export class SoundEngine {
     }
     const now = this.ctx.currentTime;
     if (!inCar) {
-      this.engineGain?.gain.setTargetAtTime(0, now, 0.05);
-      this.exhaustNoiseGain?.gain.setTargetAtTime(0, now, 0.05);
-      this.roadRollGain?.gain.setTargetAtTime(0, now, 0.06);
-      this.turboAirGain?.gain.setTargetAtTime(0, now, 0.05);
-      this.driftGain?.gain.setTargetAtTime(0, now, 0.04);
-      this.hornGain?.gain.setTargetAtTime(0, now, 0.03);
+      if (!this.drivingSilenced) {
+        this.drivingSilenced = true;
+        this.engineGain?.gain.setTargetAtTime(0, now, 0.05);
+        this.exhaustNoiseGain?.gain.setTargetAtTime(0, now, 0.05);
+        this.roadRollGain?.gain.setTargetAtTime(0, now, 0.06);
+        this.turboAirGain?.gain.setTargetAtTime(0, now, 0.05);
+        this.driftGain?.gain.setTargetAtTime(0, now, 0.04);
+        this.hornGain?.gain.setTargetAtTime(0, now, 0.03);
+      }
       return;
     }
+    this.drivingSilenced = false;
 
     const rpm = clamp(rpmNorm, 0.04, 1.05);
     const spd = clamp(speedNorm, 0, 1.1);
