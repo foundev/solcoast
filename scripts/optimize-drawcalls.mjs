@@ -4,8 +4,8 @@
  * 1. Merges split SkinnedMesh primitives sharing the same (Skin, Material) across
  *    rigged character GLBs (`adult_*`, `kid_*`, `police_off_*`, `staff_*`, `player_protagonist`)
  *    -> cuts character draw calls ~60-70% with 100% identical geometry, weights, & 67-bone rigs!
- * 2. Simplifies `ferrari.glb` (303k -> ~45k tris) via MeshoptSimplifier while keeping all
- *    wheel pivots (`wheel_fl/fr/rl/rr`) & material/mesh names intact.
+ * 2. Leaves the hero `ferrari.glb` untouched: it is already Draco-compressed, and mesh
+ *    simplification tears its thin open body panels apart (holes, shards, missing roof).
  * 3. Merges & gently simplifies the ~12 heaviest tiny interior props (`bar_stool`, `cabinet`,
  *    `dining_chair`, `pool_table`, `garage_tire_rack`, etc.) + Draco compresses them.
  * 4. Draco-compresses the 20 uncompressed building kit GLBs (`public/assets/buildings/*.glb`)
@@ -315,26 +315,11 @@ console.log(
   `[1/4 Characters] ${charFiles.length} rigged GLBs: ${charPrimsBefore} -> ${charPrimsAfter} draw calls (${Math.round((1 - charPrimsAfter / charPrimsBefore) * 100)}% reduction) | ${(charBytesBefore / 1048576).toFixed(1)} MB -> ${(charBytesAfter / 1048576).toFixed(1)} MB`,
 );
 
-// ─── 2. SIMPLIFY FERRARI.GLB (303K -> ~45K TRIS, KEEP WHEEL PIVOTS INTACT) ──
-{
-  const abs = path.join(modelsDir, 'ferrari.glb');
-  const bSize = fs.statSync(abs).size;
-  const doc = await io.read(abs);
-  const before = countStats(doc);
-  await doc.transform(
-    weld({ tolerance: 0.0002 }),
-    simplify({ simplifier: MeshoptSimplifier, ratio: 0.16, error: 0.004, lockBorder: false }),
-    dedup(),
-    prune({ keepLeaves: true }),
-    draco({ method: 'edgebreaker', encodeSpeed: 5, decodeSpeed: 5 }),
-  );
-  await io.write(abs, doc);
-  const after = countStats(doc);
-  const aSize = fs.statSync(abs).size;
-  console.log(
-    `[2/4 Ferrari]    ${before.tris.toLocaleString()} -> ${after.tris.toLocaleString()} tris | ${before.prims} -> ${after.prims} prims | ${(bSize / 1024).toFixed(0)} KB -> ${(aSize / 1024).toFixed(0)} KB`,
-  );
-}
+// ─── 2. FERRARI.GLB: INTENTIONALLY NOT SIMPLIFIED ───────────────────────────
+// A previous version ran weld() + simplify({ ratio: 0.16, lockBorder: false }) here, which
+// collapsed the car's open body panels into holes and slivers and deleted the roof shell.
+// The source model is already Draco-compressed, so there is nothing safe left to gain.
+console.log('[2/4 Ferrari]    skipped (hero asset kept at full detail)');
 
 // ─── 3. MERGE & GENTLY SIMPLIFY HIGH-POLY TINY PROPS ─────────────────────────
 const heavyProps = [

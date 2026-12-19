@@ -183,7 +183,13 @@ import {
   type InteriorNpcDef,
 } from './world/interiors';
 import { SkySystem, TIME_PRESETS, formatTimeLabel } from './world/sky';
-import { BLOOM_CONFIG, computeBloomStrength, computeExposure, createCinematicGradePass } from './world/postfx';
+import {
+  BLOOM_CONFIG,
+  computeBloomStrength,
+  computeExposure,
+  createCinematicGradePass,
+  ScreenSpaceAoPass,
+} from './world/postfx';
 import { buildStreetProps } from './world/streetProps';
 import { buildLaneGraph } from './world/laneGraph';
 import { buildSidewalkGraph } from './world/sidewalkGraph';
@@ -292,6 +298,7 @@ async function bootstrap(): Promise<void> {
   // When Post-FX is 'off', skips allocating the offscreen HalfFloat MSAA FBO entirely (saves ~40-80MB VRAM + bandwidth on tablets!).
   let composer: EffectComposer | null = null;
   let bloomPass: UnrealBloomPass | null = null;
+  let aoPass: ScreenSpaceAoPass | null = null;
   let cinematicPass: ReturnType<typeof createCinematicGradePass> | null = null;
   const syncCinematicTexelSize = (w: number, h: number) => {
     if (cinematicPass?.uniforms.uTexelSize) {
@@ -305,11 +312,15 @@ async function bootstrap(): Promise<void> {
     const renderTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
       type: THREE.HalfFloatType,
       samples: fboSamples,
+      // Scene depth is kept as a texture so the AO pass can read it without re-rendering the city
+      depthTexture: new THREE.DepthTexture(window.innerWidth, window.innerHeight),
     });
     composer = new EffectComposer(renderer, renderTarget);
     composer.setPixelRatio(effectivePixelRatio);
     composer.setSize(window.innerWidth, window.innerHeight);
     composer.addPass(new RenderPass(scene, camera));
+    aoPass = new ScreenSpaceAoPass(camera, window.innerWidth, window.innerHeight);
+    composer.addPass(aoPass);
     bloomPass = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight),
       BLOOM_CONFIG.dayStrength,
@@ -339,6 +350,7 @@ async function bootstrap(): Promise<void> {
     // threshold 1.32 is virtually invisible); seamlessly activates at dusk/night for neon & headlights!
     const bloomStrength = computeBloomStrength(nightFactor);
     const useBloom = graphicsSettings.postProcessing === 'full' && nightFactor > 0.12;
+    if (aoPass) aoPass.enabled = graphicsSettings.postProcessing === 'full';
     if (bloomPass) {
       bloomPass.enabled = useBloom;
       if (useBloom) {

@@ -922,7 +922,7 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
               : 0xffcf5c;
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(1.1, 1.48, 24),
-      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.72, side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false }),
     );
     ring.rotation.x = -Math.PI * 0.5;
     ring.position.y = 0.08;

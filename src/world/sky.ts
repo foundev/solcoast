@@ -238,10 +238,10 @@ export class SkySystem {
     scene.add(this.sunLight);
     scene.add(this.sunLight.target);
 
-    this.hemiLight = new THREE.HemisphereLight(0xa8d4f8, 0x888176, 0.95);
+    this.hemiLight = new THREE.HemisphereLight(0xa8d4f8, 0x888176, 0.45);
     scene.add(this.hemiLight);
 
-    this.fog = new THREE.FogExp2(0x9eddf8, 0.00028);
+    this.fog = new THREE.FogExp2(0x9eddf8, 0.0011);
     scene.fog = this.fog;
 
     this.updateResult = {
@@ -382,7 +382,7 @@ export class SkySystem {
         this.skyMesh.visible = false;
       }
       const envScale = this.reflectionsQuality === 'full' ? 1.0 : this.reflectionsQuality === 'standard' ? 0.88 : 0.0;
-      this.scene.environmentIntensity = lerp(0.92, 0.46, nightFactor) * envScale;
+      this.scene.environmentIntensity = lerp(0.6, 0.36, nightFactor) * envScale;
       this.scene.backgroundIntensity = lerp(1.04, 0.58, nightFactor);
     } else {
       this.skyMesh.visible = !this.interiorMode;
@@ -396,7 +396,7 @@ export class SkySystem {
           const nextRT = this.pmrem!.fromScene(this.envScene!, 0.035);
           this.scene.environment = nextRT.texture;
           const envScale = this.reflectionsQuality === 'full' ? 1.0 : 0.88;
-          this.scene.environmentIntensity = lerp(0.92, 0.46, nightFactor) * envScale;
+          this.scene.environmentIntensity = lerp(0.6, 0.36, nightFactor) * envScale;
           this.envRenderTarget?.dispose();
           this.envRenderTarget = nextRT;
         }
@@ -420,17 +420,21 @@ export class SkySystem {
       this.sunLight.target.updateMatrixWorld();
     }
     this.sunLight.color.copy(this.tmpSunColor);
-    // Natural bright Miami sunlight with airy coastal bounce fill (no pitch-black noir shadows!)
-    const noIblBoost = this.reflectionsQuality === 'off' ? 1.15 : 1.0;
-    this.sunLight.intensity = (lerp(2.75, 0.62, nightFactor) - sunsetBand * 0.1) * noIblBoost;
+    // Strong key light against a much dimmer sky fill gives roughly a 4:1 sun-to-shade ratio, so
+    // shadowed walls, awnings and street furniture read darker than sunlit surfaces. (The old
+    // 2.75 sun + 0.95 hemi + 0.92 IBL mix filled shadows almost up to sunlit brightness.)
+    const noIblBoost = this.reflectionsQuality === 'off' ? 1.1 : 1.0;
+    this.sunLight.intensity = (lerp(3.4, 0.62, nightFactor) - sunsetBand * 0.25) * noIblBoost;
 
     this.hemiLight.color.copy(this.tmpHorizon).lerp(DAY_HEMI_SKY_TINT, 0.45);
     this.hemiLight.groundColor.copy(DAY_HEMI_GROUND).lerp(NIGHT_HEMI_GROUND, nightFactor);
-    this.hemiLight.intensity = lerp(0.95, 0.42, nightFactor) * (this.reflectionsQuality === 'off' ? 1.45 : 1.0);
+    // Without IBL the hemisphere is the only fill, so it takes over the environment's share.
+    this.hemiLight.intensity = lerp(0.45, 0.32, nightFactor) * (this.reflectionsQuality === 'off' ? 1.9 : 1.0);
 
     this.fog.color.copy(this.tmpHorizon).lerp(this.tmpZenith, 0.25);
-    // Crisp clear coastal atmosphere with light distant aerial perspective (never hazy or fuzzy!)
-    this.fog.density = (lerp(0.00028, 0.00044, nightFactor) + sunsetBand * 0.00004) * this.fogScale;
+    // Humid coastal aerial perspective: ~10% haze at 300 m and ~30% at 600 m, so distant blocks
+    // recede (and their lower detail softens) instead of reading as crisp as the foreground.
+    this.fog.density = (lerp(0.0011, 0.0012, nightFactor) + sunsetBand * 0.0001) * this.fogScale;
 
     this.updateResult.nightFactor = nightFactor;
     this.updateResult.timeLabel = formatTimeLabel(h);

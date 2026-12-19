@@ -280,7 +280,7 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
     fShadow.position.y = 0.04;
     fRoot.add(fShadow);
     const fRingMat = new THREE.MeshBasicMaterial({
-      color: 0x46f7b4, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false,
+      color: 0x46f7b4, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false,
     });
     const fRing = new THREE.Mesh(new THREE.RingGeometry(0.85, 1.08, 24), fRingMat);
     fRing.rotation.x = -Math.PI * 0.5;

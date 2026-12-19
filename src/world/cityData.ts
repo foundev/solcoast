@@ -2575,7 +2575,9 @@ export function isPointOnRoad(
   return false;
 }
 
-const ART_DECO_WALLS = [0xebe0d4, 0xd8dfd8, 0xe8d8cf, 0xede6d8, 0xdfd8cf, 0xe5d6c5];
+// Real Miami Beach Deco pastels (peach, mint, lemon, sky, flamingo, lavender). The previous
+// palette was near-white greys, which made every Ocean Drive block read as the same white box.
+const ART_DECO_WALLS = [0xf2c4ae, 0xbfe2d2, 0xf4e2a4, 0xb8d6ea, 0xf0c2cf, 0xd6cbe8];
 const ART_DECO_ACCENTS = [0xb56b6e, 0x467e85, 0xb88c54, 0x4a7f6d, 0x7c667f];
 const NEON_COLORS = [0xe85a8e, 0x3ecae0, 0xebb95a, 0x56c89a, 0x9b72d4];
 const SKYSCRAPER_WALLS = [0x3b4958, 0x455362, 0x2f3b48, 0x4d5966, 0x384452];

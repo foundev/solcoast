@@ -87,6 +87,84 @@ import {
 } from './textures';
 import type { BuildingSpec, CityBlueprint } from './types';
 
+/**
+ * Small deterministic per-building lightness and warmth shift so neighbours sharing a palette
+ * entry don't come out as identical twins.
+ */
+function jitterWallTone(color: THREE.Color, seed: number): THREE.Color {
+  const a = ((seed >>> 3) % 97) / 96 - 0.5; // -0.5..0.5
+  const b = ((seed >>> 7) % 89) / 88 - 0.5;
+  const hsl = { h: 0, s: 0, l: 0 };
+  color.getHSL(hsl);
+  return color.setHSL(
+    (hsl.h + b * 0.02 + 1) % 1,
+    clamp(hsl.s * (1 + b * 0.25), 0, 1),
+    clamp(hsl.l + a * 0.08, 0, 1),
+  );
+}
+
+/**
+ * Procedural facade weathering for instanced building-kit walls, computed in the shader so it
+ * costs no textures and no extra draw calls:
+ * - a darker splash/dirt band over the first ~1.5 m above the building's base
+ * - faint vertical rain streaks running down the walls
+ * - broad, low-contrast patchy discoloration so large walls aren't a single flat tone
+ * Height is measured from each instance's own origin, so it works on raised pads and islands.
+ */
+function applyFacadeWeathering(mat: THREE.MeshStandardMaterial, strength = 1): void {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWeatherStrength = { value: strength };
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vWeatherPos;\nvarying float vWeatherHeight;',
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec4 weatherLocal = instanceMatrix * vec4(transformed, 1.0);
+          vWeatherHeight = weatherLocal.y - instanceMatrix[3].y;
+        #else
+          vec4 weatherLocal = vec4(transformed, 1.0);
+          vWeatherHeight = transformed.y;
+        #endif
+        vWeatherPos = (modelMatrix * weatherLocal).xyz;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uWeatherStrength;
+        varying vec3 vWeatherPos;
+        varying float vWeatherHeight;
+        float weatherHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float weatherNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(weatherHash(i), weatherHash(i + vec2(1.0, 0.0)), f.x),
+                     mix(weatherHash(i + vec2(0.0, 1.0)), weatherHash(i + vec2(1.0, 1.0)), f.x), f.y);
+        }`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        {
+          float along = vWeatherPos.x + vWeatherPos.z;
+          float baseDirt = 1.0 - smoothstep(0.0, 1.5, vWeatherHeight);
+          float streakCols = smoothstep(0.62, 0.95, weatherNoise(vec2(along * 2.3, 0.0)));
+          float streakRun = weatherNoise(vec2(along * 2.3, vWeatherHeight * 0.35));
+          float streaks = streakCols * streakRun;
+          float patches = weatherNoise(vec2(along * 0.18, vWeatherHeight * 0.22)) - 0.5;
+          float shade = 1.0 - (baseDirt * 0.22 + streaks * 0.12 - patches * 0.09) * uWeatherStrength;
+          diffuseColor.rgb *= shade;
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => `facade-weathering-${strength}`;
+}
+
 export interface CityGraphicsOptions {
   oceanQuality: OceanQuality;
   shadows: ShadowQuality;
@@ -306,7 +384,7 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     }
 
     // Crisp distant horizon fog matching scene FogExp2
-    float fogFactor = 1.0 - exp(-pow(dist * 0.00044, 2.0));
+    float fogFactor = 1.0 - exp(-pow(dist * 0.00095, 2.0));
     waterCol = mix(waterCol, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
     gl_FragColor = vec4(waterCol, waterAlpha);
@@ -4705,7 +4783,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     canvas.height = 512;
     const ctx = canvas.getContext('2d')!;
     // Authentic sun-faded Miami municipal green thermoset asphalt coating (never neon mint!)
-    ctx.fillStyle = '#305745';
+    ctx.fillStyle = '#3a5649';
     ctx.fillRect(0, 0, 128, 512);
     // Asphalt stone aggregate speckle & rubber tire scuff tracks down center
     for (let i = 0; i < 1600; i++) {
@@ -4725,7 +4803,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     ctx.fillStyle = tireGrad;
     ctx.fillRect(0, 0, 128, 512);
     // Sun-weathered off-white inner & outer lane boundary stripes
-    ctx.fillStyle = 'rgba(218, 222, 216, 0.86)';
+    ctx.fillStyle = 'rgba(218, 222, 216, 0.74)';
     ctx.fillRect(4, 0, 9, 512);
     ctx.fillRect(115, 0, 9, 512);
     // Subtle tar crack / expansion joint seams
@@ -4734,7 +4812,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       ctx.fillRect(14, y, 100, 2);
     }
     // Weathered painted off-white directional arrow
-    ctx.fillStyle = 'rgba(224, 228, 222, 0.84)';
+    ctx.fillStyle = 'rgba(224, 228, 222, 0.62)';
     ctx.beginPath();
     ctx.moveTo(64, 72);
     ctx.lineTo(88, 122);
@@ -4746,7 +4824,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     ctx.closePath();
     ctx.fill();
     // Weathered painted bicycle pavement icon
-    ctx.strokeStyle = 'rgba(224, 228, 222, 0.84)';
+    ctx.strokeStyle = 'rgba(224, 228, 222, 0.62)';
     ctx.lineWidth = 6.5;
     ctx.beginPath();
     ctx.arc(64, 290, 22, 0, Math.PI * 2);
@@ -6342,6 +6420,13 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     const instAwningFabricMat = makeTexturedStd('plaster', 0xffffff, 0.84, 0.02, 0.45, true, false);
     const instConcreteDarkMat = makeTexturedStd('concrete', 0xffffff, 0.44, 0.16, 0.42, false, false);
     const instBrickWallMat = makeTexturedStd('brick', 0xffffff, 0.88, 0.03, 0.75);
+    // Weathering on the main wall surfaces (slum stucco and bare concrete get it heavier)
+    applyFacadeWeathering(instPlasterWallMat, 1.0);
+    applyFacadeWeathering(instWeatheredStuccoMat, 1.4);
+    applyFacadeWeathering(instBrickWallMat, 0.8);
+    applyFacadeWeathering(instConcreteDarkMat, 1.0);
+    applyFacadeWeathering(plasterTrimMat, 0.7);
+    applyFacadeWeathering(concreteBaseMat, 1.2);
 
     const resolveInstancedSemantic = (
       semName: string,
@@ -6360,18 +6445,19 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
 
       switch (semName) {
         case 'PBR_Plaster_Wall': {
-          const sunLift = tier === 'luxury' ? 0.34 : tier === 'slum' ? 0.08 : 0.24;
+          // Light bleach only: the old 24-34% lerp toward off-white erased every building's hue.
+          const sunLift = tier === 'luxury' ? 0.12 : tier === 'slum' ? 0.0 : 0.06;
           return {
             mat: instPlasterWallMat,
             matKey: 'PBR_Plaster_Wall',
-            color: new THREE.Color(effectiveWallColor).lerp(new THREE.Color(0xfcf7ee), sunLift),
+            color: jitterWallTone(new THREE.Color(effectiveWallColor).lerp(new THREE.Color(0xfcf7ee), sunLift), seed),
           };
         }
         case 'PBR_Weathered_Stucco':
           return {
             mat: instWeatheredStuccoMat,
             matKey: 'PBR_Weathered_Stucco',
-            color: new THREE.Color(effectiveWallColor).lerp(new THREE.Color(0xf0e7d8), 0.18),
+            color: jitterWallTone(new THREE.Color(effectiveWallColor).lerp(new THREE.Color(0xf0e7d8), 0.08), seed),
           };
         case 'PBR_Plaster_Trim':
           return { mat: plasterTrimMat, matKey: 'PBR_Plaster_Trim' };
