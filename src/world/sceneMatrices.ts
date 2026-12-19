@@ -18,11 +18,30 @@ export function enableVisibleOnlyMatrixUpdates(scene: THREE.Scene): void {
   scene.matrixWorldAutoUpdate = false;
 }
 
+const BASE_UPDATE_MATRIX_WORLD = THREE.Object3D.prototype.updateMatrixWorld;
+
 function updateNode(obj: THREE.Object3D, parentWorld: THREE.Matrix4 | null): void {
   if (obj.matrixAutoUpdate) obj.updateMatrix();
   if (parentWorld) obj.matrixWorld.multiplyMatrices(parentWorld, obj.matrix);
   else obj.matrixWorld.copy(obj.matrix);
   obj.matrixWorldNeedsUpdate = false;
+  // Classes that override updateMatrixWorld keep derived state in step with matrixWorld; mirror them.
+  if (obj.updateMatrixWorld !== BASE_UPDATE_MATRIX_WORLD) {
+    const skinned = obj as THREE.SkinnedMesh;
+    const cam = obj as THREE.Camera;
+    if (skinned.isSkinnedMesh) {
+      // Attached skinning cancels the mesh's own world transform with bindMatrixInverse; leaving it
+      // stale applied every metre the character moved twice (the body raced ahead of its shadow).
+      if (skinned.bindMode === THREE.AttachedBindMode) skinned.bindMatrixInverse.copy(skinned.matrixWorld).invert();
+      else skinned.bindMatrixInverse.copy(skinned.bindMatrix).invert();
+    } else if (cam.isCamera) {
+      cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
+    } else {
+      // Anything else (audio, helpers): let three.js do its own full update of this subtree.
+      obj.updateMatrixWorld(true);
+      return;
+    }
+  }
   const children = obj.children;
   for (let i = 0, n = children.length; i < n; i++) {
     const child = children[i];
