@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { bakeColorIntoVertices, colorFoldSignature, mergeBakedGeometries } from './meshMerge';
 import { PED_MAX_HP, SECURITY_MAX_HP, type HumanAttackKind } from '../core/health';
 import type { WindowPeekMode } from '../systems/graphicsSettings';
 import {
@@ -6808,34 +6808,68 @@ function scaleGeoUvs(geo: THREE.BufferGeometry, repeatX: number, repeatY: number
 }
 
 /**
- * Merges all static opaque meshes in `srcGroup` by shared material into `targetGroup`,
- * collapsing hundreds of individual walls, trim moldings, beams, and frames into ~1 draw call
- * per material while preserving transparent panes individually for clean alpha sorting.
+ * Merges all static meshes in `srcGroup` into `targetGroup`, collapsing hundreds of individual walls,
+ * trim mouldings, beams, frames and glass panes into one draw per material. Plain PBR materials that
+ * differ only by base colour are folded into one shared vertex-coloured material (venues build a
+ * material per tint, so this roughly halves what a venue costs to draw). Materials in `keepIdentity`
+ * (runtime-retextured surfaces), custom-shader and emissive materials keep their own identity.
  */
-function mergeStaticArchitectureGroup(srcGroup: THREE.Group, targetGroup: THREE.Group): void {
+const foldedArchMaterials = new Map<string, THREE.Material>();
+function mergeStaticArchitectureGroup(
+  srcGroup: THREE.Group,
+  targetGroup: THREE.Group,
+  keepIdentity: ReadonlySet<THREE.Material>,
+): void {
   srcGroup.updateMatrixWorld(true);
-  const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  interface ArchBucket {
+    mat: THREE.Material;
+    fold: boolean;
+    geos: THREE.BufferGeometry[];
+  }
+  const buckets = new Map<string, ArchBucket>();
   const passthrough: THREE.Mesh[] = [];
+  const seenGeos = new Set<THREE.BufferGeometry>();
 
   srcGroup.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
     const mat = obj.material;
-    if (
-      Array.isArray(mat) ||
-      mat.transparent ||
-      obj.matrixWorld.determinant() < 0
-    ) {
+    if (Array.isArray(mat) || obj.matrixWorld.determinant() < 0) {
       passthrough.push(obj);
       return;
     }
-    const geo = obj.geometry;
+    let geo: THREE.BufferGeometry = obj.geometry;
+    if (seenGeos.has(geo)) geo = geo.clone();
+    seenGeos.add(geo);
     geo.applyMatrix4(obj.matrixWorld);
-    let list = buckets.get(mat);
-    if (!list) {
-      list = [];
-      buckets.set(mat, list);
+    const foldSig = keepIdentity.has(mat) ? null : colorFoldSignature(mat);
+    let key: string;
+    if (foldSig) {
+      const std = mat as THREE.MeshStandardMaterial;
+      bakeColorIntoVertices(geo, std.color, std.vertexColors && Boolean(geo.getAttribute('color')));
+      const attrs = Object.keys(geo.attributes).sort().join(',');
+      key = `fold|${foldSig}|${attrs}`;
+    } else {
+      key = `id|${mat.uuid}`;
     }
-    list.push(geo);
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      let bucketMat: THREE.Material = mat;
+      if (foldSig) {
+        let shared = foldedArchMaterials.get(foldSig);
+        if (!shared) {
+          const m = (mat as THREE.MeshStandardMaterial).clone();
+          m.color.setRGB(1, 1, 1);
+          m.vertexColors = true;
+          m.name = `${mat.name || 'arch'}-folded`;
+          shared = m;
+          foldedArchMaterials.set(foldSig, shared);
+        }
+        bucketMat = shared;
+      }
+      bucket = { mat: bucketMat, fold: Boolean(foldSig), geos: [] };
+      buckets.set(key, bucket);
+    }
+    bucket.geos.push(geo);
   });
 
   for (const mesh of passthrough) {
@@ -6843,32 +6877,18 @@ function mergeStaticArchitectureGroup(srcGroup: THREE.Group, targetGroup: THREE.
     targetGroup.add(mesh);
   }
 
-  for (const [mat, geos] of buckets) {
+  for (const bucket of buckets.values()) {
+    const { mat, geos } = bucket;
     if (geos.length === 1) {
       targetGroup.add(new THREE.Mesh(geos[0], mat));
       continue;
     }
-    let hasIndexed = false;
-    let hasNonIndexed = false;
-    for (const g of geos) {
-      if (g.index) hasIndexed = true;
-      else hasNonIndexed = true;
-    }
-    const prepared =
-      hasIndexed && hasNonIndexed
-        ? geos.map((g) => {
-            if (!g.index) return g;
-            const ni = g.toNonIndexed();
-            g.dispose();
-            return ni;
-          })
-        : geos;
-    const merged = mergeGeometries(prepared, false);
+    const merged = mergeBakedGeometries(geos);
     if (merged) {
-      for (const g of prepared) g.dispose();
+      for (const g of geos) g.dispose();
       targetGroup.add(new THREE.Mesh(merged, mat));
     } else {
-      for (const g of prepared) {
+      for (const g of geos) {
         targetGroup.add(new THREE.Mesh(g, mat));
       }
     }
@@ -8963,7 +8983,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
   }
 
   // Merge all opaque static architecture meshes by material (~1200 meshes/venue -> ~30 merged meshes/venue!)
-  mergeStaticArchitectureGroup(staticArch, group);
+  mergeStaticArchitectureGroup(staticArch, group, new Set(pbrBindings.map((b) => b.mat)));
 
   // Container for real 3D GLB furniture & prop models (grouped by floor for interior floor culling!)
   const propsRoot = new THREE.Group();

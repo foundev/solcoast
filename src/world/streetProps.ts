@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { RangeInstancedSet } from './rangeInstancing';
+import { RangeInstancedSet, SharedPropBatch } from './rangeInstancing';
+import { supportsMultiDraw } from './meshMerge';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { DestructiblePropKind } from '../core/health';
 import { createRng } from '../core/math';
@@ -845,9 +846,12 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
   const STREET_FURNITURE_RANGE = 150;
   const rangeSets: RangeInstancedSet[] = [];
   const rangeSetByInst = new Map<THREE.InstancedMesh, RangeInstancedSet>();
+  // With multi-draw, every range-culled furniture part shares material batches (one draw each).
+  let propBatch: SharedPropBatch | null | undefined;
   const registerRangeSet = (meshes: THREE.InstancedMesh[], matrices: THREE.Matrix4[]) => {
     if (meshes.length === 0) return;
-    const set = new RangeInstancedSet(meshes, matrices, STREET_FURNITURE_RANGE);
+    if (propBatch === undefined) propBatch = supportsMultiDraw() ? new SharedPropBatch(gltfStreetPropsRoot) : null;
+    const set = new RangeInstancedSet(meshes, matrices, STREET_FURNITURE_RANGE, undefined, undefined, propBatch);
     rangeSets.push(set);
     for (const m of meshes) rangeSetByInst.set(m, set);
   };

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeSiblingMeshesByMaterial } from './meshMerge';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -1845,6 +1846,9 @@ export async function loadInteriorPropAssets(
               obj.receiveShadow = false;
             }
           });
+          // One mesh per material per node: every clone/instance of this prop then costs one draw per
+          // material instead of one per Blender object.
+          mergeSiblingMeshesByMaterial(gltf.scene);
           const finish = () => {
             onItemLoaded?.('Furnishing hotels, clubs & beachfront props…');
             resolve([kind, gltf.scene]);

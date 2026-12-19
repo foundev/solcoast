@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { RangeInstancedSet } from './rangeInstancing';
+import { RangeInstancedSet, SharedPropBatch } from './rangeInstancing';
+import { supportsMultiDraw } from './meshMerge';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clamp } from '../core/math';
 import { containershipBerthed } from '../entities/boats';
@@ -102,24 +103,6 @@ function jitterWallTone(color: THREE.Color, seed: number): THREE.Color {
     clamp(hsl.s * (1 + b * 0.25), 0, 1),
     clamp(hsl.l + a * 0.08, 0, 1),
   );
-}
-
-let multiDrawSupported: boolean | null = null;
-/** WEBGL_multi_draw lets a BatchedMesh submit all its instances in one call; without it three.js
- * loops one draw per instance, so building kits fall back to InstancedMesh batches. */
-function supportsMultiDraw(): boolean {
-  if (multiDrawSupported !== null) return multiDrawSupported;
-  multiDrawSupported = false;
-  try {
-    const gl = typeof document !== 'undefined' ? document.createElement('canvas').getContext('webgl2') : null;
-    if (gl) {
-      multiDrawSupported = gl.getExtension('WEBGL_multi_draw') !== null;
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
-    }
-  } catch {
-    multiDrawSupported = false;
-  }
-  return multiDrawSupported;
 }
 
 /**
@@ -7177,7 +7160,14 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       if (attachedLampMeshes > 0) {
         // Only lamps near the player are drawn as meshes; far ones still read via the additive
         // halo points, and instancing all ~700 GLB lamps city-wide cost ~0.5M triangles a frame.
-        streetLampRangeSet = new RangeInstancedSet(lampMeshes, lampMatrices, 260, lampColors, lampColored);
+        streetLampRangeSet = new RangeInstancedSet(
+          lampMeshes,
+          lampMatrices,
+          260,
+          lampColors,
+          lampColored,
+          supportsMultiDraw() ? new SharedPropBatch(worldPropsGltfRoot) : null,
+        );
         disposeSubtree(poleInst);
         disposeSubtree(armInst);
         disposeSubtree(bulbInst);
