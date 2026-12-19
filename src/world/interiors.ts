@@ -6780,6 +6780,8 @@ interface BuiltVenue {
   fountainFloors: number[];
   npcs: BuiltNpcHandle[];
   doors: BuiltDoorHandle[];
+  /** Hinged doors + keycard readers; only rendered when the interior itself is (they're dozens of small boxes). */
+  doorsRoot: THREE.Group;
   roomLights: RoomLightSpec[];
   roomLightsByFloor: Map<number, RoomLightSpec[]>;
   danceFloorMat?: THREE.MeshStandardMaterial;
@@ -8081,6 +8083,8 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
 
   // 3b. Build real 3D Animated Hinged Room Doors & Electronic Keycard Readers!
   const doors: BuiltDoorHandle[] = [];
+  const doorsRoot = new THREE.Group();
+  group.add(doorsRoot);
   const doorWoodMat = new THREE.MeshStandardMaterial({ color: 0x452516, roughness: 0.4, metalness: 0.12 });
   const doorBrassMat = new THREE.MeshStandardMaterial({ color: 0xe0b452, roughness: 0.2, metalness: 0.92 });
   const readerBodyMat = new THREE.MeshStandardMaterial({ color: 0x161922, roughness: 0.3, metalness: 0.7 });
@@ -8188,7 +8192,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
         pivotA.position.set(d.min, baseY, d.coord);
         pivotB.position.set(d.max, baseY, d.coord);
       }
-      group.add(pivotA, pivotB);
+      doorsRoot.add(pivotA, pivotB);
     } else {
       pivotA = createDoorLeaf(d.axis, span, d.height, 1, isSuiteEntry);
       if (d.axis === 'x') {
@@ -8196,7 +8200,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
       } else {
         pivotA.position.set(d.min, baseY, d.coord);
       }
-      group.add(pivotA);
+      doorsRoot.add(pivotA);
     }
 
     // Electronic keycard scanner box with red/green status LED mounted next to keycard/occupied doors!
@@ -8217,7 +8221,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
       const slot = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.08, 0.015), doorBrassMat);
       slot.position.set(0, -0.025, 0.02);
       rGroup.add(box, led, slot);
-      group.add(rGroup);
+      doorsRoot.add(rGroup);
     }
 
     doors.push({ def: d, pivotA, pivotB, openProgress: 0, readerLedMat });
@@ -9025,6 +9029,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     fountainFloors,
     npcs,
     doors,
+    doorsRoot,
     roomLights,
     roomLightsByFloor,
     danceFloorMat,
@@ -9329,6 +9334,7 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
         const outdoorGroundFloorOnly = !isActive;
         venue.group.visible = showShell;
         venue.propsRoot.visible = showInside;
+        venue.doorsRoot.visible = showInside;
 
         if (showInside) {
           // When indoors, cull non-active floors' dense furniture & NPCs; when outdoors in 'nearby' peek

@@ -104,6 +104,24 @@ function jitterWallTone(color: THREE.Color, seed: number): THREE.Color {
   );
 }
 
+let multiDrawSupported: boolean | null = null;
+/** WEBGL_multi_draw lets a BatchedMesh submit all its instances in one call; without it three.js
+ * loops one draw per instance, so building kits fall back to InstancedMesh batches. */
+function supportsMultiDraw(): boolean {
+  if (multiDrawSupported !== null) return multiDrawSupported;
+  multiDrawSupported = false;
+  try {
+    const gl = typeof document !== 'undefined' ? document.createElement('canvas').getContext('webgl2') : null;
+    if (gl) {
+      multiDrawSupported = gl.getExtension('WEBGL_multi_draw') !== null;
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+  } catch {
+    multiDrawSupported = false;
+  }
+  return multiDrawSupported;
+}
+
 /**
  * Procedural facade weathering for instanced building-kit walls, computed in the shader so it
  * costs no textures and no extra draw calls:
@@ -119,12 +137,24 @@ function applyFacadeWeathering(mat: THREE.MeshStandardMaterial, strength = 1): v
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        '#include <common>\nvarying vec3 vWeatherPos;\nvarying float vWeatherHeight;\n#ifdef USE_INSTANCING\nattribute float aWeatherBase;\n#endif',
+        '#include <common>\nvarying vec3 vWeatherPos;\nvarying float vWeatherHeight;\n#if defined( USE_INSTANCING ) && ! defined( USE_BATCHING )\nattribute float aWeatherBase;\n#endif',
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        #ifdef USE_INSTANCING
+        #if defined( USE_BATCHING )
+          // Batched kits keep the segment's height above the building base in the batch colour alpha.
+          vec4 weatherLocal = batchingMatrix * vec4(transformed, 1.0);
+          float weatherBase = 0.0;
+          #ifdef USE_BATCHING_COLOR
+          {
+            int wj = int( getIndirectIndex( gl_DrawID ) );
+            int wSize = textureSize( batchingColorTexture, 0 ).x;
+            weatherBase = texelFetch( batchingColorTexture, ivec2( wj % wSize, wj / wSize ), 0 ).a;
+          }
+          #endif
+          vWeatherHeight = weatherLocal.y - batchingMatrix[3].y + weatherBase;
+        #elif defined( USE_INSTANCING )
           vec4 weatherLocal = instanceMatrix * vec4(transformed, 1.0);
           vWeatherHeight = weatherLocal.y - instanceMatrix[3].y + aWeatherBase;
         #else
@@ -5544,6 +5574,25 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   /** For each buildingLods index, the instanced kit batches it contributes instances to. */
   let buildingLodBatches: number[][] = [];
   const dirtyInstBatches = new Set<number>();
+  // Multi-draw path: one BatchedMesh per kit material, with per-building instance visibility.
+  interface KitBatchedRef {
+    mesh: THREE.BatchedMesh;
+    id: number;
+    detail: boolean;
+  }
+  const kitBatchedMeshes: { mesh: THREE.BatchedMesh; isPrimaryShell: boolean }[] = [];
+  let buildingBatchedRefs: KitBatchedRef[][] = [];
+  const applyKitBatchedVisibility = (lodIdx: number) => {
+    const refs = buildingBatchedRefs[lodIdx];
+    if (!refs) return;
+    const bl = buildingLods[lodIdx];
+    const vis = bl.visible === true;
+    const detail = vis && bl.detailVisible;
+    for (let r = 0; r < refs.length; r++) {
+      const ref = refs[r];
+      ref.mesh.setVisibleAt(ref.id, ref.detail ? detail : vis);
+    }
+  };
 
   for (const b of blueprint.buildings) {
     const built = buildBuildingMesh(
@@ -5766,12 +5815,17 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           vIntUv = uv;
           vec4 intLocalPos = vec4(transformed, 1.0);
           vec3 intLocalNorm = objectNormal;
-          #ifdef USE_INSTANCING
-            intLocalPos = instanceMatrix * intLocalPos;
+          #if defined( USE_BATCHING ) || defined( USE_INSTANCING )
+            #ifdef USE_BATCHING
+              mat4 intInstMat = batchingMatrix;
+            #else
+              mat4 intInstMat = instanceMatrix;
+            #endif
+            intLocalPos = intInstMat * intLocalPos;
             // Exact inverse-transpose normal scaling for non-uniformly scaled instanced buildings!
-            vec3 c0 = instanceMatrix[0].xyz;
-            vec3 c1 = instanceMatrix[1].xyz;
-            vec3 c2 = instanceMatrix[2].xyz;
+            vec3 c0 = intInstMat[0].xyz;
+            vec3 c1 = intInstMat[1].xyz;
+            vec3 c2 = intInstMat[2].xyz;
             mat3 instNormMat = mat3(
               c0 / max(dot(c0, c0), 1e-6),
               c1 / max(dot(c1, c1), 1e-6),
@@ -6100,6 +6154,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           // instance buffers and hitched the frame whenever any building crossed a boundary).
           const owned = buildingLodBatches[i];
           if (owned) for (let k = 0; k < owned.length; k++) dirtyInstBatches.add(owned[k]);
+          applyKitBatchedVisibility(i);
           anyInstLodChanged = true;
         }
         continue;
@@ -6124,6 +6179,11 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           }
         }
       }
+    }
+    if (buildingInstDirty && kitBatchedMeshes.length > 0) {
+      buildingInstDirty = false;
+      for (let i = 0; i < buildingBatchedRefs.length; i++) applyKitBatchedVisibility(i);
+      for (const k of kitBatchedMeshes) k.mesh.castShadow = k.isPrimaryShell && gfxShadowsEnabled;
     }
     // Repack instanced building kit batches ONLY when at least one building crosses a culling/LOD boundary!
     if (anyInstLodChanged && buildingInstBatches.length > 0) {
@@ -6686,7 +6746,9 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       }
     >();
     const kitDummy = new THREE.Object3D();
-    const KIT_CELL_SIZE = 600;
+    const useBatchedKits = supportsMultiDraw();
+    // InstancedMesh fallback needs coarse spatial cells to frustum-cull; BatchedMesh culls per instance.
+    const KIT_CELL_SIZE = useBatchedKits ? Infinity : 600;
     const segOffset = new THREE.Matrix4();
     const segScale = new THREE.Matrix4();
 
@@ -6834,6 +6896,70 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       bl.detailVisible = false;
       bl.shadowMeshes = [];
       bl.shadowVisible = false;
+    }
+
+    if (useBatchedKits) {
+      // One BatchedMesh per material (split by shadow casting and vertex layout): every kit, variant
+      // and segment using that material is a single multi-draw call, culled per instance on the CPU.
+      // ~400 InstancedMesh draws in a typical street view collapse to ~20.
+      type Bucket = typeof batchBuckets extends Map<string, infer B> ? B : never;
+      const groups = new Map<string, { mat: THREE.Material; isPrimaryShell: boolean; buckets: Bucket[] }>();
+      for (const bucket of batchBuckets.values()) {
+        if (bucket.entries.length === 0) continue;
+        const g = bucket.geo;
+        const sig =
+          Object.keys(g.attributes)
+            .sort()
+            .map((n) => n + g.getAttribute(n).itemSize)
+            .join(',') + (g.index ? '|i' : '');
+        const key = `${bucket.mat.uuid}|${bucket.isPrimaryShell ? 1 : 0}|${sig}`;
+        let grp = groups.get(key);
+        if (!grp) {
+          grp = { mat: bucket.mat, isPrimaryShell: bucket.isPrimaryShell, buckets: [] };
+          groups.set(key, grp);
+        }
+        grp.buckets.push(bucket);
+      }
+      const refs: KitBatchedRef[][] = [];
+      const white = new THREE.Color(1, 1, 1);
+      for (const grp of groups.values()) {
+        const geoIds = new Map<THREE.BufferGeometry, number>();
+        let vCount = 0;
+        let iCount = 0;
+        let instCount = 0;
+        for (const b of grp.buckets) {
+          instCount += b.entries.length;
+          if (geoIds.has(b.geo)) continue;
+          geoIds.set(b.geo, -1);
+          vCount += b.geo.getAttribute('position').count;
+          iCount += b.geo.index ? b.geo.index.count : 0;
+        }
+        const mesh = new THREE.BatchedMesh(instCount, vCount, iCount, grp.mat);
+        for (const geo of geoIds.keys()) geoIds.set(geo, mesh.addGeometry(geo));
+        mesh.perObjectFrustumCulled = true;
+        mesh.sortObjects = grp.mat.transparent;
+        mesh.frustumCulled = false; // spans the whole city; per-instance culling does the work
+        mesh.receiveShadow = true;
+        mesh.castShadow = grp.isPrimaryShell && gfxShadowsEnabled;
+        let colorData: Float32Array | null = null;
+        for (const b of grp.buckets) {
+          const geoId = geoIds.get(b.geo)!;
+          for (const e of b.entries) {
+            const id = mesh.addInstance(geoId);
+            mesh.setMatrixAt(id, e.matrix);
+            mesh.setColorAt(id, b.hasColors && e.color ? e.color : white);
+            colorData ??= (mesh as unknown as { _colorsTexture: THREE.DataTexture })._colorsTexture.image
+              .data as Float32Array;
+            colorData[id * 4 + 3] = e.segBase ?? 0;
+            mesh.setVisibleAt(id, false);
+            (refs[e.lodIdx] ??= []).push({ mesh, id, detail: b.isCloseDetail });
+          }
+        }
+        buildingKitRoot.add(mesh);
+        kitBatchedMeshes.push({ mesh, isPrimaryShell: grp.isPrimaryShell });
+      }
+      buildingBatchedRefs = refs;
+      batchBuckets.clear();
     }
 
     // Materialize one InstancedMesh per (cell, kit, variant, segment, part, semanticMat) bucket
