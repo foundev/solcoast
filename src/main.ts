@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { enableVisibleOnlyMatrixUpdates, updateVisibleWorldMatrices } from './world/sceneMatrices';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -343,6 +344,7 @@ async function bootstrap(): Promise<void> {
   let lastNightFactor = 0.0;
   const renderFrame = (nightFactor: number, speedNorm = 0) => {
     lastNightFactor = nightFactor;
+    updateVisibleWorldMatrices(scene);
     renderer.toneMappingExposure = computeExposure(nightFactor);
     if (graphicsSettings.postProcessing === 'off') {
       renderer.render(scene, camera);
@@ -2238,6 +2240,7 @@ async function bootstrap(): Promise<void> {
       if (snap.interactPressed || snap.pausePressed) {
         dismissBustedSlip();
       }
+      updateVisibleWorldMatrices(scene);
       renderer.render(scene, camera);
       lastDrawCalls = renderer.info.render.calls;
       return;
@@ -4835,6 +4838,8 @@ async function bootstrap(): Promise<void> {
     }
   }
 
+  // From here on only visible subtrees get world-matrix updates each frame (see sceneMatrices.ts).
+  enableVisibleOnlyMatrixUpdates(scene);
   lastTime = performance.now();
   requestAnimationFrame(tick);
 }

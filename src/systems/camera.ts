@@ -29,6 +29,14 @@ export class CameraController {
   private readonly currentLook = new THREE.Vector3(144, 2, 24);
   private readonly tmpDesiredPos = new THREE.Vector3();
   private readonly tmpDesiredLook = new THREE.Vector3();
+  /** Smoothed camera/look offsets from the followed anchor (car or player). Smoothing the offset
+   * rather than the world position means the anchor's own motion is followed exactly: a world-space
+   * lerp left the camera a frame-time-dependent distance behind a fast car (~0.7 m swing between a
+   * 16 ms and a 33 ms frame at 40 m/s), which showed up as jitter whenever frame times varied. */
+  private readonly offsetPos = new THREE.Vector3();
+  private readonly offsetLook = new THREE.Vector3();
+  private readonly tmpOffset = new THREE.Vector3();
+  private lastAnchorKind: 'vehicle' | 'foot' | null = null;
   private initialized = false;
 
   /** World rect of the estate block (main/wing/garage) containing a point. */
@@ -94,8 +102,8 @@ export class CameraController {
       const speedAbs = Math.abs(activeVehicle.speed);
       if (this.orbitCooldown <= 0 && speedAbs > 1.2) {
         const alignYaw = activeVehicle.speed >= -0.5 ? activeVehicle.yaw : wrapAngle(activeVehicle.yaw + Math.PI);
-        this.yaw = lerpAngle(this.yaw, alignYaw, clamp(safeDt * (3.2 + speedAbs * 0.08), 0, 1));
-        this.pitch = lerp(this.pitch, 0.22, clamp(safeDt * 2.5, 0, 1));
+        this.yaw = lerpAngle(this.yaw, alignYaw, 1 - Math.exp(-safeDt * (3.2 + speedAbs * 0.08)));
+        this.pitch = lerp(this.pitch, 0.22, 1 - Math.exp(-safeDt * 2.5));
       }
 
       const fwd = forwardFromYaw(activeVehicle.yaw);
@@ -185,19 +193,25 @@ export class CameraController {
       targetFov = player.sprinting ? 66 : 60;
     }
 
-    if (!this.initialized) {
-      this.currentPos.copy(desiredPos);
-      this.currentLook.copy(desiredLook);
+    const anchorX = activeVehicle ? activeVehicle.x : player.x;
+    const anchorY = activeVehicle ? activeVehicle.y : player.y;
+    const anchorZ = activeVehicle ? activeVehicle.z : player.z;
+    const anchorKind = activeVehicle ? 'vehicle' : 'foot';
+    const targetOffset = this.tmpOffset.set(desiredPos.x - anchorX, desiredPos.y - anchorY, desiredPos.z - anchorZ);
+    if (!this.initialized || anchorKind !== this.lastAnchorKind || this.offsetPos.distanceToSquared(targetOffset) > 36) {
+      // First frame, entering/leaving a car, or crossing a doorway clamp: snap instead of swinging.
+      this.offsetPos.copy(targetOffset);
+      this.offsetLook.set(desiredLook.x - anchorX, desiredLook.y - anchorY, desiredLook.z - anchorZ);
       this.initialized = true;
     } else {
       const followRate = activeVehicle && this.mode === 'hood' ? 28 : 11;
-      if (this.currentPos.distanceToSquared(this.tmpDesiredPos) > 36) {
-        // Crossed a doorway/threshold: don't swing through walls to catch up
-        this.currentPos.copy(this.tmpDesiredPos);
-      }
-      this.currentPos.lerp(desiredPos, clamp(safeDt * followRate, 0, 1));
-      this.currentLook.lerp(desiredLook, clamp(safeDt * 14, 0, 1));
+      this.offsetPos.lerp(targetOffset, 1 - Math.exp(-safeDt * followRate));
+      targetOffset.set(desiredLook.x - anchorX, desiredLook.y - anchorY, desiredLook.z - anchorZ);
+      this.offsetLook.lerp(targetOffset, 1 - Math.exp(-safeDt * 14));
     }
+    this.lastAnchorKind = anchorKind;
+    this.currentPos.set(anchorX + this.offsetPos.x, anchorY + this.offsetPos.y, anchorZ + this.offsetPos.z);
+    this.currentLook.set(anchorX + this.offsetLook.x, anchorY + this.offsetLook.y, anchorZ + this.offsetLook.z);
 
     camera.position.copy(this.currentPos);
     if (this.shakeIntensity > 0.005) {
@@ -231,7 +245,7 @@ export class CameraController {
       camera.lookAt(this.currentLook);
     }
     if (Math.abs(camera.fov - targetFov) > 0.05) {
-      camera.fov = lerp(camera.fov, targetFov, clamp(safeDt * 6, 0, 1));
+      camera.fov = lerp(camera.fov, targetFov, 1 - Math.exp(-safeDt * 6));
       camera.updateProjectionMatrix();
     }
   }
