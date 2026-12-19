@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { describe, expect, it } from 'vitest';
 import { resolveCircleAABB, resolveCircleOBB } from '../src/core/math';
 import { BUILDING_KIT_KINDS, EXTRA_ADULT_MODEL_FILES, KID_BASE_SCALES, KID_MODEL_FILES } from '../src/world/assets';
@@ -542,6 +543,7 @@ describe('Sol Coast World Blueprint', () => {
   it('validates all 20 modular 3D building kit GLBs for glTF integrity, deep hillside foundations, and zero floating ground patios', async () => {
     expect(BUILDING_KIT_KINDS.length).toBe(20);
     const loader = new GLTFLoader();
+    loader.setMeshoptDecoder(MeshoptDecoder);
     const knownSemanticMats = new Set([
       'PBR_Plaster_Wall',
       'PBR_Plaster_Trim',
@@ -594,40 +596,65 @@ describe('Sol Coast World Blueprint', () => {
       expect(nativeH, `${kind} nativeHeight`).toBeGreaterThanOrEqual(9);
       expect(nativeD, `${kind} nativeDepth`).toBeGreaterThanOrEqual(14);
 
-      let minY = Infinity;
-      let maxGroundOutX = 0;
-      let maxGroundOutZ = 0;
-      let meshCount = 0;
-      const halfW = nativeW * 0.5;
-      const halfD = nativeD * 0.5;
+      // Stacking metadata: ground + repeatable storeys + crown
+      const groundH = Number(rootNode.userData.groundHeight);
+      const storyH = Number(rootNode.userData.storyHeight);
+      const crownH = Number(rootNode.userData.crownHeight);
+      expect(groundH, `${kind} groundHeight`).toBeGreaterThanOrEqual(3.5);
+      expect(storyH, `${kind} storyHeight`).toBeGreaterThanOrEqual(3);
+      expect(crownH, `${kind} crownHeight`).toBeGreaterThan(0);
 
+      gltf.scene.updateMatrixWorld(true);
+      const variants = rootNode.children.filter((c) => c.userData.variantWidth !== undefined);
+      expect(variants.length, `${kind} footprint variants`).toBeGreaterThanOrEqual(3);
+
+      const v = new THREE.Vector3();
+      for (const variant of variants) {
+        const vName = `${kind} v${variant.userData.kitVariant}`;
+        const halfW = Number(variant.userData.variantWidth) * 0.5;
+        const halfD = Number(variant.userData.variantDepth) * 0.5;
+        const segs = new Map(variant.children.map((c) => [String(c.userData.kitSegment), c]));
+        for (const seg of ['ground', 'floor0', 'floor1', 'crown']) {
+          expect(segs.has(seg), `${vName} has ${seg} segment`).toBe(true);
+        }
+
+        let minY = Infinity;
+        let maxGroundOutX = 0;
+        let maxGroundOutZ = 0;
+        let meshCount = 0;
+        segs.get('ground')!.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh)) return;
+          meshCount++;
+          const pos = obj.geometry.attributes.position;
+          for (let i = 0; i < pos.count; i++) {
+            // Quantized positions are dequantized by the node transform, so check world space.
+            v.fromBufferAttribute(pos, i).applyMatrix4(obj.matrixWorld);
+            expect(Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z), `${vName} finite verts`).toBe(true);
+            if (v.y < minY) minY = v.y;
+            if (v.y >= -0.2 && v.y < 3.3) {
+              maxGroundOutX = Math.max(maxGroundOutX, Math.abs(v.x) - halfW);
+              maxGroundOutZ = Math.max(maxGroundOutZ, Math.abs(v.z) - halfD);
+            }
+          }
+        });
+
+        expect(meshCount, `${vName} multi-material ground mesh count`).toBeGreaterThanOrEqual(4);
+        expect(minY, `${vName} hillside foundation depth <= -3.5m`).toBeLessThanOrEqual(-3.5);
+        expect(maxGroundOutX, `${vName} zero floating ground protrusion X`).toBeLessThanOrEqual(0.35);
+        expect(maxGroundOutZ, `${vName} zero floating ground protrusion Z`).toBeLessThanOrEqual(0.35);
+      }
+
+      let meshCount = 0;
       gltf.scene.traverse((obj) => {
         if (!(obj instanceof THREE.Mesh)) return;
         meshCount++;
         const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
         const matName = (mat && 'name' in mat ? mat.name : '') || obj.name;
         expect(knownSemanticMats.has(matName), `${kind} unknown semantic material "${matName}"`).toBe(true);
-
-        const pos = obj.geometry.attributes.position;
-        for (let i = 0; i < pos.count; i++) {
-          const x = pos.getX(i);
-          const y = pos.getY(i);
-          const z = pos.getZ(i);
-          expect(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z), `${kind} finite verts`).toBe(true);
-          if (y < minY) minY = y;
-          if (y >= -0.2 && y < 3.3) {
-            maxGroundOutX = Math.max(maxGroundOutX, Math.abs(x) - halfW);
-            maxGroundOutZ = Math.max(maxGroundOutZ, Math.abs(z) - halfD);
-          }
-        }
       });
-
       expect(meshCount, `${kind} multi-material mesh count`).toBeGreaterThanOrEqual(8);
-      expect(minY, `${kind} hillside foundation depth <= -3.5m`).toBeLessThanOrEqual(-3.5);
-      expect(maxGroundOutX, `${kind} zero floating ground protrusion X`).toBeLessThanOrEqual(0.35);
-      expect(maxGroundOutZ, `${kind} zero floating ground protrusion Z`).toBeLessThanOrEqual(0.35);
     }
-  }, 20000);
+  }, 60000);
 
   it('seals all 22 unified enterable buildings with watertight corners, clerestory step walls, zero room overlaps, and unified shell masking', () => {
     // Every unified enterable venue must hide its generic placeholder shell in cityBuilder

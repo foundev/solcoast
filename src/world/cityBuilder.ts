@@ -109,7 +109,8 @@ function jitterWallTone(color: THREE.Color, seed: number): THREE.Color {
  * - a darker splash/dirt band over the first ~1.5 m above the building's base
  * - faint vertical rain streaks running down the walls
  * - broad, low-contrast patchy discoloration so large walls aren't a single flat tone
- * Height is measured from each instance's own origin, so it works on raised pads and islands.
+ * Height is measured from each instance's own origin, so it works on raised pads and islands. Stacked
+ * kit segments add their height above the building base via the optional aWeatherBase attribute.
  */
 function applyFacadeWeathering(mat: THREE.MeshStandardMaterial, strength = 1): void {
   mat.onBeforeCompile = (shader) => {
@@ -117,14 +118,14 @@ function applyFacadeWeathering(mat: THREE.MeshStandardMaterial, strength = 1): v
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        '#include <common>\nvarying vec3 vWeatherPos;\nvarying float vWeatherHeight;',
+        '#include <common>\nvarying vec3 vWeatherPos;\nvarying float vWeatherHeight;\n#ifdef USE_INSTANCING\nattribute float aWeatherBase;\n#endif',
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
         #ifdef USE_INSTANCING
           vec4 weatherLocal = instanceMatrix * vec4(transformed, 1.0);
-          vWeatherHeight = weatherLocal.y - instanceMatrix[3].y;
+          vWeatherHeight = weatherLocal.y - instanceMatrix[3].y + aWeatherBase;
         #else
           vec4 weatherLocal = vec4(transformed, 1.0);
           vWeatherHeight = transformed.y;
@@ -768,10 +769,13 @@ interface BuildingInstEntry {
   lodIdx: number;
   matrix: THREE.Matrix4;
   color?: THREE.Color;
+  /** Height of this stacked kit segment above the building base (feeds facade weathering). */
+  segBase?: number;
 }
 
 interface BuildingInstBatch {
   inst: THREE.InstancedMesh;
+  weatherBase?: THREE.InstancedBufferAttribute;
   entries: BuildingInstEntry[];
   isCloseDetail: boolean;
   isPrimaryShell: boolean;
@@ -6127,6 +6131,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           if (!bl.visible) continue;
           if (batch.isCloseDetail && !bl.detailVisible) continue;
           inst.setMatrixAt(activeCount, e.matrix);
+          batch.weatherBase?.setX(activeCount, e.segBase ?? 0);
           if (batch.hasColors && e.color) {
             inst.setColorAt(activeCount, e.color);
           }
@@ -6140,6 +6145,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         inst.castShadow = batch.isPrimaryShell && gfxShadowsEnabled && anyShadow;
         if (activeCount > 0) {
           inst.instanceMatrix.needsUpdate = true;
+          if (batch.weatherBase) batch.weatherBase.needsUpdate = true;
           if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
         }
       }
@@ -6544,54 +6550,115 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     const buildingKitRoot = new THREE.Group();
     root.add(buildingKitRoot);
 
-    // Pre-extract baked child geometries & semantic tags once per loaded building kit GLB
+    // Pre-extract baked segment geometries & semantic tags once per loaded building kit GLB.
+    // Each kit holds several footprint variants, each split into ground / floor0 / floor1 / crown
+    // (and optionally cap) segments that are stacked per building instead of stretching one shell.
     interface ExtractedKitPart {
       geo: THREE.BufferGeometry;
       semName: string;
       isPrimaryShell: boolean;
       isCloseDetail: boolean;
     }
-    const extractedKits = new Map<
-      BuildingKitKind,
-      { nativeW: number; nativeH: number; nativeD: number; parts: ExtractedKitPart[] }
-    >();
+    type KitSegmentName = 'ground' | 'floor0' | 'floor1' | 'crown' | 'cap';
+    interface ExtractedKitVariant {
+      w: number;
+      d: number;
+      segments: Partial<Record<KitSegmentName, ExtractedKitPart[]>>;
+    }
+    interface ExtractedKit {
+      groundH: number;
+      storyH: number;
+      crownH: number;
+      capH: number;
+      maxFloors: number;
+      variants: ExtractedKitVariant[];
+    }
+    const PRIMARY_SHELL_SEMS = new Set([
+      'PBR_Plaster_Wall',
+      'PBR_Weathered_Stucco',
+      'PBR_Concrete_Dark',
+      'PBR_Concrete_Base',
+      'PBR_Brick_Wall',
+      'PBR_Plaster_Trim',
+      'PBR_Terracotta_Roof',
+      'PBR_Shingle_Roof',
+    ]);
+    const CLOSE_DETAIL_SEMS = new Set([
+      'Metal_Dark',
+      'Metal_Hvac',
+      'PBR_Rust_Metal',
+      'PBR_Awning_Fabric',
+      'PBR_Wood_Cedar',
+      'Glass_Balcony',
+      'Pool_Water',
+      'Neon_Accent',
+    ]);
+    // Meshopt-quantized kits store int16/int8 normalized attributes that are dequantized by the node
+    // transform; expand them to plain float32 so the baked transform can be applied in place.
+    const toFloatGeometry = (src: THREE.BufferGeometry): THREE.BufferGeometry => {
+      const geo = new THREE.BufferGeometry();
+      for (const name of Object.keys(src.attributes)) {
+        const a = src.getAttribute(name) as THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
+        const out = new Float32Array(a.count * a.itemSize);
+        for (let i = 0; i < a.count; i++) {
+          for (let c = 0; c < a.itemSize; c++) out[i * a.itemSize + c] = a.getComponent(i, c);
+        }
+        geo.setAttribute(name, new THREE.BufferAttribute(out, a.itemSize));
+      }
+      if (src.index) geo.setIndex(src.index.clone());
+      return geo;
+    };
+    const extractedKits = new Map<BuildingKitKind, ExtractedKit>();
+    const tmpSegY0 = new THREE.Matrix4();
     for (const [kind, src] of kitMap) {
       src.updateMatrixWorld(true);
       const metaNode = src.children[0];
-      const nativeW = Number(metaNode?.userData?.nativeWidth) || 18;
-      const nativeH = Number(metaNode?.userData?.nativeHeight) || 18;
-      const nativeD = Number(metaNode?.userData?.nativeDepth) || 18;
-      const parts: ExtractedKitPart[] = [];
-      src.traverse((obj) => {
-        if (!(obj instanceof THREE.Mesh)) return;
-        const rawMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
-        const semName = (rawMat && 'name' in rawMat ? rawMat.name : '') || obj.name;
-        const geo = obj.geometry.clone();
-        geo.applyMatrix4(obj.matrixWorld);
-        const isPrimaryShell =
-          semName === 'PBR_Plaster_Wall' ||
-          semName === 'PBR_Weathered_Stucco' ||
-          semName === 'PBR_Concrete_Dark' ||
-          semName === 'PBR_Concrete_Base' ||
-          semName === 'PBR_Brick_Wall' ||
-          semName === 'PBR_Plaster_Trim' ||
-          semName === 'PBR_Terracotta_Roof' ||
-          semName === 'PBR_Shingle_Roof';
-        const isCloseDetail =
-          semName === 'Metal_Dark' ||
-          semName === 'Metal_Hvac' ||
-          semName === 'PBR_Rust_Metal' ||
-          semName === 'PBR_Awning_Fabric' ||
-          semName === 'PBR_Wood_Cedar' ||
-          semName === 'Glass_Balcony' ||
-          semName === 'Pool_Water' ||
-          semName === 'Neon_Accent';
-        parts.push({ geo, semName, isPrimaryShell, isCloseDetail });
-      });
-      extractedKits.set(kind, { nativeW, nativeH, nativeD, parts });
+      const ud = metaNode?.userData ?? {};
+      const kit: ExtractedKit = {
+        groundH: Number(ud.groundHeight) || 4,
+        storyH: Number(ud.storyHeight) || 3.6,
+        crownH: Number(ud.crownHeight) || 1,
+        capH: Number(ud.capHeight) || Number(ud.crownHeight) || 1,
+        maxFloors: Number(ud.maxFloors) || 0,
+        variants: [],
+      };
+      for (const vNode of metaNode?.children ?? []) {
+        if (vNode.userData.variantWidth === undefined) continue;
+        const variant: ExtractedKitVariant = {
+          w: Number(vNode.userData.variantWidth),
+          d: Number(vNode.userData.variantDepth),
+          segments: {},
+        };
+        for (const sNode of vNode.children) {
+          const seg = String(sNode.userData.kitSegment) as KitSegmentName;
+          const y0 = Number(sNode.userData.segmentY0) || 0;
+          tmpSegY0.makeTranslation(0, -y0, 0);
+          const parts: ExtractedKitPart[] = [];
+          sNode.traverse((obj) => {
+            if (!(obj instanceof THREE.Mesh)) return;
+            const rawMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+            const semName = (rawMat && 'name' in rawMat ? rawMat.name : '') || obj.name;
+            const geo = toFloatGeometry(obj.geometry);
+            geo.applyMatrix4(obj.matrixWorld);
+            geo.applyMatrix4(tmpSegY0); // every segment starts at local y = 0
+            geo.computeBoundingSphere();
+            parts.push({
+              geo,
+              semName,
+              isPrimaryShell: PRIMARY_SHELL_SEMS.has(semName),
+              isCloseDetail: CLOSE_DETAIL_SEMS.has(semName),
+            });
+          });
+          variant.segments[seg] = parts;
+        }
+        if (variant.segments.ground && variant.segments.floor0 && variant.segments.crown) {
+          kit.variants.push(variant);
+        }
+      }
+      if (kit.variants.length > 0) extractedKits.set(kind, kit);
     }
 
-    // Group building instances into InstancedMesh buckets keyed by (kind, partIndex, matKey)
+    // Group building segment instances into InstancedMesh buckets keyed by (kind, variant, segment, part, matKey)
     const batchBuckets = new Map<
       string,
       {
@@ -6604,6 +6671,8 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       }
     >();
     const kitDummy = new THREE.Object3D();
+    const segOffset = new THREE.Matrix4();
+    const segScale = new THREE.Matrix4();
 
     for (let i = 0; i < buildingLods.length; i++) {
       const bl = buildingLods[i];
@@ -6659,30 +6728,83 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       } else if ((seed & 4) !== 0) {
         rotY = Math.PI;
       }
+
+      // Pick the footprint variant (and 90° orientation) with the least log-scale stretch, so window
+      // bays and storeys keep their authored proportions instead of the old 0.5x–3x distortion.
+      let bestVi = 0;
+      let bestSwap = false;
+      let bestCost = Infinity;
+      for (let vi = 0; vi < kit.variants.length; vi++) {
+        const v = kit.variants[vi];
+        for (const swap of [false, true]) {
+          const fw = swap ? b.depth : b.width;
+          const fd = swap ? b.width : b.depth;
+          const cost = Math.abs(Math.log(fw / v.w)) + Math.abs(Math.log(fd / v.d)) + (swap ? 0.02 : 0);
+          if (cost < bestCost) {
+            bestCost = cost;
+            bestVi = vi;
+            bestSwap = swap;
+          }
+        }
+      }
+      const variant = kit.variants[bestVi];
+      const sx = (bestSwap ? b.depth : b.width) / variant.w;
+      const sz = (bestSwap ? b.width : b.depth) / variant.d;
+      if (bestSwap) rotY += Math.PI * 0.5;
+
+      // Stack: ground + n repeated storeys + crown. Storeys absorb the height difference with a
+      // gentle vertical scale; the crown keeps its authored height. Tall crowns (setback tiers,
+      // stepped terraces) fall back to the low cap when the building is too short to hold them.
+      const { groundH: G, storyH: S } = kit;
+      let topSeg: KitSegmentName = 'crown';
+      let topH = kit.crownH;
+      if (variant.segments.cap && targetH - G - kit.crownH < S) {
+        topSeg = 'cap';
+        topH = kit.capH;
+      }
+      let n = Math.max(0, Math.round((targetH - G - topH) / S));
+      if (kit.maxFloors > 0) n = Math.min(n, kit.maxFloors);
+      const sy = THREE.MathUtils.clamp((targetH - topH) / (G + n * S), 0.7, 1.4);
+
       kitDummy.position.set(b.x, b.baseY, b.z);
       kitDummy.rotation.set(0, rotY, 0);
-      kitDummy.scale.set(b.width / kit.nativeW, targetH / kit.nativeH, b.depth / kit.nativeD);
+      kitDummy.scale.set(1, 1, 1);
       kitDummy.updateMatrix();
-      const bMat = kitDummy.matrix.clone();
+      const baseMat = kitDummy.matrix;
 
-      for (let pi = 0; pi < kit.parts.length; pi++) {
-        const part = kit.parts[pi];
-        const resolved = resolveInstancedSemantic(part.semName, b, tier, seed);
-        const bucketKey = `${kind}|${pi}|${resolved.matKey}`;
-        let bucket = batchBuckets.get(bucketKey);
-        if (!bucket) {
-          bucket = {
-            geo: part.geo,
-            mat: resolved.mat,
-            isPrimaryShell: part.isPrimaryShell,
-            isCloseDetail: part.isCloseDetail,
-            hasColors: Boolean(resolved.color),
-            entries: [],
-          };
-          batchBuckets.set(bucketKey, bucket);
+      const placeSegment = (seg: KitSegmentName, y: number, ysc: number) => {
+        const parts = variant.segments[seg];
+        if (!parts) return;
+        segOffset.makeTranslation(0, y, 0);
+        segScale.makeScale(sx, ysc, sz);
+        const m = baseMat.clone().multiply(segOffset).multiply(segScale);
+        for (let pi = 0; pi < parts.length; pi++) {
+          const part = parts[pi];
+          const resolved = resolveInstancedSemantic(part.semName, b, tier, seed);
+          const bucketKey = `${kind}|v${bestVi}|${seg}|${pi}|${resolved.matKey}`;
+          let bucket = batchBuckets.get(bucketKey);
+          if (!bucket) {
+            bucket = {
+              geo: part.geo,
+              mat: resolved.mat,
+              isPrimaryShell: part.isPrimaryShell,
+              isCloseDetail: part.isCloseDetail,
+              hasColors: Boolean(resolved.color),
+              entries: [],
+            };
+            batchBuckets.set(bucketKey, bucket);
+          }
+          bucket.entries.push({ lodIdx: i, matrix: m, color: resolved.color, segBase: y });
         }
-        bucket.entries.push({ lodIdx: i, matrix: bMat, color: resolved.color });
+      };
+
+      placeSegment('ground', 0, sy);
+      const floorPhase = (seed >> 5) & 1;
+      for (let k = 0; k < n; k++) {
+        const seg: KitSegmentName = variant.segments.floor1 && (k + floorPhase) % 2 === 1 ? 'floor1' : 'floor0';
+        placeSegment(seg, (G + k * S) * sy, sy);
       }
+      placeSegment(topSeg, (G + n * S) * sy, 1);
 
       // Dispose procedural fallback geometry & mark this building as driven by instanced kit batches!
       disposeSubtree(bl.group);
@@ -6695,17 +6817,26 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       bl.shadowVisible = false;
     }
 
-    // Materialize one InstancedMesh per (kit, part, semanticMat) bucket
+    // Materialize one InstancedMesh per (kit, variant, segment, part, semanticMat) bucket
     for (const bucket of batchBuckets.values()) {
       const count = bucket.entries.length;
       if (count === 0) continue;
-      const inst = new THREE.InstancedMesh(bucket.geo, bucket.mat, count);
+      // Per-bucket geometry view sharing the part's vertex buffers, so it can carry its own
+      // per-instance segment-base attribute for the facade weathering shader.
+      const geo = new THREE.BufferGeometry();
+      for (const name of Object.keys(bucket.geo.attributes)) geo.setAttribute(name, bucket.geo.getAttribute(name));
+      geo.setIndex(bucket.geo.index);
+      geo.boundingSphere = bucket.geo.boundingSphere;
+      const weatherBase = new THREE.InstancedBufferAttribute(new Float32Array(count), 1);
+      geo.setAttribute('aWeatherBase', weatherBase);
+      const inst = new THREE.InstancedMesh(geo, bucket.mat, count);
       inst.receiveShadow = true;
       inst.castShadow = bucket.isPrimaryShell && gfxShadowsEnabled;
       inst.frustumCulled = false;
       for (let idx = 0; idx < count; idx++) {
         const e = bucket.entries[idx];
         inst.setMatrixAt(idx, e.matrix);
+        weatherBase.setX(idx, e.segBase ?? 0);
         if (bucket.hasColors && e.color) {
           inst.setColorAt(idx, e.color);
         }
@@ -6715,6 +6846,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       buildingKitRoot.add(inst);
       buildingInstBatches.push({
         inst,
+        weatherBase,
         entries: bucket.entries,
         isCloseDetail: bucket.isCloseDetail,
         isPrimaryShell: bucket.isPrimaryShell,

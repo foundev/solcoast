@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -1289,6 +1290,8 @@ export async function loadGameAssets(
   const ownsDraco = !sharedDracoLoader;
   const dracoLoader = sharedDracoLoader ?? createSharedDracoLoader();
   gltfLoader.setDRACOLoader(dracoLoader);
+  // Building kits ship EXT_meshopt_compression + KHR_mesh_quantization (decoded on the main thread, no workers).
+  gltfLoader.setMeshoptDecoder(MeshoptDecoder);
 
   const rgbeLoader = skipHdris ? null : new RGBELoader();
   const pmrem = skipHdris ? null : new THREE.PMREMGenerator(renderer);
@@ -1802,6 +1805,8 @@ export async function loadInteriorPropAssets(
   const ownsDraco = !sharedDracoLoader;
   const dracoLoader = sharedDracoLoader ?? createSharedDracoLoader();
   gltfLoader.setDRACOLoader(dracoLoader);
+  // Building kits ship EXT_meshopt_compression + KHR_mesh_quantization (decoded on the main thread, no workers).
+  gltfLoader.setMeshoptDecoder(MeshoptDecoder);
   const propTexCap = maxTextureSize > 0 ? Math.min(maxTextureSize, 128) : 0;
 
   const loadOne = (kind: InteriorPropKind): Promise<[InteriorPropKind, THREE.Group | null]> =>
@@ -1856,6 +1861,8 @@ export async function loadBuildingKitAssets(
   const ownsDraco = !sharedDracoLoader;
   const dracoLoader = sharedDracoLoader ?? createSharedDracoLoader();
   gltfLoader.setDRACOLoader(dracoLoader);
+  // Building kits ship EXT_meshopt_compression + KHR_mesh_quantization (decoded on the main thread, no workers).
+  gltfLoader.setMeshoptDecoder(MeshoptDecoder);
 
   const loadOne = (kind: BuildingKitKind): Promise<[BuildingKitKind, THREE.Group | null]> =>
     new Promise((resolve) => {
