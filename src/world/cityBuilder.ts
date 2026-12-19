@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RangeInstancedSet } from './rangeInstancing';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clamp } from '../core/math';
 import { containershipBerthed } from '../entities/boats';
@@ -5539,6 +5540,10 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
   const buildingLods: BuiltBuildingLod[] = [];
   const buildingInstBatches: BuildingInstBatch[] = [];
   let buildingInstDirty = true;
+  let streetLampRangeSet: RangeInstancedSet | null = null;
+  /** For each buildingLods index, the instanced kit batches it contributes instances to. */
+  let buildingLodBatches: number[][] = [];
+  const dirtyInstBatches = new Set<number>();
 
   for (const b of blueprint.buildings) {
     const built = buildBuildingMesh(
@@ -6091,6 +6096,10 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
           bl.visible = visible;
           bl.detailVisible = showDetail;
           bl.shadowVisible = castSh;
+          // Only the batches this building feeds need repacking (a full repack re-uploaded ~900
+          // instance buffers and hitched the frame whenever any building crossed a boundary).
+          const owned = buildingLodBatches[i];
+          if (owned) for (let k = 0; k < owned.length; k++) dirtyInstBatches.add(owned[k]);
           anyInstLodChanged = true;
         }
         continue;
@@ -6118,8 +6127,13 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     }
     // Repack instanced building kit batches ONLY when at least one building crosses a culling/LOD boundary!
     if (anyInstLodChanged && buildingInstBatches.length > 0) {
+      const repackAll = buildingInstDirty;
       buildingInstDirty = false;
-      for (let bi = 0; bi < buildingInstBatches.length; bi++) {
+      const repackList = repackAll ? null : Array.from(dirtyInstBatches);
+      dirtyInstBatches.clear();
+      const repackCount = repackList ? repackList.length : buildingInstBatches.length;
+      for (let ri = 0; ri < repackCount; ri++) {
+        const bi = repackList ? repackList[ri] : ri;
         const batch = buildingInstBatches[bi];
         const entries = batch.entries;
         const inst = batch.inst;
@@ -6176,6 +6190,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     lighthouseBeacon.rotation.y = elapsed * 1.6;
     lighthouseBeacon.position.y = SOUTH_PIER.deckY + 15.6 + Math.sin(elapsed * 2.2) * 0.2;
     airportHandles.update(elapsed, nightFactor, focusX, focusZ);
+    streetLampRangeSet?.update(focusX, focusZ);
 
     for (const y of yachts) {
       y.group.position.y = y.baseY + Math.sin(elapsed * 1.3 + y.phase) * 0.14;
@@ -6671,6 +6686,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       }
     >();
     const kitDummy = new THREE.Object3D();
+    const KIT_CELL_SIZE = 600;
     const segOffset = new THREE.Matrix4();
     const segScale = new THREE.Matrix4();
 
@@ -6766,6 +6782,9 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       if (kit.maxFloors > 0) n = Math.min(n, kit.maxFloors);
       const sy = THREE.MathUtils.clamp((targetH - topH) / (G + n * S), 0.7, 1.4);
 
+      // Coarse spatial cells let whole batches be frustum-culled (instanced batches spanning the
+      // entire city could never be culled and always drew).
+      const cellKey = `${Math.floor(b.x / KIT_CELL_SIZE)},${Math.floor(b.z / KIT_CELL_SIZE)}`;
       kitDummy.position.set(b.x, b.baseY, b.z);
       kitDummy.rotation.set(0, rotY, 0);
       kitDummy.scale.set(1, 1, 1);
@@ -6781,7 +6800,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         for (let pi = 0; pi < parts.length; pi++) {
           const part = parts[pi];
           const resolved = resolveInstancedSemantic(part.semName, b, tier, seed);
-          const bucketKey = `${kind}|v${bestVi}|${seg}|${pi}|${resolved.matKey}`;
+          const bucketKey = `${cellKey}|${kind}|v${bestVi}|${seg}|${pi}|${resolved.matKey}`;
           let bucket = batchBuckets.get(bucketKey);
           if (!bucket) {
             bucket = {
@@ -6817,7 +6836,8 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       bl.shadowVisible = false;
     }
 
-    // Materialize one InstancedMesh per (kit, variant, segment, part, semanticMat) bucket
+    // Materialize one InstancedMesh per (cell, kit, variant, segment, part, semanticMat) bucket
+    const lodBatches: number[][] = [];
     for (const bucket of batchBuckets.values()) {
       const count = bucket.entries.length;
       if (count === 0) continue;
@@ -6832,7 +6852,6 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       const inst = new THREE.InstancedMesh(geo, bucket.mat, count);
       inst.receiveShadow = true;
       inst.castShadow = bucket.isPrimaryShell && gfxShadowsEnabled;
-      inst.frustumCulled = false;
       for (let idx = 0; idx < count; idx++) {
         const e = bucket.entries[idx];
         inst.setMatrixAt(idx, e.matrix);
@@ -6843,6 +6862,14 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
       }
       inst.instanceMatrix.needsUpdate = true;
       if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      // Bounds over every instance in this cell stay conservative when repacking shrinks count.
+      inst.computeBoundingSphere();
+      inst.frustumCulled = true;
+      const batchIdx = buildingInstBatches.length;
+      for (const e of bucket.entries) {
+        const owned = (lodBatches[e.lodIdx] ??= []);
+        if (owned[owned.length - 1] !== batchIdx) owned.push(batchIdx);
+      }
       buildingKitRoot.add(inst);
       buildingInstBatches.push({
         inst,
@@ -6853,6 +6880,7 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         hasColors: bucket.hasColors,
       });
     }
+    buildingLodBatches = lodBatches;
     buildingInstDirty = true;
     // Dispose any procedural fallback wall materials & canvas textures now superseded by GLB kits!
     for (const [k, mat] of facadeCache.entries()) {
@@ -6989,6 +7017,16 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
     if (lampSrc && slCount > 0) {
       lampSrc.updateMatrixWorld(true);
       let attachedLampMeshes = 0;
+      const lampMeshes: THREE.InstancedMesh[] = [];
+      const lampColored = new Set<THREE.InstancedMesh>();
+      const lampMatrices = blueprint.streetLights.map((sl) => {
+        tmpObj.position.set(sl.x, sl.y, sl.z);
+        tmpObj.rotation.set(0, sl.yaw, 0);
+        tmpObj.scale.set(1, 1, 1);
+        tmpObj.updateMatrix();
+        return tmpObj.matrix.clone();
+      });
+      const lampColors = blueprint.streetLights.map((sl) => new THREE.Color(sl.color));
       lampSrc.traverse((obj) => {
         if (!(obj instanceof THREE.Mesh)) return;
         const rawMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
@@ -7002,23 +7040,18 @@ export function buildCityScene(scene: THREE.Scene, blueprint: CityBlueprint): Ci
         const inst = new THREE.InstancedMesh(geo, mat, slCount);
         inst.castShadow = false; // Skinny 10cm lamp poles waste massive instanced shadow-map vertices across 9x9 grid
         inst.receiveShadow = true;
-        blueprint.streetLights.forEach((sl, idx) => {
-          tmpObj.position.set(sl.x, sl.y, sl.z);
-          tmpObj.rotation.set(0, sl.yaw, 0);
-          tmpObj.scale.set(1, 1, 1);
-          tmpObj.updateMatrix();
-          inst.setMatrixAt(idx, tmpObj.matrix);
-          if (isGlow) {
-            tmpColor.setHex(sl.color);
-            inst.setColorAt(idx, tmpColor);
-          }
-        });
-        inst.instanceMatrix.needsUpdate = true;
-        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+        if (isGlow) {
+          inst.setColorAt(0, lampColors[0] ?? tmpColor.setHex(0xffffff)); // allocate instanceColor
+          lampColored.add(inst);
+        }
         worldPropsGltfRoot.add(inst);
+        lampMeshes.push(inst);
         attachedLampMeshes++;
       });
       if (attachedLampMeshes > 0) {
+        // Only lamps near the player are drawn as meshes; far ones still read via the additive
+        // halo points, and instancing all ~700 GLB lamps city-wide cost ~0.5M triangles a frame.
+        streetLampRangeSet = new RangeInstancedSet(lampMeshes, lampMatrices, 260, lampColors, lampColored);
         disposeSubtree(poleInst);
         disposeSubtree(armInst);
         disposeSubtree(bulbInst);

@@ -736,7 +736,7 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
   const bayInteriorLight = new THREE.PointLight(0xffd9a8, 0, 22, 1.4);
   bayInteriorLight.visible = false;
   root.add(bayInteriorLight);
-  const bayHandles: { id: string; group: THREE.Group; x: number; z: number; gy: number; door: THREE.Group; ringMat: THREE.MeshBasicMaterial }[] = [];
+  const bayHandles: { id: string; group: THREE.Group; interior: THREE.Group; x: number; z: number; gy: number; door: THREE.Group; ringMat: THREE.MeshBasicMaterial }[] = [];
   const garagePropSlots = new Map<string, { lift: THREE.Group; toolbox: THREE.Group; tireRack: THREE.Group; spray: THREE.Group }>();
   const paintBayTokens: { texture: THREE.CanvasTexture; canvas: HTMLCanvasElement }[] = [];
   for (const bay of RESPRAY_BAYS) {
@@ -871,9 +871,12 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
     tireRack.position.set(5.6, 0.12, 4.6);
     const spray = new THREE.Group();
     spray.position.set(4.8, 0.12, -3.4);
-    g.add(lift, toolbox, tireRack, spray);
+    // Equipment GLBs are dense (dozens of submeshes each): only drawn up close, the shell reads from afar.
+    const interior = new THREE.Group();
+    interior.add(lift, toolbox, tireRack, spray);
+    g.add(interior);
     garagePropSlots.set(bay.id, { lift, toolbox, tireRack, spray });
-    bayHandles.push({ id: bay.id, group: g, x: bay.x, z: bay.z, gy, door: doorGroup, ringMat });
+    bayHandles.push({ id: bay.id, group: g, interior, x: bay.x, z: bay.z, gy, door: doorGroup, ringMat });
     root.add(g);
   }
 
@@ -1315,6 +1318,7 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
       let lightBay: { x: number; z: number; gy: number; t: number } | null = null;
       let lightBayD = 26 * 26;
       const bayCullSq = 340 * 340;
+      const BAY_INTERIOR_CULL_SQ = 70 * 70;
       for (const handle of bayHandles) {
         const dx = handle.x - focusX;
         const dz = handle.z - focusZ;
@@ -1322,6 +1326,7 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
         const vis = dSq < bayCullSq;
         handle.group.visible = vis;
         if (!vis) continue;
+        handle.interior.visible = dSq < BAY_INTERIOR_CULL_SQ;
         const rt = manager.getResprayRuntime(handle.id);
         const t = rt?.doorT ?? 0;
         handle.door.position.y = 0.06 + t * (RESPRAY_DOOR_HEIGHT - 0.55);
@@ -1345,7 +1350,11 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
       // Distance-cull Everglade Junkyard (~145 meshes), Stunt Ramps, Speed Traps, & Street Stations
       const jdx = junkyardCx - focusX;
       const jdz = junkyardCz - focusZ;
-      junkyardGroup.visible = jdx * jdx + jdz * jdz < 360 * 360;
+      const jdSq = jdx * jdx + jdz * jdz;
+      junkyardGroup.visible = jdSq < 360 * 360;
+      // Repair-shed GLB equipment only matters up close (the yard itself is ~60m across)
+      const junkPropsVisible = jdSq < 110 * 110;
+      for (let i = 0; i < junkPropSlots.length; i++) junkPropSlots[i].visible = junkPropsVisible;
 
       const rampCullSq = 320 * 320;
       for (const rg of rampGroups.values()) {

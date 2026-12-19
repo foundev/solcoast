@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clamp, distXZ, lerpAngle, yawFromDir } from '../core/math';
 import { createHumanRigController, type HumanRigController } from '../entities/humanRig';
 import type { ClonedPerson, NpcUniformKind } from '../world/assets';
@@ -68,6 +69,38 @@ export interface MissionNpcRenderer {
   ) => void;
 }
 
+// Each glyph is merged into ONE geometry (shared by every marker) so a quest marker costs a
+// single draw call instead of 2-3 separate primitive meshes.
+let exclGeo: THREE.BufferGeometry | null = null;
+let questGeo: THREE.BufferGeometry | null = null;
+
+function getMarkerGeometry(isQuestion: boolean): THREE.BufferGeometry {
+  if (!isQuestion) {
+    if (!exclGeo) {
+      // Classic tapered golden Exclamation Mark (!)
+      const stem = new THREE.CylinderGeometry(0.115, 0.055, 0.56, 10).translate(0, 0.44, 0);
+      const dot = new THREE.SphereGeometry(0.088, 10, 8).translate(0, 0.06, 0);
+      exclGeo = mergeGeometries([stem, dot]);
+      stem.dispose();
+      dot.dispose();
+    }
+    return exclGeo!;
+  }
+  if (!questGeo) {
+    // Classic glowing Question Mark (?) for turn-in / in-progress
+    const hook = new THREE.TorusGeometry(0.16, 0.058, 8, 16, Math.PI * 1.45)
+      .rotateZ(-Math.PI * 0.12)
+      .translate(0, 0.52, 0);
+    const neck = new THREE.CylinderGeometry(0.058, 0.052, 0.16, 8).translate(0, 0.3, 0);
+    const dot = new THREE.SphereGeometry(0.082, 10, 8).translate(0, 0.08, 0);
+    questGeo = mergeGeometries([hook, neck, dot]);
+    hook.dispose();
+    neck.dispose();
+    dot.dispose();
+  }
+  return questGeo!;
+}
+
 /** Builds an iconic spinning 3D RPG quest marker (`!` or `?`) using crisp low-poly emissive primitives. */
 function buildQuestMarkerMesh(isQuestion: boolean): THREE.Group {
   const g = new THREE.Group();
@@ -78,35 +111,7 @@ function buildQuestMarkerMesh(isQuestion: boolean): THREE.Group {
     roughness: 0.22,
     metalness: 0.35,
   });
-
-  if (!isQuestion) {
-    // Classic tapered golden Exclamation Mark (!)
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.055, 0.56, 10), mat);
-    stem.position.y = 0.44;
-    g.add(stem);
-
-    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.088, 10, 8), mat);
-    dot.position.y = 0.06;
-    g.add(dot);
-  } else {
-    // Classic glowing Question Mark (?) for turn-in / in-progress
-    const hook = new THREE.Mesh(
-      new THREE.TorusGeometry(0.16, 0.058, 8, 16, Math.PI * 1.45),
-      mat,
-    );
-    hook.position.set(0, 0.52, 0);
-    hook.rotation.z = -Math.PI * 0.12;
-    g.add(hook);
-
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.052, 0.16, 8), mat);
-    neck.position.set(0, 0.30, 0);
-    g.add(neck);
-
-    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.082, 10, 8), mat);
-    dot.position.y = 0.08;
-    g.add(dot);
-  }
-
+  g.add(new THREE.Mesh(getMarkerGeometry(isQuestion), mat));
   return g;
 }
 

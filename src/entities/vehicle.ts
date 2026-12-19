@@ -1168,6 +1168,10 @@ let sharedPlateTex: THREE.CanvasTexture | null = null;
 let sharedSmokeTex: THREE.CanvasTexture | null = null;
 let sharedGlowTex: THREE.CanvasTexture | null = null;
 
+/** Parked cars swap to simplified geometry / drop small parts once the player is this far away. */
+const VEHICLE_LOD_DIST_SQ = 15 * 15;
+const VEHICLE_DETAIL_DIST_SQ = 30 * 30;
+
 export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): VehicleMeshHandles {
   if (!sharedContactShadowTex) sharedContactShadowTex = createContactShadowTexture();
   if (!sharedPlateTex) sharedPlateTex = createLicensePlateTexture();
@@ -1559,6 +1563,10 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
   const freeSmokeSprites: THREE.Sprite[] = [];
   const shadowCasterMeshes: THREE.Mesh[] = [];
   let lastCastShadow = true;
+  const detailMeshes: THREE.Mesh[] = [];
+  const lodPairs: { mesh: THREE.Mesh; full: THREE.BufferGeometry; lod: THREE.BufferGeometry }[] = [];
+  let lodActive = false;
+  let detailShown = true;
   let smokeTimer = 0;
   let damageSmokeTimer = 0;
   let skidTimer = 0;
@@ -1644,6 +1652,17 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
     }
   };
 
+  const setRangeLod = (useLod: boolean, showDetail: boolean) => {
+    if (useLod !== lodActive) {
+      lodActive = useLod;
+      for (let i = 0; i < lodPairs.length; i++) lodPairs[i].mesh.geometry = useLod ? lodPairs[i].lod : lodPairs[i].full;
+    }
+    if (showDetail !== detailShown) {
+      detailShown = showDetail;
+      for (let i = 0; i < detailMeshes.length; i++) detailMeshes[i].visible = showDetail;
+    }
+  };
+
   const syncFromState = (
     s: VehicleState,
     nightFactor: number,
@@ -1660,6 +1679,7 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
       const vis = dSq <= gfxRenderDistSq;
       root.visible = vis;
       if (!vis) return;
+      setRangeLod(dSq > VEHICLE_LOD_DIST_SQ, dSq < VEHICLE_DETAIL_DIST_SQ);
       const wantShadow = gfxShadowsEnabled && dSq <= gfxShadowDistSq;
       if (wantShadow !== lastCastShadow) {
         lastCastShadow = wantShadow;
@@ -1669,6 +1689,7 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
       }
     } else if (isOccupied) {
       root.visible = true;
+      setRangeLod(false, true);
       const wantShadow = gfxShadowsEnabled;
       if (wantShadow !== lastCastShadow) {
         lastCastShadow = wantShadow;
@@ -1870,6 +1891,10 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
     }
     proceduralWheelPivots.length = 0;
     shadowCasterMeshes.length = 0;
+    detailMeshes.length = 0;
+    lodPairs.length = 0;
+    lodActive = false;
+    detailShown = true;
 
     carRoot.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
@@ -1885,6 +1910,11 @@ export function createVehicleMesh(state: VehicleState, scene: THREE.Scene): Vehi
           `${name} ${matName}`,
         );
       const shouldShadow = !isTinyDetail;
+      // Range LOD: small non-light parts are hidden on far parked cars, and meshes that carry a
+      // simplified twin (hero car) swap geometry once the player walks away.
+      if (isTinyDetail && !/light|lamp|lens|led/i.test(`${name} ${matName}`)) detailMeshes.push(obj);
+      const lodGeo = obj.userData.lodGeometry as THREE.BufferGeometry | undefined;
+      if (lodGeo) lodPairs.push({ mesh: obj, full: obj.geometry, lod: lodGeo });
       obj.castShadow = shouldShadow && lastCastShadow;
       obj.receiveShadow = true;
       if (shouldShadow) {

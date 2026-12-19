@@ -500,6 +500,9 @@ export const STROLL_ROUTES: { x: number; z: number }[][] = [
 
 const BASE_AVATAR_COUNT = 6;
 export const PED_RENDER_DIST = 110;
+/** Eyes, back-of-head hair and sunglasses are separate skinned draws that vanish at range. */
+const PED_DETAIL_DIST_SQ = 20 * 20;
+const PED_DETAIL_PART_RE = /eye|teeth|hairback|shades/i;
 const PED_RECYCLE_DIST = 175;
 const PED_SPAWN_MIN = 112;
 const PED_SPAWN_MAX = 170;
@@ -1436,6 +1439,9 @@ interface PedInstance {
   root: THREE.Group;
   tumblePivot: THREE.Group;
   avatarRoot: THREE.Object3D | null;
+  /** Small facial/hair submeshes (eyes, back hair, shades) only drawn up close. */
+  detailMeshes?: THREE.Mesh[];
+  detailShown?: boolean;
   variantIndex: number;
   rig: HumanRigController | null;
 }
@@ -1494,12 +1500,16 @@ export function createPedestrianMeshes(peds: PedestrianState[], scene: THREE.Sce
         if (!cloned) continue;
 
         cloned.scene.position.y = -0.92;
+        const detailMeshes: THREE.Mesh[] = [];
         cloned.scene.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {
             obj.castShadow = false;
             obj.receiveShadow = false;
+            if (PED_DETAIL_PART_RE.test(obj.name)) detailMeshes.push(obj);
           }
         });
+        inst.detailMeshes = detailMeshes;
+        inst.detailShown = true;
 
         const shadow = new THREE.Mesh(shadowGeo, shadowMat);
         shadow.position.y = 0.03;
@@ -1557,8 +1567,11 @@ export function createPedestrianMeshes(peds: PedestrianState[], scene: THREE.Sce
       elapsedAccum += dt;
       frameCount++;
       const renderDistSq = gfxRenderDist * gfxRenderDist;
-      const halfRateDist = Math.min(68, gfxRenderDist * 0.62);
+      // Animation LOD: full rate up close, half rate mid-range, quarter rate far away.
+      const halfRateDist = Math.min(25, gfxRenderDist * 0.3);
       const halfRateSq = halfRateDist * halfRateDist;
+      const quarterRateDist = Math.min(60, gfxRenderDist * 0.6);
+      const quarterRateSq = quarterRateDist * quarterRateDist;
       const activeLim = Math.min(statePeds.length, instances.length, gfxActiveCount);
       for (let i = 0; i < activeLim; i++) {
         const p = statePeds[i];
@@ -1603,14 +1616,21 @@ export function createPedestrianMeshes(peds: PedestrianState[], scene: THREE.Sce
         inst.tumblePivot.position.y = computeTumblePivotY(p.fallPitch, p.fallRoll, p.ragdollMode);
         inst.tumblePivot.rotation.set(p.fallPitch, 0, p.fallRoll);
 
-        if (dSq > halfRateSq && ((i + frameCount) & 1) === 1 && p.behaviorMode !== 'fight' && p.hitFlinchTimer <= 0) {
+        const showDetail = dSq < PED_DETAIL_DIST_SQ;
+        if (inst.detailMeshes && showDetail !== inst.detailShown) {
+          inst.detailShown = showDetail;
+          for (let m = 0; m < inst.detailMeshes.length; m++) inst.detailMeshes[m].visible = showDetail;
+        }
+
+        const animStride = dSq > quarterRateSq ? 4 : dSq > halfRateSq ? 2 : 1;
+        if (animStride > 1 && (i + frameCount) % animStride !== 0 && p.behaviorMode !== 'fight' && p.hitFlinchTimer <= 0) {
           continue;
         }
         if (p.pendingHitReact) {
           p.pendingHitReact = false;
           inst.rig.playCombatAction('hitReact');
         }
-        const rigDt = dSq > halfRateSq ? dt * 2 : dt;
+        const rigDt = dt * animStride;
         const ragdollFrozen = p.knockedOut || p.ragdollMode === 'airborne' || p.ragdollMode === 'downed';
         // Drive mocap Idle/Walk/Run & playback speed from ACTUAL ground velocity (zero moonwalking!)
         const isJogging = p.actualSpeed > 2.05;

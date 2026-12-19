@@ -1271,6 +1271,26 @@ async function runBounded<T, R>(
   return results;
 }
 
+/**
+ * Pairs every mesh of a cloned model with the matching mesh of a same-hierarchy LOD scene (by
+ * traversal order) and stores it as `userData.lodGeometry`; consumers swap geometries by range.
+ */
+function attachLodGeometries(model: THREE.Object3D, lodScene: THREE.Object3D): void {
+  const full: THREE.Mesh[] = [];
+  const lod: THREE.Mesh[] = [];
+  model.traverse((o) => {
+    if (o instanceof THREE.Mesh) full.push(o);
+  });
+  lodScene.traverse((o) => {
+    if (o instanceof THREE.Mesh) lod.push(o);
+  });
+  if (full.length !== lod.length) return;
+  for (let i = 0; i < full.length; i++) {
+    if (full[i].name !== lod[i].name) return;
+  }
+  for (let i = 0; i < full.length; i++) full[i].userData.lodGeometry = lod[i].geometry;
+}
+
 export function createSharedDracoLoader(workerLimit = 4): DRACOLoader {
   const dracoLoader = new DRACOLoader();
   dracoLoader.setDecoderPath(DRACO_DECODER_PATH);
@@ -1361,6 +1381,8 @@ export async function loadGameAssets(
           label,
         );
 
+  // Simplified distance LOD of the hero car (scripts/build-hero-lod.mjs), same node order as ferrari.glb
+  const ferrariLodPromise = loadGltfSafe('/assets/models/ferrari_lod.glb', 'Loading exotic vehicles…');
   const [
     ferrariGltf,
     carSpyder,
@@ -1516,6 +1538,7 @@ export async function loadGameAssets(
 
   const carGltfs: Partial<Record<CarModelKind, GLTF>> = {};
   if (ferrariGltf) carGltfs.ferrari = ferrariGltf;
+  const ferrariLodGltf = await ferrariLodPromise;
   if (carSpyder) carGltfs.spyder = carSpyder;
   if (carGt) carGltfs.gt = carGt;
   if (carEv) carGltfs.ev = carEv;
@@ -1705,7 +1728,9 @@ export async function loadGameAssets(
     cloneCarModel(kind: CarModelKind) {
       const g = carGltfs[kind];
       if (!g) return null;
-      return g.scene.clone(true);
+      const clone = g.scene.clone(true);
+      if (kind === 'ferrari' && ferrariLodGltf) attachLodGeometries(clone, ferrariLodGltf.scene);
+      return clone;
     },
     clonePoliceCar(kind: PoliceVehicleModelKind) {
       const g = kind === 'suv' ? policeSuvGltf : policeInterceptorGltf;

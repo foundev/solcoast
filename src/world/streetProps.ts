@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RangeInstancedSet } from './rangeInstancing';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { DestructiblePropKind } from '../core/health';
 import { createRng } from '../core/math';
@@ -840,6 +841,16 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
   const benchInsts: THREE.InstancedMesh[] = [];
   const planterInsts: THREE.InstancedMesh[] = [];
   const bollardInsts: THREE.InstancedMesh[] = [bollardInst];
+  // GLB street furniture is range-culled: only placements near the player are uploaded/drawn.
+  const STREET_FURNITURE_RANGE = 150;
+  const rangeSets: RangeInstancedSet[] = [];
+  const rangeSetByInst = new Map<THREE.InstancedMesh, RangeInstancedSet>();
+  const registerRangeSet = (meshes: THREE.InstancedMesh[], matrices: THREE.Matrix4[]) => {
+    if (meshes.length === 0) return;
+    const set = new RangeInstancedSet(meshes, matrices, STREET_FURNITURE_RANGE);
+    rangeSets.push(set);
+    for (const m of meshes) rangeSetByInst.set(m, set);
+  };
 
   for (const sc of blueprint.sidewalkCafes) {
     const cafe = new THREE.Group();
@@ -1089,7 +1100,14 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
   ): number => {
     if (transforms.length === 0) return 0;
     src.updateMatrixWorld(true);
-    let count = 0;
+    const matrices = transforms.map((t) => {
+      dummy.position.set(t.x, t.y, t.z);
+      dummy.rotation.set(0, t.yaw ?? 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      return dummy.matrix.clone();
+    });
+    const meshes: THREE.InstancedMesh[] = [];
     src.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
       const geo = obj.geometry.clone();
@@ -1097,20 +1115,12 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
       const inst = new THREE.InstancedMesh(geo, obj.material, transforms.length);
       inst.castShadow = false;
       inst.receiveShadow = true;
-      for (let i = 0; i < transforms.length; i++) {
-        const t = transforms[i];
-        dummy.position.set(t.x, t.y, t.z);
-        dummy.rotation.set(0, t.yaw ?? 0, 0);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        inst.setMatrixAt(i, dummy.matrix);
-      }
-      inst.instanceMatrix.needsUpdate = true;
       gltfStreetPropsRoot.add(inst);
       outInsts?.push(inst);
-      count++;
+      meshes.push(inst);
     });
-    return count;
+    registerRangeSet(meshes, matrices);
+    return meshes.length;
   };
 
   interface CulledInstPropGroup {
@@ -1444,12 +1454,11 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
           const inst = new THREE.InstancedMesh(geo, obj.material, bollardMatrices.length);
           inst.castShadow = false;
           inst.receiveShadow = true;
-          bollardMatrices.forEach((m, i) => inst.setMatrixAt(i, m));
-          inst.instanceMatrix.needsUpdate = true;
           gltfStreetPropsRoot.add(inst);
           newBollards.push(inst);
         });
         if (newBollards.length > 0) {
+          registerRangeSet(newBollards, bollardMatrices.map((m) => m.clone()));
           bollardInsts.length = 0;
           bollardInsts.push(...newBollards);
           disposeSubtree(bollardInst);
@@ -1584,6 +1593,11 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
         g.scale.copy(dummy.scale);
       };
       const updateInsts = (insts: THREE.InstancedMesh[]) => {
+        const rangeSet = insts.length > 0 ? rangeSetByInst.get(insts[0]) : undefined;
+        if (rangeSet) {
+          rangeSet.setMatrix(index, dummy.matrix);
+          return;
+        }
         for (const inst of insts) {
           if (index >= 0 && index < inst.count) {
             inst.setMatrixAt(index, dummy.matrix);
@@ -1608,6 +1622,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
       }
     },
     update(elapsed: number, nightFactor: number, focusX = 0, focusZ = 0) {
+      for (let i = 0; i < rangeSets.length; i++) rangeSets[i].update(focusX, focusZ);
       // Distance-cull small street furniture & distant traffic signals beyond visual detail range!
       if (gfxStreetPropsEnabled) {
         for (let i = 0; i < culledProps.length; i++) {

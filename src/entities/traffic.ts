@@ -1357,6 +1357,13 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
   const headGlowSprites: THREE.Sprite[] = [];
   const paintMeshesByCar: THREE.Mesh[][] = [];
   const wreckedApplied: boolean[] = [];
+  // Small GLB submeshes (mirrors, plates, interior, spokes, trim…) hidden beyond DETAIL_DIST:
+  // each is its own draw call, and a traffic car otherwise costs ~14 draws at any distance.
+  const detailMeshesByCar: THREE.Mesh[][] = [];
+  const detailShown: boolean[] = [];
+  const DETAIL_DIST_SQ = 30 * 30;
+  const TINY_PART_RE =
+    /caliper|brake|emblem|badge|logo|mirror|interior|seat|dash|steer|console|grille|exhaust|bolt|handle|wiper|plate|spoke|barrel|lip|insert|trim|chrome|cladding/i;
 
   for (const c of cars) {
     const isSuv = c.modelKind === 'suv';
@@ -1501,10 +1508,13 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
         }
 
         const paint = paintMats[i];
+        const detailMeshes: THREE.Mesh[] = [];
         model.traverse((obj) => {
           if (!(obj instanceof THREE.Mesh)) return;
           obj.castShadow = false;
           obj.receiveShadow = false;
+          const rawMatName = Array.isArray(obj.material) ? '' : (obj.material?.name ?? '');
+          const isTinyPart = TINY_PART_RE.test(`${obj.name} ${rawMatName}`);
 
           const matName = Array.isArray(obj.material)
             ? ''
@@ -1523,7 +1533,12 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
           } else if (matName.includes('rim') || matName.includes('alloy') || matName.includes('wheel')) {
             obj.material = rimMat;
           }
+          const keepsSilhouette =
+            obj.material === paint || obj.material === glassMat || obj.material === tailMat || obj.material === headMat || obj.material === tireMat;
+          if (isTinyPart && !keepsSilhouette) detailMeshes.push(obj);
         });
+        detailMeshesByCar[i] = detailMeshes;
+        detailShown[i] = true;
 
         const oldShell = proceduralShells[i];
         if (oldShell) {
@@ -1567,6 +1582,12 @@ export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene)
           const dSq = (c.x - focusX) * (c.x - focusX) + (c.z - focusZ) * (c.z - focusZ);
           groups[i].visible = dSq <= renderSq;
           if (!groups[i].visible) continue;
+          const showDetail = dSq < DETAIL_DIST_SQ;
+          const parts = detailMeshesByCar[i];
+          if (parts && showDetail !== detailShown[i]) {
+            detailShown[i] = showDetail;
+            for (let pIdx = 0; pIdx < parts.length; pIdx++) parts[pIdx].visible = showDetail;
+          }
         } else {
           groups[i].visible = true;
         }

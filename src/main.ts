@@ -276,6 +276,9 @@ async function bootstrap(): Promise<void> {
   const computeTargetPixelRatio = (scale: number) =>
     Math.min(Math.max(window.devicePixelRatio || 1, 1), Math.max(0.5, scale));
 
+  // Accumulate draw/triangle stats across every pass of a frame (shadow map, scene, post-FX);
+  // with autoReset each composer pass wiped the counters and the overlay showed "1 draws".
+  renderer.info.autoReset = false;
   let effectivePixelRatio = computeTargetPixelRatio(graphicsSettings.resolutionScale);
   renderer.setPixelRatio(effectivePixelRatio);
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -664,9 +667,11 @@ async function bootstrap(): Promise<void> {
   };
   const missionNpcRenderer = createMissionNpcRenderer(scene);
 
-  // Ambient AI traffic cars & varied locals (leaner clone pools on iPhone to stay well under iOS JetSam RAM!)
-  const trafficPoolSize = isIPhoneHost ? 48 : 112;
-  const pedPoolSize = isIPhoneHost ? 64 : 216;
+  // Ambient AI traffic cars & varied locals (leaner clone pools on iPhone to stay well under iOS JetSam RAM!).
+  // Sized so the High preset (0.75 density) runs ~60 cars / ~90 locals: busy streets without every
+  // sidewalk packed with skinned avatars that each cost several draw calls.
+  const trafficPoolSize = isIPhoneHost ? 48 : 80;
+  const pedPoolSize = isIPhoneHost ? 64 : 120;
   const trafficCars = createTrafficCars(blueprint.trafficNodes, trafficPoolSize);
   const trafficMeshes = createTrafficMeshes(trafficCars, scene);
 
@@ -2166,6 +2171,7 @@ async function bootstrap(): Promise<void> {
   const tick = (now: number) => {
     requestAnimationFrame(tick);
     if (webglContextLost) return;
+    renderer.info.reset();
 
     // Optional FPS cap (e.g. 30 or 60 FPS) to keep tablets cool and frame-paced without stutter
     if (!paused && graphicsSettings.fpsLimit > 0) {
