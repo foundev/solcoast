@@ -13,9 +13,9 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
  */
 export const AO_CONFIG = {
   /** World-space sampling radius in meters. */
-  radius: 2.4,
+  radius: 1.1,
   /** 0 = no darkening, 1 = full computed occlusion. */
-  intensity: 0.85,
+  intensity: 0.6,
   /** AO fades out between 60% and 100% of this view distance (meters). */
   maxDistance: 140,
   samples: 12,
@@ -324,6 +324,28 @@ const CINEMATIC_GRADE_SHADER = {
 
 export function createCinematicGradePass(): ShaderPass {
   return new ShaderPass(CINEMATIC_GRADE_SHADER);
+}
+
+/** Wide, soft falloff of lamplight on the ground beneath a street light. */
+export function createLampPoolTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  // Light from a lamp 6.5 m up reaching the ground r metres away falls off as (1 + (r/h)^2)^-1.5
+  for (let i = 0; i <= 10; i++) {
+    const t = i / 10;
+    const r = (t * 8.5) / 6.5;
+    const edge = 1 - t * t;
+    grad.addColorStop(t, `rgba(255, 255, 255, ${(Math.pow(1 + r * r * 1.6, -1.5) * edge).toFixed(3)})`);
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 /**

@@ -286,6 +286,8 @@ function createChainLinkTexture(): THREE.CanvasTexture {
 export function buildAirportScene(
   parent: THREE.Group,
   neonMaterials: THREE.MeshStandardMaterial[],
+  /** weathered tarmac shared with the city's roads */
+  tarmac: THREE.Material,
 ): AirportSceneHandles {
   const root = new THREE.Group();
   root.name = 'SolCoastInternationalAirport';
@@ -364,14 +366,6 @@ export function buildAirportScene(
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
-  const taxiwayMat = new THREE.MeshStandardMaterial({
-    color: 0x323740,
-    roughness: 0.86,
-    metalness: 0.05,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  });
 
   const rwFullLen = rw.endZ - rw.startZ + rw.blastPadLen * 2;
   const rwMidZ = (rw.startZ + rw.endZ) * 0.5;
@@ -388,7 +382,7 @@ export function buildAirportScene(
   for (const cz of connZs) {
     pushPlane(twGeos, connW, 17.5, connCX, Y + 0.029, cz);
   }
-  addMerged(root, twGeos, taxiwayMat, false, true);
+  addMerged(root, twGeos, tarmac, false, true);
 
   // ─── 4. MASSIVE CONCRETE COMMERCIAL & EXECUTIVE APRON + GATE DRIVEWAYS ─────
   const apronMat = new THREE.MeshStandardMaterial({
@@ -611,7 +605,7 @@ export function buildAirportScene(
 
   // Illuminated Exterior Gate Number Boards (A1, A2, B1) mounted above each Jetbridge on Terminal West Wall!
   for (const gate of AIRFIELD_LAYOUT.commercialGates) {
-    const gTex = createAirfieldSignTexture(`GATE ${gate.gateLabel}`, '#0d2038', '#ffffff', '#f2c138', undefined, 256, 96);
+    const gTex = createAirfieldSignTexture(`GATE ${gate.gateLabel}`, '#2b2b2a', '#ffffff', '#f2c138', undefined, 256, 96);
     const gMat = new THREE.MeshStandardMaterial({
       map: gTex,
       emissiveMap: gTex,
@@ -938,7 +932,7 @@ export function buildAirportScene(
   }
   const termSignTex = createAirfieldSignTexture(
     'SOL COAST INTERNATIONAL AIRPORT',
-    '#0d1f35',
+    '#2b2b2a',
     '#ffffff',
     '#f2c138',
     'KSLC · DEPARTURES · ARRIVALS · TAXI & RIDESHARE CURB',
@@ -962,7 +956,7 @@ export function buildAirportScene(
     [-504, 'ZONE 1 · TAXI & SHUTTLE', 'DROP-OFF & PICK-UP'],
     [-456, 'ZONE 3 · RIDESHARE', 'DEPARTURES & ARRIVALS'],
   ] as const) {
-    const zTex = createAirfieldSignTexture(label, '#0e223a', '#ffffff', '#2cf3ff', sub, 512, 96);
+    const zTex = createAirfieldSignTexture(label, '#2b2b2a', '#ffffff', '#f2c138', sub, 512, 96);
     const zSign = new THREE.Mesh(
       new THREE.PlaneGeometry(11.0, 1.1),
       new THREE.MeshStandardMaterial({
@@ -981,7 +975,7 @@ export function buildAirportScene(
   // Landside Short-Term Terminal Curb Parking Lot east of Terminal Blvd (-757.5, Z = -540..-360)
   const landsideLotGeo = new THREE.PlaneGeometry(13.0, 180.0);
   landsideLotGeo.rotateX(-Math.PI * 0.5);
-  const landsideLot = new THREE.Mesh(landsideLotGeo, taxiwayMat);
+  const landsideLot = new THREE.Mesh(landsideLotGeo, tarmac);
   landsideLot.position.set(-755.5, 0.032, -450.0);
   landsideLot.receiveShadow = true;
   root.add(landsideLot);
@@ -1007,7 +1001,7 @@ export function buildAirportScene(
 
   // Hangar 01 & Hangar 02 illuminated fascia signs
   for (const h of AIRFIELD_LAYOUT.hangars) {
-    const hTex = createAirfieldSignTexture(h.label, '#0f2036', '#ffffff', '#f2c138', undefined, 512, 96);
+    const hTex = createAirfieldSignTexture(h.label, '#2b2b2a', '#ffffff', '#f2c138', undefined, 512, 96);
     const hMat = new THREE.MeshStandardMaterial({
       map: hTex,
       emissiveMap: hTex,
@@ -1290,7 +1284,7 @@ export function buildAirportScene(
       gltfRoot.add(dockStripe);
 
       // Exterior Bay Header Sign above each Airside Baggage Handling Garage Bay (-842.26)
-      const infeedTex = createAirfieldSignTexture(`BAGGAGE HANDLING BAY ${bi}`, '#141c28', '#ffffff', '#f2c138', `SORTATION ROOM · CAROUSEL ${bi}`, 512, 96);
+      const infeedTex = createAirfieldSignTexture(`BAGGAGE HANDLING BAY ${bi}`, '#2b2b2a', '#ffffff', '#f2c138', `SORTATION ROOM · CAROUSEL ${bi}`, 512, 96);
       const infeedSign = new THREE.Mesh(
         new THREE.PlaneGeometry(5.2, 0.86),
         new THREE.MeshBasicMaterial({ map: infeedTex }),

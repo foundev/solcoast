@@ -1,4 +1,5 @@
 import type { AABB, OBB2D } from '../core/math';
+import type { LandscapePlan } from './landscaping';
 
 export type DistrictId =
   | 'ocean-drive'
@@ -260,6 +261,8 @@ export interface CityBlueprint {
   /** Tight rotated 2D OBB colliders for EVERY outdoor street, park, beach, pier & storefront prop! */
   propObbs: OBB2D[];
   palms: PalmSpec[];
+  /** Lawns, shade trees and planting beds around the buildings. */
+  landscape: LandscapePlan;
   streetLights: StreetLightSpec[];
   yachts: YachtSpec[];
   beachProps: BeachPropSpec[];

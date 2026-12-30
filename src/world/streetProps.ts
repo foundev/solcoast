@@ -14,7 +14,7 @@ import {
   getGroundHeight,
   getTerrainHeight,
 } from './cityData';
-import { createLightGlowTexture } from './postfx';
+import { createLampPoolTexture, createLightGlowTexture } from './postfx';
 import {
   createCurbstonePbr,
   createDistrictSidewalkPbr,
@@ -239,7 +239,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
     d: number,
     style: SidewalkDistrictStyle,
   ): void => {
-    const segs = 12;
+    const segs = 18;
 
     // Top paved sidewalk surface conforming vertex-by-vertex to rolling terrain (pre-baked into world space)
     const topGeo = new THREE.PlaneGeometry(w, d, segs, segs);
@@ -973,10 +973,10 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
   // Precomputed world-space lamp head positions for ultra-fast nearest-8 PointLight assignment every frame
   const lampHeads: { x: number; y: number; z: number; color: number }[] = [];
 
-  const poolGeo = new THREE.PlaneGeometry(7.2, 7.2);
+  const poolGeo = new THREE.PlaneGeometry(17, 17);
   poolGeo.rotateX(-Math.PI * 0.5);
   const poolMat = new THREE.MeshBasicMaterial({
-    map: glowTex,
+    map: createLampPoolTexture(),
     transparent: true,
     opacity: 0.0,
     blending: THREE.AdditiveBlending,
@@ -1801,7 +1801,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
       }
       groundPoolsInst.visible = gfxStreetPropsEnabled && lampsActive;
       if (groundPoolsInst.visible) {
-        poolMat.opacity = lampFade * 0.14;
+        poolMat.opacity = lampFade * 0.42;
       }
 
       // Dynamically move the 8 pooled REAL Three.js PointLights to the 8 nearest streetlamps around the player!
@@ -1829,7 +1829,7 @@ export function buildStreetProps(scene: THREE.Scene, blueprint: CityBlueprint): 
           nearestLampIdx[pos] = i;
         }
 
-        const baseIntensity = lampFade * 12.0;
+        const baseIntensity = lampFade * 42.0;
         for (let k = 0; k < STREET_POINT_LIGHT_COUNT; k++) {
           const pl = streetPointLights[k];
           pl.visible = true;

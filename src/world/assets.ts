@@ -1,9 +1,10 @@
 import * as THREE from 'three';
+import type { SkyKind, SkyPhotoSet } from './sky';
+import { WALL_FINISHES, type WallTextureMap } from './wallMaterials';
 import { mergeSiblingMeshesByMaterial } from './meshMerge';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { captureAvatarRestPose } from '../entities/humanRig';
 
@@ -436,17 +437,6 @@ export interface LoadedPbrTextures {
   roughnessMap: THREE.Texture;
 }
 
-export interface HdriPair {
-  env: THREE.Texture;
-  bg: THREE.Texture;
-}
-
-export interface LoadedHdriSet {
-  sunset: HdriPair;
-  midday: HdriPair;
-  night: HdriPair;
-}
-
 export interface ClonedPerson {
   scene: THREE.Object3D;
   animations: THREE.AnimationClip[];
@@ -463,7 +453,7 @@ export interface LoadedGameAssets {
   policeGltfs: GLTF[];
   staffGltfs: Partial<Record<NpcUniformKind, GLTF>>;
   mocapClips: THREE.AnimationClip[];
-  hdris: Partial<LoadedHdriSet>;
+  skyPhotos: SkyPhotoSet;
   textures: {
     asphalt?: LoadedPbrTextures;
     sand?: LoadedPbrTextures;
@@ -475,6 +465,10 @@ export interface LoadedGameAssets {
     paverBrick?: LoadedPbrTextures;
     roofTile?: LoadedPbrTextures;
     bark?: LoadedPbrTextures;
+    foliageAtlas?: THREE.Texture;
+    foliageFrond?: THREE.Texture;
+    /** Sheet of paintings hung in the venues */
+    wallArt?: THREE.Texture;
   };
   cloneProtagonist: () => ClonedPerson | null;
   clonePedestrian: (variantIndex?: number, uniform?: NpcUniformKind) => ClonedPerson | null;
@@ -829,30 +823,6 @@ async function loadPbrSet(
     console.warn(`[SolCoast] Could not load PBR texture set "${prefix}", keeping procedural fallback.`, err);
     return undefined;
   }
-}
-
-function loadHdri(
-  rgbe: RGBELoader,
-  pmrem: THREE.PMREMGenerator,
-  url: string,
-): Promise<HdriPair | undefined> {
-  return new Promise((resolve) => {
-    rgbe.load(
-      url,
-      (dataTex) => {
-        dataTex.mapping = THREE.EquirectangularReflectionMapping;
-        dataTex.minFilter = THREE.LinearFilter;
-        dataTex.magFilter = THREE.LinearFilter;
-        const envTex = pmrem.fromEquirectangular(dataTex).texture;
-        resolve({ env: envTex, bg: dataTex });
-      },
-      undefined,
-      (err) => {
-        console.warn(`[SolCoast] Could not load HDRI ${url}, keeping procedural sky IBL.`, err);
-        resolve(undefined);
-      },
-    );
-  });
 }
 
 /**
@@ -1244,7 +1214,7 @@ function styleUniformedStaff(
  * - Exclusive Blender-tailored modern protagonist (`player_protagonist.glb`)
  * - 6 base Ready Player Me civilian avatars generating 50+ distinct styled locals
  * - 7 studio optical mocap clips (Idle, 4 Walk variations, Run, Jump)
- * - Poly Haven Pure Sky CC0 HDRIs & photographic CC0 PBR textures
+ * - CC0 sky photographs & photographic CC0 PBR textures
  */
 export const DRACO_DECODER_PATH = '/draco/';
 
@@ -1300,12 +1270,10 @@ export function createSharedDracoLoader(workerLimit = 4): DRACOLoader {
 }
 
 export async function loadGameAssets(
-  renderer: THREE.WebGLRenderer,
   onItemLoaded?: AssetProgressCallback,
   sharedDracoLoader?: DRACOLoader,
   maxConcurrency = 16,
   maxTextureSize = 0,
-  skipHdris = false,
 ): Promise<LoadedGameAssets> {
   const gltfLoader = new GLTFLoader();
   const ownsDraco = !sharedDracoLoader;
@@ -1314,9 +1282,6 @@ export async function loadGameAssets(
   // Building kits ship EXT_meshopt_compression + KHR_mesh_quantization (decoded on the main thread, no workers).
   gltfLoader.setMeshoptDecoder(MeshoptDecoder);
 
-  const rgbeLoader = skipHdris ? null : new RGBELoader();
-  const pmrem = skipHdris ? null : new THREE.PMREMGenerator(renderer);
-  pmrem?.compileEquirectangularShader();
 
   const texLoader = new THREE.TextureLoader();
 
@@ -1374,13 +1339,28 @@ export async function loadGameAssets(
       label,
     );
 
-  const loadHdriLimited = (url: string, label: string) =>
-    skipHdris || !rgbeLoader || !pmrem
-      ? track(Promise.resolve<HdriPair | null>(null), label)
-      : track(
-          withLimit(() => loadHdri(rgbeLoader, pmrem, url)),
-          label,
-        );
+  // Leaves keep full resolution even on phones: shrinking them would eat the cut-out edges.
+  const loadWebpLimited = (name: string) =>
+    track(
+      withLimit(() =>
+        loadTexture(texLoader, `/assets/textures/${name}.webp`, true).catch(() => undefined),
+      ),
+      'Planting trees and gardens…',
+    );
+
+  const loadSkyLimited = (kind: SkyKind) =>
+    track(
+      withLimit(() =>
+        loadTexture(texLoader, `/assets/skies/${kind}.jpg`, true, 1, 1, maxTextureSize > 0 ? 2048 : 0)
+          .then((tex) => {
+            tex.generateMipmaps = false;
+            tex.minFilter = THREE.LinearFilter;
+            return tex;
+          })
+          .catch(() => undefined),
+      ),
+      'Painting the Miami sky…',
+    );
 
   // Simplified distance LOD of the hero car (scripts/build-hero-lod.mjs), same node order as ferrari.glb
   const ferrariLodPromise = loadGltfSafe('/assets/models/ferrari_lod.glb', 'Loading exotic vehicles…');
@@ -1444,6 +1424,9 @@ export async function loadGameAssets(
     paverBrick,
     roofTile,
     bark,
+    foliageAtlas,
+    foliageFrond,
+    wallArt,
     loadedKidGltfs,
     loadedExtraAdultGltfs,
     loadedPoliceGltfs,
@@ -1499,9 +1482,9 @@ export async function loadGameAssets(
     loadGltfSafe('/assets/animations/anim_kick.glb', 'Loading combat skeletal animations…'),
     loadGltfSafe('/assets/animations/anim_block.glb', 'Loading combat skeletal animations…'),
     loadGltfSafe('/assets/animations/anim_hit_react.glb', 'Loading combat skeletal animations…'),
-    loadHdriLimited('/assets/hdri/sunset.hdr', 'Generating Miami sky reflections…'),
-    loadHdriLimited('/assets/hdri/midday.hdr', 'Generating Miami sky reflections…'),
-    loadHdriLimited('/assets/hdri/night.hdr', 'Generating Miami sky reflections…'),
+    loadSkyLimited('sunset'),
+    loadSkyLimited('midday'),
+    loadSkyLimited('night'),
     loadPbrLimited('asphalt', 1, 1, 'Streaming photographic PBR textures…'),
     loadPbrLimited('sand', 18, 86, 'Streaming photographic PBR textures…'),
     loadPbrLimited('wood', 1, 1, 'Streaming photographic PBR textures…'),
@@ -1512,6 +1495,9 @@ export async function loadGameAssets(
     loadPbrLimited('paver_brick', 1, 1, 'Streaming photographic PBR textures…'),
     loadPbrLimited('roof_tile', 1, 1, 'Streaming photographic PBR textures…'),
     loadPbrLimited('bark', 1, 3, 'Streaming photographic PBR textures…'),
+    loadWebpLimited('foliage_atlas'),
+    loadWebpLimited('foliage_frond'),
+    loadWebpLimited('wall_art'),
     Promise.all(
       KID_MODEL_FILES.map((file) =>
         loadGltfSafe(`/assets/models/${file}`, 'Loading traveling families & kids…'),
@@ -1534,7 +1520,6 @@ export async function loadGameAssets(
     loadGltfSafe('/assets/models/towtruck.glb', 'Readying City Tow rollback truck…'),
   ]);
 
-  pmrem?.dispose();
   if (ownsDraco) dracoLoader.dispose();
 
   const carGltfs: Partial<Record<CarModelKind, GLTF>> = {};
@@ -1624,7 +1609,7 @@ export async function loadGameAssets(
           return;
         }
         obj.castShadow = isProtagonist;
-        obj.receiveShadow = false;
+        obj.receiveShadow = true;
       }
     });
     if (isProtagonist) {
@@ -1675,11 +1660,7 @@ export async function loadGameAssets(
     policeGltfs,
     staffGltfs,
     mocapClips,
-    hdris: {
-      ...(sunset ? { sunset } : {}),
-      ...(midday ? { midday } : {}),
-      ...(night ? { night } : {}),
-    },
+    skyPhotos: { midday, sunset, night },
     textures: {
       asphalt,
       sand,
@@ -1691,6 +1672,9 @@ export async function loadGameAssets(
       paverBrick,
       roofTile,
       bark,
+      foliageAtlas,
+      foliageFrond,
+      wallArt,
     },
     cloneProtagonist() {
       const src = protagonistGltf ?? pedestrianGltfs[0];
@@ -1777,7 +1761,12 @@ export type InteriorTextureKey =
   | 'terracotta'
   | 'tile_white'
   | 'concrete'
-  | 'wood_panel';
+  | 'wood_panel'
+  | 'stone'
+  | 'deco'
+  | 'palm'
+  | 'beadboard'
+  | 'slat';
 
 export const INTERIOR_TEXTURE_KEYS: InteriorTextureKey[] = [
   'marble',
@@ -1788,12 +1777,32 @@ export const INTERIOR_TEXTURE_KEYS: InteriorTextureKey[] = [
   'tile_white',
   'concrete',
   'wood_panel',
+  'stone',
+  'deco',
+  'palm',
+  'beadboard',
+  'slat',
 ];
 
 export type InteriorTextureMap = Partial<Record<InteriorTextureKey, LoadedPbrTextures>>;
 
+/** Loads the scanned exterior wall finishes (`ext_*`) used on every building in the city. */
+export async function loadWallTextures(
+  onItemLoaded?: AssetProgressCallback,
+  concurrency = 6,
+  maxTextureSize = 0,
+): Promise<WallTextureMap> {
+  const loader = new THREE.TextureLoader();
+  const out: WallTextureMap = {};
+  await runBounded([...WALL_FINISHES], concurrency, async (finish) => {
+    out[finish] = await loadPbrSet(loader, `ext_${finish}`, 1, 1, maxTextureSize);
+    onItemLoaded?.('Finishing building walls…');
+  });
+  return out;
+}
+
 /**
- * Loads all 8 photographic Poly Haven CC0 interior PBR texture sets (diffuse + normal + roughness)
+ * Loads the photographic Poly Haven CC0 interior PBR texture sets (diffuse + normal + roughness)
  * so every room's floors and walls have realistic brick, marble, parquet, plaster, concrete, & tile detail.
  */
 export async function loadInteriorTextures(

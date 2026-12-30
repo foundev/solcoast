@@ -18,19 +18,11 @@ fs.mkdirSync(OUT_DIR, { recursive: true });
 
 const TEXTURE_MAP = [
   // New photographic outdoor world PBR sets (1K)
-  { localPrefix: 'grass', assetId: 'leafy_grass' },
   { localPrefix: 'sidewalk', assetId: 'concrete_pavement_02' },
   { localPrefix: 'paver_stone', assetId: 'cobblestone_floor_02' },
   { localPrefix: 'paver_brick', assetId: 'brick_pavement_02' },
   { localPrefix: 'roof_tile', assetId: 'clay_roof_tiles' },
   { localPrefix: 'bark', assetId: 'bark_brown_02' },
-  // 1K crisp photographic upgrades for existing architectural building & interior maps
-  { localPrefix: 'int_plaster', assetId: 'painted_plaster_wall' },
-  { localPrefix: 'int_concrete', assetId: 'concrete_wall_001' },
-  { localPrefix: 'int_brick', assetId: 'brick_4' },
-  { localPrefix: 'int_marble', assetId: 'marble_01' },
-  { localPrefix: 'int_wood_panel', assetId: 'japanese_cedar_planks' },
-  { localPrefix: 'int_terracotta', assetId: 'terracotta_floor_tiles' },
 ];
 
 async function downloadFile(url, dest) {
@@ -74,7 +66,7 @@ async function fetchSet({ localPrefix, assetId }) {
   console.log(`✓ ${localPrefix.padEnd(16)} <- ${assetId.padEnd(24)} (${totalKb.padStart(4)} KB total 1K PBR)`);
 }
 
-console.log('Fetching 12 genuine 1K photographic CC0 PBR texture sets from Poly Haven…');
+console.log(`Fetching ${TEXTURE_MAP.length} genuine 1K photographic CC0 PBR texture sets from Poly Haven…`);
 for (const item of TEXTURE_MAP) {
   await fetchSet(item);
 }

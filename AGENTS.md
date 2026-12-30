@@ -84,6 +84,14 @@ blender --background --python scripts/generate-blender-<name>.py
 - `scripts/generate-blender-combat-anims.py` — 67-bone skeletal melee animation clips
 - `scripts/generate-blender-interiors-v2.py` / `v3.py` / `v4.py` — Bespoke interior furnishings, heist props, and landmark equipment
 - `scripts/generate-blender-buildings.py`, `hotel.py`, `fountains.py`, `beach.py`, `street.py`, `props.py` — Architectural landmarks & world props
+- `scripts/generate-blender-foliage.py` + `scripts/pack-foliage.py` — Tree, hedge and palm sprites used by `src/world/foliage.ts`
+
+### Surfaces, Skies & Planting
+- **Building walls:** get materials from `WallMaterialLibrary` (`src/world/wallMaterials.ts`); per-venue finishes are in `src/world/venueExteriors.ts`. Textures map at real-world scale, so don't set UV repeats.
+- **Venue walls:** choose `wallPbr` / `wallTint` per room in `interiors.ts`. Patterned coverings come from `scripts/generate-wall-coverings.py`, pictures from `scripts/generate-wall-art.py`.
+- **Tarmac:** use `createTarmac(brightness)` in `cityBuilder.ts` for lots and decks.
+- **Planting:** add gardens and groves in `cityData.ts`; `planLandscape` keeps plants off roads, doors and mission starts (`tests/landscaping.test.ts`).
+- **Skies:** `scripts/build-skies.py`; the numbers it prints go into `SKY_PHOTOS` in `src/world/sky.ts`.
 
 ---
 

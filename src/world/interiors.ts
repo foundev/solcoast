@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { ART_COUNT, createPictureGeometry, createRug } from './interiorDecor';
+import { VENUE_EXTERIORS, VENUE_ROOF } from './venueExteriors';
+import { applyWorldScaleMapping, WallMaterialLibrary, type WallTextureMap } from './wallMaterials';
 import { bakeColorIntoVertices, colorFoldSignature, mergeBakedGeometries } from './meshMerge';
 import { PED_MAX_HP, SECURITY_MAX_HP, type HumanAttackKind } from '../core/health';
 import type { WindowPeekMode } from '../systems/graphicsSettings';
@@ -1071,18 +1074,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#f5efe4',
         floorColorB: '#d9ccb6',
         floorMapTint: '#363c52',
-        wallColor: 0xf6e6dc,
-        ceilingColor: 0x2a2030,
-        lightColor: 0xffdfb0,
+        wallColor: 0xe8cfb4,
+        ceilingColor: 0xefe5d5,
+        lightColor: 0xffdfb8,
         lightIntensity: 1.5,
         ambientIntensity: 0.9,
-        floorRoughness: 0.24,
+        floorRoughness: 0.3,
         floorPbr: 'marble',
-        floorTint: 0xfff8ee,
-        wallPbr: 'plaster',
-        wallTint: 0xfaeae0,
-        wainscotColor: 0x3b2418,
-        crownColor: 0xe6bd68,
+        floorTint: 0xe4d8c6,
+        wallPbr: 'deco',
+        wallTint: 0xe8cfb4,
+        wainscotColor: 0x6a4631,
+        crownColor: 0xf1e7d6,
         ceilingStyle: 'coffered',
         sconceColor: 0xffd28a,
       },
@@ -1099,18 +1102,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#543525',
         floorColorB: '#44291c',
         floorMapTint: '#3e2d39',
-        wallColor: 0x1e3a42,
-        ceilingColor: 0x191620,
-        lightColor: 0xffb870,
+        wallColor: 0x5f7a58,
+        ceilingColor: 0xe8dec9,
+        lightColor: 0xffd9a8,
         lightIntensity: 1.35,
         ambientIntensity: 0.65,
-        floorRoughness: 0.35,
+        floorRoughness: 0.4,
         floorPbr: 'parquet',
-        floorTint: 0xc29874,
-        wallPbr: 'plaster',
-        wallTint: 0x2b5059,
-        wainscotColor: 0x361e12,
-        crownColor: 0xd4a44a,
+        floorTint: 0xb98a62,
+        wallPbr: 'palm',
+        wallTint: 0xffffff,
+        wainscotColor: 0x2f4a3d,
+        crownColor: 0xe9dfc8,
         ceilingStyle: 'coffered',
         sconceColor: 0xffb866,
       },
@@ -1129,18 +1132,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#6b2232',
         floorColorB: '#591c2a',
         floorMapTint: '#482636',
-        wallColor: 0xf4e8dc,
-        ceilingColor: 0xede4da,
-        lightColor: 0xffe0b2,
+        wallColor: 0xd5bfa0,
+        ceilingColor: 0xece2d2,
+        lightColor: 0xffe0b8,
         lightIntensity: 1.3,
         ambientIntensity: 0.85,
-        floorRoughness: 0.82,
+        floorRoughness: 0.7,
         floorPbr: 'parquet',
-        floorTint: 0x997054,
-        wallPbr: 'plaster',
-        wallTint: 0xf6ebe0,
-        wainscotColor: 0x3d2417,
-        crownColor: 0xd9a84e,
+        floorTint: 0x9a7458,
+        wallPbr: 'deco',
+        wallTint: 0xd5bfa0,
+        wainscotColor: 0x6a4631,
+        crownColor: 0xeee4d2,
         ceilingStyle: 'coffered',
         sconceColor: 0xffd28a,
       },
@@ -1157,18 +1160,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#e4d8c6',
         floorColorB: '#d9cbb6',
         floorMapTint: '#3b3750',
-        wallColor: 0xf6efe6,
-        ceilingColor: 0xf0e9e0,
-        lightColor: 0xffe2ba,
+        wallColor: 0xe5d3bd,
+        ceilingColor: 0xf0e8da,
+        lightColor: 0xffe2c0,
         lightIntensity: 1.35,
         ambientIntensity: 0.88,
-        floorRoughness: 0.45,
+        floorRoughness: 0.5,
         floorPbr: 'parquet',
-        floorTint: 0xe6d2b8,
+        floorTint: 0xd9bd98,
         wallPbr: 'plaster',
-        wallTint: 0xf8f1e8,
-        wainscotColor: 0xd8c8b4,
-        crownColor: 0xd9a84e,
+        wallTint: 0xe5d3bd,
+        wainscotColor: 0xefe6d6,
+        crownColor: 0xf3ebdd,
         ceilingStyle: 'coffered',
         sconceColor: 0xffe0ad,
       },
@@ -1185,17 +1188,17 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#f2f0ec',
         floorColorB: '#e4e1db',
         floorMapTint: '#2b4752',
-        wallColor: 0xf4f7f9,
-        ceilingColor: 0xf5f7fa,
-        lightColor: 0xfff6ea,
+        wallColor: 0xf0eee8,
+        ceilingColor: 0xf1efe9,
+        lightColor: 0xfff0dc,
         lightIntensity: 1.45,
         ambientIntensity: 0.92,
-        floorRoughness: 0.18,
+        floorRoughness: 0.25,
         floorPbr: 'marble',
-        floorTint: 0xffffff,
+        floorTint: 0xdcd8d0,
         wallPbr: 'tile_white',
-        wallTint: 0xf7fafc,
-        crownColor: 0xd9a84e,
+        wallTint: 0xf0eee8,
+        crownColor: 0xefe9de,
         ceilingStyle: 'coffered',
       },
       {
@@ -1211,18 +1214,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#dfd4c4',
         floorColorB: '#d2c4b0',
         floorMapTint: '#2d3f4d',
-        wallColor: 0xedf4f2,
-        ceilingColor: 0xedf2f0,
-        lightColor: 0xffe2ba,
+        wallColor: 0xb9cfc4,
+        ceilingColor: 0xeeeade,
+        lightColor: 0xffe2c0,
         lightIntensity: 1.35,
         ambientIntensity: 0.88,
-        floorRoughness: 0.45,
+        floorRoughness: 0.5,
         floorPbr: 'parquet',
-        floorTint: 0xdfc9ae,
-        wallPbr: 'plaster',
-        wallTint: 0xeef5f2,
-        wainscotColor: 0x2c575c,
-        crownColor: 0xd9a84e,
+        floorTint: 0xd0b48f,
+        wallPbr: 'deco',
+        wallTint: 0xb9cfc4,
+        wainscotColor: 0x3f665c,
+        crownColor: 0xf0eadc,
         ceilingStyle: 'coffered',
         sconceColor: 0xffe0ad,
       },
@@ -1239,17 +1242,17 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#f2f0ec',
         floorColorB: '#e4e1db',
         floorMapTint: '#2b4752',
-        wallColor: 0xf4f7f9,
-        ceilingColor: 0xf5f7fa,
-        lightColor: 0xfff6ea,
+        wallColor: 0xdfe9e4,
+        ceilingColor: 0xf1efe9,
+        lightColor: 0xfff0dc,
         lightIntensity: 1.45,
         ambientIntensity: 0.92,
-        floorRoughness: 0.18,
+        floorRoughness: 0.25,
         floorPbr: 'marble',
-        floorTint: 0xffffff,
+        floorTint: 0xd8d8d2,
         wallPbr: 'tile_white',
-        wallTint: 0xf7fafc,
-        crownColor: 0xd9a84e,
+        wallTint: 0xdfe9e4,
+        crownColor: 0xefe9de,
         ceilingStyle: 'coffered',
       },
 
@@ -1267,18 +1270,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#f5efe4',
         floorColorB: '#dfd3c0',
         floorMapTint: '#3e334a',
-        wallColor: 0xf6ece2,
-        ceilingColor: 0x241d2a,
-        lightColor: 0xffdfb4,
+        wallColor: 0xe2c9a8,
+        ceilingColor: 0xeee3d1,
+        lightColor: 0xffdfb8,
         lightIntensity: 1.35,
         ambientIntensity: 0.85,
-        floorRoughness: 0.2,
+        floorRoughness: 0.28,
         floorPbr: 'marble',
-        floorTint: 0xfff8ef,
-        wallPbr: 'plaster',
-        wallTint: 0xf7eee5,
-        wainscotColor: 0x3b2418,
-        crownColor: 0xe6bd68,
+        floorTint: 0xdccfbb,
+        wallPbr: 'deco',
+        wallTint: 0xe2c9a8,
+        wainscotColor: 0x6a4631,
+        crownColor: 0xf1e7d6,
         ceilingStyle: 'coffered',
         sconceColor: 0xffd28a,
       },
@@ -1295,18 +1298,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#ebe2d4',
         floorColorB: '#ddd1be',
         floorMapTint: '#44354c',
-        wallColor: 0xf7f0e8,
-        ceilingColor: 0x261f2e,
-        lightColor: 0xffd8a8,
+        wallColor: 0xeadbc8,
+        ceilingColor: 0xefe5d6,
+        lightColor: 0xffdcb0,
         lightIntensity: 1.5,
         ambientIntensity: 0.9,
-        floorRoughness: 0.28,
+        floorRoughness: 0.3,
         floorPbr: 'marble',
-        floorTint: 0xfff8ee,
+        floorTint: 0xe2d6c4,
         wallPbr: 'plaster',
-        wallTint: 0xf8f1e8,
-        wainscotColor: 0x382319,
-        crownColor: 0xe6bd68,
+        wallTint: 0xeadbc8,
+        wainscotColor: 0x6a4631,
+        crownColor: 0xf3eadb,
         ceilingStyle: 'coffered',
         sconceColor: 0xffd596,
       },
@@ -1323,18 +1326,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#e4d6c2',
         floorColorB: '#d7c6ae',
         floorMapTint: '#3b3248',
-        wallColor: 0xf5ece2,
-        ceilingColor: 0xede5dc,
-        lightColor: 0xffd9ad,
+        wallColor: 0x5f7a58,
+        ceilingColor: 0xefe6d8,
+        lightColor: 0xffdcb4,
         lightIntensity: 1.4,
         ambientIntensity: 0.88,
-        floorRoughness: 0.42,
+        floorRoughness: 0.45,
         floorPbr: 'parquet',
-        floorTint: 0xe8d4ba,
-        wallPbr: 'plaster',
-        wallTint: 0xf7efe6,
-        wainscotColor: 0xd6c4ae,
-        crownColor: 0xe6bd68,
+        floorTint: 0xcfae86,
+        wallPbr: 'palm',
+        wallTint: 0xffffff,
+        wainscotColor: 0xefe6d6,
+        crownColor: 0xf3eadb,
         ceilingStyle: 'coffered',
         sconceColor: 0xffe0ad,
       },
@@ -1351,48 +1354,48 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#f5f2ec',
         floorColorB: '#e6e1d8',
         floorMapTint: '#2b4a52',
-        wallColor: 0xf5f8fa,
-        ceilingColor: 0xf5f7fa,
-        lightColor: 0xfff5e6,
+        wallColor: 0xe6e6de,
+        ceilingColor: 0xf1efe9,
+        lightColor: 0xfff0dc,
         lightIntensity: 1.5,
         ambientIntensity: 0.92,
-        floorRoughness: 0.16,
+        floorRoughness: 0.25,
         floorPbr: 'marble',
-        floorTint: 0xfffdf8,
+        floorTint: 0xd9d4c8,
         wallPbr: 'tile_white',
-        wallTint: 0xf8fafc,
-        crownColor: 0xe6bd68,
+        wallTint: 0xe6e6de,
+        crownColor: 0xefe9de,
         ceilingStyle: 'coffered',
       },
     ],
     doorways: [
       // Floor 0: Grand Lobby <-> Ocean Cocktail Lounge (open brass hotel archway)
-      { floor: 0, axis: 'x', coord: 10, min: 1.5, max: 6.5, height: 3.8, frameColor: 0xd9a84e },
+      { floor: 0, axis: 'x', coord: 10, min: 1.5, max: 6.5, height: 3.8, frameColor: 0x6a4631 },
       // Floor 1: 2F Corridor <-> Suite 201 & Suite 202 (fitted with real hinged keycard doors!), plus En-Suite Bath doors
-      { floor: 1, axis: 'x', coord: -12, min: 0.75, max: 2.25, height: 2.6, frameColor: 0xd9a84e },
-      { floor: 1, axis: 'x', coord: 12, min: 0.75, max: 2.25, height: 2.6, frameColor: 0xd9a84e },
-      { floor: 1, axis: 'z', coord: -4, min: -19.8, max: -18.4, height: 2.5, frameColor: 0xd9a84e },
-      { floor: 1, axis: 'z', coord: -4, min: 18.4, max: 19.8, height: 2.5, frameColor: 0xd9a84e },
+      { floor: 1, axis: 'x', coord: -12, min: 0.75, max: 2.25, height: 2.6, frameColor: 0x6a4631 },
+      { floor: 1, axis: 'x', coord: 12, min: 0.75, max: 2.25, height: 2.6, frameColor: 0x6a4631 },
+      { floor: 1, axis: 'z', coord: -4, min: -19.8, max: -18.4, height: 2.5, frameColor: 0x6a4631 },
+      { floor: 1, axis: 'z', coord: -4, min: 18.4, max: 19.8, height: 2.5, frameColor: 0x6a4631 },
       // Floor 2: Penthouse Foyer <-> Grand Salon (double doors), Master Bedroom & Marble Spa (hinged doors)
-      { floor: 2, axis: 'z', coord: 4, min: -1.5, max: 1.5, height: 3.0, frameColor: 0xe6bd68 },
-      { floor: 2, axis: 'x', coord: -12, min: -3.2, max: -1.6, height: 2.7, frameColor: 0xe6bd68 },
-      { floor: 2, axis: 'z', coord: 4, min: -17.8, max: -16.2, height: 2.6, frameColor: 0xe6bd68 },
+      { floor: 2, axis: 'z', coord: 4, min: -1.5, max: 1.5, height: 3.0, frameColor: 0x6a4631 },
+      { floor: 2, axis: 'x', coord: -12, min: -3.2, max: -1.6, height: 2.7, frameColor: 0x6a4631 },
+      { floor: 2, axis: 'z', coord: 4, min: -17.8, max: -16.2, height: 2.6, frameColor: 0x6a4631 },
     ],
     windows: [
       // Floor 0 (1F Grand Marble Lobby & Ocean Cocktail Lounge): 1-to-1 matching exterior/interior windows!
-      { floor: 0, axis: 'z', coord: 12, min: -8.3, max: -4.1, sillY: 0.85, topY: 3.85, frameColor: 0xd9a84e, cols: 3 },
-      { floor: 0, axis: 'z', coord: 12, min: 4.1, max: 8.3, sillY: 0.85, topY: 3.85, frameColor: 0xd9a84e, cols: 3 },
-      { floor: 0, axis: 'x', coord: -10, min: 5.2, max: 9.6, sillY: 0.95, topY: 3.85, frameColor: 0xd9a84e, cols: 3 },
-      { floor: 0, axis: 'z', coord: -4, min: 4.2, max: 8.2, sillY: 0.95, topY: 3.85, frameColor: 0xd9a84e, cols: 3 },
-      { floor: 0, axis: 'z', coord: 10, min: 13.8, max: 19.2, sillY: 0.95, topY: 3.55, frameColor: 0xd9a84e, cols: 3 },
-      { floor: 0, axis: 'x', coord: 23, min: 7.3, max: 9.4, sillY: 0.95, topY: 3.55, frameColor: 0xd9a84e, cols: 2 },
-      { floor: 0, axis: 'z', coord: -4, min: 11.8, max: 14.8, sillY: 0.95, topY: 3.55, frameColor: 0xd9a84e, cols: 2 },
+      { floor: 0, axis: 'z', coord: 12, min: -8.3, max: -4.1, sillY: 0.85, topY: 3.85, frameColor: 0xf0e6d6, cols: 3 },
+      { floor: 0, axis: 'z', coord: 12, min: 4.1, max: 8.3, sillY: 0.85, topY: 3.85, frameColor: 0xf0e6d6, cols: 3 },
+      { floor: 0, axis: 'x', coord: -10, min: 5.2, max: 9.6, sillY: 0.95, topY: 3.85, frameColor: 0xf0e6d6, cols: 3 },
+      { floor: 0, axis: 'z', coord: -4, min: 4.2, max: 8.2, sillY: 0.95, topY: 3.85, frameColor: 0xf0e6d6, cols: 3 },
+      { floor: 0, axis: 'z', coord: 10, min: 13.8, max: 19.2, sillY: 0.95, topY: 3.55, frameColor: 0xf0e6d6, cols: 3 },
+      { floor: 0, axis: 'x', coord: 23, min: 7.3, max: 9.4, sillY: 0.95, topY: 3.55, frameColor: 0xf0e6d6, cols: 2 },
+      { floor: 0, axis: 'z', coord: -4, min: 11.8, max: 14.8, sillY: 0.95, topY: 3.55, frameColor: 0xf0e6d6, cols: 2 },
       // Floor 1 (2F Guest Corridor + Suite 201 + Bath 201 + Suite 202 + Bath 202): 1-to-1 matching front, side & rear windows!
-      { floor: 1, axis: 'z', coord: 5, min: -6.6, max: -4.6, sillY: 0.95, topY: 2.85, frameColor: 0xd9a84e, cols: 2 },
-      { floor: 1, axis: 'z', coord: 5, min: 4.6, max: 6.6, sillY: 0.95, topY: 2.85, frameColor: 0xd9a84e, cols: 2 },
-      { floor: 1, axis: 'z', coord: 6, min: -20.8, max: -17.2, sillY: 0.8, topY: 2.95, frameColor: 0xd9a84e, cols: 3 },
-      { floor: 1, axis: 'x', coord: -22, min: 2.2, max: 4.8, sillY: 0.85, topY: 2.95, frameColor: 0xd9a84e, cols: 2 },
-      { floor: 1, axis: 'z', coord: -4, min: -14.6, max: -12.5, sillY: 0.85, topY: 2.95, frameColor: 0xd9a84e, cols: 2 },
+      { floor: 1, axis: 'z', coord: 5, min: -6.6, max: -4.6, sillY: 0.95, topY: 2.85, frameColor: 0xf0e6d6, cols: 2 },
+      { floor: 1, axis: 'z', coord: 5, min: 4.6, max: 6.6, sillY: 0.95, topY: 2.85, frameColor: 0xf0e6d6, cols: 2 },
+      { floor: 1, axis: 'z', coord: 6, min: -20.8, max: -17.2, sillY: 0.8, topY: 2.95, frameColor: 0xf0e6d6, cols: 3 },
+      { floor: 1, axis: 'x', coord: -22, min: 2.2, max: 4.8, sillY: 0.85, topY: 2.95, frameColor: 0xf0e6d6, cols: 2 },
+      { floor: 1, axis: 'z', coord: -4, min: -14.6, max: -12.5, sillY: 0.85, topY: 2.95, frameColor: 0xf0e6d6, cols: 2 },
       {
         floor: 1,
         axis: 'z',
@@ -1401,14 +1404,14 @@ export const INTERIORS: InteriorDef[] = [
         max: -18.4,
         sillY: 1.2,
         topY: 2.75,
-        frameColor: 0xd9a84e,
+        frameColor: 0xf0e6d6,
         cols: 2,
         exteriorTintColor: 0x263844,
         exteriorOpacity: 0.5,
       },
-      { floor: 1, axis: 'z', coord: 6, min: 17.2, max: 20.8, sillY: 0.8, topY: 2.95, frameColor: 0xd9a84e, cols: 3 },
-      { floor: 1, axis: 'x', coord: 22, min: 2.2, max: 4.8, sillY: 0.85, topY: 2.95, frameColor: 0xd9a84e, cols: 2 },
-      { floor: 1, axis: 'z', coord: -4, min: 12.5, max: 14.6, sillY: 0.85, topY: 2.95, frameColor: 0xd9a84e, cols: 2 },
+      { floor: 1, axis: 'z', coord: 6, min: 17.2, max: 20.8, sillY: 0.8, topY: 2.95, frameColor: 0xf0e6d6, cols: 3 },
+      { floor: 1, axis: 'x', coord: 22, min: 2.2, max: 4.8, sillY: 0.85, topY: 2.95, frameColor: 0xf0e6d6, cols: 2 },
+      { floor: 1, axis: 'z', coord: -4, min: 12.5, max: 14.6, sillY: 0.85, topY: 2.95, frameColor: 0xf0e6d6, cols: 2 },
       {
         floor: 1,
         axis: 'z',
@@ -1417,20 +1420,20 @@ export const INTERIORS: InteriorDef[] = [
         max: 21.0,
         sillY: 1.2,
         topY: 2.75,
-        frameColor: 0xd9a84e,
+        frameColor: 0xf0e6d6,
         cols: 2,
         exteriorTintColor: 0x263844,
         exteriorOpacity: 0.5,
       },
       // Floor 2 (3F The Ocean Penthouse): 1-to-1 matching front, side & rear panoramic glass walls!
-      { floor: 2, axis: 'z', coord: 10, min: -4.2, max: -1.8, sillY: 0.65, topY: 3.4, frameColor: 0xe6bd68, cols: 2 },
-      { floor: 2, axis: 'z', coord: 10, min: 1.8, max: 4.2, sillY: 0.65, topY: 3.4, frameColor: 0xe6bd68, cols: 2 },
-      { floor: 2, axis: 'x', coord: 5, min: 5.4, max: 8.6, sillY: 0.65, topY: 3.4, frameColor: 0xe6bd68, cols: 2 },
-      { floor: 2, axis: 'z', coord: -8, min: -10.5, max: 10.5, sillY: 0.35, topY: 4.15, frameColor: 0x1a1e2a, cols: 6 },
-      { floor: 2, axis: 'z', coord: 4, min: -10.6, max: -5.6, sillY: 0.45, topY: 4.0, frameColor: 0xe6bd68, cols: 3 },
-      { floor: 2, axis: 'z', coord: 4, min: 5.6, max: 10.6, sillY: 0.45, topY: 4.0, frameColor: 0xe6bd68, cols: 3 },
-      { floor: 2, axis: 'z', coord: -8, min: -20.8, max: -13.6, sillY: 0.35, topY: 3.65, frameColor: 0x1a1e2a, cols: 4 },
-      { floor: 2, axis: 'x', coord: -22, min: -6.6, max: -3.6, sillY: 0.55, topY: 3.55, frameColor: 0xe6bd68, cols: 2 },
+      { floor: 2, axis: 'z', coord: 10, min: -4.2, max: -1.8, sillY: 0.65, topY: 3.4, frameColor: 0xf0e6d6, cols: 2 },
+      { floor: 2, axis: 'z', coord: 10, min: 1.8, max: 4.2, sillY: 0.65, topY: 3.4, frameColor: 0xf0e6d6, cols: 2 },
+      { floor: 2, axis: 'x', coord: 5, min: 5.4, max: 8.6, sillY: 0.65, topY: 3.4, frameColor: 0xf0e6d6, cols: 2 },
+      { floor: 2, axis: 'z', coord: -8, min: -10.5, max: 10.5, sillY: 0.35, topY: 4.15, frameColor: 0xf0e6d6, cols: 6 },
+      { floor: 2, axis: 'z', coord: 4, min: -10.6, max: -5.6, sillY: 0.45, topY: 4.0, frameColor: 0xf0e6d6, cols: 3 },
+      { floor: 2, axis: 'z', coord: 4, min: 5.6, max: 10.6, sillY: 0.45, topY: 4.0, frameColor: 0xf0e6d6, cols: 3 },
+      { floor: 2, axis: 'z', coord: -8, min: -20.8, max: -13.6, sillY: 0.35, topY: 3.65, frameColor: 0xf0e6d6, cols: 4 },
+      { floor: 2, axis: 'x', coord: -22, min: -6.6, max: -3.6, sillY: 0.55, topY: 3.55, frameColor: 0xf0e6d6, cols: 2 },
       {
         floor: 2,
         axis: 'z',
@@ -1439,7 +1442,7 @@ export const INTERIORS: InteriorDef[] = [
         max: -17.2,
         sillY: 0.85,
         topY: 3.1,
-        frameColor: 0xe6bd68,
+        frameColor: 0xf0e6d6,
         cols: 3,
         exteriorTintColor: 0x263844,
         exteriorOpacity: 0.46,
@@ -1929,17 +1932,17 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#130c22',
         floorColorB: '#1c1230',
         floorMapTint: '#2b1b42',
-        wallColor: 0x160f28,
-        ceilingColor: 0x0b0816,
-        lightColor: 0xff2e93,
+        wallColor: 0x5a4250,
+        ceilingColor: 0x1c1820,
+        lightColor: 0xff9ac4,
         lightIntensity: 1.2,
         ambientIntensity: 0.45,
-        floorRoughness: 0.22,
+        floorRoughness: 0.35,
         floorPbr: 'concrete',
-        floorTint: 0x261d38,
-        wallPbr: 'concrete',
-        wallTint: 0x261a3d,
-        crownColor: 0xff2e93,
+        floorTint: 0x57524e,
+        wallPbr: 'slat',
+        wallTint: 0x5a4250,
+        crownColor: 0x2a232c,
         ceilingStyle: 'neon-cove',
         sconceColor: 0xff2e93,
       },
@@ -1955,18 +1958,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#0f0c1d',
         floorColorB: '#17122b',
         floorMapTint: '#1f1938',
-        wallColor: 0x100e1e,
-        ceilingColor: 0x06060d,
-        lightColor: 0x2cf3ff,
+        wallColor: 0x3e3a4a,
+        ceilingColor: 0x121016,
+        lightColor: 0xb8d8ff,
         lightIntensity: 1.4,
         ambientIntensity: 0.5,
-        floorRoughness: 0.16,
+        floorRoughness: 0.3,
         floorMetalness: 0.25,
         floorPbr: 'concrete',
-        floorTint: 0x1d1a2e,
-        wallPbr: 'concrete',
-        wallTint: 0x1f1c33,
-        crownColor: 0x2cf3ff,
+        floorTint: 0x46423f,
+        wallPbr: 'slat',
+        wallTint: 0x3e3a4a,
+        crownColor: 0x25222c,
         ceilingStyle: 'trusses',
         sconceColor: 0x2cf3ff,
       },
@@ -1982,18 +1985,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#190e26',
         floorColorB: '#221233',
         floorMapTint: '#361b47',
-        wallColor: 0x1c102b,
-        ceilingColor: 0x0e0817,
-        lightColor: 0xff46b8,
+        wallColor: 0x7c5a62,
+        ceilingColor: 0x1a1518,
+        lightColor: 0xffb890,
         lightIntensity: 1.35,
         ambientIntensity: 0.55,
-        floorRoughness: 0.2,
+        floorRoughness: 0.35,
         floorPbr: 'parquet',
-        floorTint: 0x452b4f,
+        floorTint: 0x5c4038,
         wallPbr: 'brick',
-        wallTint: 0x3b224a,
-        wainscotColor: 0x140c1f,
-        crownColor: 0xff46b8,
+        wallTint: 0x7c5a62,
+        wainscotColor: 0x2c2226,
+        crownColor: 0x3a2c30,
         ceilingStyle: 'neon-cove',
         sconceColor: 0xff46b8,
       },
@@ -2009,27 +2012,27 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#120d22',
         floorColorB: '#1c1432',
         floorMapTint: '#2b1a44',
-        wallColor: 0x140e24,
-        ceilingColor: 0x090714,
-        lightColor: 0x2cf3ff,
+        wallColor: 0x4a3a46,
+        ceilingColor: 0x16131a,
+        lightColor: 0xc4b0ff,
         lightIntensity: 1.35,
         ambientIntensity: 0.52,
-        floorRoughness: 0.18,
+        floorRoughness: 0.35,
         floorMetalness: 0.2,
         floorPbr: 'concrete',
-        floorTint: 0x221b38,
-        wallPbr: 'concrete',
-        wallTint: 0x221a3a,
-        wainscotColor: 0x110b1c,
-        crownColor: 0x2cf3ff,
+        floorTint: 0x4c4744,
+        wallPbr: 'slat',
+        wallTint: 0x4a3a46,
+        wainscotColor: 0x2a232c,
+        crownColor: 0x2a2430,
         ceilingStyle: 'neon-cove',
         sconceColor: 0x2cf3ff,
       },
     ],
     doorways: [
-      { axis: 'z', coord: 10, min: -2.4, max: 2.4, height: 3.1, frameColor: 0x221636, accentNeon: 0xff2e93 },
-      { axis: 'x', coord: -12, min: -3.5, max: 2.5, height: 3.6, frameColor: 0x1a1430, accentNeon: 0x2cf3ff },
-      { axis: 'z', coord: -9, min: -21.0, max: -17.0, height: 3.4, frameColor: 0x1a1430, accentNeon: 0x2cf3ff },
+      { axis: 'z', coord: 10, min: -2.4, max: 2.4, height: 3.1, frameColor: 0x2a2630, accentNeon: 0xff2e93 },
+      { axis: 'x', coord: -12, min: -3.5, max: 2.5, height: 3.6, frameColor: 0x2a2630, accentNeon: 0x2cf3ff },
+      { axis: 'z', coord: -9, min: -21.0, max: -17.0, height: 3.4, frameColor: 0x2a2630, accentNeon: 0x2cf3ff },
     ],
     windows: [
       // Classic dark-tinted nightclub windows (heavily smoked mirror-tinted outside @ 0.78, clear smoked view out from inside @ 0.26!)
@@ -2040,7 +2043,7 @@ export const INTERIORS: InteriorDef[] = [
         max: -1.9,
         sillY: 0.85,
         topY: 2.95,
-        frameColor: 0xff2e93,
+        frameColor: 0x2a2630,
         cols: 2,
         tintColor: 0x203052,
         opacity: 0.26,
@@ -2054,7 +2057,7 @@ export const INTERIORS: InteriorDef[] = [
         max: 3.5,
         sillY: 0.85,
         topY: 2.95,
-        frameColor: 0xff2e93,
+        frameColor: 0x2a2630,
         cols: 2,
         tintColor: 0x203052,
         opacity: 0.26,
@@ -2069,7 +2072,7 @@ export const INTERIORS: InteriorDef[] = [
         max: -5.4,
         sillY: 1.1,
         topY: 4.6,
-        frameColor: 0x2cf3ff,
+        frameColor: 0x2a2630,
         cols: 3,
         tintColor: 0x203052,
         opacity: 0.26,
@@ -2083,7 +2086,7 @@ export const INTERIORS: InteriorDef[] = [
         max: 10.6,
         sillY: 1.1,
         topY: 4.6,
-        frameColor: 0xff2e93,
+        frameColor: 0x2a2630,
         cols: 3,
         tintColor: 0x203052,
         opacity: 0.26,
@@ -2098,7 +2101,7 @@ export const INTERIORS: InteriorDef[] = [
         max: 0.6,
         sillY: 1.15,
         topY: 4.6,
-        frameColor: 0x2cf3ff,
+        frameColor: 0x2a2630,
         cols: 3,
         tintColor: 0x203052,
         opacity: 0.26,
@@ -2112,7 +2115,7 @@ export const INTERIORS: InteriorDef[] = [
         max: 7.4,
         sillY: 1.15,
         topY: 4.6,
-        frameColor: 0xff2e93,
+        frameColor: 0x2a2630,
         cols: 3,
         tintColor: 0x203052,
         opacity: 0.26,
@@ -2127,7 +2130,7 @@ export const INTERIORS: InteriorDef[] = [
         max: -6.4,
         sillY: 1.1,
         topY: 4.8,
-        frameColor: 0x2cf3ff,
+        frameColor: 0x2a2630,
         cols: 2,
         tintColor: 0x203052,
         opacity: 0.26,
@@ -2141,7 +2144,7 @@ export const INTERIORS: InteriorDef[] = [
         max: 10.8,
         sillY: 1.1,
         topY: 4.8,
-        frameColor: 0xff2e93,
+        frameColor: 0x2a2630,
         cols: 2,
         tintColor: 0x203052,
         opacity: 0.26,
@@ -2156,7 +2159,7 @@ export const INTERIORS: InteriorDef[] = [
         max: -14.6,
         sillY: 0.9,
         topY: 3.4,
-        frameColor: 0x2cf3ff,
+        frameColor: 0x2a2630,
         cols: 3,
         tintColor: 0x203052,
         opacity: 0.26,
@@ -2170,7 +2173,7 @@ export const INTERIORS: InteriorDef[] = [
         max: 6.0,
         sillY: 0.9,
         topY: 3.4,
-        frameColor: 0xff2e93,
+        frameColor: 0x2a2630,
         cols: 2,
         tintColor: 0x203052,
         opacity: 0.26,
@@ -2185,7 +2188,7 @@ export const INTERIORS: InteriorDef[] = [
         max: -13.6,
         sillY: 0.65,
         topY: 3.75,
-        frameColor: 0x2cf3ff,
+        frameColor: 0x2a2630,
         cols: 5,
         tintColor: 0x203052,
         opacity: 0.26,
@@ -2199,7 +2202,7 @@ export const INTERIORS: InteriorDef[] = [
         max: -11.0,
         sillY: 0.75,
         topY: 3.75,
-        frameColor: 0xff2e93,
+        frameColor: 0x2a2630,
         cols: 4,
         tintColor: 0x203052,
         opacity: 0.26,
@@ -2389,18 +2392,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#c9744d',
         floorColorB: '#b8633e',
         floorMapTint: '#4f3529',
-        wallColor: 0xf7e3c8,
-        ceilingColor: 0x5c3c28,
-        lightColor: 0xffd296,
+        wallColor: 0xe9cf9f,
+        ceilingColor: 0xe8dcc2,
+        lightColor: 0xffd9a4,
         lightIntensity: 1.4,
         ambientIntensity: 0.9,
-        floorRoughness: 0.52,
+        floorRoughness: 0.55,
         floorPbr: 'terracotta',
-        floorTint: 0xffe8d6,
-        wallPbr: 'plaster',
-        wallTint: 0xf7e1c2,
-        wainscotColor: 0x59341f,
-        crownColor: 0x4a2a18,
+        floorTint: 0xe6d0c0,
+        wallPbr: 'beadboard',
+        wallTint: 0xe9cf9f,
+        wainscotColor: 0x6b4226,
+        crownColor: 0xf1e4c8,
         ceilingStyle: 'rafters',
         sconceColor: 0xffcf88,
       },
@@ -2416,18 +2419,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#e8d9be',
         floorColorB: '#3c7a7a',
         floorMapTint: '#2b4744',
-        wallColor: 0xf9ebd4,
-        ceilingColor: 0xdff2fa,
-        lightColor: 0xfff0cc,
+        wallColor: 0x5f7a58,
+        ceilingColor: 0xe4ecea,
+        lightColor: 0xfff0d2,
         lightIntensity: 1.5,
         ambientIntensity: 0.95,
-        floorRoughness: 0.45,
+        floorRoughness: 0.5,
         floorPbr: 'terracotta',
-        floorTint: 0xf2f0e6,
-        wallPbr: 'brick',
-        wallTint: 0xf0d5be,
-        wainscotColor: 0x356968,
-        crownColor: 0x59341f,
+        floorTint: 0xddd0c0,
+        wallPbr: 'palm',
+        wallTint: 0xffffff,
+        wainscotColor: 0x3f6b62,
+        crownColor: 0xf0e6d0,
         ceilingStyle: 'skylight',
         sconceColor: 0xffe4ad,
       },
@@ -2443,33 +2446,33 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#3d4550',
         floorColorB: '#4c5664',
         floorMapTint: '#2f3742',
-        wallColor: 0xedf1f5,
-        ceilingColor: 0x303640,
-        lightColor: 0xfff5e4,
+        wallColor: 0xeceae2,
+        ceilingColor: 0xd8d3c8,
+        lightColor: 0xfff0da,
         lightIntensity: 1.35,
         ambientIntensity: 0.85,
-        floorRoughness: 0.4,
+        floorRoughness: 0.5,
         floorPbr: 'concrete',
-        floorTint: 0x7b838f,
+        floorTint: 0xa39d94,
         wallPbr: 'tile_white',
-        wallTint: 0xf5f8fc,
-        crownColor: 0x4a525e,
+        wallTint: 0xeceae2,
+        crownColor: 0x4a4540,
         ceilingStyle: 'gallery-track',
       },
     ],
     doorways: [
-      { axis: 'x', coord: 8, min: 3.0, max: 8.0, height: 3.6, frameColor: 0x6b4128 },
-      { axis: 'z', coord: 0, min: 2.0, max: 6.2, height: 3.2, frameColor: 0x6b4128 },
+      { axis: 'x', coord: 8, min: 3.0, max: 8.0, height: 3.6, frameColor: 0x5c3c26 },
+      { axis: 'z', coord: 0, min: 2.0, max: 6.2, height: 3.2, frameColor: 0x5c3c26 },
     ],
     windows: [
-      { axis: 'z', coord: 11, min: -6.6, max: -3.0, sillY: 0.85, topY: 3.3, frameColor: 0x59341f, cols: 3 },
-      { axis: 'z', coord: 11, min: 3.0, max: 6.6, sillY: 0.85, topY: 3.3, frameColor: 0x59341f, cols: 3 },
-      { axis: 'x', coord: -8, min: 6.4, max: 9.6, sillY: 0.9, topY: 3.3, frameColor: 0x59341f, cols: 2 },
-      { axis: 'z', coord: 11, min: 11.4, max: 18.6, sillY: 0.8, topY: 3.6, frameColor: 0x59341f, cols: 5 },
-      { axis: 'x', coord: 22, min: 0.4, max: 3.5, sillY: 0.8, topY: 3.6, frameColor: 0x59341f, cols: 2 },
-      { axis: 'x', coord: 22, min: 6.1, max: 9.2, sillY: 0.8, topY: 3.6, frameColor: 0x59341f, cols: 2 },
-      { axis: 'x', coord: -8, min: -5.2, max: -2.0, sillY: 1.05, topY: 3.05, frameColor: 0x4a525e, cols: 2 },
-      { axis: 'x', coord: 8, min: -7.5, max: -3.5, sillY: 1.05, topY: 3.05, frameColor: 0x4a525e, cols: 3 },
+      { axis: 'z', coord: 11, min: -6.6, max: -3.0, sillY: 0.85, topY: 3.3, frameColor: 0x5c3c26, cols: 3 },
+      { axis: 'z', coord: 11, min: 3.0, max: 6.6, sillY: 0.85, topY: 3.3, frameColor: 0x5c3c26, cols: 3 },
+      { axis: 'x', coord: -8, min: 6.4, max: 9.6, sillY: 0.9, topY: 3.3, frameColor: 0x5c3c26, cols: 2 },
+      { axis: 'z', coord: 11, min: 11.4, max: 18.6, sillY: 0.8, topY: 3.6, frameColor: 0x5c3c26, cols: 5 },
+      { axis: 'x', coord: 22, min: 0.4, max: 3.5, sillY: 0.8, topY: 3.6, frameColor: 0x5c3c26, cols: 2 },
+      { axis: 'x', coord: 22, min: 6.1, max: 9.2, sillY: 0.8, topY: 3.6, frameColor: 0x5c3c26, cols: 2 },
+      { axis: 'x', coord: -8, min: -5.2, max: -2.0, sillY: 1.05, topY: 3.05, frameColor: 0x5c3c26, cols: 2 },
+      { axis: 'x', coord: 8, min: -7.5, max: -3.5, sillY: 1.05, topY: 3.05, frameColor: 0x5c3c26, cols: 3 },
     ],
     colliders: [
       // Espresso & pastry bar counter (exact mesh bounds: 5.4x2.0 centered at -4.1, 3.2)
@@ -2607,17 +2610,17 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#e0e1e6',
         floorColorB: '#d5d6dc',
         floorMapTint: '#3e4454',
-        wallColor: 0xf7f8fb,
-        ceilingColor: 0x262a35,
-        lightColor: 0xfffaf0,
+        wallColor: 0xf0ece4,
+        ceilingColor: 0x3a3a3c,
+        lightColor: 0xfff2e0,
         lightIntensity: 1.55,
         ambientIntensity: 0.95,
-        floorRoughness: 0.32,
+        floorRoughness: 0.38,
         floorPbr: 'concrete',
-        floorTint: 0xd9dce3,
+        floorTint: 0xb9b4ab,
         wallPbr: 'plaster',
-        wallTint: 0xfafbff,
-        crownColor: 0x262a35,
+        wallTint: 0xf0ece4,
+        crownColor: 0xdcd7cd,
         ceilingStyle: 'gallery-track',
       },
       {
@@ -2632,18 +2635,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#080910',
         floorColorB: '#0c0e18',
         floorMapTint: '#16132b',
-        wallColor: 0x090a10,
-        ceilingColor: 0x05060a,
-        lightColor: 0x2cf3ff,
+        wallColor: 0x4a4a52,
+        ceilingColor: 0x17171b,
+        lightColor: 0xcfd8ff,
         lightIntensity: 0.9,
         ambientIntensity: 0.35,
-        floorRoughness: 0.1,
+        floorRoughness: 0.3,
         floorMetalness: 0.35,
         floorPbr: 'concrete',
-        floorTint: 0x161824,
+        floorTint: 0x45454b,
         wallPbr: 'concrete',
-        wallTint: 0x12141e,
-        crownColor: 0x2cf3ff,
+        wallTint: 0x4a4a52,
+        crownColor: 0x2e2e33,
         ceilingStyle: 'trusses',
       },
       {
@@ -2658,31 +2661,31 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#7a593d',
         floorColorB: '#6d4e34',
         floorMapTint: '#47392e',
-        wallColor: 0xa6634c,
-        ceilingColor: 0x2a2422,
-        lightColor: 0xffe4bc,
+        wallColor: 0xe0c6b4,
+        ceilingColor: 0xd9cfc2,
+        lightColor: 0xffe4c0,
         lightIntensity: 1.4,
         ambientIntensity: 0.85,
-        floorRoughness: 0.65,
+        floorRoughness: 0.6,
         floorPbr: 'parquet',
-        floorTint: 0xcfa782,
+        floorTint: 0xc79c74,
         wallPbr: 'brick',
-        wallTint: 0xe6d4c8,
-        crownColor: 0x2e221b,
+        wallTint: 0xe0c6b4,
+        crownColor: 0x5a4334,
         ceilingStyle: 'rafters',
         sconceColor: 0xffe0ad,
       },
     ],
     doorways: [
-      { axis: 'x', coord: -11, min: -1.5, max: 3.5, height: 3.8, frameColor: 0x161822, accentNeon: 0x2cf3ff },
-      { axis: 'z', coord: -6, min: -2.8, max: 2.8, height: 3.8, frameColor: 0x2b2e38 },
+      { axis: 'x', coord: -11, min: -1.5, max: 3.5, height: 3.8, frameColor: 0x33363a },
+      { axis: 'z', coord: -6, min: -2.8, max: 2.8, height: 3.8, frameColor: 0x33363a },
     ],
     windows: [
-      { axis: 'z', coord: 10, min: -8.0, max: -2.8, sillY: 0.45, topY: 4.5, frameColor: 0x1b1e28, cols: 3 },
-      { axis: 'z', coord: 10, min: 2.8, max: 8.0, sillY: 0.45, topY: 4.5, frameColor: 0x1b1e28, cols: 3 },
-      { axis: 'x', coord: 11, min: 5.8, max: 8.8, sillY: 0.65, topY: 4.5, frameColor: 0x1b1e28, cols: 2 },
-      { axis: 'x', coord: -10, min: -12.8, max: -8.8, sillY: 0.9, topY: 3.9, frameColor: 0x1b1e28, cols: 3 },
-      { axis: 'x', coord: 10, min: -13.8, max: -9.2, sillY: 0.9, topY: 3.9, frameColor: 0x1b1e28, cols: 3 },
+      { axis: 'z', coord: 10, min: -8.0, max: -2.8, sillY: 0.45, topY: 4.5, frameColor: 0x33363a, cols: 3 },
+      { axis: 'z', coord: 10, min: 2.8, max: 8.0, sillY: 0.45, topY: 4.5, frameColor: 0x33363a, cols: 3 },
+      { axis: 'x', coord: 11, min: 5.8, max: 8.8, sillY: 0.65, topY: 4.5, frameColor: 0x33363a, cols: 2 },
+      { axis: 'x', coord: -10, min: -12.8, max: -8.8, sillY: 0.9, topY: 3.9, frameColor: 0x33363a, cols: 3 },
+      { axis: 'x', coord: 10, min: -13.8, max: -9.2, sillY: 0.9, topY: 3.9, frameColor: 0x33363a, cols: 3 },
     ],
     colliders: [
       // Atrium central sculpture plinth (exact mesh bounds: 4.6x3.2 centered at 0, 1.1)
@@ -2818,19 +2821,19 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#2c323d',
         floorColorB: '#363d4a',
         floorMapTint: '#2b323f',
-        wallColor: 0xdce2ec,
-        ceilingColor: 0x1b1f29,
-        lightColor: 0xfff0d6,
+        wallColor: 0xd8d3c8,
+        ceilingColor: 0x3a3c3f,
+        lightColor: 0xfff0dc,
         lightIntensity: 1.5,
         ambientIntensity: 0.9,
-        floorRoughness: 0.25,
+        floorRoughness: 0.3,
         floorMetalness: 0.16,
         floorPbr: 'concrete',
-        floorTint: 0x8d95a4,
-        wallPbr: 'plaster',
-        wallTint: 0xd8dee8,
-        wainscotColor: 0x1f2530,
-        crownColor: 0xff8a3d,
+        floorTint: 0xa8a49c,
+        wallPbr: 'concrete',
+        wallTint: 0xd8d3c8,
+        wainscotColor: 0x3c3f42,
+        crownColor: 0x3c3f42,
         ceilingStyle: 'trusses',
       },
       {
@@ -2845,17 +2848,17 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#252a32',
         floorColorB: '#2d333c',
         floorMapTint: '#242a33',
-        wallColor: 0x454e5e,
-        ceilingColor: 0x161920,
-        lightColor: 0xeaf6ff,
+        wallColor: 0xc9b5a4,
+        ceilingColor: 0x2d2f32,
+        lightColor: 0xfdf4e6,
         lightIntensity: 1.6,
         ambientIntensity: 0.85,
-        floorRoughness: 0.55,
+        floorRoughness: 0.5,
         floorPbr: 'concrete',
-        floorTint: 0x626a78,
+        floorTint: 0x8e8b86,
         wallPbr: 'brick',
-        wallTint: 0x6c7482,
-        crownColor: 0x2cf3ff,
+        wallTint: 0xc9b5a4,
+        crownColor: 0x45484a,
         ceilingStyle: 'trusses',
       },
       {
@@ -2870,29 +2873,29 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#1d222b',
         floorColorB: '#262d38',
         floorMapTint: '#1f2633',
-        wallColor: 0xedf2f8,
-        ceilingColor: 0x1a1e26,
-        lightColor: 0xdff6ff,
+        wallColor: 0xebe9e3,
+        ceilingColor: 0x46494c,
+        lightColor: 0xfbf6ec,
         lightIntensity: 1.5,
         ambientIntensity: 0.85,
-        floorRoughness: 0.35,
+        floorRoughness: 0.4,
         floorPbr: 'concrete',
-        floorTint: 0x707988,
+        floorTint: 0x9a9791,
         wallPbr: 'tile_white',
-        wallTint: 0xeef4fa,
-        crownColor: 0x2cf3ff,
+        wallTint: 0xebe9e3,
+        crownColor: 0x5a5d5f,
         ceilingStyle: 'gallery-track',
       },
     ],
     doorways: [
-      { axis: 'z', coord: 0, min: -3.2, max: 3.2, height: 3.8, frameColor: 0x202632, accentNeon: 0xff8a3d },
-      { axis: 'x', coord: 10, min: -8.5, max: -3.5, height: 3.6, frameColor: 0x202632, accentNeon: 0x2cf3ff },
+      { axis: 'z', coord: 0, min: -3.2, max: 3.2, height: 3.8, frameColor: 0x3c3f42 },
+      { axis: 'x', coord: 10, min: -8.5, max: -3.5, height: 3.6, frameColor: 0x3c3f42 },
     ],
     windows: [
-      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.5, topY: 3.6, frameColor: 0x1b2029, cols: 3 },
-      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.5, topY: 3.6, frameColor: 0x1b2029, cols: 3 },
-      { axis: 'x', coord: -12, min: -13.0, max: -5.0, sillY: 1.2, topY: 4.0, frameColor: 0x1b2029, cols: 4 },
-      { axis: 'x', coord: 22, min: -10.0, max: -2.0, sillY: 0.9, topY: 3.5, frameColor: 0x1b2029, cols: 4 },
+      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.5, topY: 3.6, frameColor: 0x3c3f42, cols: 3 },
+      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.5, topY: 3.6, frameColor: 0x3c3f42, cols: 3 },
+      { axis: 'x', coord: -12, min: -13.0, max: -5.0, sillY: 1.2, topY: 4.0, frameColor: 0x3c3f42, cols: 4 },
+      { axis: 'x', coord: 22, min: -10.0, max: -2.0, sillY: 0.9, topY: 3.5, frameColor: 0x3c3f42, cols: 4 },
     ],
     colliders: [],
     props: [
@@ -3013,19 +3016,19 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#e8e2d6',
         floorColorB: '#d8d0c2',
         floorMapTint: '#3e3d3a',
-        wallColor: 0xf4efe4,
-        ceilingColor: 0xeae4d6,
-        lightColor: 0xfff4dd,
+        wallColor: 0xe6dcc8,
+        ceilingColor: 0xebe2d0,
+        lightColor: 0xffeccd,
         lightIntensity: 1.55,
         ambientIntensity: 0.95,
-        floorRoughness: 0.16,
+        floorRoughness: 0.22,
         floorMetalness: 0.08,
         floorPbr: 'marble',
-        floorTint: 0xf5f0e6,
-        wallPbr: 'marble',
-        wallTint: 0xefe9dd,
-        wainscotColor: 0x3b2c20,
-        crownColor: 0xd6a54b,
+        floorTint: 0xd8ccb8,
+        wallPbr: 'stone',
+        wallTint: 0xe6dcc8,
+        wainscotColor: 0x4f3a2c,
+        crownColor: 0xefe6d4,
         ceilingStyle: 'coffered',
         sconceColor: 0xffe4a8,
       },
@@ -3041,17 +3044,17 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#543824',
         floorColorB: '#482f1d',
         floorMapTint: '#36271d',
-        wallColor: 0x4a3121,
-        ceilingColor: 0xede7dc,
-        lightColor: 0xffdfad,
+        wallColor: 0x8a5c3c,
+        ceilingColor: 0xeae0cf,
+        lightColor: 0xffdfb0,
         lightIntensity: 1.35,
         ambientIntensity: 0.85,
-        floorRoughness: 0.35,
+        floorRoughness: 0.4,
         floorPbr: 'parquet',
-        floorTint: 0xab825c,
+        floorTint: 0xa87c56,
         wallPbr: 'wood_panel',
-        wallTint: 0x7c5438,
-        crownColor: 0xd6a54b,
+        wallTint: 0x8a5c3c,
+        crownColor: 0x5e3f2a,
         ceilingStyle: 'coffered',
         sconceColor: 0xffd288,
       },
@@ -3067,29 +3070,29 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#222832',
         floorColorB: '#2a313e',
         floorMapTint: '#1b222e',
-        wallColor: 0x2d3542,
-        ceilingColor: 0x181c24,
-        lightColor: 0xaef7ff,
+        wallColor: 0xb2b1ac,
+        ceilingColor: 0x4a4c4f,
+        lightColor: 0xeaf2f4,
         lightIntensity: 1.3,
         ambientIntensity: 0.65,
-        floorRoughness: 0.32,
+        floorRoughness: 0.4,
         floorMetalness: 0.35,
         floorPbr: 'concrete',
-        floorTint: 0x6c7585,
+        floorTint: 0x8f8e8a,
         wallPbr: 'concrete',
-        wallTint: 0x566070,
-        crownColor: 0x46f7b4,
+        wallTint: 0xb2b1ac,
+        crownColor: 0x55585a,
         ceilingStyle: 'gallery-track',
       },
     ],
     doorways: [
-      { axis: 'x', coord: -11, min: -0.5, max: 4.5, height: 3.8, frameColor: 0x3b2c20 },
-      { axis: 'z', coord: -2, min: -2.6, max: 2.6, height: 3.6, frameColor: 0x232a36, accentNeon: 0x46f7b4 },
+      { axis: 'x', coord: -11, min: -0.5, max: 4.5, height: 3.8, frameColor: 0x6b5436 },
+      { axis: 'z', coord: -2, min: -2.6, max: 2.6, height: 3.6, frameColor: 0x6b5436 },
     ],
     windows: [
-      { axis: 'z', coord: 10, min: -8.5, max: -2.8, sillY: 0.6, topY: 4.2, frameColor: 0xd6a54b, cols: 3 },
-      { axis: 'z', coord: 10, min: 2.8, max: 8.5, sillY: 0.6, topY: 4.2, frameColor: 0xd6a54b, cols: 3 },
-      { axis: 'x', coord: -23, min: -4.5, max: 4.5, sillY: 0.8, topY: 3.6, frameColor: 0x3b2c20, cols: 4 },
+      { axis: 'z', coord: 10, min: -8.5, max: -2.8, sillY: 0.6, topY: 4.2, frameColor: 0x6b5436, cols: 3 },
+      { axis: 'z', coord: 10, min: 2.8, max: 8.5, sillY: 0.6, topY: 4.2, frameColor: 0x6b5436, cols: 3 },
+      { axis: 'x', coord: -23, min: -4.5, max: 4.5, sillY: 0.8, topY: 3.6, frameColor: 0x6b5436, cols: 4 },
     ],
     colliders: [],
     props: [
@@ -3216,18 +3219,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#9e754a',
         floorColorB: '#8c663f',
         floorMapTint: '#3e3326',
-        wallColor: 0xf4f8fc,
-        ceilingColor: 0xe6eff6,
-        lightColor: 0xfff5e4,
+        wallColor: 0xeef0ea,
+        ceilingColor: 0xeceee9,
+        lightColor: 0xfff0da,
         lightIntensity: 1.5,
         ambientIntensity: 0.92,
-        floorRoughness: 0.34,
+        floorRoughness: 0.4,
         floorPbr: 'parquet',
-        floorTint: 0xdab68c,
-        wallPbr: 'plaster',
-        wallTint: 0xf2f7fb,
-        wainscotColor: 0x163854,
-        crownColor: 0x163854,
+        floorTint: 0xcfa47a,
+        wallPbr: 'beadboard',
+        wallTint: 0xeef0ea,
+        wainscotColor: 0x3b6580,
+        crownColor: 0xeef0ec,
         ceilingStyle: 'rafters',
         sconceColor: 0xffe4ad,
       },
@@ -3243,17 +3246,17 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#6c492d',
         floorColorB: '#5c3c24',
         floorMapTint: '#30251c',
-        wallColor: 0x1c354c,
-        ceilingColor: 0x243444,
-        lightColor: 0xffe2b4,
+        wallColor: 0x7d5a40,
+        ceilingColor: 0xe4dccb,
+        lightColor: 0xffe0b4,
         lightIntensity: 1.4,
         ambientIntensity: 0.85,
-        floorRoughness: 0.38,
+        floorRoughness: 0.42,
         floorPbr: 'parquet',
-        floorTint: 0xb68a60,
+        floorTint: 0xb08357,
         wallPbr: 'wood_panel',
-        wallTint: 0x456078,
-        crownColor: 0xd6a54b,
+        wallTint: 0x7d5a40,
+        crownColor: 0x4c3526,
         ceilingStyle: 'coffered',
         sconceColor: 0xffcf80,
       },
@@ -3269,30 +3272,30 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#dfe7ee',
         floorColorB: '#c8d6e2',
         floorMapTint: '#263a47',
-        wallColor: 0xf0f6fa,
-        ceilingColor: 0xdff2fa,
-        lightColor: 0xdff8ff,
+        wallColor: 0xa9c7cc,
+        ceilingColor: 0xe8eeec,
+        lightColor: 0xfff2dc,
         lightIntensity: 1.5,
         ambientIntensity: 0.92,
-        floorRoughness: 0.28,
+        floorRoughness: 0.32,
         floorPbr: 'marble',
-        floorTint: 0xeaf4fa,
-        wallPbr: 'plaster',
-        wallTint: 0xedf5fa,
-        wainscotColor: 0x1b5c72,
-        crownColor: 0x2cf3ff,
+        floorTint: 0xd6d6cf,
+        wallPbr: 'beadboard',
+        wallTint: 0xa9c7cc,
+        wainscotColor: 0xeef0ea,
+        crownColor: 0xeef0ea,
         ceilingStyle: 'skylight',
       },
     ],
     doorways: [
-      { axis: 'z', coord: 0, min: -3.0, max: 3.0, height: 3.6, frameColor: 0x163854 },
-      { axis: 'x', coord: 10, min: -8.2, max: -3.2, height: 3.6, frameColor: 0x163854, accentNeon: 0x2cf3ff },
+      { axis: 'z', coord: 0, min: -3.0, max: 3.0, height: 3.6, frameColor: 0x3b6580 },
+      { axis: 'x', coord: 10, min: -8.2, max: -3.2, height: 3.6, frameColor: 0x3b6580 },
     ],
     windows: [
-      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.7, topY: 3.5, frameColor: 0x163854, cols: 3 },
-      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.7, topY: 3.5, frameColor: 0x163854, cols: 3 },
-      { axis: 'x', coord: 22, min: -9.5, max: 1.5, sillY: 0.7, topY: 3.7, frameColor: 0x163854, cols: 5 },
-      { axis: 'x', coord: -10, min: -10.5, max: -3.5, sillY: 0.9, topY: 3.4, frameColor: 0x163854, cols: 3 },
+      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.7, topY: 3.5, frameColor: 0xeef0ea, cols: 3 },
+      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.7, topY: 3.5, frameColor: 0xeef0ea, cols: 3 },
+      { axis: 'x', coord: 22, min: -9.5, max: 1.5, sillY: 0.7, topY: 3.7, frameColor: 0xeef0ea, cols: 5 },
+      { axis: 'x', coord: -10, min: -10.5, max: -3.5, sillY: 0.9, topY: 3.4, frameColor: 0xeef0ea, cols: 3 },
     ],
     colliders: [],
     props: [
@@ -3415,18 +3418,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#131026',
         floorColorB: '#1c1638',
         floorMapTint: '#1b1436',
-        wallColor: 0x16122c,
-        ceilingColor: 0x0c0a1a,
-        lightColor: 0xff62b8,
+        wallColor: 0x4a4458,
+        ceilingColor: 0x17151d,
+        lightColor: 0xd8b8ff,
         lightIntensity: 1.35,
         ambientIntensity: 0.68,
-        floorRoughness: 0.25,
+        floorRoughness: 0.35,
         floorMetalness: 0.2,
         floorPbr: 'concrete',
-        floorTint: 0x262044,
-        wallPbr: 'concrete',
-        wallTint: 0x1c1634,
-        crownColor: 0xff2e93,
+        floorTint: 0x55504c,
+        wallPbr: 'slat',
+        wallTint: 0x4a4458,
+        crownColor: 0x2c2936,
         ceilingStyle: 'neon-cove',
         sconceColor: 0x2cf3ff,
       },
@@ -3442,18 +3445,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#f2f2f6',
         floorColorB: '#222632',
         floorMapTint: '#2b3842',
-        wallColor: 0xdff8f4,
-        ceilingColor: 0xf4f8fa,
-        lightColor: 0xfff0d4,
+        wallColor: 0xa9d6cf,
+        ceilingColor: 0xf0ece0,
+        lightColor: 0xffeccd,
         lightIntensity: 1.5,
         ambientIntensity: 0.92,
-        floorRoughness: 0.24,
+        floorRoughness: 0.3,
         floorPbr: 'tile_white',
-        floorTint: 0xeef4f8,
-        wallPbr: 'plaster',
-        wallTint: 0xdaf7f2,
-        wainscotColor: 0x14a8a4,
-        crownColor: 0xff5e8e,
+        floorTint: 0xe6e4dc,
+        wallPbr: 'tile_white',
+        wallTint: 0xa9d6cf,
+        wainscotColor: 0xd8664e,
+        crownColor: 0xf1ead8,
         ceilingStyle: 'neon-cove',
       },
       {
@@ -3468,30 +3471,30 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#68452a',
         floorColorB: '#5a3a22',
         floorMapTint: '#3b2b1e',
-        wallColor: 0x5c3624,
-        ceilingColor: 0x261a14,
-        lightColor: 0xffcc88,
+        wallColor: 0xb0714f,
+        ceilingColor: 0x5a4334,
+        lightColor: 0xffd09a,
         lightIntensity: 1.3,
         ambientIntensity: 0.78,
-        floorRoughness: 0.44,
+        floorRoughness: 0.45,
         floorPbr: 'parquet',
-        floorTint: 0xc29368,
+        floorTint: 0xb07c52,
         wallPbr: 'brick',
-        wallTint: 0xb87458,
-        crownColor: 0xffcf5c,
+        wallTint: 0xb0714f,
+        crownColor: 0x4a3225,
         ceilingStyle: 'rafters',
         sconceColor: 0xffb347,
       },
     ],
     doorways: [
-      { axis: 'z', coord: -2, min: -3.2, max: 3.2, height: 3.6, frameColor: 0x18142c, accentNeon: 0x2cf3ff },
-      { axis: 'x', coord: 11, min: -3.0, max: 3.0, height: 3.5, frameColor: 0x3b2416, accentNeon: 0xffcf5c },
+      { axis: 'z', coord: -2, min: -3.2, max: 3.2, height: 3.6, frameColor: 0x3a3646, accentNeon: 0x2cf3ff },
+      { axis: 'x', coord: 11, min: -3.0, max: 3.0, height: 3.5, frameColor: 0x3a3646, accentNeon: 0xffcf5c },
     ],
     windows: [
-      { axis: 'z', coord: 10, min: -8.5, max: -2.8, sillY: 0.65, topY: 3.6, frameColor: 0x18142c, cols: 3 },
-      { axis: 'z', coord: 10, min: 2.8, max: 8.5, sillY: 0.65, topY: 3.6, frameColor: 0x18142c, cols: 3 },
-      { axis: 'x', coord: -10, min: -12.5, max: -5.5, sillY: 0.85, topY: 3.3, frameColor: 0x14a8a4, cols: 3 },
-      { axis: 'x', coord: 23, min: -6.5, max: 2.5, sillY: 0.9, topY: 3.4, frameColor: 0x3b2416, cols: 4 },
+      { axis: 'z', coord: 10, min: -8.5, max: -2.8, sillY: 0.65, topY: 3.6, frameColor: 0x3a3646, cols: 3 },
+      { axis: 'z', coord: 10, min: 2.8, max: 8.5, sillY: 0.65, topY: 3.6, frameColor: 0x3a3646, cols: 3 },
+      { axis: 'x', coord: -10, min: -12.5, max: -5.5, sillY: 0.85, topY: 3.3, frameColor: 0x3a3646, cols: 3 },
+      { axis: 'x', coord: 23, min: -6.5, max: 2.5, sillY: 0.9, topY: 3.4, frameColor: 0x3a3646, cols: 4 },
     ],
     colliders: [],
     props: [
@@ -3618,17 +3621,17 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#f2ece2',
         floorColorB: '#e6dfd4',
         floorMapTint: '#3e3c38',
-        wallColor: 0xfbf8f2,
-        ceilingColor: 0xf6f3ed,
-        lightColor: 0xfff5e4,
+        wallColor: 0xf0e6d8,
+        ceilingColor: 0xf1eadd,
+        lightColor: 0xfff0da,
         lightIntensity: 1.5,
         ambientIntensity: 0.95,
-        floorRoughness: 0.2,
+        floorRoughness: 0.3,
         floorPbr: 'marble',
-        floorTint: 0xfaf5ee,
+        floorTint: 0xded2c0,
         wallPbr: 'plaster',
-        wallTint: 0xfcf8f2,
-        crownColor: 0x3ce8f5,
+        wallTint: 0xf0e6d8,
+        crownColor: 0xf3ecdf,
         ceilingStyle: 'coffered',
         sconceColor: 0xffe4b8,
       },
@@ -3644,17 +3647,17 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#232834',
         floorColorB: '#2a303e',
         floorMapTint: '#1f2533',
-        wallColor: 0x262d3c,
-        ceilingColor: 0x161a24,
-        lightColor: 0x9cf4ff,
+        wallColor: 0x6b5a4a,
+        ceilingColor: 0x35322e,
+        lightColor: 0xffe8cc,
         lightIntensity: 1.35,
         ambientIntensity: 0.72,
-        floorRoughness: 0.35,
+        floorRoughness: 0.4,
         floorPbr: 'concrete',
-        floorTint: 0x5c6678,
-        wallPbr: 'wood_panel',
-        wallTint: 0x3f4c62,
-        crownColor: 0x3ce8f5,
+        floorTint: 0x85827c,
+        wallPbr: 'slat',
+        wallTint: 0x6b5a4a,
+        crownColor: 0x3c352e,
         ceilingStyle: 'gallery-track',
       },
       {
@@ -3669,31 +3672,31 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#c69e74',
         floorColorB: '#b89066',
         floorMapTint: '#3e3328',
-        wallColor: 0xf7eee2,
-        ceilingColor: 0xfaf6f0,
-        lightColor: 0xffe8c6,
+        wallColor: 0x5f7a58,
+        ceilingColor: 0xf1eadd,
+        lightColor: 0xffe6c6,
         lightIntensity: 1.45,
         ambientIntensity: 0.9,
-        floorRoughness: 0.36,
+        floorRoughness: 0.42,
         floorPbr: 'parquet',
-        floorTint: 0xdcb992,
-        wallPbr: 'plaster',
-        wallTint: 0xf8efe4,
-        wainscotColor: 0x4c3626,
-        crownColor: 0xd6a54b,
+        floorTint: 0xcfa87c,
+        wallPbr: 'palm',
+        wallTint: 0xffffff,
+        wainscotColor: 0xefe6d6,
+        crownColor: 0xf3ebdd,
         ceilingStyle: 'coffered',
         sconceColor: 0xffd79e,
       },
     ],
     doorways: [
-      { axis: 'z', coord: -1, min: -2.6, max: 2.6, height: 3.5, frameColor: 0x1f2533, accentNeon: 0x3ce8f5 },
-      { axis: 'x', coord: 8, min: -7.2, max: -2.8, height: 3.4, frameColor: 0x4c3626 },
+      { axis: 'z', coord: -1, min: -2.6, max: 2.6, height: 3.5, frameColor: 0xf0e8da },
+      { axis: 'x', coord: 8, min: -7.2, max: -2.8, height: 3.4, frameColor: 0xf0e8da },
     ],
     windows: [
-      { axis: 'z', coord: 9, min: -6.8, max: -2.6, sillY: 0.5, topY: 3.8, frameColor: 0x1e2530, cols: 3 },
-      { axis: 'z', coord: 9, min: 2.6, max: 6.8, sillY: 0.5, topY: 3.8, frameColor: 0x1e2530, cols: 3 },
-      { axis: 'x', coord: 18, min: -8.5, max: 0.5, sillY: 0.5, topY: 3.7, frameColor: 0x4c3626, cols: 4 },
-      { axis: 'x', coord: -8, min: -9.5, max: -3.5, sillY: 0.85, topY: 3.4, frameColor: 0x1e2530, cols: 3 },
+      { axis: 'z', coord: 9, min: -6.8, max: -2.6, sillY: 0.5, topY: 3.8, frameColor: 0xf0e8da, cols: 3 },
+      { axis: 'z', coord: 9, min: 2.6, max: 6.8, sillY: 0.5, topY: 3.8, frameColor: 0xf0e8da, cols: 3 },
+      { axis: 'x', coord: 18, min: -8.5, max: 0.5, sillY: 0.5, topY: 3.7, frameColor: 0xf0e8da, cols: 4 },
+      { axis: 'x', coord: -8, min: -9.5, max: -3.5, sillY: 0.85, topY: 3.4, frameColor: 0xf0e8da, cols: 3 },
     ],
     colliders: [],
     props: [
@@ -3814,18 +3817,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#181b24',
         floorColorB: '#222633',
         floorMapTint: '#1f2330',
-        wallColor: 0xf4eee4,
-        ceilingColor: 0x161922,
-        lightColor: 0xffecc4,
+        wallColor: 0xd9cfbf,
+        ceilingColor: 0xe6ddcd,
+        lightColor: 0xffecc8,
         lightIntensity: 1.5,
         ambientIntensity: 0.88,
-        floorRoughness: 0.14,
+        floorRoughness: 0.25,
         floorMetalness: 0.15,
         floorPbr: 'marble',
-        floorTint: 0x424858,
-        wallPbr: 'marble',
-        wallTint: 0xf2ece2,
-        crownColor: 0xffcf5c,
+        floorTint: 0x8d8579,
+        wallPbr: 'stone',
+        wallTint: 0xd9cfbf,
+        crownColor: 0x8a7250,
         ceilingStyle: 'coffered',
         sconceColor: 0xffd780,
       },
@@ -3841,18 +3844,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#2a2234',
         floorColorB: '#332940',
         floorMapTint: '#2b2038',
-        wallColor: 0x20192b,
-        ceilingColor: 0x120f1c,
-        lightColor: 0xffd596,
+        wallColor: 0x6a4c38,
+        ceilingColor: 0x2c2723,
+        lightColor: 0xffd9a4,
         lightIntensity: 1.4,
         ambientIntensity: 0.78,
-        floorRoughness: 0.22,
+        floorRoughness: 0.28,
         floorMetalness: 0.16,
         floorPbr: 'marble',
-        floorTint: 0x524864,
-        wallPbr: 'wood_panel',
-        wallTint: 0x3e324c,
-        crownColor: 0xffcf5c,
+        floorTint: 0x6d665e,
+        wallPbr: 'slat',
+        wallTint: 0x6a4c38,
+        crownColor: 0x8a7250,
         ceilingStyle: 'neon-cove',
         sconceColor: 0xffcf5c,
       },
@@ -3868,30 +3871,30 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#543522',
         floorColorB: '#482d1c',
         floorMapTint: '#362319',
-        wallColor: 0x2a1d19,
-        ceilingColor: 0x181110,
-        lightColor: 0xffd288,
+        wallColor: 0x6b452f,
+        ceilingColor: 0xd8ccb8,
+        lightColor: 0xffd9a4,
         lightIntensity: 1.35,
         ambientIntensity: 0.76,
-        floorRoughness: 0.36,
+        floorRoughness: 0.4,
         floorPbr: 'parquet',
-        floorTint: 0xa87d56,
+        floorTint: 0x94693f,
         wallPbr: 'wood_panel',
-        wallTint: 0x563928,
-        crownColor: 0xd6a54b,
+        wallTint: 0x6b452f,
+        crownColor: 0x4a3222,
         ceilingStyle: 'coffered',
         sconceColor: 0xffbe64,
       },
     ],
     doorways: [
-      { axis: 'z', coord: 0, min: -3.2, max: 3.2, height: 3.8, frameColor: 0xd6a54b, accentNeon: 0xffcf5c },
-      { axis: 'x', coord: -11, min: -7.4, max: -2.6, height: 3.6, frameColor: 0xd6a54b },
+      { axis: 'z', coord: 0, min: -3.2, max: 3.2, height: 3.8, frameColor: 0x6b5842 },
+      { axis: 'x', coord: -11, min: -7.4, max: -2.6, height: 3.6, frameColor: 0x6b5842 },
     ],
     windows: [
-      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.5, topY: 3.9, frameColor: 0xd6a54b, cols: 3 },
-      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.5, topY: 3.9, frameColor: 0xd6a54b, cols: 3 },
-      { axis: 'x', coord: 11, min: -11.0, max: -2.5, sillY: 0.45, topY: 4.2, frameColor: 0xd6a54b, cols: 4 },
-      { axis: 'z', coord: -14, min: -7.5, max: 7.5, sillY: 0.45, topY: 4.2, frameColor: 0xd6a54b, cols: 6 },
+      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.5, topY: 3.9, frameColor: 0x6b5842, cols: 3 },
+      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.5, topY: 3.9, frameColor: 0x6b5842, cols: 3 },
+      { axis: 'x', coord: 11, min: -11.0, max: -2.5, sillY: 0.45, topY: 4.2, frameColor: 0x6b5842, cols: 4 },
+      { axis: 'z', coord: -14, min: -7.5, max: 7.5, sillY: 0.45, topY: 4.2, frameColor: 0x6b5842, cols: 6 },
     ],
     colliders: [],
     props: [
@@ -4016,17 +4019,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#0b2b24',
         floorColorB: '#0f382f',
         floorMapTint: '#12382f',
-        wallColor: 0x102822,
-        ceilingColor: 0x0a1c18,
-        lightColor: 0xffe4a8,
+        wallColor: 0x3f7561,
+        ceilingColor: 0xe6dcc6,
+        lightColor: 0xffe6b8,
         lightIntensity: 1.55,
         ambientIntensity: 0.85,
-        floorRoughness: 0.35,
+        floorRoughness: 0.28,
         floorPbr: 'marble',
-        floorTint: 0x1e5c4c,
-        wallPbr: 'wood_panel',
-        wallTint: 0x26483e,
-        crownColor: 0xd6a54b,
+        floorTint: 0xd2c6ae,
+        wallPbr: 'deco',
+        wallTint: 0x3f7561,
+        wainscotColor: 0x5a3b29,
+        crownColor: 0x9a7d4c,
         ceilingStyle: 'coffered',
         sconceColor: 0xffcf5c,
       },
@@ -4042,17 +4046,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#2a1222',
         floorColorB: '#36182c',
         floorMapTint: '#36162b',
-        wallColor: 0x241020,
-        ceilingColor: 0x160a14,
-        lightColor: 0xffd288,
+        wallColor: 0x8c3f45,
+        ceilingColor: 0x3a2a24,
+        lightColor: 0xffd9a4,
         lightIntensity: 1.45,
         ambientIntensity: 0.78,
         floorRoughness: 0.42,
         floorPbr: 'parquet',
-        floorTint: 0x7d3c52,
-        wallPbr: 'wood_panel',
-        wallTint: 0x4c2438,
-        crownColor: 0xffcf5c,
+        floorTint: 0x8a5a40,
+        wallPbr: 'deco',
+        wallTint: 0x8c3f45,
+        wainscotColor: 0x4f3224,
+        crownColor: 0x9a7d4c,
         ceilingStyle: 'neon-cove',
         sconceColor: 0xffcf5c,
       },
@@ -4068,29 +4073,29 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#1d242e',
         floorColorB: '#26303d',
         floorMapTint: '#1f2836',
-        wallColor: 0x2a3442,
-        ceilingColor: 0x161c24,
-        lightColor: 0xaef8e0,
+        wallColor: 0xcfc6b4,
+        ceilingColor: 0xd9d2c2,
+        lightColor: 0xf4f4e6,
         lightIntensity: 1.4,
         ambientIntensity: 0.75,
-        floorRoughness: 0.25,
+        floorRoughness: 0.3,
         floorMetalness: 0.3,
         floorPbr: 'marble',
-        floorTint: 0x5c6b78,
-        wallPbr: 'concrete',
-        wallTint: 0x4c5868,
-        crownColor: 0x46f7b4,
+        floorTint: 0xa9a395,
+        wallPbr: 'stone',
+        wallTint: 0xcfc6b4,
+        crownColor: 0x55604f,
         ceilingStyle: 'gallery-track',
       },
     ],
     doorways: [
-      { axis: 'z', coord: -2, min: -3.2, max: 3.2, height: 3.8, frameColor: 0xd6a54b, accentNeon: 0x46f7b4 },
-      { axis: 'x', coord: 12, min: -10.0, max: -5.0, height: 3.6, frameColor: 0xd6a54b, accentNeon: 0xffcf5c },
+      { axis: 'z', coord: -2, min: -3.2, max: 3.2, height: 3.8, frameColor: 0x6b5436 },
+      { axis: 'x', coord: 12, min: -10.0, max: -5.0, height: 3.6, frameColor: 0x6b5436 },
     ],
     windows: [
-      { axis: 'z', coord: 10, min: -9.5, max: -3.0, sillY: 0.6, topY: 4.0, frameColor: 0xd6a54b, cols: 3 },
-      { axis: 'z', coord: 10, min: 3.0, max: 9.5, sillY: 0.6, topY: 4.0, frameColor: 0xd6a54b, cols: 3 },
-      { axis: 'x', coord: -12, min: -14.0, max: -5.5, sillY: 0.7, topY: 4.0, frameColor: 0xd6a54b, cols: 4 },
+      { axis: 'z', coord: 10, min: -9.5, max: -3.0, sillY: 0.6, topY: 4.0, frameColor: 0x6b5436, cols: 3 },
+      { axis: 'z', coord: 10, min: 3.0, max: 9.5, sillY: 0.6, topY: 4.0, frameColor: 0x6b5436, cols: 3 },
+      { axis: 'x', coord: -12, min: -14.0, max: -5.5, sillY: 0.7, topY: 4.0, frameColor: 0x6b5436, cols: 4 },
     ],
     colliders: [],
     props: [
@@ -4213,18 +4218,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#cfd6e0',
         floorColorB: '#bfc8d4',
         floorMapTint: '#363f4c',
-        wallColor: 0xe6ebf2,
-        ceilingColor: 0x26303d,
-        lightColor: 0xf0f7ff,
+        wallColor: 0xdfdbcf,
+        ceilingColor: 0xdcd9cf,
+        lightColor: 0xf8f6f0,
         lightIntensity: 1.5,
         ambientIntensity: 0.9,
-        floorRoughness: 0.28,
+        floorRoughness: 0.35,
         floorPbr: 'marble',
-        floorTint: 0xd4dce6,
+        floorTint: 0xb9b5ab,
         wallPbr: 'plaster',
-        wallTint: 0xe8edf4,
-        wainscotColor: 0x1a2c44,
-        crownColor: 0x3d5a76,
+        wallTint: 0xdfdbcf,
+        wainscotColor: 0x4b6175,
+        crownColor: 0x5a6a76,
         ceilingStyle: 'gallery-track',
       },
       {
@@ -4239,17 +4244,17 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#1d2430',
         floorColorB: '#252e3d',
         floorMapTint: '#1a2230',
-        wallColor: 0x1e2838,
-        ceilingColor: 0x121822,
-        lightColor: 0xb6ecff,
+        wallColor: 0xa9abaa,
+        ceilingColor: 0x3a3e42,
+        lightColor: 0xeef4fa,
         lightIntensity: 1.35,
         ambientIntensity: 0.72,
-        floorRoughness: 0.38,
+        floorRoughness: 0.45,
         floorPbr: 'concrete',
-        floorTint: 0x4f5a6c,
+        floorTint: 0x7f8183,
         wallPbr: 'concrete',
-        wallTint: 0x38455a,
-        crownColor: 0x36536e,
+        wallTint: 0xa9abaa,
+        crownColor: 0x4a5258,
         ceilingStyle: 'trusses',
       },
       {
@@ -4264,28 +4269,28 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#3a404a',
         floorColorB: '#444b57',
         floorMapTint: '#2b303a',
-        wallColor: 0xcfd6de,
-        ceilingColor: 0x2a3038,
-        lightColor: 0xeef4fa,
+        wallColor: 0xc9cfc6,
+        ceilingColor: 0x9a9c98,
+        lightColor: 0xf4f6f2,
         lightIntensity: 1.4,
         ambientIntensity: 0.82,
-        floorRoughness: 0.45,
+        floorRoughness: 0.5,
         floorPbr: 'concrete',
-        floorTint: 0x767e8a,
+        floorTint: 0x8f8f8a,
         wallPbr: 'tile_white',
-        wallTint: 0xdbe2ea,
-        crownColor: 0x3b4452,
+        wallTint: 0xc9cfc6,
+        crownColor: 0x6a6f70,
         ceilingStyle: 'gallery-track',
       },
     ],
     doorways: [
-      { axis: 'z', coord: 0, min: -3.0, max: 3.0, height: 3.5, frameColor: 0x1a2c44, accentNeon: 0x51779e },
-      { axis: 'x', coord: 10, min: -7.5, max: -2.5, height: 3.4, frameColor: 0x26303d },
+      { axis: 'z', coord: 0, min: -3.0, max: 3.0, height: 3.5, frameColor: 0x4a5a68 },
+      { axis: 'x', coord: 10, min: -7.5, max: -2.5, height: 3.4, frameColor: 0x4a5a68 },
     ],
     windows: [
-      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.7, topY: 3.6, frameColor: 0x1a2c44, cols: 3 },
-      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.7, topY: 3.6, frameColor: 0x1a2c44, cols: 3 },
-      { axis: 'x', coord: -10, min: -10.5, max: -3.5, sillY: 0.9, topY: 3.4, frameColor: 0x1a2c44, cols: 3 },
+      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.7, topY: 3.6, frameColor: 0x4a5a68, cols: 3 },
+      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.7, topY: 3.6, frameColor: 0x4a5a68, cols: 3 },
+      { axis: 'x', coord: -10, min: -10.5, max: -3.5, sillY: 0.9, topY: 3.4, frameColor: 0x4a5a68, cols: 3 },
     ],
     colliders: [],
     props: [
@@ -4408,18 +4413,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#eef4f8',
         floorColorB: '#e0ecf4',
         floorMapTint: '#364b54',
-        wallColor: 0xf7fbfe,
-        ceilingColor: 0xf0f6fa,
-        lightColor: 0xf4fcff,
+        wallColor: 0xeef0ea,
+        ceilingColor: 0xeceeea,
+        lightColor: 0xfbf6ec,
         lightIntensity: 1.55,
         ambientIntensity: 0.95,
-        floorRoughness: 0.2,
+        floorRoughness: 0.35,
         floorPbr: 'tile_white',
-        floorTint: 0xf2f8fc,
+        floorTint: 0xdfe0da,
         wallPbr: 'plaster',
-        wallTint: 0xf6fbfe,
-        wainscotColor: 0x1ea8c6,
-        crownColor: 0x1ea8c6,
+        wallTint: 0xeef0ea,
+        wainscotColor: 0x8db9b5,
+        crownColor: 0xeef0ea,
         ceilingStyle: 'gallery-track',
       },
       {
@@ -4434,17 +4439,17 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#e8f1f5',
         floorColorB: '#dce8ee',
         floorMapTint: '#2f454e',
-        wallColor: 0xf2f8fb,
-        ceilingColor: 0xebf3f7,
-        lightColor: 0xf2ffff,
+        wallColor: 0xdfe9e4,
+        ceilingColor: 0xeaeeea,
+        lightColor: 0xf6f8f6,
         lightIntensity: 1.55,
         ambientIntensity: 0.92,
-        floorRoughness: 0.22,
+        floorRoughness: 0.35,
         floorPbr: 'tile_white',
-        floorTint: 0xeef6fa,
+        floorTint: 0xd9dbd5,
         wallPbr: 'tile_white',
-        wallTint: 0xf5fafc,
-        crownColor: 0x46f7b4,
+        wallTint: 0xdfe9e4,
+        crownColor: 0x9cc0ba,
         ceilingStyle: 'gallery-track',
       },
       {
@@ -4459,28 +4464,28 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#e4eef2',
         floorColorB: '#d8e6ec',
         floorMapTint: '#2b4048',
-        wallColor: 0xf4f9fc,
-        ceilingColor: 0xeaf2f6,
-        lightColor: 0xf0fffb,
+        wallColor: 0xdfe8e2,
+        ceilingColor: 0xeaeeea,
+        lightColor: 0xf6f8f2,
         lightIntensity: 1.5,
         ambientIntensity: 0.9,
-        floorRoughness: 0.24,
+        floorRoughness: 0.35,
         floorPbr: 'marble',
-        floorTint: 0xedf6fa,
-        wallPbr: 'plaster',
-        wallTint: 0xf4f9fc,
-        crownColor: 0x1ea8c6,
+        floorTint: 0xd6d8d2,
+        wallPbr: 'beadboard',
+        wallTint: 0xdfe8e2,
+        crownColor: 0x9cc0ba,
         ceilingStyle: 'skylight',
       },
     ],
     doorways: [
-      { axis: 'z', coord: 0, min: -3.2, max: 3.2, height: 3.5, frameColor: 0x1ea8c6, accentNeon: 0x46f7b4 },
-      { axis: 'x', coord: 10, min: -7.5, max: -2.5, height: 3.4, frameColor: 0x1ea8c6 },
+      { axis: 'z', coord: 0, min: -3.2, max: 3.2, height: 3.5, frameColor: 0x8db9b5 },
+      { axis: 'x', coord: 10, min: -7.5, max: -2.5, height: 3.4, frameColor: 0x8db9b5 },
     ],
     windows: [
-      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.65, topY: 3.5, frameColor: 0x1ea8c6, cols: 3 },
-      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.65, topY: 3.5, frameColor: 0x1ea8c6, cols: 3 },
-      { axis: 'x', coord: 20, min: -8.5, max: 0.5, sillY: 0.8, topY: 3.4, frameColor: 0x1ea8c6, cols: 4 },
+      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.65, topY: 3.5, frameColor: 0xe8ebe6, cols: 3 },
+      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.65, topY: 3.5, frameColor: 0xe8ebe6, cols: 3 },
+      { axis: 'x', coord: 20, min: -8.5, max: 0.5, sillY: 0.8, topY: 3.4, frameColor: 0xe8ebe6, cols: 4 },
     ],
     colliders: [],
     props: [
@@ -4595,18 +4600,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#e6caa4',
         floorColorB: '#d8ba92',
         floorMapTint: '#4a3d2e',
-        wallColor: 0xfff5e8,
-        ceilingColor: 0xdff6fa,
-        lightColor: 0xfff2d6,
+        wallColor: 0xf0e4cc,
+        ceilingColor: 0xe9efe9,
+        lightColor: 0xfff0d8,
         lightIntensity: 1.55,
         ambientIntensity: 0.94,
-        floorRoughness: 0.45,
+        floorRoughness: 0.5,
         floorPbr: 'parquet',
-        floorTint: 0xeed4b2,
-        wallPbr: 'plaster',
-        wallTint: 0xfff4e6,
-        wainscotColor: 0x22c8d8,
-        crownColor: 0xff5e8e,
+        floorTint: 0xd3b084,
+        wallPbr: 'beadboard',
+        wallTint: 0xf0e4cc,
+        wainscotColor: 0x6fb3b0,
+        crownColor: 0xf3ead8,
         ceilingStyle: 'rafters',
       },
       {
@@ -4621,17 +4626,17 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#1d2028',
         floorColorB: '#252933',
         floorMapTint: '#20242e',
-        wallColor: 0x2c3240,
-        ceilingColor: 0x161922,
-        lightColor: 0xe6f8ff,
+        wallColor: 0xb9b0a6,
+        ceilingColor: 0x2c2d2f,
+        lightColor: 0xf8f6f0,
         lightIntensity: 1.5,
         ambientIntensity: 0.82,
-        floorRoughness: 0.72,
+        floorRoughness: 0.75,
         floorPbr: 'concrete',
-        floorTint: 0x3b404c,
+        floorTint: 0x5e5d5c,
         wallPbr: 'brick',
-        wallTint: 0x5c6472,
-        crownColor: 0x2cf3ff,
+        wallTint: 0xb9b0a6,
+        crownColor: 0x3c3d3e,
         ceilingStyle: 'trusses',
       },
       {
@@ -4646,29 +4651,29 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#f2e8d6',
         floorColorB: '#e6d8c0',
         floorMapTint: '#3e3a32',
-        wallColor: 0xfef5ea,
-        ceilingColor: 0xddf4f8,
-        lightColor: 0xffefd2,
+        wallColor: 0x5f7a58,
+        ceilingColor: 0xebe6d8,
+        lightColor: 0xffeed4,
         lightIntensity: 1.5,
         ambientIntensity: 0.92,
-        floorRoughness: 0.35,
+        floorRoughness: 0.45,
         floorPbr: 'terracotta',
-        floorTint: 0xf4e8d4,
-        wallPbr: 'plaster',
-        wallTint: 0xfff6ec,
-        wainscotColor: 0xff5e8e,
-        crownColor: 0x46f7b4,
+        floorTint: 0xe3d3c2,
+        wallPbr: 'palm',
+        wallTint: 0xffffff,
+        wainscotColor: 0xe08a72,
+        crownColor: 0xf3ead8,
         ceilingStyle: 'skylight',
       },
     ],
     doorways: [
-      { axis: 'z', coord: 0, min: -3.2, max: 3.2, height: 3.6, frameColor: 0x22c8d8, accentNeon: 0xff5e8e },
-      { axis: 'x', coord: 10, min: -7.5, max: -2.5, height: 3.4, frameColor: 0xff5e8e },
+      { axis: 'z', coord: 0, min: -3.2, max: 3.2, height: 3.6, frameColor: 0x6fb3b0 },
+      { axis: 'x', coord: 10, min: -7.5, max: -2.5, height: 3.4, frameColor: 0x6fb3b0 },
     ],
     windows: [
-      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.55, topY: 3.5, frameColor: 0x22c8d8, cols: 3 },
-      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.55, topY: 3.5, frameColor: 0x22c8d8, cols: 3 },
-      { axis: 'x', coord: 20, min: -8.5, max: 0.5, sillY: 0.65, topY: 3.5, frameColor: 0xff5e8e, cols: 4 },
+      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.55, topY: 3.5, frameColor: 0xf0e8d8, cols: 3 },
+      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.55, topY: 3.5, frameColor: 0xf0e8d8, cols: 3 },
+      { axis: 'x', coord: 20, min: -8.5, max: 0.5, sillY: 0.65, topY: 3.5, frameColor: 0xf0e8d8, cols: 4 },
     ],
     colliders: [],
     props: [
@@ -4786,17 +4791,17 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#261830',
         floorColorB: '#322040',
         floorMapTint: '#2b1b38',
-        wallColor: 0x20152a,
-        ceilingColor: 0x120c18,
-        lightColor: 0xffd2a8,
+        wallColor: 0x7a5a44,
+        ceilingColor: 0x2a2522,
+        lightColor: 0xffdcb4,
         lightIntensity: 1.45,
         ambientIntensity: 0.8,
-        floorRoughness: 0.3,
+        floorRoughness: 0.32,
         floorPbr: 'marble',
-        floorTint: 0x523864,
-        wallPbr: 'wood_panel',
-        wallTint: 0x422a52,
-        crownColor: 0xffcf5c,
+        floorTint: 0x8a7f76,
+        wallPbr: 'slat',
+        wallTint: 0x7a5a44,
+        crownColor: 0x8a7250,
         ceilingStyle: 'neon-cove',
         sconceColor: 0xff70a6,
       },
@@ -4812,17 +4817,17 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#5c3c24',
         floorColorB: '#4e321e',
         floorMapTint: '#362418',
-        wallColor: 0x241c24,
-        ceilingColor: 0x141016,
-        lightColor: 0xffc6e0,
+        wallColor: 0x5c4436,
+        ceilingColor: 0x241e1b,
+        lightColor: 0xffdcc0,
         lightIntensity: 1.35,
         ambientIntensity: 0.74,
-        floorRoughness: 0.36,
+        floorRoughness: 0.4,
         floorPbr: 'parquet',
-        floorTint: 0xb68458,
-        wallPbr: 'wood_panel',
-        wallTint: 0x4a3438,
-        crownColor: 0xff70a6,
+        floorTint: 0xa2754e,
+        wallPbr: 'slat',
+        wallTint: 0x5c4436,
+        crownColor: 0x3a2c24,
         ceilingStyle: 'rafters',
         sconceColor: 0x2cf3ff,
       },
@@ -4838,28 +4843,29 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#361220',
         floorColorB: '#2a0e18',
         floorMapTint: '#30101c',
-        wallColor: 0x260f18,
-        ceilingColor: 0x10080c,
-        lightColor: 0xffcf96,
+        wallColor: 0x7a2f34,
+        ceilingColor: 0x1e1715,
+        lightColor: 0xffd6a4,
         lightIntensity: 1.15,
         ambientIntensity: 0.58,
         floorRoughness: 0.6,
         floorPbr: 'parquet',
-        floorTint: 0x6a2838,
-        wallPbr: 'plaster',
-        wallTint: 0x481c2c,
-        crownColor: 0xffcf5c,
+        floorTint: 0x6a4030,
+        wallPbr: 'deco',
+        wallTint: 0x7a2f34,
+        wainscotColor: 0x3f2620,
+        crownColor: 0x8a7250,
         ceilingStyle: 'neon-cove',
       },
     ],
     doorways: [
-      { axis: 'z', coord: 0, min: -3.0, max: 3.0, height: 3.6, frameColor: 0xd6a54b, accentNeon: 0xff70a6 },
-      { axis: 'x', coord: -10, min: -7.5, max: -2.5, height: 3.5, frameColor: 0xd6a54b, accentNeon: 0xffcf5c },
+      { axis: 'z', coord: 0, min: -3.0, max: 3.0, height: 3.6, frameColor: 0x4a382c },
+      { axis: 'x', coord: -10, min: -7.5, max: -2.5, height: 3.5, frameColor: 0x4a382c },
     ],
     windows: [
-      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.65, topY: 3.6, frameColor: 0xd6a54b, cols: 3 },
-      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.65, topY: 3.6, frameColor: 0xd6a54b, cols: 3 },
-      { axis: 'x', coord: 10, min: -10.5, max: -3.5, sillY: 0.85, topY: 3.6, frameColor: 0xd6a54b, cols: 3 },
+      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.65, topY: 3.6, frameColor: 0x4a382c, cols: 3 },
+      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.65, topY: 3.6, frameColor: 0x4a382c, cols: 3 },
+      { axis: 'x', coord: 10, min: -10.5, max: -3.5, sillY: 0.85, topY: 3.6, frameColor: 0x4a382c, cols: 3 },
     ],
     colliders: [],
     props: [
@@ -4974,18 +4980,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#2a303b',
         floorColorB: '#343b48',
         floorMapTint: '#2b3240',
-        wallColor: 0xeaeef4,
-        ceilingColor: 0x1b2029,
-        lightColor: 0xfff3dc,
+        wallColor: 0xe3e4de,
+        ceilingColor: 0x3a3e42,
+        lightColor: 0xfff2de,
         lightIntensity: 1.5,
         ambientIntensity: 0.88,
-        floorRoughness: 0.28,
+        floorRoughness: 0.35,
         floorPbr: 'marble',
-        floorTint: 0x8a95a6,
-        wallPbr: 'plaster',
-        wallTint: 0xe6ecf2,
-        wainscotColor: 0x202733,
-        crownColor: 0xffcf5c,
+        floorTint: 0xa9aaa6,
+        wallPbr: 'beadboard',
+        wallTint: 0xe3e4de,
+        wainscotColor: 0x44566a,
+        crownColor: 0xc9ccc8,
         ceilingStyle: 'trusses',
       },
       {
@@ -5000,17 +5006,17 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#1d222b',
         floorColorB: '#262c38',
         floorMapTint: '#1f2632',
-        wallColor: 0x242b38,
-        ceilingColor: 0x141820,
-        lightColor: 0xd4f4ff,
+        wallColor: 0xb4b6b5,
+        ceilingColor: 0x33373b,
+        lightColor: 0xf0f4f8,
         lightIntensity: 1.45,
         ambientIntensity: 0.78,
-        floorRoughness: 0.42,
+        floorRoughness: 0.45,
         floorPbr: 'concrete',
-        floorTint: 0x5c6472,
+        floorTint: 0x858789,
         wallPbr: 'concrete',
-        wallTint: 0x424c5c,
-        crownColor: 0xffcf5c,
+        wallTint: 0xb4b6b5,
+        crownColor: 0x4a5056,
         ceilingStyle: 'trusses',
       },
       {
@@ -5025,28 +5031,28 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#262b33',
         floorColorB: '#303640',
         floorMapTint: '#242932',
-        wallColor: 0x3b4452,
-        ceilingColor: 0x181c24,
-        lightColor: 0xfff5e0,
+        wallColor: 0xbdb6ac,
+        ceilingColor: 0x2d3033,
+        lightColor: 0xfff2de,
         lightIntensity: 1.55,
         ambientIntensity: 0.84,
-        floorRoughness: 0.5,
+        floorRoughness: 0.55,
         floorPbr: 'concrete',
-        floorTint: 0x6a7280,
+        floorTint: 0x8b8a86,
         wallPbr: 'brick',
-        wallTint: 0x66707e,
-        crownColor: 0x2cf3ff,
+        wallTint: 0xbdb6ac,
+        crownColor: 0x45484b,
         ceilingStyle: 'trusses',
       },
     ],
     doorways: [
-      { axis: 'z', coord: 0, min: -3.2, max: 3.2, height: 3.8, frameColor: 0x202733, accentNeon: 0xffcf5c },
-      { axis: 'x', coord: 10, min: -7.5, max: -2.5, height: 3.8, frameColor: 0x202733, accentNeon: 0x2cf3ff },
+      { axis: 'z', coord: 0, min: -3.2, max: 3.2, height: 3.8, frameColor: 0x4a525a },
+      { axis: 'x', coord: 10, min: -7.5, max: -2.5, height: 3.8, frameColor: 0x4a525a },
     ],
     windows: [
-      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.55, topY: 3.8, frameColor: 0x202733, cols: 3 },
-      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.55, topY: 3.8, frameColor: 0x202733, cols: 3 },
-      { axis: 'x', coord: -10, min: -10.5, max: -3.5, sillY: 0.85, topY: 3.8, frameColor: 0x202733, cols: 3 },
+      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.55, topY: 3.8, frameColor: 0x4a525a, cols: 3 },
+      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.55, topY: 3.8, frameColor: 0x4a525a, cols: 3 },
+      { axis: 'x', coord: -10, min: -10.5, max: -3.5, sillY: 0.85, topY: 3.8, frameColor: 0x4a525a, cols: 3 },
     ],
     colliders: [],
     props: [
@@ -5161,18 +5167,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#28313c',
         floorColorB: '#323c49',
         floorMapTint: '#2b3440',
-        wallColor: 0xdce4ec,
-        ceilingColor: 0x181f28,
-        lightColor: 0xfff0d6,
+        wallColor: 0xd6d2c8,
+        ceilingColor: 0x33383a,
+        lightColor: 0xfff0dc,
         lightIntensity: 1.5,
         ambientIntensity: 0.85,
-        floorRoughness: 0.45,
+        floorRoughness: 0.48,
         floorPbr: 'concrete',
-        floorTint: 0x6f7b8a,
+        floorTint: 0x96938d,
         wallPbr: 'brick',
-        wallTint: 0x748292,
-        wainscotColor: 0x202935,
-        crownColor: 0xff8a3d,
+        wallTint: 0xd6d2c8,
+        wainscotColor: 0x3f5a5a,
+        crownColor: 0x4a5252,
         ceilingStyle: 'trusses',
       },
       {
@@ -5187,17 +5193,17 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#20262e',
         floorColorB: '#2a313b',
         floorMapTint: '#1f2630',
-        wallColor: 0x2b3440,
-        ceilingColor: 0x14181f,
-        lightColor: 0xd8f3ff,
+        wallColor: 0xa5a6a3,
+        ceilingColor: 0x2a2d2f,
+        lightColor: 0xf0f4f6,
         lightIntensity: 1.55,
         ambientIntensity: 0.8,
-        floorRoughness: 0.56,
+        floorRoughness: 0.55,
         floorPbr: 'concrete',
-        floorTint: 0x586270,
+        floorTint: 0x7e7e7b,
         wallPbr: 'concrete',
-        wallTint: 0x45505e,
-        crownColor: 0x2cf3ff,
+        wallTint: 0xa5a6a3,
+        crownColor: 0x4a4e50,
         ceilingStyle: 'trusses',
       },
       {
@@ -5212,27 +5218,27 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#3a271c',
         floorColorB: '#483123',
         floorMapTint: '#3b281d',
-        wallColor: 0x26201c,
-        ceilingColor: 0x161210,
-        lightColor: 0xffd08a,
+        wallColor: 0x75543c,
+        ceilingColor: 0x2e241c,
+        lightColor: 0xffd29a,
         lightIntensity: 1.45,
         ambientIntensity: 0.78,
-        floorRoughness: 0.46,
+        floorRoughness: 0.5,
         floorPbr: 'parquet',
-        floorTint: 0x8a6448,
-        wallPbr: 'brick',
-        wallTint: 0x5a463a,
-        crownColor: 0xffcf5c,
+        floorTint: 0x8f6844,
+        wallPbr: 'wood_panel',
+        wallTint: 0x75543c,
+        crownColor: 0x3e2c20,
         ceilingStyle: 'rafters',
       },
     ],
     doorways: [
-      { axis: 'z', coord: 0, min: -3.2, max: 3.2, height: 3.8, frameColor: 0x202935, accentNeon: 0xff8a3d },
-      { axis: 'x', coord: 10, min: -7.5, max: -2.5, height: 3.6, frameColor: 0x202935, accentNeon: 0x2cf3ff },
+      { axis: 'z', coord: 0, min: -3.2, max: 3.2, height: 3.8, frameColor: 0x45504f },
+      { axis: 'x', coord: 10, min: -7.5, max: -2.5, height: 3.6, frameColor: 0x45504f },
     ],
     windows: [
-      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.6, topY: 3.8, frameColor: 0x202935, cols: 3 },
-      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.6, topY: 3.8, frameColor: 0x202935, cols: 3 },
+      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.6, topY: 3.8, frameColor: 0x45504f, cols: 3 },
+      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.6, topY: 3.8, frameColor: 0x45504f, cols: 3 },
     ],
     colliders: [],
     props: [
@@ -5356,18 +5362,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#1c2030',
         floorColorB: '#262b40',
         floorMapTint: '#1f2436',
-        wallColor: 0xf0eadf,
-        ceilingColor: 0x111526,
-        lightColor: 0xfff0d4,
+        wallColor: 0xd9cdb8,
+        ceilingColor: 0x2a3550,
+        lightColor: 0xffeed0,
         lightIntensity: 1.55,
         ambientIntensity: 0.88,
-        floorRoughness: 0.2,
+        floorRoughness: 0.28,
         floorPbr: 'marble',
-        floorTint: 0x9aa4bc,
-        wallPbr: 'plaster',
-        wallTint: 0xf4eee4,
-        wainscotColor: 0x1c2233,
-        crownColor: 0xffcf5c,
+        floorTint: 0xb8b0a2,
+        wallPbr: 'deco',
+        wallTint: 0xd9cdb8,
+        wainscotColor: 0x33405a,
+        crownColor: 0x8a7250,
         ceilingStyle: 'skylight',
       },
       {
@@ -5382,18 +5388,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#221814',
         floorColorB: '#2e201a',
         floorMapTint: '#251a15',
-        wallColor: 0x1e2430,
-        ceilingColor: 0x12151e,
-        lightColor: 0xffe4b8,
+        wallColor: 0x6a4630,
+        ceilingColor: 0xe0d6c4,
+        lightColor: 0xffe2b8,
         lightIntensity: 1.5,
         ambientIntensity: 0.8,
-        floorRoughness: 0.28,
+        floorRoughness: 0.35,
         floorPbr: 'parquet',
-        floorTint: 0x6e4e38,
-        wallPbr: 'plaster',
-        wallTint: 0x303848,
-        wainscotColor: 0x181c26,
-        crownColor: 0xd6a54b,
+        floorTint: 0x8a6242,
+        wallPbr: 'wood_panel',
+        wallTint: 0x6a4630,
+        wainscotColor: 0x3a281d,
+        crownColor: 0x9a7d4c,
         ceilingStyle: 'coffered',
       },
       {
@@ -5408,27 +5414,27 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#e8e0d4',
         floorColorB: '#ddd3c4',
         floorMapTint: '#e2d9cb',
-        wallColor: 0xf7f1e7,
-        ceilingColor: 0x202636,
-        lightColor: 0xffebd0,
+        wallColor: 0xece0cc,
+        ceilingColor: 0xece3d2,
+        lightColor: 0xffecd0,
         lightIntensity: 1.48,
         ambientIntensity: 0.86,
-        floorRoughness: 0.24,
+        floorRoughness: 0.3,
         floorPbr: 'marble',
-        floorTint: 0xeee6da,
+        floorTint: 0xd8cdba,
         wallPbr: 'plaster',
-        wallTint: 0xf6f0e6,
-        crownColor: 0xffcf5c,
+        wallTint: 0xece0cc,
+        crownColor: 0xefe6d4,
         ceilingStyle: 'coffered',
       },
     ],
     doorways: [
-      { axis: 'z', coord: 0, min: -3.2, max: 3.2, height: 3.8, frameColor: 0xd6a54b, accentNeon: 0xffcf5c },
-      { axis: 'x', coord: 10, min: -7.5, max: -2.5, height: 3.6, frameColor: 0xd6a54b, accentNeon: 0x2cf3ff },
+      { axis: 'z', coord: 0, min: -3.2, max: 3.2, height: 3.8, frameColor: 0x6b5436 },
+      { axis: 'x', coord: 10, min: -7.5, max: -2.5, height: 3.6, frameColor: 0x6b5436 },
     ],
     windows: [
-      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.55, topY: 4.0, frameColor: 0xd6a54b, cols: 3 },
-      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.55, topY: 4.0, frameColor: 0xd6a54b, cols: 3 },
+      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.55, topY: 4.0, frameColor: 0x6b5436, cols: 3 },
+      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.55, topY: 4.0, frameColor: 0x6b5436, cols: 3 },
     ],
     colliders: [],
     props: [
@@ -5551,18 +5557,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#d9d0c0',
         floorColorB: '#cbc1af',
         floorMapTint: '#d4cab8',
-        wallColor: 0xeaf4ec,
-        ceilingColor: 0x1d342a,
-        lightColor: 0xf4ffe8,
+        wallColor: 0x5f7a58,
+        ceilingColor: 0xdfe8de,
+        lightColor: 0xfbfbe8,
         lightIntensity: 1.58,
         ambientIntensity: 0.92,
-        floorRoughness: 0.34,
+        floorRoughness: 0.4,
         floorPbr: 'terracotta',
-        floorTint: 0xdcc6b0,
-        wallPbr: 'plaster',
-        wallTint: 0xe6f2e8,
-        wainscotColor: 0x204032,
-        crownColor: 0x46f7b4,
+        floorTint: 0xd8c6b2,
+        wallPbr: 'palm',
+        wallTint: 0xffffff,
+        wainscotColor: 0x3c5f4c,
+        crownColor: 0xe9e6d6,
         ceilingStyle: 'skylight',
       },
       {
@@ -5577,17 +5583,17 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#3d2c1e',
         floorColorB: '#4a3626',
         floorMapTint: '#402f20',
-        wallColor: 0x24382e,
-        ceilingColor: 0x16241d,
-        lightColor: 0xffeacc,
+        wallColor: 0x6f8f78,
+        ceilingColor: 0xe6e0d0,
+        lightColor: 0xffeccd,
         lightIntensity: 1.48,
         ambientIntensity: 0.84,
-        floorRoughness: 0.38,
+        floorRoughness: 0.42,
         floorPbr: 'parquet',
-        floorTint: 0x8c6848,
-        wallPbr: 'plaster',
-        wallTint: 0x355044,
-        crownColor: 0xd6a54b,
+        floorTint: 0x9c7650,
+        wallPbr: 'beadboard',
+        wallTint: 0x6f8f78,
+        crownColor: 0xe3dcc8,
         ceilingStyle: 'rafters',
       },
       {
@@ -5602,27 +5608,27 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#4d3726',
         floorColorB: '#5c432f',
         floorMapTint: '#523b29',
-        wallColor: 0xf3eadc,
-        ceilingColor: 0x241d17,
-        lightColor: 0xffdfad,
+        wallColor: 0x94694a,
+        ceilingColor: 0xe2d8c4,
+        lightColor: 0xffe0b4,
         lightIntensity: 1.45,
         ambientIntensity: 0.85,
-        floorRoughness: 0.36,
+        floorRoughness: 0.42,
         floorPbr: 'parquet',
         floorTint: 0x9e7754,
-        wallPbr: 'plaster',
-        wallTint: 0xf0e5d4,
-        crownColor: 0xffcf5c,
+        wallPbr: 'wood_panel',
+        wallTint: 0x94694a,
+        crownColor: 0x5a3f2c,
         ceilingStyle: 'rafters',
       },
     ],
     doorways: [
-      { axis: 'z', coord: 0, min: -3.2, max: 3.2, height: 3.8, frameColor: 0x204032, accentNeon: 0x46f7b4 },
-      { axis: 'x', coord: 10, min: -7.5, max: -2.5, height: 3.6, frameColor: 0x204032, accentNeon: 0xffcf5c },
+      { axis: 'z', coord: 0, min: -3.2, max: 3.2, height: 3.8, frameColor: 0x4c6f5c },
+      { axis: 'x', coord: 10, min: -7.5, max: -2.5, height: 3.6, frameColor: 0x4c6f5c },
     ],
     windows: [
-      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.55, topY: 4.0, frameColor: 0x204032, cols: 3 },
-      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.55, topY: 4.0, frameColor: 0x204032, cols: 3 },
+      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.55, topY: 4.0, frameColor: 0x4c6f5c, cols: 3 },
+      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.55, topY: 4.0, frameColor: 0x4c6f5c, cols: 3 },
     ],
     colliders: [],
     props: [
@@ -5742,17 +5748,17 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#171b24',
         floorColorB: '#202633',
         floorMapTint: '#1a1f2b',
-        wallColor: 0x202634,
-        ceilingColor: 0x10131c,
-        lightColor: 0xe6f8ff,
+        wallColor: 0xc4c2bc,
+        ceilingColor: 0x2a2b2d,
+        lightColor: 0xfdf6ea,
         lightIntensity: 1.62,
         ambientIntensity: 0.88,
-        floorRoughness: 0.14,
+        floorRoughness: 0.2,
         floorPbr: 'marble',
-        floorTint: 0x465066,
+        floorTint: 0x8e8d8b,
         wallPbr: 'concrete',
-        wallTint: 0x3b4458,
-        crownColor: 0x2cf3ff,
+        wallTint: 0xc4c2bc,
+        crownColor: 0x3a3b3d,
         ceilingStyle: 'neon-cove',
       },
       {
@@ -5767,17 +5773,17 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#16131f',
         floorColorB: '#1f1a2b',
         floorMapTint: '#181422',
-        wallColor: 0x1b1626,
-        ceilingColor: 0x0e0b14,
-        lightColor: 0xffa6d0,
+        wallColor: 0x8a7a78,
+        ceilingColor: 0x1c1a1c,
+        lightColor: 0xffd0c0,
         lightIntensity: 1.55,
         ambientIntensity: 0.78,
-        floorRoughness: 0.44,
+        floorRoughness: 0.5,
         floorPbr: 'concrete',
-        floorTint: 0x423a52,
+        floorTint: 0x6a6768,
         wallPbr: 'brick',
-        wallTint: 0x3a2f4a,
-        crownColor: 0xff2e93,
+        wallTint: 0x8a7a78,
+        crownColor: 0x3a3436,
         ceilingStyle: 'trusses',
       },
       {
@@ -5792,27 +5798,27 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#1e1929',
         floorColorB: '#282136',
         floorMapTint: '#211b2d',
-        wallColor: 0x241d32,
-        ceilingColor: 0x120e1a,
-        lightColor: 0xffd088,
+        wallColor: 0x5e4638,
+        ceilingColor: 0x241f1c,
+        lightColor: 0xffd6a0,
         lightIntensity: 1.45,
         ambientIntensity: 0.76,
-        floorRoughness: 0.28,
+        floorRoughness: 0.4,
         floorPbr: 'parquet',
-        floorTint: 0x5c4666,
-        wallPbr: 'plaster',
-        wallTint: 0x3a2e4d,
-        crownColor: 0xffcf5c,
+        floorTint: 0x84583c,
+        wallPbr: 'slat',
+        wallTint: 0x5e4638,
+        crownColor: 0x8a7250,
         ceilingStyle: 'neon-cove',
       },
     ],
     doorways: [
-      { axis: 'z', coord: 0, min: -3.2, max: 3.2, height: 3.8, frameColor: 0x1a1e2e, accentNeon: 0xff2e93 },
-      { axis: 'x', coord: 10, min: -7.5, max: -2.5, height: 3.6, frameColor: 0x1a1e2e, accentNeon: 0x2cf3ff },
+      { axis: 'z', coord: 0, min: -3.2, max: 3.2, height: 3.8, frameColor: 0x35373a },
+      { axis: 'x', coord: 10, min: -7.5, max: -2.5, height: 3.6, frameColor: 0x35373a },
     ],
     windows: [
-      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.5, topY: 4.0, frameColor: 0x1a1e2e, cols: 3 },
-      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.5, topY: 4.0, frameColor: 0x1a1e2e, cols: 3 },
+      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.5, topY: 4.0, frameColor: 0x35373a, cols: 3 },
+      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.5, topY: 4.0, frameColor: 0x35373a, cols: 3 },
     ],
     colliders: [],
     props: [
@@ -5933,18 +5939,18 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#e8e2d5',
         floorColorB: '#dcd4c4',
         floorMapTint: '#e2dacb',
-        wallColor: 0xf6f1e6,
-        ceilingColor: 0x162536,
-        lightColor: 0xfff0cc,
+        wallColor: 0xf0ece0,
+        ceilingColor: 0xe4e6de,
+        lightColor: 0xfff0d4,
         lightIntensity: 1.6,
         ambientIntensity: 0.9,
-        floorRoughness: 0.24,
+        floorRoughness: 0.3,
         floorPbr: 'marble',
-        floorTint: 0xe6dfd2,
-        wallPbr: 'plaster',
-        wallTint: 0xf7f2e8,
-        wainscotColor: 0x17314a,
-        crownColor: 0xffcf5c,
+        floorTint: 0xcfc8ba,
+        wallPbr: 'beadboard',
+        wallTint: 0xf0ece0,
+        wainscotColor: 0x3a5f7a,
+        crownColor: 0xeeeadd,
         ceilingStyle: 'skylight',
       },
       {
@@ -5959,17 +5965,17 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#1c2836',
         floorColorB: '#243344',
         floorMapTint: '#1f2c3b',
-        wallColor: 0x1f3042,
-        ceilingColor: 0x101a26,
-        lightColor: 0xc8f6ff,
+        wallColor: 0x8fa9b4,
+        ceilingColor: 0xdfe2da,
+        lightColor: 0xf4f6f4,
         lightIntensity: 1.48,
         ambientIntensity: 0.8,
-        floorRoughness: 0.36,
+        floorRoughness: 0.42,
         floorPbr: 'concrete',
-        floorTint: 0x526478,
-        wallPbr: 'parquet',
-        wallTint: 0x3b4d62,
-        crownColor: 0x2cf3ff,
+        floorTint: 0x8b8d8c,
+        wallPbr: 'beadboard',
+        wallTint: 0x8fa9b4,
+        crownColor: 0xe6e6dc,
         ceilingStyle: 'rafters',
       },
       {
@@ -5984,27 +5990,27 @@ export const INTERIORS: InteriorDef[] = [
         floorColorA: '#3d2a1c',
         floorColorB: '#4b3424',
         floorMapTint: '#412d1f',
-        wallColor: 0x2c221b,
-        ceilingColor: 0x18130f,
-        lightColor: 0xffcb80,
+        wallColor: 0x7a5840,
+        ceilingColor: 0x3a2a1e,
+        lightColor: 0xffd29a,
         lightIntensity: 1.5,
         ambientIntensity: 0.82,
-        floorRoughness: 0.44,
+        floorRoughness: 0.5,
         floorPbr: 'parquet',
         floorTint: 0x8f6644,
-        wallPbr: 'parquet',
-        wallTint: 0x624a38,
-        crownColor: 0xff9f43,
+        wallPbr: 'wood_panel',
+        wallTint: 0x7a5840,
+        crownColor: 0x45311f,
         ceilingStyle: 'rafters',
       },
     ],
     doorways: [
-      { axis: 'z', coord: 0, min: -3.5, max: 3.5, height: 3.8, frameColor: 0x17314a, accentNeon: 0xffcf5c },
-      { axis: 'x', coord: 12, min: -8.5, max: -3.5, height: 3.6, frameColor: 0x17314a, accentNeon: 0xff9f43 },
+      { axis: 'z', coord: 0, min: -3.5, max: 3.5, height: 3.8, frameColor: 0x3a5f7a },
+      { axis: 'x', coord: 12, min: -8.5, max: -3.5, height: 3.6, frameColor: 0x3a5f7a },
     ],
     windows: [
-      { axis: 'z', coord: 12, min: -9.5, max: -3.2, sillY: 0.55, topY: 4.0, frameColor: 0x17314a, cols: 3 },
-      { axis: 'z', coord: 12, min: 3.2, max: 9.5, sillY: 0.55, topY: 4.0, frameColor: 0x17314a, cols: 3 },
+      { axis: 'z', coord: 12, min: -9.5, max: -3.2, sillY: 0.55, topY: 4.0, frameColor: 0xf0ece0, cols: 3 },
+      { axis: 'z', coord: 12, min: 3.2, max: 9.5, sillY: 0.55, topY: 4.0, frameColor: 0xf0ece0, cols: 3 },
     ],
     colliders: [],
     props: [
@@ -6396,12 +6402,21 @@ function createFloorTileTexture(colA: string, colB: string, grid = 4): THREE.Can
 
 const signTextureCache = new Map<string, THREE.CanvasTexture>();
 
-function createSignTexture(title: string, subtitle: string, bg: string, fg: string, accent: string): THREE.CanvasTexture {
-  const cacheKey = `${title}|${subtitle}|${bg}|${fg}|${accent}`;
+function createSignTexture(
+  title: string,
+  subtitle: string,
+  bg: string,
+  fg: string,
+  accent: string,
+  /** width / height of the board, so lettering isn't stretched */
+  aspect = 4,
+): THREE.CanvasTexture {
+  const cacheKey = `${title}|${subtitle}|${bg}|${fg}|${accent}|${aspect}`;
   const cached = signTextureCache.get(cacheKey);
   if (cached) return cached;
   const c = document.createElement('canvas');
-  c.width = 512;
+  const W = Math.round(128 * aspect);
+  c.width = W;
   c.height = 128;
   const ctx = c.getContext('2d')!;
   // Brushed architectural metal/enamel sign plate with top specular sheen & recessed bevel
@@ -6410,90 +6425,46 @@ function createSignTexture(title: string, subtitle: string, bg: string, fg: stri
   grad.addColorStop(0.5, '#151820');
   grad.addColorStop(1, '#0b0d12');
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 128);
+  ctx.fillRect(0, 0, W, 128);
 
   // Subtle brushed metal grain lines
   ctx.fillStyle = 'rgba(255, 255, 255, 0.025)';
   for (let y = 0; y < 128; y += 3) {
-    ctx.fillRect(0, y, 512, 1);
+    ctx.fillRect(0, y, W, 1);
   }
 
   // Refined thin architectural metallic trim rule (no chunky MS-Paint border!)
   ctx.strokeStyle = 'rgba(218, 198, 160, 0.45)';
   ctx.lineWidth = 2;
-  ctx.strokeRect(10, 10, 492, 108);
+  ctx.strokeRect(10, 10, W - 20, 108);
   ctx.fillStyle = accent;
   ctx.globalAlpha = 0.72;
-  ctx.fillRect(10, 10, 492, 3);
+  ctx.fillRect(10, 10, W - 20, 3);
   ctx.globalAlpha = 1.0;
 
   // Drop shadow for backlit dimensional channel letters
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
-  ctx.font = '700 40px Georgia, "Times New Roman", serif';
-  ctx.fillText(title, 258, 53);
+  const setFont = (weight: number, size: number, family: string, text: string) => {
+    ctx.font = `${weight} ${size}px ${family}`;
+    const room = W - 48;
+    const wide = ctx.measureText(text).width;
+    if (wide > room) ctx.font = `${weight} ${Math.floor((size * room) / wide)}px ${family}`;
+  };
+  setFont(700, 40, 'Georgia, "Times New Roman", serif', title);
+  ctx.fillText(title, W / 2 + 2, 53);
   ctx.fillStyle = fg;
-  ctx.fillText(title, 256, 51);
+  ctx.fillText(title, W / 2, 51);
 
   ctx.fillStyle = 'rgba(225, 218, 206, 0.85)';
-  ctx.font = '600 15px system-ui, -apple-system, sans-serif';
-  ctx.fillText(subtitle.toUpperCase(), 256, 94);
+  setFont(600, 15, 'system-ui, -apple-system, sans-serif', subtitle.toUpperCase());
+  ctx.fillText(subtitle.toUpperCase(), W / 2, 94);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   signTextureCache.set(cacheKey, tex);
-  return tex;
-}
-
-function createGalleryArtworkTexture(seed: number): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 384;
-  const ctx = c.getContext('2d')!;
-  // Contemporary Wynwood mixed-media abstract gallery painting (layered impasto, geometric planes, gallery matte!)
-  const palettes = [
-    ['#1d242e', '#b84a39', '#d49a4a', '#e6dfd3', '#2e5f68'],
-    ['#1a1e24', '#2b5862', '#c86b42', '#e8dec8', '#7a342e'],
-    ['#242024', '#8c3b4a', '#c9a054', '#dfd8cc', '#384c60'],
-    ['#1c2329', '#3b6472', '#a8523c', '#e4dccb', '#566b52'],
-  ];
-  const p = palettes[seed % palettes.length];
-  ctx.fillStyle = p[0];
-  ctx.fillRect(0, 0, 512, 384);
-
-  // Layered painterly color fields & diagonal architectural slashes
-  const g1 = ctx.createLinearGradient(0, 0, 512, 384);
-  g1.addColorStop(0, p[0]);
-  g1.addColorStop(0.55, p[4]);
-  g1.addColorStop(1, p[0]);
-  ctx.fillStyle = g1;
-  ctx.fillRect(16, 16, 480, 352);
-
-  for (let i = 0; i < 14; i++) {
-    const t = ((seed * 17 + i * 31) % 100) / 100;
-    const t2 = ((seed * 29 + i * 47) % 100) / 100;
-    ctx.fillStyle = p[(i % 3) + 1];
-    ctx.globalAlpha = 0.35 + (i % 3) * 0.2;
-    ctx.save();
-    ctx.translate(60 + t * 390, 50 + t2 * 280);
-    ctx.rotate((t - 0.5) * 1.4);
-    ctx.fillRect(-75, -24, 150, 48);
-    ctx.restore();
-  }
-  ctx.globalAlpha = 1.0;
-
-  // Fine gallery canvas framing & crisp museum border
-  ctx.strokeStyle = '#14161a';
-  ctx.lineWidth = 14;
-  ctx.strokeRect(7, 7, 498, 370);
-  ctx.strokeStyle = 'rgba(235, 228, 214, 0.55)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(16, 16, 480, 352);
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
@@ -6554,7 +6525,7 @@ function buildArchitecturalStorefront(def: InteriorDef, index: number): OutdoorS
     sf.style === 'sky-lounge' ||
     sf.style === 'grand-casino' ||
     sf.style === 'sound-studio'
-      ? 0xd6a54b
+      ? 0x9a7a48
       : sf.style === 'neon-club' || sf.style === 'retro-arcade'
         ? 0x161422
         : sf.style === 'cuban-cafe'
@@ -6877,42 +6848,32 @@ function mergeStaticArchitectureGroup(
     targetGroup.add(mesh);
   }
 
+  const addStatic = (geo: THREE.BufferGeometry, mat: THREE.Material): void => {
+    const mesh = new THREE.Mesh(geo, mat);
+    // Walls and roofs (the retextured surfaces) keep the sun out of the rooms behind them
+    mesh.castShadow = keepIdentity.has(mat);
+    mesh.receiveShadow = true;
+    targetGroup.add(mesh);
+  };
   for (const bucket of buckets.values()) {
     const { mat, geos } = bucket;
     if (geos.length === 1) {
-      targetGroup.add(new THREE.Mesh(geos[0], mat));
+      addStatic(geos[0], mat);
       continue;
     }
     const merged = mergeBakedGeometries(geos);
     if (merged) {
       for (const g of geos) g.dispose();
-      targetGroup.add(new THREE.Mesh(merged, mat));
+      addStatic(merged, mat);
     } else {
       for (const g of geos) {
-        targetGroup.add(new THREE.Mesh(g, mat));
+        addStatic(g, mat);
       }
     }
   }
 }
 
-const rugMatCache = new Map<string, THREE.MeshStandardMaterial>();
-function getRugMat(hex: number, roughness: number, offset: number): THREE.MeshStandardMaterial {
-  const key = `${hex}|${roughness}|${offset}`;
-  let m = rugMatCache.get(key);
-  if (!m) {
-    m = new THREE.MeshStandardMaterial({
-      color: hex,
-      roughness,
-      polygonOffset: true,
-      polygonOffsetFactor: offset,
-      polygonOffsetUnits: offset,
-    });
-    rugMatCache.set(key, m);
-  }
-  return m;
-}
-
-const sharedPlaqueBackMat = new THREE.MeshStandardMaterial({ color: 0xd9a84e, metalness: 0.88, roughness: 0.22 });
+const sharedPlaqueBackMat = new THREE.MeshStandardMaterial({ color: 0xa8874f, metalness: 0.7, roughness: 0.35 });
 const sharedClosedDoorWoodMat = new THREE.MeshStandardMaterial({ color: 0x452617, roughness: 0.44, metalness: 0.1 });
 const sharedShowerGlassMat = new THREE.MeshPhysicalMaterial({
   color: 0xdaf6ff,
@@ -6938,6 +6899,8 @@ export interface InteriorSystemHandles {
   ) => void;
   attachGltfProps: (propsMap: Map<InteriorPropKind, THREE.Group>) => void;
   applyPbrTextures: (texMap: InteriorTextureMap) => void;
+  applyWallTextures: (textures: WallTextureMap) => void;
+  applyWallArt: (sheet: THREE.Texture) => void;
   setActiveInterior: (id: InteriorId | null) => void;
   applyGraphicsOptions: (opts: InteriorGraphicsOptions) => void;
   getDynamicSolidCircles: (id: InteriorId, floor: number) => readonly DynamicSolidCircle[];
@@ -6964,16 +6927,9 @@ function addAreaRug(
   borderHex: number,
   baseY = 0,
 ): void {
-  const outerGeo = new THREE.PlaneGeometry(w, d);
-  outerGeo.rotateX(-Math.PI * 0.5);
-  const outer = new THREE.Mesh(outerGeo, getRugMat(borderHex, 0.92, -1));
-  outer.position.set(cx, baseY + 0.012, cz);
-
-  const innerGeo = new THREE.PlaneGeometry(w - 0.34, d - 0.34);
-  innerGeo.rotateX(-Math.PI * 0.5);
-  const inner = new THREE.Mesh(innerGeo, getRugMat(mainHex, 0.95, -2));
-  inner.position.set(cx, baseY + 0.024, cz);
-  group.add(outer, inner);
+  const rug = createRug(w, d, mainHex, borderHex);
+  rug.position.set(cx, baseY + 0.018, cz);
+  group.add(rug);
 }
 
 function addRoomNumberPlaque(
@@ -7060,7 +7016,101 @@ function addGlassShower(
   group.add(panel, topBar, handle, riser, arm, head);
 }
 
-function buildVenueGeometry(def: InteriorDef): BuiltVenue {
+/** Width in metres covered by one tile of each venue wall/floor finish. */
+const INTERIOR_TILE_METRES: Record<InteriorTextureKey, number> = {
+  marble: 2.4,
+  parquet: 2.2,
+  brick: 2.0,
+  plaster: 3.0,
+  terracotta: 2.2,
+  tile_white: 1.6,
+  concrete: 2.7,
+  wood_panel: 2.0,
+  stone: 2.6,
+  deco: 1.4,
+  palm: 2.4,
+  beadboard: 1.2,
+  slat: 1.5,
+};
+
+const DANCE_FLOOR_TILES = 10;
+
+/** Underlit glass tiles, each its own colour, with dark joints. */
+function createDanceFloorTexture(): THREE.CanvasTexture {
+  const px = 32;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = DANCE_FLOOR_TILES * px;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#050507';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const colours = ['#c2407c', '#5a2f86', '#1f7f94', '#2a2140', '#d08a3c', '#3a1f4c', '#171522'];
+  for (let y = 0; y < DANCE_FLOOR_TILES; y++) {
+    for (let x = 0; x < DANCE_FLOOR_TILES; x++) {
+      const cx = (x + 0.5) * px;
+      const cy = (y + 0.5) * px;
+      const glow = ctx.createRadialGradient(cx, cy, 1, cx, cy, px * 0.72);
+      const colour = colours[(x * 5 + y * 3 + ((x * y) % 4)) % colours.length];
+      glow.addColorStop(0, colour);
+      glow.addColorStop(1, '#08070b');
+      ctx.fillStyle = glow;
+      ctx.fillRect(x * px + 1, y * px + 1, px - 2, px - 2);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+/** Finishes plain enough to hang a picture on. */
+const PICTURE_WALLS: ReadonlySet<InteriorTextureKey> = new Set(['plaster', 'beadboard', 'deco', 'wood_panel', 'stone', 'slat']);
+const PICTURE_W = 1.8;
+const PICTURE_H = 1.35;
+const PICTURE_Y = 2.2;
+
+interface PictureSpot {
+  /** Wall group whose +Z faces into the room */
+  wall: THREE.Group;
+  x: number;
+  z: number;
+}
+
+/** Hangs framed paintings wherever nothing else is already on that stretch of wall. */
+function hangPictures(
+  arch: THREE.Group,
+  spots: readonly PictureSpot[],
+  pictureMat: THREE.Material,
+  frameMat: THREE.Material,
+  firstPicture: number,
+): void {
+  if (spots.length === 0) return;
+  arch.updateMatrixWorld(true);
+  const taken: THREE.Box3[] = [];
+  arch.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) taken.push(new THREE.Box3().setFromObject(obj));
+  });
+  const area = new THREE.Box3();
+  let picture = firstPicture;
+  for (const spot of spots) {
+    // The space just in front of the wall that the frame would fill
+    area.min.set(spot.x - PICTURE_W / 2 - 0.15, PICTURE_Y - PICTURE_H / 2 - 0.1, spot.z + 0.03);
+    area.max.set(spot.x + PICTURE_W / 2 + 0.15, PICTURE_Y + PICTURE_H / 2 + 0.1, spot.z + 0.4);
+    area.applyMatrix4(spot.wall.matrixWorld);
+    if (taken.some((box) => box.intersectsBox(area))) continue;
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(PICTURE_W + 0.12, PICTURE_H + 0.12, 0.05), frameMat);
+    frame.position.set(spot.x, PICTURE_Y, spot.z + 0.028);
+    const art = new THREE.Mesh(createPictureGeometry(PICTURE_W, PICTURE_H, picture), pictureMat);
+    art.position.set(spot.x, PICTURE_Y, spot.z + 0.056);
+    spot.wall.add(frame, art);
+    picture = (picture + 3) % ART_COUNT;
+  }
+}
+
+function buildVenueGeometry(
+  def: InteriorDef,
+  exteriorWalls: WallMaterialLibrary,
+  pictureMat: THREE.MeshStandardMaterial,
+): BuiltVenue {
   const group = new THREE.Group();
   // Temporary container for all static non-animated architecture; merged by material at the end of buildVenueGeometry!
   const staticArch = new THREE.Group();
@@ -7132,6 +7182,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
         opts.map = createFloorTileTexture(fallbackFloorColors[0], fallbackFloorColors[1], 4);
       }
       m = new THREE.MeshStandardMaterial(opts);
+      applyWorldScaleMapping(m, INTERIOR_TILE_METRES[key]);
       pbrMatCache.set(k, m);
       pbrBindings.push({ mat: m, key, tintHex });
     }
@@ -7144,106 +7195,11 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
       ? REAL_STORY_HEIGHT
       : r.height;
 
-  const getRoomExteriorConfig = (
-    r: InteriorRoomDef,
-  ): { pbr: InteriorTextureKey; tint: number; trimHex: number; plinthHex: number } => {
-  if (def.id === 'hotel-solaire') {
-      return { pbr: 'plaster', tint: 0xe6ddd0, trimHex: 0x9b8976, plinthHex: 0x5c4f42 };
-    }
-    if (def.id === 'club-neon') {
-      return { pbr: 'concrete', tint: 0x22252c, trimHex: 0x5a6878, plinthHex: 0x14171c };
-    }
-    if (def.id === 'cafe-habana') {
-      return { pbr: 'plaster', tint: 0xdfd0ba, trimHex: 0x8f4c36, plinthHex: 0x543c2c };
-    }
-    if (def.id === 'sol-customs') {
-      return { pbr: 'concrete', tint: 0x3a3f46, trimHex: 0x8a5838, plinthHex: 0x22262b };
-    }
-    if (def.id === 'biscayne-vault') {
-      return { pbr: 'marble', tint: 0xdad3c6, trimHex: 0x6e6250, plinthHex: 0x2b3038 };
-    }
-    if (def.id === 'marina-charter') {
-      return { pbr: 'plaster', tint: 0xe4e6e4, trimHex: 0x2a4459, plinthHex: 0x1f3344 };
-    }
-    if (def.id === 'neon-arcade') {
-      return { pbr: 'concrete', tint: 0x2b2d36, trimHex: 0x6e4a5c, plinthHex: 0x1a1c22 };
-    }
-    if (def.id === 'keysol-safehouse') {
-      return { pbr: 'plaster', tint: 0xe8e2d8, trimHex: 0x7b756b, plinthHex: 0xbcb4a8 };
-    }
-    if (def.id === 'bayview-penthouse') {
-      return { pbr: 'marble', tint: 0x2e3138, trimHex: 0x8f7a56, plinthHex: 0x1d2026 };
-    }
-    if (def.id === 'emerald-casino') {
-      return { pbr: 'marble', tint: 0x1b302a, trimHex: 0x9c8250, plinthHex: 0x12201c };
-    }
-    if (def.id === 'sol-precinct') {
-      return { pbr: 'concrete', tint: 0xb9bcb4, trimHex: 0x4a5a68, plinthHex: 0x39424c };
-    }
-    if (def.id === 'biscayne-med') {
-      return { pbr: 'plaster', tint: 0xe6eaec, trimHex: 0x4b7485, plinthHex: 0xbec9cf };
-    }
-    if (def.id === 'ocean-gym') {
-      return { pbr: 'plaster', tint: 0xe5dcd0, trimHex: 0x7a685c, plinthHex: 0x455861 };
-    }
-    if (def.id === 'starlight-studio') {
-      return { pbr: 'concrete', tint: 0x2e2c34, trimHex: 0x78656e, plinthHex: 0x1d1c22 };
-    }
-    if (def.id === 'port-hangar') {
-      return { pbr: 'plaster', tint: 0xd8dfe6, trimHex: 0x162d4a, plinthHex: 0x5c646e };
-    }
-    if (def.id === 'airport-terminal') {
-      return { pbr: 'plaster', tint: 0xe8edf4, trimHex: 0x162d4c, plinthHex: 0x454f5c };
-    }
-    if (def.id === 'port-exchange') {
-      return { pbr: 'concrete', tint: 0x384048, trimHex: 0x527370, plinthHex: 0x232930 };
-    }
-    if (def.id === 'sunset-observatory') {
-      return { pbr: 'marble', tint: 0xddd6cc, trimHex: 0x8c7754, plinthHex: 0x32343d };
-    }
-    if (def.id === 'grove-conservatory') {
-      return { pbr: 'plaster', tint: 0xe6e0d4, trimHex: 0x3e6654, plinthHex: 0x2b4539 };
-    }
-    if (def.id === 'highlands-motorsport') {
-      return { pbr: 'concrete', tint: 0x2c2e34, trimHex: 0x7c444c, plinthHex: 0x1b1d22 };
-    }
-    if (def.id === 'pelican-lighthouse') {
-      return { pbr: 'plaster', tint: 0xe8e4dc, trimHex: 0x8c3c36, plinthHex: 0x283e50 };
-    }
-    if (r.id === 'darkroom') {
-      return { pbr: 'concrete', tint: 0x242730, trimHex: 0x4c6270, plinthHex: 0x16181e };
-    }
-    if (r.id === 'studio') {
-      return { pbr: 'brick', tint: 0x9c5e4a, trimHex: 0x2c3038, plinthHex: 0x1e2128 };
-    }
-    return { pbr: 'plaster', tint: 0xe4e2dc, trimHex: 0x2c3038, plinthHex: 0x343840 };
-  };
-
-  const extStoneMat = getStdMat(
-    def.id === 'hotel-solaire' || def.id === 'keysol-safehouse' || def.id === 'pelican-lighthouse'
-      ? 0xf4e6d8
-      : def.id === 'club-neon' || def.id === 'neon-arcade' || def.id === 'highlands-motorsport'
-        ? 0x12101e
-        : def.id === 'cafe-habana'
-          ? 0xc25435
-          : def.id === 'biscayne-vault' || def.id === 'sunset-observatory'
-            ? 0xdfd8c8
-            : def.id === 'marina-charter' || def.id === 'port-exchange'
-              ? 0x163854
-              : def.id === 'grove-conservatory'
-                ? 0x265442
-                : def.id === 'sol-precinct'
-                  ? 0x8f8a82
-                  : def.id === 'sol-customs'
-                    ? 0x232934
-                : def.id === 'airport-terminal' || def.id === 'port-hangar'
-                  ? 0xd0d6df
-                  : def.id === 'bayview-penthouse'
-                    ? 0x1f1b2c
-                    : 0x262a35,
-    0.58,
-    0.14,
-  );
+  const exterior = VENUE_EXTERIORS[def.id];
+  const extWallMat = exteriorWalls.get(exterior.finish, exterior.wall);
+  const roofMat = exteriorWalls.get(VENUE_ROOF.finish, VENUE_ROOF.color);
+  const extTrimMat = getStdMat(exterior.trim, 0.7);
+  const extPlinthMat = getStdMat(exterior.plinth, 0.85);
 
   // 1. Build every individual room's PBR floor, architectural ceiling structure, exterior roof/terrace slabs & lighting!
   const maxVenueFloor = def.rooms.reduce((mx, r) => Math.max(mx, r.floor ?? 0), 0);
@@ -7281,14 +7237,14 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     if (rFloor === 0) {
       const basePlinth = new THREE.Mesh(
         new THREE.BoxGeometry(rw + 0.56, 0.14, rd + 0.56),
-        extStoneMat,
+        extPlinthMat,
       );
       basePlinth.position.set(cx, baseY - 0.14 - slabStagger, cz);
       staticArch.add(basePlinth);
     } else {
       const beltSlab = new THREE.Mesh(
         new THREE.BoxGeometry(rw + 0.58, 0.14, rd + 0.58),
-        extStoneMat,
+        extTrimMat,
       );
       beltSlab.position.set(cx, baseY - 0.08 - slabStagger, cz);
       staticArch.add(beltSlab);
@@ -7302,12 +7258,16 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
         Math.min(room.maxZ, upper.maxZ) > Math.max(room.minZ, upper.minZ) + 0.25,
     );
     if (rFloor >= maxVenueFloor || !hasRoomAbove) {
-      const roofCap = new THREE.Mesh(
-        new THREE.BoxGeometry(rw + 0.62, 0.22, rd + 0.62),
-        extStoneMat,
+      // The eaves overhang by 0.31 m, except where they would come through the wall of a taller room next door
+      const eaves = subtractRects2D(
+        { minX: room.minX - 0.31, maxX: room.maxX + 0.31, minZ: room.minZ - 0.31, maxZ: room.maxZ + 0.31 },
+        def.rooms.filter((o) => (o.floor ?? 0) === rFloor && getStoryExtH(o) > storyExtH + 0.05),
       );
-      roofCap.position.set(cx, baseY + storyExtH + 0.11 + slabStagger, cz);
-      staticArch.add(roofCap);
+      for (const e of eaves) {
+        const roofCap = new THREE.Mesh(new THREE.BoxGeometry(e.maxX - e.minX, 0.22, e.maxZ - e.minZ), roofMat);
+        roofCap.position.set((e.minX + e.maxX) * 0.5, baseY + storyExtH + 0.11 + slabStagger, (e.minZ + e.maxZ) * 0.5);
+        staticArch.add(roofCap);
+      }
     } else {
       const exposedTerraces = subtractRects2D(
         { minX: room.minX, maxX: room.maxX, minZ: room.minZ, maxZ: room.maxZ },
@@ -7326,7 +7286,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
         const tw = x1 - x0;
         const td = z1 - z0;
         if (tw < 0.15 || td < 0.15) continue;
-        const terraceCap = new THREE.Mesh(new THREE.BoxGeometry(tw, terraceH, td), extStoneMat);
+        const terraceCap = new THREE.Mesh(new THREE.BoxGeometry(tw, terraceH, td), roofMat);
         terraceCap.position.set(
           (x0 + x1) * 0.5,
           baseY + storyExtH - terraceH * 0.5 - 0.005 - slabStagger,
@@ -7349,7 +7309,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
       : ceilMat;
     const ceil = new THREE.Mesh(new THREE.PlaneGeometry(rw, rd), finalCeilMat);
     ceil.rotation.x = Math.PI * 0.5;
-    ceil.position.set(cx, baseY + room.height, cz);
+    ceil.position.set(cx, baseY + room.height - 0.04, cz); // clear of the roof slab above, or the two flicker
     staticArch.add(ceil);
 
     // Architectural Ceiling Structure tailored per room style!
@@ -7410,7 +7370,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
       }
     } else if (room.ceilingStyle === 'neon-cove') {
       // Glowing perimeter neon ceiling cove strips
-      const coveMat = getBasicMat(room.crownColor ?? 0xff2e93);
+      const coveMat = getBasicMat(room.sconceColor ?? room.lightColor);
       const barN = new THREE.Mesh(new THREE.BoxGeometry(rw - 0.6, 0.07, 0.08), coveMat);
       barN.position.set(cx, baseY + room.height - 0.24, room.minZ + 0.18);
       const barS = new THREE.Mesh(new THREE.BoxGeometry(rw - 0.6, 0.07, 0.08), coveMat);
@@ -7466,8 +7426,9 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     frameColor: w.frameColor,
   }));
   const wallSegs = computeRoomWallSegments(def.rooms, [...def.doorways, exitDoorCut, ...windowCuts]);
-  const baseboardMat = getStdMat(0x221a16, 0.48, 0.15);
-  const sconceMetalMat = getStdMat(0xd4a44a, 0.22, 0.88);
+  const pictureSpots: PictureSpot[] = [];
+  const baseboardMat = getStdMat(0x3a2c24, 0.6);
+  const sconceMetalMat = getStdMat(0x8f7448, 0.4, 0.6);
 
   let extWallIdx = 0;
   for (const seg of wallSegs) {
@@ -7511,7 +7472,6 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
 
     // Exterior architectural building facade skin (at z = -0.26, facing local -Z outward to the street!)
     if (seg.isExterior) {
-      const extCfg = getRoomExteriorConfig(room);
       const hasRoomAt = (px: number, pz: number, fl: number): boolean =>
         def.rooms.some((o) => (o.floor ?? 0) === fl && px > o.minX && px < o.maxX && pz > o.minZ && pz < o.maxZ);
       // Extend BOTH Z-axis and X-axis exterior cladding by 0.26m ONLY at true convex outer corners
@@ -7564,26 +7524,22 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
             ? (extEnd - extStart) * 0.5
             : (extStart - extEnd) * 0.5;
       const extZ = EXT_Z + (seg.axis === 'x' ? -0.004 : 0);
-      const extMat = getPbrMat(extCfg.pbr, extCfg.tint, extCfg.tint, 0.72, 0);
       const extFace = new THREE.Mesh(
         scaleGeoUvs(new THREE.PlaneGeometry(extLen, storyExtH), Math.max(1, extLen / 2.8), Math.max(1, storyExtH / 2.8)),
-        extMat,
+        extWallMat,
       );
       extFace.rotation.y = Math.PI;
       extFace.position.set(extShiftX, storyExtH * 0.5, extZ);
       segGroup.add(extFace);
 
-      const trimMat = getStdMat(extCfg.trimHex, 0.45, 0.25);
-      const plinthMat = getStdMat(extCfg.plinthHex, 0.35, 0.45);
-
-      const topFrieze = new THREE.Mesh(new THREE.BoxGeometry(extLen, 0.22, 0.08), trimMat);
+      const topFrieze = new THREE.Mesh(new THREE.BoxGeometry(extLen, 0.22, 0.08), extTrimMat);
       topFrieze.position.set(extShiftX, storyExtH - 0.14 + axisYStagger, extZ - 0.04);
-      const botDado = new THREE.Mesh(new THREE.BoxGeometry(extLen, 0.32, 0.07), plinthMat);
+      const botDado = new THREE.Mesh(new THREE.BoxGeometry(extLen, 0.32, 0.07), extPlinthMat);
       botDado.position.set(extShiftX, 0.18 + axisYStagger, extZ - 0.035);
       segGroup.add(topFrieze, botDado);
 
       if (def.id === 'hotel-solaire' && len >= 2.8) {
-        const pilaster = new THREE.Mesh(new THREE.BoxGeometry(0.32, storyExtH, 0.12), trimMat);
+        const pilaster = new THREE.Mesh(new THREE.BoxGeometry(0.32, storyExtH, 0.12), extTrimMat);
         pilaster.position.set(0, storyExtH * 0.5, extZ - 0.06);
         segGroup.add(pilaster);
       } else if (def.id === 'club-neon' && len >= 3.2) {
@@ -7599,12 +7555,12 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
         const muralH = Math.min(3.4, storyExtH - 1.4);
         const muralFrame = new THREE.Mesh(
           new THREE.BoxGeometry(muralW + 0.24, muralH + 0.24, 0.06),
-          plinthMat,
+          extPlinthMat,
         );
         muralFrame.position.set(0, storyExtH * 0.52, extZ - 0.03);
         const muralArt = new THREE.Mesh(
-          new THREE.PlaneGeometry(muralW, muralH),
-          new THREE.MeshBasicMaterial({ map: createGalleryArtworkTexture(extWallIdx) }),
+          createPictureGeometry(muralW, muralH, extWallIdx),
+          pictureMat,
         );
         muralArt.rotation.y = Math.PI;
         muralArt.position.set(0, storyExtH * 0.52, extZ - 0.07);
@@ -7628,7 +7584,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
       wainPanel.position.set(0, 0.625 + axisYStagger, inZ + 0.032 + axisZStagger);
       const rail = new THREE.Mesh(
         new THREE.BoxGeometry(trimLen, 0.075, 0.066),
-        getStdMat(room.crownColor ?? room.wainscotColor, 0.32, 0.45),
+        getStdMat(room.crownColor ?? room.wainscotColor, 0.6),
       );
       rail.position.set(0, 1.11 + axisYStagger, inZ + 0.054 + axisZStagger);
       segGroup.add(wainPanel, rail);
@@ -7636,10 +7592,17 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
 
     // Crown Molding cleanly separated from ceiling & wall (zero Z-fighting!)
     if (room.crownColor !== undefined) {
-      const crownMat = getStdMat(room.crownColor, 0.35, 0.3);
+      const crownMat = getStdMat(room.crownColor, 0.6);
       const crown = new THREE.Mesh(new THREE.BoxGeometry(trimLen, 0.135, 0.095), crownMat);
       crown.position.set(0, seg.height - 0.105 - axisYStagger, inZ + 0.078 + axisZStagger);
       segGroup.add(crown);
+    }
+
+    if (def.id !== 'airport-terminal' && def.id !== 'club-neon' && PICTURE_WALLS.has(room.wallPbr) && len >= 5 && seg.height >= 3.4) {
+      const lamps = room.sconceColor !== undefined ? Math.min(3, Math.floor(len / 4.2)) : 0;
+      // Between the wall lamps, or centred on a wall that has none
+      const spots = lamps === 0 ? (len > 10 ? [-len / 5, len / 5] : [0]) : lamps === 1 ? [len / 4] : lamps === 2 ? [0] : [-len / 6, len / 6];
+      for (const x of spots) pictureSpots.push({ wall: segGroup, x, z: inZ });
     }
 
     // Architectural Wall Sconces spaced cleanly along longer walls!
@@ -7659,6 +7622,8 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     staticArch.add(segGroup);
   }
 
+  // (Pictures are hung further down, once signs, windows and built-ins have claimed their walls.)
+
   // 2a. Seal EVERY exterior step-up clerestory (where a taller room rises above an adjacent shorter wing)
   //     AND place solid 3D exterior architectural corner columns at every convex, concave, diagonal, and step vertex!
   const clerestorySpans = computeExteriorClerestorySpans(def.rooms, getStoryExtH);
@@ -7669,9 +7634,6 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     const mid = (cl.start + cl.end) * 0.5;
     const clH = cl.topY - cl.bottomY + 0.12;
     const clLocalY = cl.bottomY - 0.12 + clH * 0.5;
-    const extCfg = getRoomExteriorConfig(cl.room);
-    const extMat = getPbrMat(extCfg.pbr, extCfg.tint, extCfg.tint, 0.72, 0);
-    const trimMat = getStdMat(extCfg.trimHex, 0.45, 0.25);
 
     const hasUpperRoomAt = (px: number, pz: number): boolean =>
       def.rooms.some(
@@ -7737,10 +7699,10 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     // Solid 0.21m-thick exterior clerestory wall (outer face flush with extZ, inner face strictly behind interior walls & doorway headers)
     const clWall = new THREE.Mesh(
       scaleGeoUvs(new THREE.BoxGeometry(clLen, clH, 0.21), Math.max(1, clLen / 2.8), Math.max(0.5, clH / 2.8)),
-      extMat,
+      extWallMat,
     );
     clWall.position.set(clShiftX, clLocalY, extZ + 0.105);
-    const clFrieze = new THREE.Mesh(new THREE.BoxGeometry(clLen, 0.22, 0.08), trimMat);
+    const clFrieze = new THREE.Mesh(new THREE.BoxGeometry(clLen, 0.22, 0.08), extTrimMat);
     clFrieze.position.set(clShiftX, cl.topY - 0.14 + axisYStagger, extZ - 0.04);
     clGroup.add(clWall, clFrieze);
     staticArch.add(clGroup);
@@ -7754,29 +7716,25 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     const colH = Math.max(0.16, y1 - y0);
     const colW = 0.295;
     // Strictly inside the outside quadrant [0, +colW] -> ZERO intrusion into any interior room!
-    const cx = col.x + col.qx * (colW * 0.5);
-    const cz = col.z + col.qz * (colW * 0.5);
-    const extCfg = getRoomExteriorConfig(col.room);
-    const extMat = getPbrMat(extCfg.pbr, extCfg.tint, extCfg.tint, 0.72, 0);
-    const trimMat = getStdMat(extCfg.trimHex, 0.45, 0.25);
-    const plinthMat = getStdMat(extCfg.plinthHex, 0.35, 0.45);
+    const cx = col.x + col.qx * (colW * 0.5 + 0.012);
+    const cz = col.z + col.qz * (colW * 0.5 + 0.012);
 
     const post = new THREE.Mesh(
       scaleGeoUvs(new THREE.BoxGeometry(colW, colH, colW), 0.25, Math.max(0.5, colH / 2.8)),
-      extMat,
+      extWallMat,
     );
     post.position.set(cx, (y0 + y1) * 0.5, cz);
     staticArch.add(post);
 
     // Wrap top frieze & ground plinth shoe cleanly around every exterior corner column (strictly in outside quadrant [0, +0.35])
     const trimW = 0.35;
-    const tcx = col.x + col.qx * (trimW * 0.5);
-    const tcz = col.z + col.qz * (trimW * 0.5);
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(trimW, 0.23, trimW), trimMat);
+    const tcx = col.x + col.qx * (trimW * 0.5 + 0.012);
+    const tcz = col.z + col.qz * (trimW * 0.5 + 0.012);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(trimW, 0.23, trimW), extTrimMat);
     cap.position.set(tcx, baseY + col.topY - 0.14 + 0.004, tcz);
     staticArch.add(cap);
     if (col.bottomY < 0.05) {
-      const shoe = new THREE.Mesh(new THREE.BoxGeometry(trimW, 0.33, trimW), plinthMat);
+      const shoe = new THREE.Mesh(new THREE.BoxGeometry(trimW, 0.33, trimW), extPlinthMat);
       shoe.position.set(tcx, baseY + 0.18 + 0.004, tcz);
       staticArch.add(shoe);
     }
@@ -7804,9 +7762,6 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     if (!ownerRoom) continue;
 
     const storyExtH = getStoryExtH(ownerRoom);
-    const extCfg = getRoomExteriorConfig(ownerRoom);
-    const extTrimMat = getStdMat(extCfg.trimHex, 0.45, 0.25);
-    const extPlinthMat = getStdMat(extCfg.plinthHex, 0.35, 0.45);
 
     const outwardSign: 1 | -1 =
       win.axis === 'x'
@@ -7847,10 +7802,9 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
       const base = new THREE.Mesh(new THREE.BoxGeometry(winTrimLen, 0.175, 0.046), baseboardMat);
       base.position.set(0, 0.098 + winAxisY, 0.048 + winAxisZ);
 
-      const extLowMat = getPbrMat(extCfg.pbr, extCfg.tint, extCfg.tint, 0.72, 0);
       const extLowWall = new THREE.Mesh(
         scaleGeoUvs(new THREE.PlaneGeometry(span, win.sillY), Math.max(1, span / 2.8), Math.max(0.25, win.sillY / 2.8)),
-        extLowMat,
+        extWallMat,
       );
       extLowWall.rotation.y = Math.PI;
       extLowWall.position.set(0, win.sillY * 0.5, winExtZ);
@@ -7885,7 +7839,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
       winSlotGroup.add(topWall);
 
       if (ownerRoom.crownColor !== undefined) {
-        const crownMat = getStdMat(ownerRoom.crownColor, 0.35, 0.3);
+        const crownMat = getStdMat(ownerRoom.crownColor, 0.6);
         const crown = new THREE.Mesh(new THREE.BoxGeometry(winTrimLen, 0.135, 0.095), crownMat);
         crown.position.set(0, ownerRoom.height - 0.105 - winAxisY, 0.078 + winAxisZ);
         winSlotGroup.add(crown);
@@ -7894,10 +7848,9 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
 
     const extTopH = storyExtH - win.topY;
     if (extTopH > 0.05) {
-      const extTopMat = getPbrMat(extCfg.pbr, extCfg.tint, extCfg.tint, 0.72, 0);
       const extTopWall = new THREE.Mesh(
         scaleGeoUvs(new THREE.PlaneGeometry(span, extTopH), Math.max(1, span / 2.8), Math.max(0.25, extTopH / 2.8)),
-        extTopMat,
+        extWallMat,
       );
       extTopWall.rotation.y = Math.PI;
       extTopWall.position.set(0, win.topY + extTopH * 0.5, winExtZ);
@@ -7912,8 +7865,8 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     const isClubTint = def.id === 'club-neon' && win.exteriorOpacity !== undefined;
     const frameMat = getStdMat(
       isClubTint ? 0x11131c : win.frameColor,
-      isClubTint ? 0.22 : 0.32,
-      isClubTint ? 0.85 : 0.55,
+      isClubTint ? 0.22 : 0.55,
+      isClubTint ? 0.85 : 0,
     );
 
     if (win.exteriorOpacity !== undefined) {
@@ -8049,22 +8002,34 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     const baseY = getVisualFloorBaseY(dwFloor);
     const span = dw.max - dw.min;
     const mid = (dw.min + dw.max) * 0.5;
-    const frameMat = getStdMat(dw.frameColor, 0.3, 0.65);
+    const frameMat = getStdMat(dw.frameColor, 0.55);
 
     const adjacentRooms = def.rooms.filter(
       (r) =>
         (r.floor ?? 0) === dwFloor &&
         (dw.axis === 'x'
-          ? Math.abs(r.minX - dw.coord) < 0.1 || Math.abs(r.maxX - dw.coord) < 0.1
-          : Math.abs(r.minZ - dw.coord) < 0.1 || Math.abs(r.maxZ - dw.coord) < 0.1),
+          ? (Math.abs(r.minX - dw.coord) < 0.1 || Math.abs(r.maxX - dw.coord) < 0.1) && r.minZ < mid && r.maxZ > mid
+          : (Math.abs(r.minZ - dw.coord) < 0.1 || Math.abs(r.maxZ - dw.coord) < 0.1) && r.minX < mid && r.maxX > mid),
     );
-    const maxH = Math.max(...adjacentRooms.map((r) => r.height), dw.height + 0.4);
-    const headerH = Math.max(0.25, maxH - dw.height);
-
-    const header = new THREE.Mesh(
-      new THREE.BoxGeometry(dw.axis === 'z' ? span - 0.04 : 0.08, headerH - 0.04, dw.axis === 'x' ? span - 0.04 : 0.08),
-      getStdMat(adjacentRooms[0]?.wallColor ?? 0x222530, 0.78),
-    );
+    for (const r of adjacentRooms) {
+      const headerH = r.height - dw.height;
+      if (headerH < 0.05) continue;
+      const header = new THREE.Mesh(
+        new THREE.PlaneGeometry(span, headerH),
+        getPbrMat(r.wallPbr, r.wallColor, r.wallTint ?? r.wallColor, 0.82, 0),
+      );
+      const y = baseY + dw.height + headerH * 0.5;
+      if (dw.axis === 'x') {
+        const side = (r.minX + r.maxX) * 0.5 > dw.coord ? 1 : -1;
+        header.rotation.y = side * Math.PI * 0.5;
+        header.position.set(dw.coord + side * 0.015, y, mid);
+      } else {
+        const side = (r.minZ + r.maxZ) * 0.5 > dw.coord ? 1 : -1;
+        header.rotation.y = side > 0 ? 0 : Math.PI;
+        header.position.set(mid, y, dw.coord + side * 0.015);
+      }
+      staticArch.add(header);
+    }
     const lintel = new THREE.Mesh(
       new THREE.BoxGeometry(dw.axis === 'z' ? span + 0.32 : 0.44, 0.22, dw.axis === 'x' ? span + 0.32 : 0.44),
       frameMat,
@@ -8072,7 +8037,6 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
 
     const jambH = dw.height - 0.012;
     if (dw.axis === 'x') {
-      header.position.set(dw.coord, baseY + dw.height + headerH * 0.5, mid);
       lintel.position.set(dw.coord, baseY + dw.height, mid);
       for (const edgeZ of [dw.min, dw.max]) {
         const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.26, jambH, 0.18), frameMat);
@@ -8080,7 +8044,6 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
         staticArch.add(jamb);
       }
     } else {
-      header.position.set(mid, baseY + dw.height + headerH * 0.5, dw.coord);
       lintel.position.set(mid, baseY + dw.height, dw.coord);
       for (const edgeX of [dw.min, dw.max]) {
         const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.18, jambH, 0.26), frameMat);
@@ -8088,7 +8051,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
         staticArch.add(jamb);
       }
     }
-    staticArch.add(header, lintel);
+    staticArch.add(lintel);
 
     if (dw.accentNeon) {
       const neonMat = getBasicMat(dw.accentNeon);
@@ -8106,7 +8069,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
   const doorsRoot = new THREE.Group();
   group.add(doorsRoot);
   const doorWoodMat = new THREE.MeshStandardMaterial({ color: 0x452516, roughness: 0.4, metalness: 0.12 });
-  const doorBrassMat = new THREE.MeshStandardMaterial({ color: 0xe0b452, roughness: 0.2, metalness: 0.92 });
+  const doorBrassMat = new THREE.MeshStandardMaterial({ color: 0xa8874f, roughness: 0.35, metalness: 0.7 });
   const readerBodyMat = new THREE.MeshStandardMaterial({ color: 0x161922, roughness: 0.3, metalness: 0.7 });
 
   const createDoorLeaf = (
@@ -8330,11 +8293,9 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
   const exitStoryExtH = getStoryExtH(exitRoom);
   const exitExtTopH = exitStoryExtH - 2.8;
   if (exitExtTopH > 0.05) {
-    const exitExtCfg = getRoomExteriorConfig(exitRoom);
-    const exitExtTopMat = getPbrMat(exitExtCfg.pbr, exitExtCfg.tint, exitExtCfg.tint, 0.72, 0);
     const exitExtTopWall = new THREE.Mesh(
       scaleGeoUvs(new THREE.PlaneGeometry(3.2, exitExtTopH), 3.2 / 2.8, Math.max(0.3, exitExtTopH / 2.8)),
-      exitExtTopMat,
+      extWallMat,
     );
     exitExtTopWall.position.set(def.exitX, 2.8 + exitExtTopH * 0.5, exitWallZ - EXT_Z);
     staticArch.add(exitExtTopWall);
@@ -8392,7 +8353,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
   let airportLive: AirportTerminalLiveSystem | undefined;
   let airportSecurity: AirportSecuritySystem | undefined;
 
-  const goldMat = getStdMat(0xe6b958, 0.22, 0.85);
+  const goldMat = getStdMat(0xa8874f, 0.35, 0.7);
   const darkWoodMat = getStdMat(0x422619, 0.42, 0.12);
   const marbleMat = getStdMat(0xf4eee6, 0.22, 0.08);
 
@@ -8408,15 +8369,15 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
       h: number,
       title: string,
       sub: string,
-      bg = '#0d2038',
+      bg = '#2b2b2a',
       fg = '#ffffff',
       accent = '#f2c138',
       rotY = 0,
     ) => {
       const signY = floorY + ceilH - 1.15;
       const rodH = ceilH - (signY - floorY) - h * 0.5;
-      const tex = createSignTexture(title, sub, bg, fg, accent);
-      const boxMat = getStdMat(0x16202c, 0.4, 0.65);
+      const tex = createSignTexture(title, sub, bg, fg, accent, w / h);
+      const boxMat = getStdMat(0x2a2826, 0.5, 0.4);
       const grp = new THREE.Group();
       grp.position.set(x, signY, z);
       grp.rotation.y = rotY;
@@ -8438,30 +8399,30 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     };
 
     // Floor 0 — Overhead International Terminal Wayfinding Signage (Ticketing, Newsstand, Café Sol, Elevators, Baggage & Customs)
-    addHangingAirportSign(0, 4.55, 0, 9.5, 6.2, 1.05, 'SOL COAST INTERNATIONAL', 'TICKETING · CHECK-IN · ELEVATORS TO 2F GATES ↑', '#0c1f36', '#ffffff', '#f2c138');
-    addHangingAirportSign(0, 4.55, 0, -3.5, 4.8, 0.9, 'ELEVATORS TO LEVEL 2', 'TSA SECURITY · FOOD COURT · GATES A1–B1', '#0c2638', '#ffffff', '#2cf3ff');
-    addHangingAirportSign(0, 4.55, 19.0, -5.0, 5.2, 0.9, 'BAGGAGE CLAIM →', 'CAROUSELS 1 & 2 · INTERNATIONAL ARRIVALS', '#0d2038', '#ffffff', '#2cf3ff');
-    addHangingAirportSign(0, 4.55, -19.0, -5.0, 5.4, 0.9, '← CUSTOMS & IMMIGRATION', 'PASSPORT CONTROL · BORDER CLEARANCE', '#0d2038', '#ffffff', '#f2c138');
-    addHangingAirportSign(0, 4.55, 48.0, 4.0, 5.6, 0.95, 'SOL COAST NEWS & TRAVEL', 'MAGAZINES · BOOKS · SNACKS · TRAVEL GEAR', '#10223a', '#ffffff', '#f2c138');
+    addHangingAirportSign(0, 4.55, 0, 9.5, 6.2, 1.05, 'SOL COAST INTERNATIONAL', 'TICKETING · CHECK-IN · ELEVATORS TO 2F GATES ↑', '#2b2b2a', '#ffffff', '#f2c138');
+    addHangingAirportSign(0, 4.55, 0, -3.5, 4.8, 0.9, 'ELEVATORS TO LEVEL 2', 'TSA SECURITY · FOOD COURT · GATES A1–B1', '#2b2b2a', '#ffffff', '#f2c138');
+    addHangingAirportSign(0, 4.55, 19.0, -5.0, 5.2, 0.9, 'BAGGAGE CLAIM →', 'CAROUSELS 1 & 2 · INTERNATIONAL ARRIVALS', '#2b2b2a', '#ffffff', '#f2c138');
+    addHangingAirportSign(0, 4.55, -19.0, -5.0, 5.4, 0.9, '← CUSTOMS & IMMIGRATION', 'PASSPORT CONTROL · BORDER CLEARANCE', '#2b2b2a', '#ffffff', '#f2c138');
+    addHangingAirportSign(0, 4.55, 48.0, 4.0, 5.6, 0.95, 'SOL COAST NEWS & TRAVEL', 'MAGAZINES · BOOKS · SNACKS · TRAVEL GEAR', '#2b2b2a', '#ffffff', '#f2c138');
     addHangingAirportSign(0, 4.55, -49.0, 4.0, 5.6, 0.95, 'CAFÉ SOL ROASTERS', 'ESPRESSO · ARTISAN PASTRIES · COLD BREW', '#261812', '#ffe9c6', '#f2c138');
-    addHangingAirportSign(0, 4.55, 34.0, -17.0, 5.4, 0.95, 'BAGGAGE CLAIM 1–2', 'LONDON · MADRID · NEW YORK · TOKYO', '#0c1f36', '#ffffff', '#f2c138');
-    addHangingAirportSign(0, 4.55, -26.0, -17.0, 5.8, 0.95, 'PASSPORT CONTROL', 'ALL PASSPORTS · SOL COAST CITIZENS · VISITORS', '#12243b', '#ffffff', '#f2c138');
+    addHangingAirportSign(0, 4.55, 34.0, -17.0, 5.4, 0.95, 'BAGGAGE CLAIM 1–2', 'LONDON · MADRID · NEW YORK · TOKYO', '#2b2b2a', '#ffffff', '#f2c138');
+    addHangingAirportSign(0, 4.55, -26.0, -17.0, 5.8, 0.95, 'PASSPORT CONTROL', 'ALL PASSPORTS · SOL COAST CITIZENS · VISITORS', '#2b2b2a', '#ffffff', '#f2c138');
 
     // Floor 1 — Overhead Departures Concourse, TSA, Grand Food Court, Restaurants, Coffee Shops, Newsstand, Gates & Sky Club!
     // (Live TSA Security Checkpoint Wait-Time overhead sign is mounted directly by `airportSecuritySystem.ts`!)
-    addHangingAirportSign(f1Y, 6.2, 0, -12.0, 7.6, 1.2, 'INTERNATIONAL FOOD COURT & DINING', '← GATE B1 · SKY CLUB  |  GATES A1–A2 →', '#0c1f36', '#ffffff', '#f2c138');
+    addHangingAirportSign(f1Y, 6.2, 0, -12.0, 7.6, 1.2, 'INTERNATIONAL FOOD COURT & DINING', '← GATE B1 · SKY CLUB  |  GATES A1–A2 →', '#2b2b2a', '#ffffff', '#f2c138');
     addHangingAirportSign(f1Y, 6.2, 42.0, -11.5, 5.4, 1.0, 'BISCAYNE BURGER & GRILL', 'SMASH BURGERS · FRIES · MILKSHAKES', '#381312', '#ffffff', '#ff8a3d');
     addHangingAirportSign(f1Y, 6.2, 24.0, -11.5, 5.4, 1.0, 'SOL ROAST COFFEE CO.', 'ESPRESSO · LATTE · FRESH CROISSANTS', '#241811', '#ffe8c2', '#f2c138');
     addHangingAirportSign(f1Y, 6.2, 0.0, -25.2, 5.4, 1.0, 'SOL COAST WOOD-FIRED PIZZA', 'ARTISAN SLICES · PASTA · ESPRESSO', '#2c1412', '#ffffff', '#ff8a3d');
     addHangingAirportSign(f1Y, 6.2, -24.0, -11.5, 5.4, 1.0, 'HAVANA EXPRESS KITCHEN', 'CUBAN BOWLS · EMPANADAS · CAFECITO', '#16281c', '#ffffff', '#46f7b4');
-    addHangingAirportSign(f1Y, 6.2, -42.0, -11.5, 5.4, 1.0, 'PACIFIC SUSHI & NOODLE', 'RAMEN · POKE BOWLS · FRESH SUSHI', '#18182e', '#ffffff', '#2cf3ff');
-    addHangingAirportSign(f1Y, 6.2, 52.0, -23.0, 5.4, 1.0, 'COASTLINE NEWS & BOOKS', 'NEWSPAPERS · BESTSELLERS · SNACKS', '#0e223b', '#ffffff', '#f2c138');
+    addHangingAirportSign(f1Y, 6.2, -42.0, -11.5, 5.4, 1.0, 'PACIFIC SUSHI & NOODLE', 'RAMEN · POKE BOWLS · FRESH SUSHI', '#18182e', '#ffffff', '#f2c138');
+    addHangingAirportSign(f1Y, 6.2, 52.0, -23.0, 5.4, 1.0, 'COASTLINE NEWS & BOOKS', 'NEWSPAPERS · BESTSELLERS · SNACKS', '#2b2b2a', '#ffffff', '#f2c138');
     addHangingAirportSign(f1Y, 6.2, 26.0, -25.0, 5.2, 1.0, 'SOL COAST DUTY-FREE', 'LUXURY WATCHES · FRAGRANCE · TAX-FREE', '#1a1526', '#ffe8b8', '#f2c138');
     addHangingAirportSign(f1Y, 6.2, -46.0, -25.0, 5.2, 1.0, 'TARMAC SUNSET BAR', 'CRAFT COCKTAILS · ESPRESSO · RUNWAY VIEWS', '#1d1824', '#ffffff', '#ff8a3d');
-    addHangingAirportSign(f1Y, 6.2, 48.0, -40.0, 5.6, 1.1, 'GATE A1 · NORTH PIER', 'INTERNATIONAL ARRIVALS & DEPARTURES · SEE MONITOR', '#0b223a', '#ffffff', '#2cf3ff');
+    addHangingAirportSign(f1Y, 6.2, 48.0, -40.0, 5.6, 1.1, 'GATE A1 · NORTH PIER', 'INTERNATIONAL ARRIVALS & DEPARTURES · SEE MONITOR', '#2b2b2a', '#ffffff', '#f2c138');
     addHangingAirportSign(f1Y, 6.2, 26.0, -34.5, 4.6, 0.95, 'GATE A COFFEE BAR', 'GRAB & GO ESPRESSO · PASTRIES', '#261812', '#ffe8c2', '#f2c138');
-    addHangingAirportSign(f1Y, 6.2, 6.0, -40.0, 5.4, 1.1, 'GATE A2 · NORTH PIER', 'INTERNATIONAL ARRIVALS & DEPARTURES · SEE MONITOR', '#0b223a', '#ffffff', '#2cf3ff');
-    addHangingAirportSign(f1Y, 6.2, -44.0, -40.0, 5.6, 1.1, 'GATE B1 · SOUTH PIER', 'INTERNATIONAL ARRIVALS & DEPARTURES · SEE MONITOR', '#0b223a', '#ffffff', '#f2c138');
+    addHangingAirportSign(f1Y, 6.2, 6.0, -40.0, 5.4, 1.1, 'GATE A2 · NORTH PIER', 'INTERNATIONAL ARRIVALS & DEPARTURES · SEE MONITOR', '#2b2b2a', '#ffffff', '#f2c138');
+    addHangingAirportSign(f1Y, 6.2, -44.0, -40.0, 5.6, 1.1, 'GATE B1 · SOUTH PIER', 'INTERNATIONAL ARRIVALS & DEPARTURES · SEE MONITOR', '#2b2b2a', '#ffffff', '#f2c138');
     addHangingAirportSign(f1Y, 6.2, -16.0, -36.0, 5.8, 1.1, 'SOL COAST SKY CLUB', 'FIRST CLASS & VIP EXECUTIVE LOUNGE', '#161b2a', '#ffe6a8', '#f2c138');
 
     // Illuminated Jetbridge Boarding Portal Frames along Floor 1 West Airside Wall (z = -47.92) at Gates A1, A2 & B1!
@@ -8490,7 +8451,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
       const pSign = new THREE.Mesh(
         new THREE.PlaneGeometry(3.2, 0.56),
         new THREE.MeshBasicMaterial({
-          map: createSignTexture(label, 'PLEASE HAVE BOARDING PASS READY', '#0a1f36', '#ffffff', '#2cf3ff'),
+          map: createSignTexture(label, 'PLEASE HAVE BOARDING PASS READY', '#2b2b2a', '#ffffff', '#f2c138'),
         }),
       );
       pSign.position.set(gx, f1Y + 3.26, -47.72);
@@ -8560,16 +8521,15 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     const f2Y = getVisualFloorBaseY(2);
 
     // ── EXTERIOR ART DECO GROUNDING PODIUMS, COLONNADE PILLARS & WEDDING-CAKE PENTHOUSE CROWN ──
-    const extDecoStucco = getStdMat(0xfbf0e4, 0.7);
-    const extCoralTrim = getStdMat(0xf59eb2, 0.5);
+    const extCoralTrim = getStdMat(0xe59a8c, 0.7);
     // Ground-floor podiums under Suite 201 wing & Bath 201/202 wings — inset cleanly below Floor 2 (4.80m)
     // and pulled back 0.30m from 1F Lobby/Lounge interior walls so ZERO faces are coplanar with any room wall or floor!
     const podH = REAL_STORY_HEIGHT - 0.26;
-    const podSouth = new THREE.Mesh(new THREE.BoxGeometry(11.94, podH, 8.72), extDecoStucco);
+    const podSouth = new THREE.Mesh(new THREE.BoxGeometry(11.94, podH, 8.72), extWallMat);
     podSouth.position.set(-16.27, podH * 0.5, 0.4);
-    const podBathS = new THREE.Mesh(new THREE.BoxGeometry(7.2, podH, 5.9), extDecoStucco);
+    const podBathS = new THREE.Mesh(new THREE.BoxGeometry(7.2, podH, 5.9), extWallMat);
     podBathS.position.set(-18.64, podH * 0.5, -7.29);
-    const podBathN = new THREE.Mesh(new THREE.BoxGeometry(7.2, podH, 5.9), extDecoStucco);
+    const podBathN = new THREE.Mesh(new THREE.BoxGeometry(7.2, podH, 5.9), extWallMat);
     podBathN.position.set(18.64, podH * 0.5, -7.29);
     staticArch.add(podSouth, podBathS, podBathN);
 
@@ -8584,14 +8544,14 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
       [11.6, -7.75, 0, f2Y],
     ] as const) {
       const colH = y1 - y0;
-      const pil = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, colH, 12), extDecoStucco);
+      const pil = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, colH, 12), extTrimMat);
       pil.position.set(px, y0 + colH * 0.5, pz);
       staticArch.add(pil);
     }
 
     // Art Deco Stepped Rooftop Crown & Glowing Neon Spire atop the 3F Penthouse roof (y = f2Y + 4.8 = 14.4m)
     const roofY = f2Y + REAL_STORY_HEIGHT + 0.22;
-    const crownTier1 = new THREE.Mesh(new THREE.BoxGeometry(10.4, 1.5, 8.4), extDecoStucco);
+    const crownTier1 = new THREE.Mesh(new THREE.BoxGeometry(10.4, 1.5, 8.4), extWallMat);
     crownTier1.position.set(0, roofY + 0.75, -1.0);
     const crownTier2 = new THREE.Mesh(new THREE.BoxGeometry(6.2, 1.3, 5.2), extCoralTrim);
     crownTier2.position.set(0, roofY + 2.15, -1.0);
@@ -8605,9 +8565,9 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     staticArch.add(crownTier1, crownTier2, spire, spireBeacon);
 
     // ── FLOOR 0 (1F GRAND LOBBY & OCEAN LOUNGE) ──
-    addAreaRug(staticArch, -5.8, 7.5, 5.2, 3.8, 0x7b2839, 0xd9a84e, 0);
-    addAreaRug(staticArch, 5.8, 7.5, 5.2, 3.8, 0x7b2839, 0xd9a84e, 0);
-    addAreaRug(staticArch, 6.4, -0.4, 3.8, 3.8, 0x274c52, 0xd9a84e, 0);
+    addAreaRug(staticArch, -5.8, 7.5, 5.2, 3.8, 0x8c3f3a, 0xe0c9a0, 0);
+    addAreaRug(staticArch, 5.8, 7.5, 5.2, 3.8, 0x8c3f3a, 0xe0c9a0, 0);
+    addAreaRug(staticArch, 6.4, -0.4, 3.8, 3.8, 0x3a6a66, 0xe0c9a0, 0);
 
     // Check-In Feature Wall directly behind Concierge Elena with Wood Slats & Brass "HOTEL SOLAIRE" Crest
     const featureWall = new THREE.Mesh(new THREE.BoxGeometry(5.6, 4.2, 0.16), darkWoodMat);
@@ -8672,9 +8632,9 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     }
 
     // ── FLOOR 1 (2F GUEST CORRIDOR + SUITES 201 & 202 + EN-SUITE MARBLE BATHS) ──
-    addAreaRug(staticArch, 0, 1.5, 22.4, 3.2, 0x732031, 0xd9a84e, f1Y); // Full-length hallway carpet runner
-    addAreaRug(staticArch, -18.5, 0.8, 4.8, 4.4, 0xdccbb4, 0x9e7d4b, f1Y); // Suite 201 bedroom rug
-    addAreaRug(staticArch, 18.5, 0.8, 4.8, 4.4, 0x2a5458, 0xd9a84e, f1Y); // Suite 202 bedroom rug
+    addAreaRug(staticArch, 0, 1.5, 22.4, 3.2, 0x8c3f3a, 0xe0c9a0, f1Y); // Full-length hallway carpet runner
+    addAreaRug(staticArch, -18.5, 0.8, 4.8, 4.4, 0xcdb79a, 0x8a6a4c, f1Y); // Suite 201 bedroom rug
+    addAreaRug(staticArch, 18.5, 0.8, 4.8, 4.4, 0x3a6a66, 0xe0c9a0, f1Y); // Suite 202 bedroom rug
 
     // Elevator Floor 2 Directory Plaque + Numbered Suite Plaques (201–206) + Ice Machine Alcove!
     const dir2 = new THREE.Mesh(
@@ -8711,8 +8671,8 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
       const f = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.3, 0.07), darkWoodMat);
       f.position.set(ax, f1Y + 2.0, -1.93);
       const a = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.82, 1.12),
-        new THREE.MeshBasicMaterial({ map: createGalleryArtworkTexture(seed) }),
+        createPictureGeometry(1.82, 1.12, seed),
+        pictureMat,
       );
       a.position.set(ax, f1Y + 2.0, -1.86);
       staticArch.add(f, a);
@@ -8723,8 +8683,8 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     addGlassShower(staticArch, 16.1, f1Y, -9.1, 2.0, 1.6, 'east');
 
     // ── FLOOR 2 (3F THE OCEAN PENTHOUSE: FOYER, SALON, WET BAR, MASTER & SPA) ──
-    addAreaRug(staticArch, 0, -2.0, 8.2, 6.2, 0x7b2839, 0xe6bd68, f2Y); // Penthouse Grand Salon rug
-    addAreaRug(staticArch, -18.2, -1.8, 5.4, 5.2, 0xe2d2be, 0xb08a4e, f2Y); // Master Bedroom rug
+    addAreaRug(staticArch, 0, -2.0, 8.2, 6.2, 0x3a6a66, 0xe5cfa8, f2Y); // Penthouse Grand Salon rug
+    addAreaRug(staticArch, -18.2, -1.8, 5.4, 5.2, 0xd2bea2, 0x8a6a4c, f2Y); // Master Bedroom rug
 
     // Penthouse Elevator Plaque
     const dir3 = new THREE.Mesh(
@@ -8766,10 +8726,10 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     }
 
     // Velvet Entry Tunnel Carpet Runner + VIP Lounge & After-Hours Rugs + Glowing Neon Ribs!
-    addAreaRug(staticArch, 0, 14.4, 2.8, 7.8, 0x5c1138, 0xff2e93);
-    addAreaRug(staticArch, -15.8, -6.2, 4.4, 3.6, 0x26113b, 0x2cf3ff);
-    addAreaRug(staticArch, -15.8, 4.6, 4.4, 3.4, 0x26113b, 0xff2e93);
-    addAreaRug(staticArch, -18.5, -15.8, 8.8, 7.4, 0x1c1238, 0x2cf3ff);
+    addAreaRug(staticArch, 0, 14.4, 2.8, 7.8, 0x6a2f4c, 0xc98aa4);
+    addAreaRug(staticArch, -15.8, -6.2, 4.4, 3.6, 0x3d3350, 0x8f86a8);
+    addAreaRug(staticArch, -15.8, 4.6, 4.4, 3.4, 0x4f2f45, 0xb98aa0);
+    addAreaRug(staticArch, -18.5, -15.8, 8.8, 7.4, 0x34384f, 0x8a97ad);
 
     for (let z = 11.5; z <= 17.5; z += 2.0) {
       const ribMat = z % 4 === 1.5 ? pinkHaloMat : cyanHaloMat;
@@ -8799,11 +8759,11 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
 
     // Pulsing Color-Cycling LED Dance Floor (animated — kept outside staticArch)
     danceFloorMat = new THREE.MeshStandardMaterial({
-      color: 0x18102c,
-      emissive: 0xff2e93,
-      emissiveIntensity: 1.2,
-      roughness: 0.12,
-      metalness: 0.35,
+      color: 0x141218,
+      emissive: 0xffffff,
+      emissiveMap: createDanceFloorTexture(),
+      emissiveIntensity: 0.8,
+      roughness: 0.18,
     });
     const danceFloor = new THREE.Mesh(new THREE.BoxGeometry(11.0, 0.05, 11.0), danceFloorMat);
     danceFloor.position.set(0, 0.025, 0.4);
@@ -8896,8 +8856,8 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
       const frame = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.6, 0.08), darkWoodMat);
       frame.position.set(10.8 + i * 4.0, 2.4, -1.92);
       const art = new THREE.Mesh(
-        new THREE.PlaneGeometry(2.0, 1.4),
-        new THREE.MeshBasicMaterial({ map: createGalleryArtworkTexture(i + 1) }),
+        createPictureGeometry(2.0, 1.4, i + 4),
+        pictureMat,
       );
       art.position.set(10.8 + i * 4.0, 2.4, -1.84);
       staticArch.add(frame, art);
@@ -8928,8 +8888,8 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
       const frame = new THREE.Mesh(new THREE.BoxGeometry(3.64, 2.64, 0.08), doorFrameMat);
       frame.position.z = -0.04;
       const art = new THREE.Mesh(
-        new THREE.PlaneGeometry(3.4, 2.4),
-        new THREE.MeshBasicMaterial({ map: createGalleryArtworkTexture(idx) }),
+        createPictureGeometry(3.4, 2.4, idx * 3 + 2),
+        pictureMat,
       );
       art.position.z = 0.035;
       const placard = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.22, 0.03), placardMat);
@@ -8939,7 +8899,7 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
     });
 
     // Artist Studio Loft area rug
-    addAreaRug(staticArch, 6.2, -14.2, 4.8, 4.6, 0x3b2f45, 0xffcf5c);
+    addAreaRug(staticArch, 6.2, -14.2, 4.8, 4.6, 0xb5533f, 0xe8cfa2);
 
     // Darkroom Wing: 4 Flanking Animated Neon Light Monoliths around the custom Blender kinetic sculpture!
     monolithMats = [];
@@ -8972,18 +8932,21 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
 
     // Artist Studio Loft: Oversized Works-In-Progress Canvases Leaning on Brick Wall!
     for (let i = 0; i < 3; i++) {
-      const wip = new THREE.Mesh(
-        new THREE.BoxGeometry(2.8, 2.2, 0.08),
-        new THREE.MeshBasicMaterial({ map: createGalleryArtworkTexture(i + 2) }),
-      );
+      const wip = new THREE.Group();
       wip.position.set(-5.8 + i * 4.2, 1.15, -17.6);
       wip.rotation.x = -0.14;
+      const canvas = new THREE.Mesh(new THREE.BoxGeometry(2.8, 2.1, 0.08), getStdMat(0xe8dfce, 0.9));
+      const painting = new THREE.Mesh(createPictureGeometry(2.76, 2.06, i * 2 + 3), pictureMat);
+      painting.position.z = 0.045;
+      wip.add(canvas, painting);
       staticArch.add(wip);
     }
   }
 
+  hangPictures(staticArch, pictureSpots, pictureMat, getStdMat(0x3a2a20, 0.6), def.id.length);
+
   // Merge all opaque static architecture meshes by material (~1200 meshes/venue -> ~30 merged meshes/venue!)
-  mergeStaticArchitectureGroup(staticArch, group, new Set(pbrBindings.map((b) => b.mat)));
+  mergeStaticArchitectureGroup(staticArch, group, new Set([...pbrBindings.map((b) => b.mat), extWallMat, roofMat, pictureMat]));
 
   // Container for real 3D GLB furniture & prop models (grouped by floor for interior floor culling!)
   const propsRoot = new THREE.Group();
@@ -9064,6 +9027,9 @@ function buildVenueGeometry(def: InteriorDef): BuiltVenue {
 }
 
 export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles {
+  const exteriorWalls = new WallMaterialLibrary();
+  /** Every picture in every venue; painted once the shared art sheet has loaded. */
+  const pictureMat = new THREE.MeshStandardMaterial({ color: 0x8a8378, roughness: 0.85 });
   const venues = new Map<InteriorId, BuiltVenue>();
   const outdoorMarkersRoot = new THREE.Group();
   const storefronts: OutdoorStorefrontHandle[] = [];
@@ -9091,7 +9057,7 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
 
   for (let i = 0; i < INTERIORS.length; i++) {
     const def = INTERIORS[i];
-    const built = buildVenueGeometry(def);
+    const built = buildVenueGeometry(def, exteriorWalls, pictureMat);
     scene.add(built.group);
     venues.set(def.id, built);
 
@@ -9157,7 +9123,7 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
           cloned.scene.traverse((obj) => {
             if (obj instanceof THREE.Mesh) {
               obj.castShadow = false;
-              obj.receiveShadow = false;
+              obj.receiveShadow = true;
             }
           });
           const shadow = new THREE.Mesh(shadowGeo, shadowMat);
@@ -9192,6 +9158,9 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
             venue.propsRoot.add(floorGroup);
           }
           const instance = src.clone(true);
+          instance.traverse((obj) => {
+            obj.receiveShadow = true;
+          });
           instance.position.set(p.x, getVisualFloorBaseY(f) + (p.y ?? 0), p.z);
           instance.rotation.y = p.rotY ?? 0;
           const sc = p.scale ?? 1.0;
@@ -9231,6 +9200,14 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
           sf.group.add(instance);
         }
       }
+    },
+
+    applyWallTextures: (textures) => exteriorWalls.setTextures(textures),
+
+    applyWallArt(sheet) {
+      pictureMat.map = sheet;
+      pictureMat.color.set(0xffffff);
+      pictureMat.needsUpdate = true;
     },
 
     applyPbrTextures(texMap) {
@@ -9425,9 +9402,10 @@ export function createInteriorSystem(scene: THREE.Scene): InteriorSystemHandles 
 
         // Animate Club Neon pulsing LED floor & sweeping lasers
         if (venue.danceFloorMat) {
-          const hue = (elapsed * 0.14) % 1;
-          venue.danceFloorMat.emissive.setHSL(hue, 0.95, 0.55);
-          venue.danceFloorMat.emissiveIntensity = 1.1 + Math.sin(elapsed * 6.4) * 0.45;
+          // The tiles swap colours on every beat
+          const beat = Math.floor(elapsed * 2);
+          venue.danceFloorMat.emissiveMap?.offset.set((beat % 7) / DANCE_FLOOR_TILES, ((beat * 3) % 10) / DANCE_FLOOR_TILES);
+          venue.danceFloorMat.emissiveIntensity = 0.65 + (1 - ((elapsed * 2) % 1)) * 0.45;
         }
         if (venue.lasers) {
           for (let idx = 0; idx < venue.lasers.length; idx++) {

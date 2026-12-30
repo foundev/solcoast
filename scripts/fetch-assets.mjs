@@ -218,23 +218,9 @@ async function main() {
     await downloadInnersceneGlb(boat.slug, path.join(assetsDir, 'models', boat.out));
   }
 
-  // 4. Pure Sky CC0 HDRIs from Poly Haven
-  const hdris = [
-    { id: 'qwantani_sunset_puresky', out: 'sunset.hdr' },
-    { id: 'kloofendal_48d_partly_cloudy_puresky', out: 'midday.hdr' },
-    { id: 'qwantani_night_puresky', out: 'night.hdr' },
-  ];
-  for (const h of hdris) {
-    const info = await fetchPolyHavenFiles(h.id);
-    const url = info.hdri?.['1k']?.hdr?.url;
-    if (!url) throw new Error(`No 1k hdr URL for ${h.id}`);
-    await downloadFile(url, path.join(assetsDir, 'hdri', h.out));
-  }
-
-  // 5. Real photographic CC0 PBR texture sets from Poly Haven
+  // 4. Real photographic CC0 PBR texture sets from Poly Haven
   const textures = [
     { id: 'asphalt_02', outPrefix: 'asphalt' },
-    { id: 'sand_01', outPrefix: 'sand' },
     { id: 'wood_planks', outPrefix: 'wood' },
     { id: 'concrete_floor_02', outPrefix: 'concrete' },
   ];
@@ -252,7 +238,7 @@ async function main() {
     }
   }
 
-  console.log('\nAll Sol Coast avatars, studio mocap clips, Pure-Sky HDRIs & PBR textures ready!');
+  console.log('\nAll Sol Coast avatars, studio mocap clips, skies & PBR textures ready!');
 }
 
 main().catch((err) => {

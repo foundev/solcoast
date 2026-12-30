@@ -62,4 +62,4 @@ npm run build  # Type-check and build production bundle
 
 ## License & Assets
 
-Code is MIT-licensed — see [LICENSE](LICENSE). Bundled 3D models (`ferrari.glb`, rigged mocap `character.glb`), Poly Haven CC0 HDRIs, and photographic CC0 PBR textures are documented with attributions in [ASSETS.md](ASSETS.md). Run `node scripts/fetch-assets.mjs` to re-fetch assets if needed.
+Code is MIT-licensed — see [LICENSE](LICENSE). Bundled 3D models (`ferrari.glb`, rigged mocap `character.glb`), CC0 sky photographs, and photographic CC0 PBR textures are documented with attributions in [ASSETS.md](ASSETS.md). Run `node scripts/fetch-assets.mjs` to re-fetch assets if needed.

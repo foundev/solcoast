@@ -36,15 +36,15 @@ let sharedRippleGeo: THREE.RingGeometry | null = null;
 
 function getSharedWaterResources() {
   if (!sharedDropGeo) {
-    sharedDropGeo = new THREE.SphereGeometry(0.055, 7, 5);
+    sharedDropGeo = new THREE.SphereGeometry(0.02, 6, 4);
     sharedDropMat = new THREE.MeshStandardMaterial({
       color: 0xe8fbff,
       emissive: 0x5be3ff,
-      emissiveIntensity: 0.45,
+      emissiveIntensity: 0.2,
       roughness: 0.08,
-      metalness: 0.1,
+      metalness: 0,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.7,
     });
     sharedRippleGeo = new THREE.RingGeometry(0.85, 1.0, 28);
     sharedRippleGeo.rotateX(-Math.PI * 0.5);
@@ -90,7 +90,7 @@ export function createFountainWaterEffect(style: FountainStyle, scale = 1.0): An
         endZ: ez,
         arcPeak,
         sx: dropScale,
-        sy: dropScale * 1.45,
+        sy: dropScale * 3.2, // falling water reads as short streaks
         sz: dropScale,
       });
     }

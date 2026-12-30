@@ -1,4 +1,5 @@
 import { clamp, createRng, type AABB, type OBB2D } from '../core/math';
+import { planLandscape, type GroveSpec, type LawnRect } from './landscaping';
 import type {
   BeachPropSpec,
   BikeLaneSegmentSpec,
@@ -177,7 +178,7 @@ export const ESTATE_VARIANT_BLOCKS: EstateBlock[][] = [
   ],
 ];
 
-const ESTATE_WALLS = [0xf2e8d5, 0xe8dcc8, 0xf6efe2, 0xe3d5bd, 0xdcc7a8, 0xefe3d0];
+const ESTATE_WALLS = [0xf0e4cb, 0xe2c79c, 0xf3ede0, 0xd9b48a, 0xcfa77c, 0xe8d6b6];
 const ESTATE_ROOFS = [0x8a4b38, 0x6e5a50, 0x9c5a44, 0x7a6a5c, 0xa35f45];
 
 export const ESTATE_LOTS: EstateLot[] = (() => {
@@ -218,7 +219,7 @@ export interface TrailerLot {
   seed: number;
 }
 
-const TRAILER_COLORS = [0xe8e2d2, 0xcfd8c8, 0xdcc7a0, 0xb9cdd6, 0xe3d5c2, 0xc4d2bb];
+const TRAILER_COLORS = [0xe9e1cc, 0x9fc3b2, 0xe0b878, 0x8fb5c9, 0xd99a80, 0xb7c79a];
 
 export const TRAILER_LOTS: TrailerLot[] = (() => {
   const lots: TrailerLot[] = [];
@@ -1261,6 +1262,49 @@ export const PRECINCT_YARD = {
     { x: -246, z: -171 },
   ],
 };
+
+/** Blocks and lots with their own ground (parks, plazas, car parks), left alone by the street planting. */
+const UNPLANTED_GROUND: readonly LawnRect[] = [
+  { minX: -20, maxX: 70, minZ: -20, maxZ: 70 }, // Palm Plaza
+  { minX: -380, maxX: -290, minZ: -20, maxZ: 70 }, // Coral Park
+  { minX: -560, maxX: -470, minZ: -110, maxZ: -20 }, // Banyan Grove
+  { minX: -380, maxX: -290, minZ: -290, maxZ: -200 }, // Arena
+  { minX: -200, maxX: -110, minZ: -110, maxZ: -20 }, // Biscayne Reserve Plaza
+  { minX: -200, maxX: -110, minZ: -290, maxZ: -200 }, // Wynwood Courtyard
+  { minX: -740, maxX: -650, minZ: -290, maxZ: -200 }, // Stunt plaza
+  { minX: 1, maxX: 64, minZ: -103, maxZ: -31 }, // Club valet lots
+  { minX: -277, maxX: -210, minZ: -197, maxZ: -118 }, // Precinct yard and forecourt
+  { minX: -548, maxX: -542, minZ: -488, maxZ: -482 }, // Sunset Hills hillclimb start
+];
+
+/** Island ground enclosed by the ring roads. */
+const ISLAND_GARDENS: readonly LawnRect[] = [
+  { minX: 269, maxX: 331, minZ: -248, maxZ: -152 }, // Key Sol
+  { minX: 269, maxX: 383, minZ: -433, maxZ: -335 }, // Starlight Key
+  { minX: 479, maxX: 589, minZ: -249, maxZ: -151 }, // Emerald Cay
+  { minX: 479, maxX: 589, minZ: -433, maxZ: -335 }, // Pelican Cay
+];
+
+/** Parkland between the estate plots, trees through the trailer park, and the green belt round both. */
+const GROVES: readonly GroveSpec[] = (() => {
+  const { estatesRect, trailerRect, pond, culDeSac } = TOWN;
+  const plots: LawnRect[] = ESTATE_LOTS.map((lot) => ({
+    minX: lot.x - 30,
+    maxX: lot.x + 30,
+    minZ: Math.min(lot.z - 22, lot.streetZ),
+    maxZ: Math.max(lot.z + 22, lot.streetZ),
+  }));
+  plots.push(
+    { minX: pond.x - pond.hw - 5, maxX: pond.x + pond.hw + 5, minZ: pond.z - pond.hd - 5, maxZ: pond.z + pond.hd + 5 },
+    { minX: culDeSac.x - 18, maxX: culDeSac.x + 18, minZ: culDeSac.bulbZ - 18, maxZ: culDeSac.streetZ },
+  );
+  return [
+    { area: { minX: estatesRect.minX + 6, maxX: estatesRect.maxX - 6, minZ: estatesRect.minZ + 5, maxZ: estatesRect.maxZ - 5 }, spacing: 13, holes: plots },
+    { area: { minX: trailerRect.minX + 8, maxX: trailerRect.maxX - 8, minZ: trailerRect.minZ + 6, maxZ: trailerRect.maxZ - 6 }, spacing: 22, holes: [] },
+    { area: { minX: -735, maxX: estatesRect.minX - 10, minZ: -1310, maxZ: -765 }, spacing: 24, holes: [] },
+    { area: { minX: trailerRect.minX, maxX: trailerRect.maxX, minZ: trailerRect.maxZ + 12, maxZ: -765 }, spacing: 24, holes: [] },
+  ];
+})();
 
 /** Dispatch bays along the precinct west wall (cars parked facing west, ready to roll). Bays 0-1 are live pursuit spawns. */
 export const PRECINCT_DISPATCH_BAYS = [-162, -154, -146, -138].map((z) => ({
@@ -2575,16 +2619,16 @@ export function isPointOnRoad(
   return false;
 }
 
-// Real Miami Beach Deco pastels (peach, mint, lemon, sky, flamingo, lavender). The previous
-// palette was near-white greys, which made every Ocean Drive block read as the same white box.
-const ART_DECO_WALLS = [0xf2c4ae, 0xbfe2d2, 0xf4e2a4, 0xb8d6ea, 0xf0c2cf, 0xd6cbe8];
-const ART_DECO_ACCENTS = [0xb56b6e, 0x467e85, 0xb88c54, 0x4a7f6d, 0x7c667f];
+// Ocean Drive paint: true flamingo, mint, butter, sky, coral and lavender. Bright sun washes pale
+// tints out to white, so these are deeper than they look on screen.
+const ART_DECO_WALLS = [0xe6b3a6, 0xb3cfbd, 0xe9d3a0, 0xafc6d2, 0xe2ab88, 0xc3bbd0, 0xf1ebdd, 0x9fc0ba];
+const ART_DECO_ACCENTS = [0xf3ede0, 0x6e9a9a, 0xf3ede0, 0xc98468, 0x74879e];
 const NEON_COLORS = [0xe85a8e, 0x3ecae0, 0xebb95a, 0x56c89a, 0x9b72d4];
 const SKYSCRAPER_WALLS = [0x3b4958, 0x455362, 0x2f3b48, 0x4d5966, 0x384452];
-const VILLA_WALLS = [0xf0ece3, 0xede6da, 0xe6e8e8];
-const MEDITERRANEAN_WALLS = [0xe2ccb2, 0xd9b898, 0xe6d6c0, 0xd4ad8e, 0xdfc6a4];
+const VILLA_WALLS = [0xf0ebe0, 0xe2d2b8, 0xd9dcd8, 0xcfb99a];
+const MEDITERRANEAN_WALLS = [0xe3b277, 0xd98f63, 0xeed9b0, 0xc97a55, 0xe8c48a, 0xf0e6d2];
 const TERRACOTTA_ROOFS = [0xa84c32, 0x9c422a, 0xb55939, 0x8f3a23];
-const RESORT_WALLS = [0xeaeef2, 0xe4eaee, 0xefece6];
+const RESORT_WALLS = [0xf1efe9, 0xe3ddd0, 0xd3e0e2, 0xecd9c4];
 const MURAL_SEEDS = [0x110000, 0x110001, 0x110002, 0x110003];
 
 export function createCityBlueprint(): CityBlueprint {
@@ -5330,6 +5374,48 @@ export function createCityBlueprint(): CityBlueprint {
     }
   }
 
+  // Palms along the verge inside each island's ring road
+  for (const g of ISLAND_GARDENS) {
+    const inset = 1.5;
+    const spots: [number, number][] = [];
+    for (let x = g.minX + 7; x < g.maxX - 4; x += 15) spots.push([x, g.minZ + inset], [x + 6, g.maxZ - inset]);
+    for (let z = g.minZ + 9; z < g.maxZ - 6; z += 15) spots.push([g.minX + inset, z], [g.maxX - inset, z + 5]);
+    for (const [x, z] of spots) {
+      const blocked =
+        colliders.some((c) => x > c.minX - 2 && x < c.maxX + 2 && z > c.minZ - 2 && z < c.maxZ + 2) ||
+        propObbs.some((o) => Math.hypot(o.cx - x, o.cz - z) < Math.max(o.halfW, o.halfD) + 2) ||
+        // keep the way from the road to each front door open
+        buildings.some((b) => Math.abs(b.z - z) < 5 && Math.abs(b.x - x) < 40);
+      if (blocked) continue;
+      palms.push({
+        x,
+        y: getGroundHeight(x, z),
+        z,
+        height: 8.5 + Math.abs(Math.sin(x * 3.1 + z)) * 3.5,
+        leanX: Math.sin(x + z * 1.7) * 0.08,
+        leanZ: Math.cos(x * 1.3 - z) * 0.08,
+        seed: Math.abs(x * 7 + z * 13) % 100,
+      });
+    }
+  }
+
+  const landscape = planLandscape({
+    avenueXs: AVENUE_XS,
+    streetZs: STREET_ZS,
+    roadWidth: ROAD_WIDTH,
+    buildings,
+    colliders,
+    propObbs,
+    reserved: [...UNPLANTED_GROUND, { minX: 314, maxX: 338, minZ: -396, maxZ: -372 }], // and the Starlight Key helipad
+    gardens: ISLAND_GARDENS,
+    groves: GROVES,
+    roads,
+    districtAt: (x, z) => getDistrictAt(x, z).id,
+  });
+  for (const tree of landscape.trees) {
+    propObbs.push({ cx: tree.x, cz: tree.z, halfW: 0.3, halfD: 0.3, rotY: 0 });
+  }
+
   return {
     avenueXs: AVENUE_XS,
     streetZs: STREET_ZS,
@@ -5340,6 +5426,7 @@ export function createCityBlueprint(): CityBlueprint {
     colliders,
     propObbs,
     palms,
+    landscape,
     streetLights,
     yachts,
     beachProps,

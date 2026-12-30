@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { clamp, lerp } from '../core/math';
 import type { ReflectionsQuality, ShadowQuality } from '../systems/graphicsSettings';
-import type { LoadedHdriSet } from './assets';
 
 export interface TimePreset {
   hour: number;
@@ -23,132 +22,90 @@ export interface SkyUpdateResult {
   timeLabel: string;
 }
 
+export type SkyKind = 'midday' | 'sunset' | 'night';
+export type SkyPhotoSet = Partial<Record<SkyKind, THREE.Texture>>;
+
+/**
+ * Facts about each sky photo, printed by scripts/build-skies.py: the radiance its white stands for
+ * and where its sun or moon sits. `haze` is the colour the horizon and distant buildings fade into,
+ * `ground` the light the streets bounce back up.
+ */
+const SKY_PHOTOS: Record<
+  SkyKind,
+  { white: number; sunAzimuth: number; haze: THREE.Color; ground: THREE.Color }
+> = {
+  midday: { white: 1.8, sunAzimuth: 0.597, haze: new THREE.Color().setRGB(0.44, 0.67, 0.93), ground: new THREE.Color().setRGB(0.62, 0.55, 0.45) },
+  sunset: { white: 1.8, sunAzimuth: 0.607, haze: new THREE.Color().setRGB(0.68, 0.45, 0.38), ground: new THREE.Color().setRGB(0.4, 0.26, 0.18) },
+  night: { white: 0.4, sunAzimuth: 0.637, haze: new THREE.Color().setRGB(0.032, 0.043, 0.078), ground: new THREE.Color().setRGB(0.022, 0.022, 0.028) },
+};
+
 const SKY_VERTEX_SHADER = /* glsl */ `
-  varying vec3 vWorldDir;
+  varying vec3 vDir;
   void main() {
-    vec4 wp = modelMatrix * vec4(position, 1.0);
-    vWorldDir = normalize(position);
-    gl_Position = projectionMatrix * viewMatrix * wp;
+    vDir = position;
+    // Only the camera's rotation matters: the sky is infinitely far away.
+    gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
   }
 `;
 
 const SKY_FRAGMENT_SHADER = /* glsl */ `
-  uniform vec3 uZenithColor;
-  uniform vec3 uHorizonColor;
-  uniform vec3 uGroundColor;
-  uniform vec3 uSunDir;
-  uniform vec3 uSunColor;
-  uniform float uNightFactor;
-  uniform float uSunsetFactor;
+  uniform sampler2D uMidday;
+  uniform sampler2D uSunset;
+  uniform sampler2D uNight;
+  uniform vec3 uWeights;   // midday, sunset, night
+  uniform vec3 uWhite;
+  uniform vec3 uTurn;      // turns each photo so its sun sits where the game's sun is
+  uniform vec3 uHaze;
+  uniform vec3 uGround;
+  uniform float uGroundFill;
   uniform float uTime;
+  varying vec3 vDir;
 
-  varying vec3 vWorldDir;
-
-  float hash(vec3 p) {
-    p = fract(p * 0.3183099 + 0.1);
-    p *= 17.0;
+  float starHash(vec3 p) {
+    p = fract(p * 0.3183099 + 0.1) * 17.0;
     return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
   }
 
-  float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-  }
-
-  float noise2(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = hash21(i);
-    float b = hash21(i + vec2(1.0, 0.0));
-    float c = hash21(i + vec2(0.0, 1.0));
-    float d = hash21(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-  }
-
-  float fbm(vec2 p) {
-    float v = 0.0;
-    float amp = 0.5;
-    for (int i = 0; i < 4; i++) {
-      v += amp * noise2(p);
-      p = p * 2.03 + vec2(17.1, 31.7);
-      amp *= 0.5;
-    }
-    return v;
+  vec2 photoUv(vec3 d, float turn) {
+    return vec2((atan(d.z, d.x) + turn) / 6.2831853 + 0.5, asin(clamp(d.y, 0.0, 1.0)) / 1.5707963);
   }
 
   void main() {
-    vec3 dir = normalize(vWorldDir);
-    float h = dir.y;
-    vec3 sunDir = normalize(uSunDir);
-
-    vec3 col;
-    if (h >= 0.0) {
-      // Rayleigh-like zenith transition + warm Mie forward horizon scattering
-      float t = pow(clamp(h, 0.0, 1.0), 0.48);
-      col = mix(uHorizonColor, uZenithColor, t);
-
-      float mieDot = max(dot(dir, sunDir), 0.0);
-      float mieGlow = pow(mieDot, 4.0) * (1.0 - smoothstep(0.0, 0.55, h)) * (0.45 + uSunsetFactor * 0.55);
-      col += uSunColor * mieGlow * (1.0 - uNightFactor * 0.85);
-    } else {
-      col = mix(uHorizonColor, uGroundColor, clamp(-h * 4.5, 0.0, 1.0));
-    }
-
-    // Crisp sun disc & atmospheric corona
-    float sunDot = max(dot(dir, sunDir), 0.0);
-    float sunHalo = pow(sunDot, 20.0) * 0.5;
-    float sunCore = smoothstep(0.9972, 0.9994, sunDot) * 2.6;
-    col += uSunColor * (sunHalo + sunCore) * (1.0 - uNightFactor * 0.9);
-
-    // Layered tropical Miami cumulus & wispy cirrus clouds
-    if (h > 0.025) {
-      vec2 uv = dir.xz / (h + 0.16) * 0.95;
-      vec2 wind = vec2(uTime * 0.0085, uTime * 0.0032);
-      float c1 = fbm(uv * 1.15 + wind);
-      float c2 = fbm(uv * 2.4 - wind * 0.6 + vec2(4.3, 1.9));
-      float cloudDensity = smoothstep(0.47, 0.78, c1 * 0.72 + c2 * 0.38);
-      float horizonFade = smoothstep(0.025, 0.22, h) * (1.0 - smoothstep(0.72, 0.98, h) * 0.35);
-
-      // Sunlit silver-gold cloud rims vs cool atmospheric cloud undersides
-      vec3 cloudLit = mix(vec3(0.98, 0.99, 1.0), uSunColor * 1.15, 0.45 + uSunsetFactor * 0.5);
-      vec3 cloudShadow = mix(uHorizonColor * 0.68, uZenithColor * 0.72, 0.5);
-      float lightBias = clamp(c1 * 0.6 + pow(sunDot, 3.0) * 0.55, 0.0, 1.0);
-      vec3 cloudCol = mix(cloudShadow, cloudLit, lightBias);
-      cloudCol = mix(cloudCol, vec3(0.11, 0.13, 0.24), uNightFactor * 0.86);
-
-      col = mix(col, cloudCol, cloudDensity * horizonFade * 0.78);
-    }
-
-    // Crisp twinkling stars at night
-    if (uNightFactor > 0.15 && h > 0.08) {
-      vec3 grid = floor(dir * 210.0);
-      float starVal = hash(grid);
-      if (starVal > 0.995) {
-        float brightness = smoothstep(0.995, 0.9996, starVal) * uNightFactor * smoothstep(0.08, 0.32, h);
-        col += vec3(0.86, 0.93, 1.0) * brightness * 1.3;
+    vec3 d = normalize(vDir);
+    vec3 col = vec3(0.0);
+    if (uWeights.x > 0.0) col += texture2D(uMidday, photoUv(d, uTurn.x)).rgb * uWhite.x * uWeights.x;
+    if (uWeights.y > 0.0) col += texture2D(uSunset, photoUv(d, uTurn.y)).rgb * uWhite.y * uWeights.y;
+    if (uWeights.z > 0.0) {
+      col += texture2D(uNight, photoUv(d, uTurn.z)).rgb * uWhite.z * uWeights.z;
+      vec3 cell = d * 170.0;
+      float star = starHash(floor(cell));
+      if (star > 0.9965) {
+        float dotMask = smoothstep(0.32, 0.05, length(fract(cell) - 0.5));
+        float twinkle = 0.75 + 0.25 * sin(uTime * 2.0 + star * 4000.0);
+        col += vec3(0.8, 0.88, 1.0) * dotMask * twinkle * (star - 0.9965) * 160.0 * uWeights.z
+          * smoothstep(0.06, 0.4, d.y);
       }
     }
-
+    float haze = 1.0 - smoothstep(0.0, 0.2, d.y);
+    col = mix(col, uHaze, haze * haze);
+    col = mix(col, uGround, uGroundFill * smoothstep(0.0, -0.12, d.y));
     gl_FragColor = vec4(col, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
-const DAY_ZENITH = new THREE.Color(0x1f7be0);
 const DAY_HORIZON = new THREE.Color(0xaee9ff);
-const SUNSET_ZENITH = new THREE.Color(0x2c4b8f);
 const SUNSET_HORIZON = new THREE.Color(0xff9c7c);
-const NIGHT_ZENITH = new THREE.Color(0x0c142c);
 const NIGHT_HORIZON = new THREE.Color(0x212d4e);
 const DAY_SUN = new THREE.Color(0xfff8ec);
 const SUNSET_SUN = new THREE.Color(0xffaa62);
 const MOON_SUN = new THREE.Color(0x9ec0f5);
-const NIGHT_GROUND = new THREE.Color(0x141a2b);
 const DAY_HEMI_SKY_TINT = new THREE.Color(0xa8d4f8);
 const DAY_HEMI_GROUND = new THREE.Color(0x888176);
 const NIGHT_HEMI_GROUND = new THREE.Color(0x283042);
-const INTERIOR_BG = new THREE.Color(0x090c14);
+/** Share of the sky's ambient light that reaches into a room. */
+const INDOOR_SKY_SHARE = 0.38;
 const SHADOW_TEXEL_SIZE = (78 * 2) / 2048;
 
 export class SkySystem {
@@ -157,37 +114,35 @@ export class SkySystem {
   public readonly hemiLight: THREE.HemisphereLight;
   public readonly fog: THREE.FogExp2;
 
-  private readonly uniforms: {
-    uZenithColor: { value: THREE.Color };
-    uHorizonColor: { value: THREE.Color };
-    uGroundColor: { value: THREE.Color };
-    uSunDir: { value: THREE.Vector3 };
-    uSunColor: { value: THREE.Color };
-    uNightFactor: { value: number };
-    uSunsetFactor: { value: number };
-    uTime: { value: number };
+  private readonly uniforms = {
+    uMidday: { value: null as THREE.Texture | null },
+    uSunset: { value: null as THREE.Texture | null },
+    uNight: { value: null as THREE.Texture | null },
+    uWeights: { value: new THREE.Vector3(0, 0, 0) },
+    uWhite: {
+      value: new THREE.Vector3(SKY_PHOTOS.midday.white, SKY_PHOTOS.sunset.white, SKY_PHOTOS.night.white),
+    },
+    uTurn: { value: new THREE.Vector3() },
+    uHaze: { value: SKY_PHOTOS.midday.haze.clone() },
+    uGround: { value: new THREE.Color() },
+    uGroundFill: { value: 0 },
+    uTime: { value: 0 },
   };
 
-  // Lazy offscreen PMREM environment scene (only constructed if photographic HDRIs fail to load!)
   private readonly renderer: THREE.WebGLRenderer;
-  private pmrem: THREE.PMREMGenerator | null = null;
-  private envScene: THREE.Scene | null = null;
-  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
-  private lastEnvHour = -999;
-  private hdriSet: Partial<LoadedHdriSet> = {};
-  private activeHdriKey: keyof LoadedHdriSet | null = null;
+  /** Reflections and ambient light for each time of day, rendered once from the sky photos. */
+  private environments: Partial<Record<SkyKind, THREE.Texture>> = {};
+  private activeEnvironment: SkyKind | null = null;
   private reflectionsQuality: ReflectionsQuality = 'full';
   private fogScale = 1.0;
   private shadowTexelSize = SHADOW_TEXEL_SIZE;
-  private interiorMode = false;
+  private indoors = false;
 
   private readonly tmpSunDir = new THREE.Vector3();
   private readonly tmpClampedSunDir = new THREE.Vector3();
   private readonly tmpSnappedFocus = new THREE.Vector3();
-  private readonly tmpZenith = new THREE.Color();
   private readonly tmpHorizon = new THREE.Color();
   private readonly tmpSunColor = new THREE.Color();
-  private readonly tmpGround = new THREE.Color();
   private readonly updateResult: SkyUpdateResult;
 
   constructor(
@@ -195,17 +150,6 @@ export class SkySystem {
     renderer: THREE.WebGLRenderer,
   ) {
     this.renderer = renderer;
-    this.uniforms = {
-      uZenithColor: { value: DAY_ZENITH.clone() },
-      uHorizonColor: { value: DAY_HORIZON.clone() },
-      uGroundColor: { value: new THREE.Color(0x3a4a5e) },
-      uSunDir: { value: new THREE.Vector3(-0.55, 0.78, -0.35).normalize() },
-      uSunColor: { value: DAY_SUN.clone() },
-      uNightFactor: { value: 0.0 },
-      uSunsetFactor: { value: 0.0 },
-      uTime: { value: 0 },
-    };
-
     // Radius 200 with depthTest=false & renderOrder=-1000 draws behind all geometry
     // regardless of camera.far (420..1250), so low/near draw-distance presets never clip the sky!
     const skyGeo = new THREE.SphereGeometry(200, 32, 20);
@@ -253,25 +197,29 @@ export class SkySystem {
     };
   }
 
-  private ensureProceduralPmrem(): void {
-    if (this.pmrem) return;
-    this.pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.pmrem.compileEquirectangularShader();
-    this.envScene = new THREE.Scene();
-    const envSkyMat = new THREE.ShaderMaterial({
-      vertexShader: SKY_VERTEX_SHADER,
-      fragmentShader: SKY_FRAGMENT_SHADER,
-      uniforms: this.uniforms,
-      side: THREE.BackSide,
-      depthWrite: false,
-    });
-    const envDome = new THREE.Mesh(new THREE.SphereGeometry(50, 24, 16), envSkyMat);
-    this.envScene.add(envDome);
-  }
+  public setSkyPhotos(photos: SkyPhotoSet): void {
+    this.uniforms.uMidday.value = photos.midday ?? null;
+    this.uniforms.uSunset.value = photos.sunset ?? photos.midday ?? null;
+    this.uniforms.uNight.value = photos.night ?? null;
 
-  public setHdriSet(hdris: Partial<LoadedHdriSet>): void {
-    this.hdriSet = hdris;
-    this.activeHdriKey = null; // Force immediate refresh on next update
+    // Light the city with the same photos: each is rendered into a small environment map, with
+    // sunlit ground below the horizon so eaves and awnings pick up warm light bouncing off the street.
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const domeScene = new THREE.Scene();
+    domeScene.add(new THREE.Mesh(this.skyMesh.geometry, this.skyMesh.material));
+    const { uWeights, uHaze, uGround, uGroundFill, uTurn } = this.uniforms;
+    uGroundFill.value = 1;
+    uTurn.value.set(0, 0, 0);
+    (['midday', 'sunset', 'night'] as const).forEach((kind, i) => {
+      if (!photos[kind]) return;
+      uWeights.value.set(0, 0, 0).setComponent(i, 1);
+      uHaze.value.copy(SKY_PHOTOS[kind].haze);
+      uGround.value.copy(SKY_PHOTOS[kind].ground);
+      this.environments[kind] = pmrem.fromScene(domeScene, 0, 1, 400).texture;
+    });
+    uGroundFill.value = 0;
+    pmrem.dispose();
+    this.activeEnvironment = null;
   }
 
   public applyGraphicsOptions(opts: {
@@ -281,7 +229,7 @@ export class SkySystem {
   }): void {
     this.reflectionsQuality = opts.reflections;
     this.fogScale = opts.fogScale;
-    this.activeHdriKey = null; // Re-apply environment & background state cleanly on next update
+    this.activeEnvironment = null; // Re-apply on next update
 
     const shadowEnabled = opts.shadows !== 'off';
     this.sunLight.castShadow = shadowEnabled;
@@ -308,21 +256,12 @@ export class SkySystem {
     }
   }
 
-  public setInteriorMode(active: boolean): void {
-    this.interiorMode = active;
-    // Keep sunLight.visible, hemiLight.visible, and scene.fog constant (zero intensity/density indoors)
-    // so entering or exiting buildings NEVER triggers a synchronous GLSL shader recompilation!
-    if (active) {
-      this.skyMesh.visible = false;
-      this.sunLight.intensity = 0;
-      this.hemiLight.intensity = 0;
-      this.fog.density = 0;
-      this.scene.background = INTERIOR_BG;
-      this.scene.environmentIntensity = this.reflectionsQuality === 'off' ? 0 : 0.42;
-    } else {
-      this.activeHdriKey = null; // Force immediate HDRI/sky restoration on next update
-      this.lastEnvHour = -999;
-    }
+  /**
+   * Indoors the world outside stays lit and visible through the windows, while roofs shade the rooms
+   * from the sun through its shadow map and only part of the sky's ambient light gets in.
+   */
+  public setIndoors(active: boolean): void {
+    this.indoors = active;
   }
 
   public update(timeOfDayHours: number, elapsedSec: number, focusPos: THREE.Vector3): SkyUpdateResult {
@@ -340,68 +279,33 @@ export class SkySystem {
     const nightFactor = clamp((0.12 - sunY) / 0.34, 0, 1);
     const sunsetBand = clamp(1 - Math.abs(sunY - 0.14) / 0.32, 0, 1);
 
-    this.tmpZenith.copy(DAY_ZENITH).lerp(SUNSET_ZENITH, sunsetBand).lerp(NIGHT_ZENITH, nightFactor);
     this.tmpHorizon.copy(DAY_HORIZON).lerp(SUNSET_HORIZON, sunsetBand).lerp(NIGHT_HORIZON, nightFactor);
     this.tmpSunColor.copy(DAY_SUN).lerp(SUNSET_SUN, sunsetBand).lerp(MOON_SUN, nightFactor);
-    this.tmpGround.setHex(0x1a2838).lerp(NIGHT_GROUND, nightFactor);
 
-    this.uniforms.uZenithColor.value.copy(this.tmpZenith);
-    this.uniforms.uHorizonColor.value.copy(this.tmpHorizon);
-    this.uniforms.uGroundColor.value.copy(this.tmpGround);
-    this.uniforms.uSunDir.value.copy(this.tmpSunDir);
-    this.uniforms.uSunColor.value.copy(this.tmpSunColor);
-    this.uniforms.uNightFactor.value = nightFactor;
-    this.uniforms.uSunsetFactor.value = sunsetBand;
-    this.uniforms.uTime.value = elapsedSec;
+    const night = smooth(0.3, 0.8, nightFactor);
+    const sunset = smooth(0.25, 0.65, sunsetBand) * (1 - night);
+    const u = this.uniforms;
+    u.uWeights.value.set(1 - sunset - night, sunset, night);
+    const sunAzimuth = Math.atan2(this.tmpSunDir.z, this.tmpSunDir.x);
+    u.uTurn.value.set(
+      SKY_PHOTOS.midday.sunAzimuth - sunAzimuth,
+      SKY_PHOTOS.sunset.sunAzimuth - sunAzimuth,
+      SKY_PHOTOS.night.sunAzimuth - Math.atan2(this.tmpClampedSunDir.z, this.tmpClampedSunDir.x),
+    );
+    u.uHaze.value
+      .copy(SKY_PHOTOS.midday.haze)
+      .lerp(SKY_PHOTOS.sunset.haze, sunset / Math.max(1e-4, 1 - night))
+      .lerp(SKY_PHOTOS.night.haze, night);
+    u.uTime.value = elapsedSec;
 
-    this.skyMesh.position.copy(focusPos);
-
-    if (this.interiorMode) {
-      this.skyMesh.visible = false;
-      this.sunLight.intensity = 0;
-      this.hemiLight.intensity = 0;
-      this.fog.density = 0;
-      this.scene.background = INTERIOR_BG;
-      this.scene.environmentIntensity = this.reflectionsQuality === 'off' ? 0 : 0.42;
-      this.updateResult.nightFactor = nightFactor;
-      this.updateResult.timeLabel = formatTimeLabel(h);
-      return this.updateResult;
+    const kind: SkyKind = night > 0.5 ? 'night' : sunset > 0.5 ? 'sunset' : 'midday';
+    if (this.activeEnvironment !== kind) {
+      this.activeEnvironment = kind;
+      this.scene.environment = this.reflectionsQuality === 'off' ? null : (this.environments[kind] ?? null);
     }
-
-    // Use real Poly Haven photographic HDRI sky & reflections when loaded; fall back to procedural PMREM
-    const desiredKey: keyof LoadedHdriSet =
-      nightFactor > 0.55 ? 'night' : sunsetBand > 0.35 || h < 8.5 || h > 15.8 ? 'sunset' : 'midday';
-    const loadedHdri = this.hdriSet[desiredKey] ?? this.hdriSet.sunset ?? this.hdriSet.midday;
-
-    if (loadedHdri) {
-      if (this.activeHdriKey !== desiredKey) {
-        this.activeHdriKey = desiredKey;
-        this.scene.environment = this.reflectionsQuality === 'off' ? null : loadedHdri.env;
-        this.scene.background = loadedHdri.bg;
-        this.scene.backgroundBlurriness = 0;
-        this.skyMesh.visible = false;
-      }
-      const envScale = this.reflectionsQuality === 'full' ? 1.0 : this.reflectionsQuality === 'standard' ? 0.88 : 0.0;
-      this.scene.environmentIntensity = lerp(0.6, 0.36, nightFactor) * envScale;
-      this.scene.backgroundIntensity = lerp(1.04, 0.58, nightFactor);
-    } else {
-      this.skyMesh.visible = !this.interiorMode;
-      if (this.reflectionsQuality === 'off') {
-        this.scene.environment = null;
-      } else {
-        const hourDiff = Math.abs(h - this.lastEnvHour);
-        if (hourDiff > 2.0 || this.envRenderTarget === null) {
-          this.ensureProceduralPmrem();
-          this.lastEnvHour = h;
-          const nextRT = this.pmrem!.fromScene(this.envScene!, 0.035);
-          this.scene.environment = nextRT.texture;
-          const envScale = this.reflectionsQuality === 'full' ? 1.0 : 0.88;
-          this.scene.environmentIntensity = lerp(0.6, 0.36, nightFactor) * envScale;
-          this.envRenderTarget?.dispose();
-          this.envRenderTarget = nextRT;
-        }
-      }
-    }
+    this.scene.environmentRotation.y = this.uniforms.uTurn.value.getComponent(kind === 'midday' ? 0 : kind === 'sunset' ? 1 : 2);
+    const envScale = this.reflectionsQuality === 'full' ? 1.0 : this.reflectionsQuality === 'standard' ? 0.88 : 0.0;
+    this.scene.environmentIntensity = (lerp(0.85, 2.6, night) + sunset * 0.35) * envScale;
 
     // Texel-snap shadow camera target to prevent sub-texel shadow edge shimmer during movement
     if (this.sunLight.castShadow) {
@@ -424,14 +328,20 @@ export class SkySystem {
     // shadowed walls, awnings and street furniture read darker than sunlit surfaces. (The old
     // 2.75 sun + 0.95 hemi + 0.92 IBL mix filled shadows almost up to sunlit brightness.)
     const noIblBoost = this.reflectionsQuality === 'off' ? 1.1 : 1.0;
-    this.sunLight.intensity = (lerp(3.4, 0.62, nightFactor) - sunsetBand * 0.25) * noIblBoost;
+    this.sunLight.intensity = (lerp(3.4, 0.8, nightFactor) - sunsetBand * 0.25) * noIblBoost;
 
     this.hemiLight.color.copy(this.tmpHorizon).lerp(DAY_HEMI_SKY_TINT, 0.45);
     this.hemiLight.groundColor.copy(DAY_HEMI_GROUND).lerp(NIGHT_HEMI_GROUND, nightFactor);
     // Without IBL the hemisphere is the only fill, so it takes over the environment's share.
     this.hemiLight.intensity = lerp(0.45, 0.32, nightFactor) * (this.reflectionsQuality === 'off' ? 1.9 : 1.0);
+    if (this.indoors) {
+      this.hemiLight.intensity *= INDOOR_SKY_SHARE;
+      this.scene.environmentIntensity *= INDOOR_SKY_SHARE;
+      if (!this.sunLight.castShadow) this.sunLight.intensity = 0; // nothing else would stop it at the roof
+    }
 
-    this.fog.color.copy(this.tmpHorizon).lerp(this.tmpZenith, 0.25);
+    // Far buildings fade into the same colour as the sky right behind them.
+    this.fog.color.copy(this.uniforms.uHaze.value);
     // Humid coastal aerial perspective: ~10% haze at 300 m and ~30% at 600 m, so distant blocks
     // recede (and their lower detail softens) instead of reading as crisp as the foreground.
     this.fog.density = (lerp(0.0011, 0.0012, nightFactor) + sunsetBand * 0.0001) * this.fogScale;
@@ -440,6 +350,11 @@ export class SkySystem {
     this.updateResult.timeLabel = formatTimeLabel(h);
     return this.updateResult;
   }
+}
+
+function smooth(lo: number, hi: number, v: number): number {
+  const t = clamp((v - lo) / (hi - lo), 0, 1);
+  return t * t * (3 - 2 * t);
 }
 
 export function formatTimeLabel(hours: number): string {

@@ -138,6 +138,7 @@ import {
   loadGameAssets,
   loadInteriorPropAssets,
   loadInteriorTextures,
+  loadWallTextures,
 } from './world/assets';
 import { buildCityScene } from './world/cityBuilder';
 import {
@@ -196,6 +197,7 @@ import { buildLaneGraph } from './world/laneGraph';
 import { buildSidewalkGraph } from './world/sidewalkGraph';
 import { createTrafficSignalController } from './world/trafficSignals';
 import type { DistrictId } from './world/types';
+import { WALL_FINISHES, type WallTextureMap } from './world/wallMaterials';
 
 async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -220,7 +222,7 @@ async function bootstrap(): Promise<void> {
 
   // Total real tracked asset items: 57 core game assets + Blender/CC0 props + 20 building kit GLBs + 12 interior PBR sets + scene assembly
   const totalSteps =
-    57 + INTERIOR_PROP_KINDS.length + BUILDING_KIT_KINDS.length + INTERIOR_TEXTURE_KEYS.length + 6;
+    57 + INTERIOR_PROP_KINDS.length + BUILDING_KIT_KINDS.length + INTERIOR_TEXTURE_KEYS.length + WALL_FINISHES.length + 6;
   let completedSteps = 0;
   const advanceLoading = (label?: string, count = 1) => {
     completedSteps = Math.min(totalSteps, completedSteps + count);
@@ -784,28 +786,29 @@ async function bootstrap(): Promise<void> {
   const coastalBoats = createCoastalBoatFleet();
   const boatMeshes = createCoastalBoatMeshes(coastalBoats, scene, () => cityHandles.hideFallbackYachts());
 
-  // Wait for ALL real 3D GLB models, Blender props, modular building kit, HDRI skies & PBR textures behind the
+  // Wait for ALL real 3D GLB models, Blender props, modular building kit, sky photos & PBR textures behind the
   // loading screen using ONE shared Draco WASM worker pool (1 worker + staged waves + 256px/128px textures on iPhone!).
   const isMobileHost = hwProfile.isMobileOrTablet;
   const mobileTexCap = isIPhoneHost ? 256 : 0;
-  // On iPhone, skip loading 3x Float/HalfFloat HDRI skies (~72 MB GPU VRAM saved) and use the crisp procedural SkySystem dome.
-  const skipHdris = isIPhoneHost;
   const sharedDraco = createSharedDracoLoader(isMobileHost ? 1 : 4);
   let assets: Awaited<ReturnType<typeof loadGameAssets>>;
   let propsMap: Awaited<ReturnType<typeof loadInteriorPropAssets>>;
   let buildingKitMap: Awaited<ReturnType<typeof loadBuildingKitAssets>>;
   let interiorTexMap: Awaited<ReturnType<typeof loadInteriorTextures>>;
+  let wallTexMap: WallTextureMap;
   if (isMobileHost) {
-    assets = await loadGameAssets(renderer, (label) => advanceLoading(label), sharedDraco, 4, mobileTexCap, skipHdris);
+    assets = await loadGameAssets((label) => advanceLoading(label), sharedDraco, 4, mobileTexCap);
     buildingKitMap = await loadBuildingKitAssets((label) => advanceLoading(label), sharedDraco, 3);
     propsMap = await loadInteriorPropAssets((label) => advanceLoading(label), sharedDraco, 4, mobileTexCap);
     interiorTexMap = await loadInteriorTextures((label) => advanceLoading(label), 3, mobileTexCap);
+    wallTexMap = await loadWallTextures((label) => advanceLoading(label), 3, mobileTexCap);
   } else {
-    [assets, propsMap, buildingKitMap, interiorTexMap] = await Promise.all([
-      loadGameAssets(renderer, (label) => advanceLoading(label), sharedDraco, 16, 0, false),
+    [assets, propsMap, buildingKitMap, interiorTexMap, wallTexMap] = await Promise.all([
+      loadGameAssets((label) => advanceLoading(label), sharedDraco, 16, 0),
       loadInteriorPropAssets((label) => advanceLoading(label), sharedDraco, 8, 0),
       loadBuildingKitAssets((label) => advanceLoading(label), sharedDraco, 6),
       loadInteriorTextures((label) => advanceLoading(label), 6, 0),
+      loadWallTextures((label) => advanceLoading(label), 6, 0),
     ]);
   }
   sharedDraco.dispose();
@@ -839,7 +842,7 @@ async function bootstrap(): Promise<void> {
   advanceLoading('Assembling Sol Coast skyline…', 1);
   if (isMobileHost) await yieldFrame();
 
-  sky.setHdriSet(assets.hdris);
+  sky.setSkyPhotos(assets.skyPhotos);
   cityHandles.applyPhotoTextures(assets.textures);
   streetProps.applyPhotoTextures(assets.textures);
 
@@ -899,6 +902,9 @@ async function bootstrap(): Promise<void> {
   if (buildingKitMap.size > 0) {
     cityHandles.attachBuildingKit(buildingKitMap, interiorTexMap);
   }
+  cityHandles.applyWallTextures(wallTexMap);
+  interiorSystem.applyWallTextures(wallTexMap);
+  if (assets.textures.wallArt) interiorSystem.applyWallArt(assets.textures.wallArt);
   interiorSystem.applyPbrTextures(interiorTexMap);
   cityHandles.applyShowcaseTextures(interiorTexMap);
   // Release template Map wrappers once all instances have been cloned/attached (shared geometries/textures stay alive)
@@ -2437,7 +2443,7 @@ async function bootstrap(): Promise<void> {
           interiorSystem.setActiveInterior(null);
           cityHandles.setActiveInteriorBuilding(null);
           setOutdoorVisible(true);
-          sky.setInteriorMode(false);
+          sky.setIndoors(false);
           respawnKnockedOutPlayer(player, HOSPITAL_RELEASE.x, HOSPITAL_RELEASE.z, HOSPITAL_RELEASE.yaw);
           const lostDuffleValue = loseDuffleOnDowned();
           resetEstateAlarmsAfterDowned();
@@ -2578,7 +2584,7 @@ async function bootstrap(): Promise<void> {
           interiorSystem.setActiveInterior(null);
           cityHandles.setActiveInteriorBuilding(null);
           setOutdoorVisible(true);
-          sky.setInteriorMode(false);
+          sky.setIndoors(false);
           player.x = def.entranceX;
           player.y = getGroundHeight(def.entranceX, def.entranceZ);
           player.z = def.entranceZ;
@@ -3466,7 +3472,7 @@ async function bootstrap(): Promise<void> {
         interiorTransitionCooldown = 0.4;
         activeInterior = nearbyEntrance;
         setOutdoorVisible(true);
-        sky.setInteriorMode(false);
+        sky.setIndoors(true);
         cityHandles.setActiveInteriorBuilding(nearbyEntrance.id);
         interiorSystem.setActiveInterior(nearbyEntrance.id);
         player.vehicleId = null;
@@ -4649,6 +4655,8 @@ async function bootstrap(): Promise<void> {
     const w = window as unknown as Record<string, unknown>;
     w.__solcoastReady = true;
     const inspectApi = {
+      scene,
+      camera,
       setView(
         cx: number,
         cy: number,
@@ -4664,6 +4672,7 @@ async function bootstrap(): Promise<void> {
         timeOfDayHours = todHours;
         inspectOverride = { cx, cy, cz, tx, ty, tz };
         focusVec.set(tx, ty, tz);
+        sky.setIndoors(interiorId !== null);
         const s = sky.update(timeOfDayHours, 0, focusVec);
         cityHandles.updateAnimation(0, s.nightFactor, s.sunDirection, s.sunColor, s.fogColor, cx, cz);
         streetProps.update(0, s.nightFactor, cx, cz);
