@@ -67,6 +67,8 @@ const PATH_WIDTH = 3.0;
 const MIN_LAWN = 1.6;
 const GARDEN_VERGE = 2.6;
 const ROAD_VERGE = 2.5;
+/** Beside the expressway: room for the sound wall and the footpath behind it. */
+const EXPRESSWAY_VERGE = 5.6;
 const GROVE_ROAD_CLEARANCE = 5.5;
 
 function rngFrom(seed: number): () => number {
@@ -183,7 +185,7 @@ export function planLandscape(input: LandscapeInput): LandscapePlan {
     }
     // Most roads end where the block begins; the expressway is wider and has walls beside it.
     for (const r of input.roads) {
-      const reach = r.width * 0.5 + ROAD_VERGE;
+      const reach = r.width * 0.5 + (r.width > 20 ? EXPRESSWAY_VERGE : ROAD_VERGE);
       const strip: LawnRect = {
         minX: Math.min(r.x1, r.x2) - reach,
         maxX: Math.max(r.x1, r.x2) + reach,

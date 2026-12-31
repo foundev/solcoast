@@ -40,6 +40,8 @@ export interface SpeedTrapSpec {
   district: DistrictId;
   x: number;
   z: number;
+  /** Where the camera pole stands, east and south of the trap: always beside the road, never on it. */
+  camera: readonly [number, number];
   targetMph: number;
   rewardCash: number;
 }
@@ -107,19 +109,19 @@ export const RESPRAY_BAYS: ResprayBaySpec[] = RESPRAY_GARAGES.map((g) => ({
 }));
 
 export const SPEED_TRAPS: SpeedTrapSpec[] = [
-  { id: 'trap-ocean-drive', name: 'Ocean Drive Radar', district: 'ocean-drive', x: 140, z: -60, targetMph: 105, rewardCash: 750 },
-  { id: 'trap-causeway', name: 'Key Sol Causeway Arch', district: 'key-sol', x: 200, z: -200, targetMph: 115, rewardCash: 950 },
-  { id: 'trap-north-bridge', name: 'North Bay Bridge Sprint', district: 'starlight-key', x: 200, z: -380, targetMph: 120, rewardCash: 1050 },
-  { id: 'trap-palmetto', name: 'Palmetto Expressway Straight', district: 'everglade-edge', x: -740, z: -200, targetMph: 125, rewardCash: 1100 },
-  { id: 'trap-bayview', name: 'Bayview Blvd Top-Speed', district: 'bayview-heights', x: -200, z: -650, targetMph: 115, rewardCash: 1000 },
-  { id: 'trap-marina', name: 'Marina Blvd Waterfront', district: 'marina-cove', x: -110, z: 160, targetMph: 100, rewardCash: 800 },
-  { id: 'trap-sunset-ridge', name: 'Sunset Ridge Descent', district: 'sunset-hills', x: -560, z: -330, targetMph: 110, rewardCash: 900 },
-  { id: 'trap-starlight', name: 'Starlight Key Straight', district: 'starlight-key', x: 390, z: -384, targetMph: 95, rewardCash: 850 },
-  { id: 'trap-airfield-runway', name: 'Airfield Executive Runway', district: 'sol-airfield', x: -1022, z: -410, targetMph: 135, rewardCash: 1400 },
-  { id: 'trap-emerald-causeway', name: 'Emerald Causeway Bridge', district: 'emerald-cay', x: 403, z: -200, targetMph: 115, rewardCash: 1100 },
-  { id: 'trap-emerald-loop', name: 'Emerald Cay Casino Straight', district: 'emerald-cay', x: 596, z: -175, targetMph: 95, rewardCash: 950 },
-  { id: 'trap-pelican-causeway', name: 'Pelican Reef Bridge', district: 'pelican-cay', x: 432, z: -380, targetMph: 115, rewardCash: 1150 },
-  { id: 'trap-civic-avenue', name: 'Wynwood Civic Sprint', district: 'midtown-medical', x: -200, z: -155, targetMph: 100, rewardCash: 850 },
+  { id: 'trap-ocean-drive', name: 'Ocean Drive Radar', district: 'ocean-drive', x: 140, z: -60, camera: [8.8, 0], targetMph: 105, rewardCash: 750 },
+  { id: 'trap-causeway', name: 'Key Sol Causeway Arch', district: 'key-sol', x: 200, z: -200, camera: [0, -8.9], targetMph: 115, rewardCash: 950 },
+  { id: 'trap-north-bridge', name: 'North Bay Bridge Sprint', district: 'starlight-key', x: 200, z: -380, camera: [0, -8.9], targetMph: 120, rewardCash: 1050 },
+  { id: 'trap-palmetto', name: 'Palmetto Expressway Straight', district: 'everglade-edge', x: -740, z: -200, camera: [-9.2, -10.5], targetMph: 125, rewardCash: 1100 },
+  { id: 'trap-bayview', name: 'Bayview Blvd Top-Speed', district: 'bayview-heights', x: -200, z: -650, camera: [18.4, 10.5], targetMph: 115, rewardCash: 1000 },
+  { id: 'trap-marina', name: 'Marina Blvd Waterfront', district: 'marina-cove', x: -110, z: 160, camera: [9.2, -10.5], targetMph: 100, rewardCash: 800 },
+  { id: 'trap-sunset-ridge', name: 'Sunset Ridge Descent', district: 'sunset-hills', x: -560, z: -330, camera: [8.8, 0], targetMph: 110, rewardCash: 900 },
+  { id: 'trap-starlight', name: 'Starlight Key Straight', district: 'starlight-key', x: 390, z: -384, camera: [-7.6, 14], targetMph: 95, rewardCash: 850 },
+  { id: 'trap-airfield-runway', name: 'Airfield Executive Runway', district: 'sol-airfield', x: -1022, z: -410, camera: [26, 0], targetMph: 135, rewardCash: 1400 },
+  { id: 'trap-emerald-causeway', name: 'Emerald Causeway Bridge', district: 'emerald-cay', x: 403, z: -200, camera: [0, -8.4], targetMph: 115, rewardCash: 1100 },
+  { id: 'trap-emerald-loop', name: 'Emerald Cay Casino Straight', district: 'emerald-cay', x: 596, z: -175, camera: [-7.6, 0], targetMph: 95, rewardCash: 950 },
+  { id: 'trap-pelican-causeway', name: 'Pelican Reef Bridge', district: 'pelican-cay', x: 432, z: -380, camera: [0, -8.4], targetMph: 115, rewardCash: 1150 },
+  { id: 'trap-civic-avenue', name: 'Wynwood Civic Sprint', district: 'midtown-medical', x: -200, z: -155, camera: [8.8, 0], targetMph: 100, rewardCash: 850 },
 ];
 
 export const WORLD_STATIONS: WorldStationSpec[] = [
@@ -676,7 +678,7 @@ export function createWorldActivityVisuals(scene: THREE.Scene): WorldActivityRen
     return { id: bay.id, gear, door, ringMat, x: bay.x, z: bay.z, y: group.position.y };
   });
 
-  for (const trap of SPEED_TRAPS) place(trap.x + 8.8, trap.z, 0, 260).add(model(drawSpeedCamera));
+  for (const trap of SPEED_TRAPS) place(trap.x + trap.camera[0], trap.z + trap.camera[1], 0, 260).add(model(drawSpeedCamera));
 
   for (const st of WORLD_STATIONS) {
     const look = STATION_LOOK[st.kind], g = place(st.x, st.z, 0, 240), prop = look.prop;

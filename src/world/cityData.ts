@@ -118,6 +118,17 @@ export const EXPRESSWAY = {
   startZ: -290,
 };
 
+/** Median barrier runs along the expressway, open at every cross street. The sound walls follow the ones inside the city. */
+export const EXPRESSWAY_MEDIANS: ReadonlyArray<readonly [number, number]> = [
+  [-369, -301], [-459, -391], [-549, -481], [-639, -571], [-729, -661], // between the city streets
+  [-978, -751], [-1023, -992], [-1069, -1037], // the plains, open where the trailer-park lanes cross
+];
+
+/** Half the carriageway of an avenue at a given Z: the expressway is wider than the rest. */
+export function avenueHalfWidth(ax: number, z: number): number {
+  return ax === EXPRESSWAY.centerX && z < EXPRESSWAY.startZ - ROAD_WIDTH * 0.5 ? EXPRESSWAY.halfWidth : ROAD_WIDTH * 0.5;
+}
+
 /** Suburban town layout on the north plains (single source for colliders + visuals). */
 export const TOWN = {
   boulevardZ: -1080,
@@ -136,6 +147,47 @@ export const TOWN = {
   /** Retention pond in the north green belt behind the rear estate row. */
   pond: { x: -160, z: -1301, hw: 18, hd: 6.5 },
 };
+
+/**
+ * Every street of the suburban town. The estates have one gate, so no other street may reach the
+ * perimeter wall; park lanes stay inside their fence apart from the entrance drive.
+ */
+export const TOWN_ROADS: readonly RoadSegment[] = [
+  { x1: TOWN.boulevardMinX, z1: TOWN.boulevardZ, x2: TOWN.boulevardMaxX, z2: TOWN.boulevardZ, width: 18 },
+  { x1: TOWN.estatesGateX, z1: TOWN.boulevardZ, x2: TOWN.estatesGateX, z2: -1165, width: 13 }, // estates gate drive
+  { x1: -500, z1: -1165, x2: 100, z2: -1165, width: 12 },
+  { x1: -500, z1: -1245, x2: 100, z2: -1245, width: 12 },
+  { x1: -420, z1: -1165, x2: -420, z2: -1298, width: 12 },
+  { x1: -20, z1: -1165, x2: -20, z2: -1298, width: 12 },
+  { x1: TOWN.culDeSac.x, z1: TOWN.culDeSac.streetZ, x2: TOWN.culDeSac.x, z2: TOWN.culDeSac.bulbZ, width: 9 },
+  { x1: -500, z1: -985, x2: 100, z2: -985, width: 9 },
+  { x1: -500, z1: -1030, x2: 100, z2: -1030, width: 9 },
+  { x1: -450, z1: -985, x2: -450, z2: -1030, width: 9 },
+  { x1: -310, z1: -985, x2: -310, z2: -1030, width: 9 },
+  { x1: 10, z1: -985, x2: 10, z2: -1030, width: 9 },
+  { x1: 70, z1: -985, x2: 70, z2: -1030, width: 9 },
+  { x1: TOWN.trailerGateX, z1: TOWN.boulevardZ, x2: TOWN.trailerGateX, z2: -1030, width: 9 }, // trailer-park entrance drive
+];
+
+/** Round turning circles where a town street ends. */
+export const TOWN_TURNAROUNDS: ReadonlyArray<{ x: number; z: number; r: number }> = [
+  { x: TOWN.culDeSac.x, z: TOWN.culDeSac.bulbZ, r: TOWN.culDeSac.bulbR },
+  { x: -420, z: -1298, r: 9 },
+  { x: -20, z: -1298, r: 9 },
+  { x: -500, z: -1165, r: 9 },
+  { x: -500, z: -1245, r: 9 },
+  { x: 100, z: -1165, r: 9 },
+  { x: 100, z: -1245, r: 9 },
+  { x: TOWN.boulevardMinX, z: TOWN.boulevardZ, r: 13.5 },
+  { x: TOWN.boulevardMaxX, z: TOWN.boulevardZ, r: 13.5 },
+];
+
+/** True on the tarmac or gravel of the suburban town, the expressway included. */
+export function isOnTownRoad(x: number, z: number, margin = 0): boolean {
+  if (Math.abs(x - EXPRESSWAY.centerX) <= EXPRESSWAY.halfWidth + margin && z <= -740 && z >= TOWN.boulevardZ) return true;
+  if (TOWN_TURNAROUNDS.some((t) => Math.hypot(x - t.x, z - t.z) <= t.r + margin)) return true;
+  return isPointOnRoad(x, z, TOWN_ROADS, margin);
+}
 
 export interface EstateLot {
   x: number;
@@ -226,8 +278,8 @@ export const TRAILER_LOTS: TrailerLot[] = (() => {
   const rows: Array<{ z: number; facing: 1 | -1 }> = [
     { z: -971, facing: -1 }, // front north to the -985 street
     { z: -999, facing: 1 }, // front south to the -985 street
-    { z: -1019, facing: -1 }, // front north to the -1030 street
-    { z: -1041, facing: 1 }, // front south to the -1030 street
+    { z: -1018, facing: -1 }, // front north to the -1030 street
+    { z: -1042, facing: 1 }, // front south to the -1030 street
   ];
   const streetXs = [-450, -310, 10, 70];
   // Tight cursor pitch (single 13m / double-wide 17m) so rows read dense
@@ -244,8 +296,15 @@ export const TRAILER_LOTS: TrailerLot[] = (() => {
       while (x <= sx1) {
         const doubleWide = (slot * 3 + ri) % 4 === 0;
         const pitch = doubleWide ? 17 : 13;
-        const cx = x + pitch / 2;
-        const nearStreet = streetXs.some((sx) => Math.abs(cx - sx) < 8);
+        let cx = x + pitch / 2;
+        // Homes between the two lanes stand clear of the side lanes joining them, tow hitch and all.
+        const halfHome = (doubleWide ? 7.5 : 5.5) + 2.2;
+        const lane = ri === 1 || ri === 2 ? streetXs.find((sx) => Math.abs(cx - sx) < halfHome + 4.5) : undefined;
+        if (lane !== undefined) {
+          x = lane + 4.5 + halfHome - pitch / 2;
+          cx = lane + 4.5 + halfHome;
+        }
+        const nearStreet = lane === undefined && streetXs.some((sx) => Math.abs(cx - sx) < 8);
         const vacant = ((slot * 7 + ri * 3 + s) % 10) >= 8; // ~20% vacant pads
         if (!nearStreet && !vacant && cx <= sx1) {
           lots.push({
@@ -842,15 +901,15 @@ export const FENCE_SPEC = {
 /** Raised estate sidewalk bands (visual strips sit +ESTATE_SIDEWALK_Y). */
 export function isOnEstateSidewalk(x: number, z: number): boolean {
   const band = (v: number, c: number, half: number) => Math.abs(v - c) <= half;
-  for (const sz of [-1165, -1245]) {
-    if (x >= -500 && x <= 100 && (band(z, sz - 7.2, 1.2) || band(z, sz + 7.2, 1.2))) return true;
-  }
-  if (x >= -540 && x <= 120 && (band(z, TOWN.boulevardZ - 10.2, 1.2) || band(z, TOWN.boulevardZ + 10.2, 1.2))) return true;
-  if ((band(x, TOWN.estatesGateX - 7.7, 1.2) || band(x, TOWN.estatesGateX + 7.7, 1.2)) && z >= -1165 && z <= -1080) return true;
-  for (const sx of [-420, -20]) {
-    if ((band(x, sx - 7.2, 1.2) || band(x, sx + 7.2, 1.2)) && z >= -1312 && z <= -1096) return true;
-  }
-  return band(z, -1309, 1.0) && x >= -510 && x <= 110;
+  const alongX =
+    (x >= -500 && x <= 100 && TOWN.estateStreetsZ.some((sz) => band(z, sz - 7.2, 1.2) || band(z, sz + 7.2, 1.2))) ||
+    (x >= -540 && x <= 120 && (band(z, TOWN.boulevardZ - 10.2, 1.2) || band(z, TOWN.boulevardZ + 10.2, 1.2))) ||
+    (x >= -510 && x <= 110 && band(z, -1309, 1.0));
+  const alongZ =
+    (z >= -1165 && z <= -1080 && (band(x, TOWN.estatesGateX - 7.7, 1.2) || band(x, TOWN.estatesGateX + 7.7, 1.2))) ||
+    (z >= -1298 && z <= -1165 && TOWN.estateStreetsX.some((sx) => band(x, sx - 7.2, 1.2) || band(x, sx + 7.2, 1.2)));
+  // A pavement stops at the kerb of whatever it meets, rather than running over the road.
+  return (alongX || alongZ) && !isOnTownRoad(x, z);
 }
 
 /** Interior floor / porch / step lift above the town plateau inside estate lots. */
@@ -891,7 +950,8 @@ export const TOWN_TREES: Array<{ x: number; z: number; scale: number }> = (() =>
     });
   let ti = 0;
   const push = (x: number, z: number): void => {
-    trees.push({ x, z, scale: 0.85 + ((ti++ * 37) % 10) * 0.045 });
+    const scale = 0.85 + ((ti++ * 37) % 10) * 0.045;
+    if (!isOnTownRoad(x, z, 1)) trees.push({ x, z, scale });
   };
   for (const sz of [-1165, -1245]) {
     for (const side of [-1, 1]) {
@@ -2299,7 +2359,7 @@ export function isOnCityBlockSidewalk(x: number, z: number): boolean {
     return false;
   }
   for (const ax of AVENUE_XS) {
-    if (Math.abs(x - ax) < halfRoad) return false;
+    if (Math.abs(x - ax) < avenueHalfWidth(ax, z) + 0.4) return false;
   }
   for (const sz of STREET_ZS) {
     if (Math.abs(z - sz) < halfRoad) return false;
@@ -2771,20 +2831,7 @@ export function createCityBlueprint(): CityBlueprint {
   // Expressway continues at grade across the north plains rim into the town.
   roads.push({ x1: EXPRESSWAY.centerX, z1: -740, x2: EXPRESSWAY.centerX, z2: TOWN.boulevardZ, width: EXPRESSWAY.width });
   // Suburban town streets: boulevard + gated-estate loop + trailer-park gravel grid.
-  roads.push({ x1: TOWN.boulevardMinX, z1: TOWN.boulevardZ, x2: TOWN.boulevardMaxX, z2: TOWN.boulevardZ, width: 18 });
-  roads.push({ x1: EXPRESSWAY.centerX, z1: TOWN.boulevardZ, x2: EXPRESSWAY.centerX, z2: -1165, width: 13 }); // estates gate drive
-  roads.push({ x1: -500, z1: -1165, x2: 100, z2: -1165, width: 12 });
-  roads.push({ x1: -500, z1: -1245, x2: 100, z2: -1245, width: 12 });
-  roads.push({ x1: -420, z1: -1096, x2: -420, z2: -1312, width: 12 });
-  roads.push({ x1: -20, z1: -1096, x2: -20, z2: -1312, width: 12 });
-  roads.push({ x1: TOWN.culDeSac.x, z1: TOWN.culDeSac.streetZ, x2: TOWN.culDeSac.x, z2: TOWN.culDeSac.bulbZ, width: 9 }); // cul-de-sac lane to the bulb
-  roads.push({ x1: -500, z1: -985, x2: 100, z2: -985, width: 9 });
-  roads.push({ x1: -500, z1: -1030, x2: 100, z2: -1030, width: 9 });
-  roads.push({ x1: -450, z1: -940, x2: -450, z2: -1064, width: 9 });
-  roads.push({ x1: -310, z1: -940, x2: -310, z2: -1064, width: 9 });
-  roads.push({ x1: 10, z1: -940, x2: 10, z2: -1064, width: 9 });
-  roads.push({ x1: 70, z1: -940, x2: 70, z2: -1064, width: 9 });
-  roads.push({ x1: TOWN.trailerGateX, z1: TOWN.boulevardZ, x2: TOWN.trailerGateX, z2: -1030, width: 9 }); // trailer-park entrance drive
+  roads.push(...TOWN_ROADS);
   for (const sz of STREET_ZS) {
     roads.push({ x1: -740, z1: sz, x2: 140, z2: sz, width: ROAD_WIDTH });
   }
@@ -2843,17 +2890,12 @@ export function createCityBlueprint(): CityBlueprint {
   // (entrance gap at x=-260, frontage gaps where park streets meet highway),
   // guardhouse, mansions, trailers, trailer-park office.
   {
-    const medianSegs: Array<[number, number]> = [
-      [-369, -301], [-459, -391], [-549, -481], [-639, -571], [-978, -661],
-      [-1023, -992], [-1069, -1037], // gaps where trailer-park streets cross the highway
-    ];
-    for (const [mz1, mz2] of medianSegs) {
-      colliders.push({ minX: -201, maxX: -199, minZ: mz1, maxZ: mz2, minY: -0.5, maxY: 1.1 });
-      // Sound walls only along the in-city stretch (clamped at the north rim).
-      const wz1 = Math.max(mz1, -740);
-      if (mz2 > wz1) {
-        colliders.push({ minX: -220.5, maxX: -218.5, minZ: wz1, maxZ: mz2, minY: -0.5, maxY: 3.2 });
-        colliders.push({ minX: -181.5, maxX: -179.5, minZ: wz1, maxZ: mz2, minY: -0.5, maxY: 3.2 });
+    for (const [z1, z2] of EXPRESSWAY_MEDIANS) {
+      colliders.push({ minX: -201, maxX: -199, minZ: z1, maxZ: z2, minY: -0.5, maxY: 1.1 });
+      // Sound walls only along the in-city stretch.
+      if (z1 > -740) {
+        colliders.push({ minX: -220.5, maxX: -218.5, minZ: z1, maxZ: z2, minY: -0.5, maxY: 3.2 });
+        colliders.push({ minX: -181.5, maxX: -179.5, minZ: z1, maxZ: z2, minY: -0.5, maxY: 3.2 });
       }
     }
     const ER = TOWN.estatesRect;
@@ -4529,6 +4571,7 @@ export function createCityBlueprint(): CityBlueprint {
     for (let bz = 0; bz < STREET_ZS.length - 1; bz++) {
       const z0 = STREET_ZS[bz];
       const z1 = STREET_ZS[bz + 1];
+      if (avenueHalfWidth(ax, z0) > ROAD_WIDTH * 0.5 && z1 <= EXPRESSWAY.startZ) continue; // the expressway has its own lamps
       const zA = z0 + 26;
       const zB = z0 + 64;
       // West curb lamp (faces east +X into avenue)
@@ -4625,11 +4668,12 @@ export function createCityBlueprint(): CityBlueprint {
   for (let z = -320; z >= -1060; z -= 38) {
     const side = Math.round(z / 38) % 2 === 0 ? -1 : 1;
     const lx = EXPRESSWAY.centerX + side * 18.5;
+    if (STREET_ZS.some((sz) => Math.abs(z - sz) < 11) || isOnTownRoad(lx, z, 0.5)) continue; // clear of cross streets
     streetLights.push({ x: lx, y: getGroundHeight(lx, z), z, yaw: side > 0 ? -Math.PI / 2 : Math.PI / 2, color: 0xffe0a3 });
   }
   for (let x = -520; x <= 100; x += 42) {
-    streetLights.push({ x, y: getGroundHeight(x, TOWN.boulevardZ - 10.5), z: TOWN.boulevardZ - 10.5, yaw: 0, color: 0xffe0a3 });
-    streetLights.push({ x: x + 21, y: getGroundHeight(x + 21, TOWN.boulevardZ + 10.5), z: TOWN.boulevardZ + 10.5, yaw: Math.PI, color: 0xffe0a3 });
+    if (!isOnTownRoad(x, TOWN.boulevardZ - 10.5, 0.5)) streetLights.push({ x, y: getGroundHeight(x, TOWN.boulevardZ - 10.5), z: TOWN.boulevardZ - 10.5, yaw: 0, color: 0xffe0a3 });
+    if (!isOnTownRoad(x + 21, TOWN.boulevardZ + 10.5, 0.5)) streetLights.push({ x: x + 21, y: getGroundHeight(x + 21, TOWN.boulevardZ + 10.5), z: TOWN.boulevardZ + 10.5, yaw: Math.PI, color: 0xffe0a3 });
   }
   for (const sz of TOWN.estateStreetsZ) {
     for (let x = -490; x <= 95; x += 48) {
@@ -4638,17 +4682,20 @@ export function createCityBlueprint(): CityBlueprint {
   }
   for (const sz of TOWN.trailerStreetsZ) {
     for (let x = -490; x <= 95; x += 56) {
+      if (isOnTownRoad(x, sz - 6, 0.5)) continue;
       streetLights.push({ x, y: getGroundHeight(x, sz - 6), z: sz - 6, yaw: 0, color: 0xffd9a0 });
     }
   }
   // Expressway median palms + boulevard palms + estate-lot palms
   for (let z = -310; z >= -1065; z -= 26) {
+    if (!EXPRESSWAY_MEDIANS.some(([z1, z2]) => z > z1 + 1 && z < z2 - 1)) continue;
     palms.push({
       x: EXPRESSWAY.centerX, y: getGroundHeight(EXPRESSWAY.centerX, z), z,
       height: 8.5 + (Math.abs(z) % 7) * 0.4, leanX: 0, leanZ: 0, seed: Math.abs(z) % 97,
     });
   }
   for (let x = -510; x <= 100; x += 34) {
+    if (isOnTownRoad(x, TOWN.boulevardZ - 12, 0.5)) continue;
     palms.push({
       x, y: getGroundHeight(x, TOWN.boulevardZ - 12), z: TOWN.boulevardZ - 12,
       height: 9 + (x % 5) * 0.5, leanX: 0.03, leanZ: -0.02, seed: Math.abs(x) % 89,
@@ -4669,7 +4716,7 @@ export function createCityBlueprint(): CityBlueprint {
     });
   }
   for (let x = -500; x <= 100; x += 64) {
-    if (Math.abs(x - EXPRESSWAY.centerX) < 30) continue;
+    if (Math.abs(x - EXPRESSWAY.centerX) < 30 || isOnTownRoad(x, -1010, 1)) continue;
     palms.push({
       x, y: 0, z: -1010,
       height: 8 + (x % 4) * 0.6, leanX: 0.06, leanZ: -0.04, seed: Math.abs(x) % 71,
@@ -4858,8 +4905,8 @@ export function createCityBlueprint(): CityBlueprint {
     tn(-20, -1165, [N(8), N(9), N(12)]);
     tn(-420, -1245, [N(9), N(13)]);
     tn(-20, -1245, [N(10), N(14)]);
-    tn(-420, -1300, [N(11)]);
-    tn(-20, -1300, [N(12)]);
+    tn(-420, -1298, [N(11)]);
+    tn(-20, -1298, [N(12)]);
     // Trailer park: boulevard link (15) → entrance drive (16) → gravel grid.
     // Offsets: 15(-260,-1080) 16(-260,-1030) 17(-450,-1030) 18(-450,-985)
     // 19(-310,-985) 20(-310,-1030) 21(-260,-985) 22(10,-985) 23(10,-1030)
@@ -4876,7 +4923,7 @@ export function createCityBlueprint(): CityBlueprint {
     tn(70, -985, [N(22), N(25)]);
     tn(70, -1030, [N(24), N(23)]);
     // Cul-de-sac lane + bulb off the -1245 estate street (dead-end turnaround).
-    tn(TOWN.culDeSac.x, TOWN.culDeSac.streetZ, [N(11), N(13), N(27)]);
+    tn(TOWN.culDeSac.x, TOWN.culDeSac.streetZ, [N(11), N(12), N(27)]);
     tn(TOWN.culDeSac.x, TOWN.culDeSac.bulbZ, [N(26)]);
     trafficNodes[rimIdx].neighbors.push(N(0));
     const link = (a: number, b: number) => {
@@ -4885,7 +4932,7 @@ export function createCityBlueprint(): CityBlueprint {
     link(N(2), N(15));
     link(N(3), N(15));
     link(N(11), N(26));
-    link(N(13), N(26));
+    link(N(12), N(26));
   }
 
   // 10. Deterministic Street, Park, Beach, Pier & Storefront Props + Tight 2D OBB Colliders!
@@ -4896,8 +4943,9 @@ export function createCityBlueprint(): CityBlueprint {
   // 10a. Sidewalk corner safety bollards (4 corners of every city block)
   for (let bx = 0; bx < AVENUE_XS.length - 1; bx++) {
     for (let bz = 0; bz < STREET_ZS.length - 1; bz++) {
-      const minX = AVENUE_XS[bx] + halfRoad + 0.4;
-      const maxX = AVENUE_XS[bx + 1] - halfRoad - 0.4;
+      const midZ = (STREET_ZS[bz] + STREET_ZS[bz + 1]) * 0.5;
+      const minX = AVENUE_XS[bx] + avenueHalfWidth(AVENUE_XS[bx], midZ) + 0.4;
+      const maxX = AVENUE_XS[bx + 1] - avenueHalfWidth(AVENUE_XS[bx + 1], midZ) - 0.4;
       const minZ = STREET_ZS[bz] + halfRoad + 0.4;
       const maxZ = STREET_ZS[bz + 1] - halfRoad - 0.4;
       const w = maxX - minX;
@@ -4921,15 +4969,15 @@ export function createCityBlueprint(): CityBlueprint {
       const ax = AVENUE_XS[ix];
       const sz = STREET_ZS[iz];
       if ((ix + iz) % 2 === 0) {
-        const x = ax - 9.4;
         const z = sz - 9.4;
+        const x = ax - avenueHalfWidth(ax, z) - 1.4;
         trafficSignals.push({ x, y: getGroundHeight(x, z), z, phaseOffset: (ix * 3 + iz * 5) * 1.9 });
         propObbs.push({ cx: x, cz: z, halfW: 0.2, halfD: 0.2, rotY: 0 });
       }
 
       // Readable crossed street-name blades on the opposite sidewalk corner at every single intersection!
-      const signX = ax === 140 ? ax - 9.6 : ax + 9.6;
       const signZ = ax === 140 ? sz + 9.6 : sz - 9.6;
+      const signX = ax === 140 ? ax - 9.6 : ax + avenueHalfWidth(ax, signZ) + 1.6;
       streetSigns.push({
         x: signX,
         y: getGroundHeight(signX, signZ),
@@ -4965,7 +5013,7 @@ export function createCityBlueprint(): CityBlueprint {
   // 10d. Roadside & Rooftop Miami Billboards + heavy steel monopoles
   const bbSpecs = [
     { headline: 'SOLSTICE GT', sub: '0-60 IN 2.6s · OWN THE COAST', a: '#181436', b: '#ff427b', badge: 'SOL MOTORS', x: 151, z: -155, yaw: -0.35 },
-    { headline: 'VICE WAVE 98.5', sub: 'NON-STOP SUNSET SYNTH & COASTAL BEATS', a: '#0c1f3a', b: '#00b4d8', badge: 'LIVE ON AIR', x: -102, z: -62, yaw: Math.PI * 0.5 },
+    { headline: 'VICE WAVE 98.5', sub: 'NON-STOP SUNSET SYNTH & COASTAL BEATS', a: '#0c1f3a', b: '#00b4d8', badge: 'LIVE ON AIR', x: -101, z: -62, yaw: Math.PI * 0.5 },
     { headline: 'KEY SOL VILLAS', sub: 'PRIVATE ISLAND LIVING ACROSS THE CAUSEWAY', a: '#122938', b: '#18a999', badge: 'LUXURY REALTY', x: 152, z: -188, yaw: 0.25 },
     { headline: 'SOL COLA', sub: 'ICE COLD MIAMI CITRUS REFRESHMENT', a: '#4a1228', b: '#ff8a3d', badge: 'STAY COOL', x: -188, z: 112, yaw: 0.4 },
   ];
@@ -5006,8 +5054,8 @@ export function createCityBlueprint(): CityBlueprint {
   for (const ax of AVENUE_XS) {
     for (const sz of STREET_ZS) {
       if ((ax + sz) % 40 !== 0) continue;
-      const hx = ax + 9.2;
       const hz = sz + 9.2;
+      const hx = ax + avenueHalfWidth(ax, hz) + 1.2;
       hydrants.push({ x: hx, y: getGroundHeight(hx, hz), z: hz });
       propObbs.push({ cx: hx, cz: hz, halfW: 0.19, halfD: 0.19, rotY: 0 });
     }
@@ -5248,7 +5296,7 @@ export function createCityBlueprint(): CityBlueprint {
         }
         for (let slot = 0; slot < 3; slot++) {
           const bayZ = z0 + 26 + slot * 16;
-          if (bayZ > z1 - 22) continue;
+          if (bayZ > z1 - 22 || avenueHalfWidth(ax, bayZ) > halfRoad) continue; // no parking on the expressway
           parkingBays.push({ x: bayX, z: bayZ, yaw: 0, length: 6.4, width: 2.15 });
           // Populate ~24 realistic drivable curbside parked cars in selected downtown/coastal bays!
           curbCarSeed++;

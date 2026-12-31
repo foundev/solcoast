@@ -1,4 +1,4 @@
-import { AIRFIELD_LAYOUT, CAUSEWAY, EMERALD_CAUSEWAY, EXPRESSWAY, GROVE_BRIDGE, ISLAND_LINK_BRIDGE, MAINLAND_BOUNDS, NORTH_CAUSEWAY, PELICAN_CAUSEWAY, PELICAN_EMERALD_BRIDGE, SEAWALL_HEIGHT, SOUTH_PIER, TOWN, getBeachHeight, getDistrictAt, getGroundHeight, getShorelineX, getStuntRampLift, getTerrainHeight, isDeepWater, isOnEstateSidewalk } from '../world/cityData';
+import { AIRFIELD_LAYOUT, CAUSEWAY, EMERALD_CAUSEWAY, EXPRESSWAY, EXPRESSWAY_MEDIANS, GROVE_BRIDGE, ISLAND_LINK_BRIDGE, MAINLAND_BOUNDS, NORTH_CAUSEWAY, PELICAN_CAUSEWAY, PELICAN_EMERALD_BRIDGE, SEAWALL_HEIGHT, SOUTH_PIER, TOWN, TOWN_TURNAROUNDS, avenueHalfWidth, getBeachHeight, getDistrictAt, getGroundHeight, getShorelineX, getStuntRampLift, getTerrainHeight, isDeepWater, isOnEstateSidewalk } from '../world/cityData';
 import type { CityBlueprint } from '../world/types';
 import { type Kits, type P3, newKits, seeded } from './meshKit';
 import { neighborhoodOf } from './neighborhoods';
@@ -83,7 +83,7 @@ function layLand(cells: Cells): void {
   fill(cells, { x0: -748, x1: 156, z0: 168, z1: 194 }, 4, land, landAt, (x, z) => (z > 189 ? STONE : (Math.floor(x / 4) + Math.floor(z / 4)) % 2 ? 0xe9d9c3 : 0xdccab1), edge);
   fill(cells, { x0: 148, x1: 158, z0: -748, z1: -188 }, 4, land, landAt, (x, z) => (x > 153 ? STONE : (Math.floor(x / 4) + Math.floor(z / 4)) % 2 ? 0xf7f3ea : 0xd8e6e2), edge);
   fill(cells, { x0: 148, x1: 154, z0: -188, z1: 168 }, 4, land, landAt, () => 0xe9d9c3);
-  fill(cells, { x0: -790, x1: 158, z0: m.minZ - 2, z1: -748 }, 9, land, landAt, (x, z) => (z < TOWN.estatesRect.maxZ + 4 && z > TOWN.estatesRect.minZ ? ((Math.floor(x / 9) + Math.floor(z / 9)) % 2 ? 0x7fae52 : 0x78a74d) : (Math.floor(x / 27) * 7 + Math.floor(z / 27) * 5) % 3 ? 0xb3b46a : 0xa9ab60), edge);
+  fill(cells, { x0: -790, x1: 158, z0: m.minZ - 2, z1: -748 }, 9, (x, z) => land(x, z) && !(z > TOWN.boulevardZ && Math.abs(x - EXPRESSWAY.centerX) < EXPRESSWAY.halfWidth - 0.1), landAt, (x, z) => (z < TOWN.estatesRect.maxZ + 4 && z > TOWN.estatesRect.minZ ? ((Math.floor(x / 9) + Math.floor(z / 9)) % 2 ? 0x7fae52 : 0x78a74d) : (Math.floor(x / 27) * 7 + Math.floor(z / 27) * 5) % 3 ? 0xb3b46a : 0xa9ab60), edge);
 }
 
 /** Beach, boardwalk and sea walls. */
@@ -120,11 +120,11 @@ function layStreets(cells: Cells, map: CityBlueprint): void {
     }
   });
   for (const z of zs) for (let i = 0; i + 1 < xs.length; i++) {
-    const n = areaAt((xs[i] + xs[i + 1]) / 2, z + (z > 100 ? -12 : 12));
-    draped((xs[i] + xs[i + 1]) / 2, z, (k) => buildRoad(k, { x0: xs[i] + half, x1: xs[i + 1] - half, z0: z - half, z1: z + half }, 'x', [[xs[i] - half, xs[i] + half], [xs[i + 1] - half, xs[i + 1] + half]], 0.02, n.tar));
+    const n = areaAt((xs[i] + xs[i + 1]) / 2, z + (z > 100 ? -12 : 12)), [a, b] = [xs[i], xs[i + 1]].map((x) => ({ x, half: avenueHalfWidth(x, z) })), tuck = (s: { half: number }) => (s.half > half ? 0.4 : 0); // under the edge of the higher expressway
+    draped((a.x + b.x) / 2, z, (k) => buildRoad(k, { x0: a.x + a.half - tuck(a), x1: b.x - b.half + tuck(b), z0: z - half, z1: z + half }, 'x', [a, b].map((s) => [s.x - s.half, s.x + s.half] as const), 0.02, n.tar));
   }
   for (let i = 0; i + 1 < xs.length; i++) for (let j = 0; j + 1 < zs.length; j++) {
-    const r = { x0: xs[i] + half, x1: xs[i + 1] - half, z0: zs[j] + half, z1: zs[j + 1] - half }, x = (r.x0 + r.x1) / 2, z = (r.z0 + r.z1) / 2;
+    const z = (zs[j] + zs[j + 1]) / 2, r = { x0: xs[i] + avenueHalfWidth(xs[i], z), x1: xs[i + 1] - avenueHalfWidth(xs[i + 1], z), z0: zs[j] + half, z1: zs[j + 1] - half }, x = (r.x0 + r.x1) / 2;
     draped(x, z, (k) => { k.solid.size = 0; buildBlock(k, r, map.sidewalkWidth, areaAt(x, z), map.landscape.lawns.filter((l) => l.minX < r.x1 && l.maxX > r.x0 && l.minZ < r.z1 && l.maxZ > r.z0)); });
   }
 }
@@ -136,8 +136,9 @@ function layOuterRoads(cells: Cells, map: CityBlueprint): void {
   const outer = map.roads.filter((r) => !r.isBridge && !(Math.min(r.x1, r.x2) >= -740 && Math.max(r.x1, r.x2) <= 140 && Math.min(r.z1, r.z2) >= -740 && Math.max(r.z1, r.z2) <= 160 && r.width === 16));
   outer.forEach((r, i) => {
     const along = r.x1 === r.x2 ? 'z' : 'x', half = r.width / 2, a0 = Math.min(along === 'z' ? r.z1 : r.x1, along === 'z' ? r.z2 : r.x2), a1 = Math.max(along === 'z' ? r.z1 : r.x1, along === 'z' ? r.z2 : r.x2), mid = along === 'z' ? r.x1 : r.z1;
-    if (r.width >= EXPRESSWAY.width) return layExpressway(cells, mid, a0, a1);
-    const lift = 0.05 + (i % 9) * 0.006, gravel = r.width === 9, tar = gravel ? 0xc6b48c : areaAt(r.x1, r.z1).tar;
+    if (r.width >= EXPRESSWAY.width) return layExpressway(cells, mid, a0, Math.min(a1, EXPRESSWAY.startZ - 7.6), map.streetZs);
+    // Gravel lies lowest, so the lanes that meet the boulevard or cross the expressway pass under the tar.
+    const gravel = r.width === 9 && r.z1 > TOWN.boulevardZ - 1, lift = gravel ? 0.03 + (i % 3) * 0.004 : 0.065 + (i % 9) * 0.004, tar = gravel ? 0xc6b48c : areaAt(r.x1, r.z1).tar;
     const cuts = outer.filter((o) => (o.x1 === o.x2) !== (along === 'z')).map((o) => { const c = along === 'z' ? o.z1 : o.x1, lo = Math.min(along === 'z' ? o.x1 : o.z1, along === 'z' ? o.x2 : o.z2), hi = Math.max(along === 'z' ? o.x1 : o.z1, along === 'z' ? o.x2 : o.z2); return mid > lo - 9 && mid < hi + 9 ? ([c - o.width / 2, c + o.width / 2] as const) : null; }).filter((c) => c !== null);
     for (let s = a0; s < a1; s += 30) {
       const e = Math.min(a1, s + 30), first = s === a0 ? half : 0, last = e === a1 ? half : 0, m = (s + e) / 2, k = cells.at(along === 'z' ? mid : m, along === 'z' ? m : mid), base = landAt(along === 'z' ? mid : m, along === 'z' ? m : mid);
@@ -146,8 +147,8 @@ function layOuterRoads(cells: Cells, map: CityBlueprint): void {
       else { k.solid.drape = () => base; buildRoad(k, rect, along, cuts, lift, tar); k.solid.drape = null; }
     }
   });
+  for (const t of TOWN_TURNAROUNDS) cells.at(t.x, t.z).solid.round(t.x, landAt(t.x, t.z) - 0.2, t.z, t.r, t.r, 0.302, areaAt(t.x, t.z).tar, 36);
   const { culDeSac: c } = TOWN, k = cells.at(c.x, c.bulbZ), y = landAt(c.x, c.bulbZ);
-  k.solid.round(c.x, y - 0.2, c.bulbZ, c.bulbR, c.bulbR, 0.31, areaAt(c.x, c.bulbZ).tar, 36);
   k.solid.round(c.x, y, c.bulbZ, 2.6, 2.6, 0.24, 0xd8cdbb, 24); k.solid.round(c.x, y + 0.1, c.bulbZ, 2.3, 2.3, 0.18, 0x6fa84f, 24);
   // Raised footpaths through the estates.
   const { estatesRect: e } = TOWN;
@@ -155,24 +156,30 @@ function layOuterRoads(cells: Cells, map: CityBlueprint): void {
 }
 
 /** Eight lanes with a planted median and coloured sound walls. */
-function layExpressway(cells: Cells, x: number, z0: number, z1: number): void {
+function layExpressway(cells: Cells, x: number, z0: number, z1: number, streets: readonly number[]): void {
   const h = EXPRESSWAY.halfWidth;
   for (let z = z0; z < z1; z += 10) {
-    const e = Math.min(z1, z + 10), k = cells.at(x, z + 5), y = (q: number) => landAt(x, q) + 0.035, city = z > -740;
+    const e = Math.min(z1, z + 10), k = cells.at(x, z + 5), y = (q: number) => landAt(x, q) + 0.05;
     const flat = (a: number, b: number, s: number, t: number, up: number, c: number) => k.solid.quad([a, y(t) + up, t], [b, y(t) + up, t], [b, y(s) + up, s], [a, y(s) + up, s], c, c, 9);
     flat(x - h, x + h, z, e, 0, 0x3f434a);
+    // Paint stops for the city streets and for the boulevard at the far end.
+    if (streets.some((s) => Math.abs(z + 5 - s) < 9) || z < TOWN.boulevardZ + 9) continue;
     for (const s of [-1, 1]) {
       flat(x + s * 1.5 - 0.08, x + s * 1.5 + 0.08, z, e, 0.012, 0xf0b93a); flat(x + s * 16 - 0.08, x + s * 16 + 0.08, z, e, 0.012, WHITE);
       for (const l of [5, 8.6, 12.2]) flat(x + s * l - 0.07, x + s * l + 0.07, z + 1, Math.min(e, z + 5), 0.012, WHITE);
     }
-    const crossing = [...Array(11).keys()].some((i) => Math.abs(z + 5 - (-740 + i * 90)) < 16) || (z > -1099 && z < -1062);
-    if (crossing) continue;
-    const g = y(z + 5);
-    k.solid.box(x - 0.9, g - 0.4, z, x + 0.9, g + 0.85, e, 0xd9d3c6, 0x6fa84f);
-    if (city) for (const s of [-1, 1]) {
-      const w = x + s * 19.5;
-      k.solid.box(w - 0.25, g - 1.2, z + 0.2, w + 0.25, g + 3.1, e - 0.2, [0xf08a6b, 0x3fa79f, 0xf6c04a, 0xe9e2d2][Math.abs(Math.round(z / 10)) % 4]);
-      k.solid.box(w - 0.4, g - 1.2, z - 0.25, w + 0.4, g + 3.4, z + 0.25, 0xf3ede0);
+  }
+  for (const [m0, m1] of EXPRESSWAY_MEDIANS) {
+    if (m0 < z0 || m1 > z1) continue;
+    const n = Math.ceil((m1 - m0) / 10), step = (m1 - m0) / n;
+    for (let i = 0; i < n; i++) {
+      const z = m0 + i * step, e = z + step, k = cells.at(x, (z + e) / 2), g = landAt(x, (z + e) / 2) + 0.05;
+      k.solid.box(x - 0.9, g - 0.4, z, x + 0.9, g + 0.85, e, 0xd9d3c6, 0x6fa84f);
+      if (m0 > -740) for (const s of [-1, 1]) {
+        const w = x + s * 19.5;
+        k.solid.box(w - 0.25, g - 1.2, z + 0.2, w + 0.25, g + 3.1, e - 0.2, [0xf08a6b, 0x3fa79f, 0xf6c04a, 0xe9e2d2][Math.abs(Math.round(z / 10)) % 4]);
+        k.solid.box(w - 0.4, g - 1.2, z - 0.25, w + 0.4, g + 3.4, z + 0.25, 0xf3ede0);
+      }
     }
   }
 }

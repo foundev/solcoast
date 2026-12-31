@@ -1,4 +1,4 @@
-import { AVENUE_XS, STREET_ZS, isDeepWater } from './cityData';
+import { AVENUE_XS, EXPRESSWAY, STREET_ZS, avenueHalfWidth, isDeepWater } from './cityData';
 import type { CityBlueprint } from './types';
 import type { TravelAxis } from './trafficSignals';
 
@@ -54,6 +54,8 @@ export interface SidewalkGraph {
 
 /** Ideal sidewalk centerline offset from road center (clears bollards @9.55, lamps @10.5, cafes @10.8, buildings @15.0). */
 export const SIDEWALK_OFFSET = 11.4;
+/** The same beside the expressway, where people walk behind the sound wall. */
+const EXPRESSWAY_WALK_OFFSET = 21.6;
 
 /**
  * Generates a citywide, blueprint-driven Pedestrian Sidewalk & Crosswalk Network:
@@ -118,11 +120,12 @@ export function buildSidewalkGraph(blueprint?: CityBlueprint): SidewalkGraph {
 
   for (let bx = 0; bx < blockCols; bx++) {
     blocks[bx] = [];
-    const xL = aveXs[bx] + SIDEWALK_OFFSET;
-    const xR = aveXs[bx + 1] - SIDEWALK_OFFSET;
     for (let bz = 0; bz < blockRows; bz++) {
       const zN = stZs[bz] + SIDEWALK_OFFSET;
       const zS = stZs[bz + 1] - SIDEWALK_OFFSET;
+      const offset = (ax: number) => (avenueHalfWidth(ax, (zN + zS) / 2) > 10 ? EXPRESSWAY_WALK_OFFSET : SIDEWALK_OFFSET);
+      const xL = aveXs[bx] + offset(aveXs[bx]);
+      const xR = aveXs[bx + 1] - offset(aveXs[bx + 1]);
 
       const nw = addNode(xL, zN, true, 'city');
       const ne = addNode(xR, zN, true, 'city');
@@ -142,6 +145,8 @@ export function buildSidewalkGraph(blueprint?: CityBlueprint): SidewalkGraph {
   for (let bx = 0; bx < blockCols - 1; bx++) {
     const ix = bx + 1;
     for (let bz = 0; bz < blockRows; bz++) {
+      // Nobody crosses eight lanes on foot; the way over is south of where the expressway starts.
+      if (aveXs[ix] === EXPRESSWAY.centerX && stZs[bz + 1] <= EXPRESSWAY.startZ) continue;
       const leftBlock = blocks[bx][bz];
       const rightBlock = blocks[bx + 1][bz];
       // North side of block (at street iz = bz)

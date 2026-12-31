@@ -1,4 +1,4 @@
-import { AVENUE_XS, STREET_ZS } from './cityData';
+import { AVENUE_XS, STREET_ZS, avenueHalfWidth } from './cityData';
 import type { OutdoorTrafficSignalSpec } from './types';
 
 export type SignalAspect = 'green' | 'yellow' | 'red';
@@ -117,14 +117,14 @@ export class TrafficSignalController {
   constructor(signals?: readonly OutdoorTrafficSignalSpec[]) {
     const cols = AVENUE_XS.length;
     if (signals && signals.length > 0) {
-      // Match every physical signal gantry to its exact grid intersection (gantry sits at ax - 9.4, sz - 9.4)
+      // Match every physical signal gantry to its exact grid intersection (gantry stands at its north-west kerb)
       for (const sig of signals) {
         let bestIx = -1;
         let bestIz = -1;
         let bestDistSq = Infinity;
         for (let ix = 0; ix < AVENUE_XS.length; ix++) {
-          const dx = AVENUE_XS[ix] - 9.4 - sig.x;
           for (let iz = 0; iz < STREET_ZS.length; iz++) {
+            const dx = AVENUE_XS[ix] - avenueHalfWidth(AVENUE_XS[ix], STREET_ZS[iz] - 9.4) - 1.4 - sig.x;
             const dz = STREET_ZS[iz] - 9.4 - sig.z;
             const dSq = dx * dx + dz * dz;
             if (dSq < bestDistSq) {

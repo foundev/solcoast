@@ -1,4 +1,5 @@
 import { clamp, yawFromDir } from '../core/math';
+import { ROAD_WIDTH, avenueHalfWidth } from './cityData';
 import type { TrafficNode } from './types';
 import type { TravelAxis } from './trafficSignals';
 
@@ -231,14 +232,18 @@ export function buildLaneGraph(nodes: readonly TrafficNode[]): LaneGraph {
       const laneOffset = isKeySolLoop ? 3.2 : isAirportTerminal ? 3.4 : 3.8;
       // Stop-line setback sits cleanly behind the 2.8m crosswalk at +/-9.4m (outer edge 10.8m)
       const desiredMargin = isKeySolLoop ? 8.2 : isAirportTerminal ? 6.2 : 11.2;
-      const margin = Math.min(desiredMargin, segLen * 0.35);
-
-      const startX = from.x + dirX * margin + rightX * laneOffset;
-      const startZ = from.z + dirZ * margin + rightZ * laneOffset;
-      const endX = to.x - dirX * margin + rightX * laneOffset;
-      const endZ = to.z - dirZ * margin + rightZ * laneOffset;
-      const length = Math.max(1, Math.hypot(endX - startX, endZ - startZ));
       const axis: TravelAxis = Math.abs(dz) >= Math.abs(dx) ? 'ns' : 'ew';
+      // Cross traffic waits behind the kerb of the wider expressway, not out in its lanes
+      const marginAt = (n: TrafficNode): number =>
+        Math.min(desiredMargin + (axis === 'ew' && n.z >= -740 ? avenueHalfWidth(n.x, n.z) - ROAD_WIDTH * 0.5 : 0), segLen * 0.35);
+      const startMargin = marginAt(from);
+      const endMargin = marginAt(to);
+
+      const startX = from.x + dirX * startMargin + rightX * laneOffset;
+      const startZ = from.z + dirZ * startMargin + rightZ * laneOffset;
+      const endX = to.x - dirX * endMargin + rightX * laneOffset;
+      const endZ = to.z - dirZ * endMargin + rightZ * laneOffset;
+      const length = Math.max(1, Math.hypot(endX - startX, endZ - startZ));
 
       const id = lanes.length;
       lanes.push({
