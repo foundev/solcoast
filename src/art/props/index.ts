@@ -5,12 +5,13 @@ import { airport } from './airport';
 import { type Draw, HOUSE, type Tone, pose, within } from './core';
 import { furniture } from './furniture';
 import { luggage } from './luggage';
+import { police } from './police';
 import { street } from './street';
 import { barAndCafe, garage, hotel, play, work } from './venues';
 
 export { HOUSE, type Tone } from './core';
 
-const ALL = { ...furniture, ...hotel, ...barAndCafe, ...garage, ...play, ...work, ...airport, ...luggage, ...street };
+const ALL = { ...furniture, ...hotel, ...barAndCafe, ...garage, ...play, ...work, ...police, ...airport, ...luggage, ...street };
 export type PropKind = keyof typeof ALL;
 export const PROP_KINDS = Object.keys(ALL) as PropKind[];
 

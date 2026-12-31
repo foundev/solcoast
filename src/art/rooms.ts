@@ -6,6 +6,7 @@ import { neonText } from './lettering';
 import { type Tone, INK, mix, pad } from './props/core';
 import { drawProp } from './props/index';
 import { type Finish, VENUE_LOOKS } from './roomLooks';
+import { barredDoor } from './precinct';
 import { SETS } from './roomSets';
 import { meshesOf } from './surfaces';
 
@@ -44,7 +45,9 @@ function bar(k: Kits, w: Wall, u0: number, u1: number, y0: number, y1: number, o
     if (q - p < 0.01 || s - r < 0.01) continue;
     // No back: the room next door shares this wall and would see it.
     const m = k[surface], a = w.at(p, r, o), b = w.at(q, r, o), c = w.at(q, s, o), d = w.at(p, s, o), e = w.at(p, r, 0), f = w.at(q, r, 0), g = w.at(q, s, 0), h = w.at(p, s, 0);
-    m.quad(a, b, c, d, color); m.quad(b, f, g, c, color); m.quad(e, a, d, h, color); m.quad(d, c, g, h, color); m.quad(e, f, b, a, color);
+    m.quad(a, b, c, d, color);
+    // Ends in a corner stay open, or they would show in the room behind it.
+    if (q < w.half - 0.001) m.quad(b, f, g, c, color); if (p > 0.001 - w.half) m.quad(e, a, d, h, color); m.quad(d, c, g, h, color); m.quad(e, f, b, a, color);
   }
 }
 
@@ -71,6 +74,7 @@ function drawWall(k: Kits, w: Wall, [, , , pattern, c, d]: Finish, trim: number,
     }
     case 'tiles': { base(mix(d, 0xffffff, 0.35)); const s = 0.42, t = 0.21, top = Math.min(high, 2.6); block(k, w, a, b, top, high, c, 0.012); for (let y = 0, i = 0; y < top; y += t, i++) for (let u = a - (i % 2) * s * 0.5; u < b; u += s) block(k, w, Math.max(a, u + 0.008), Math.min(b, u + s - 0.008), y + 0.008, Math.min(top, y + t - 0.008), rnd() < 0.72 ? c : d, 0.012); bar(k, w, a, b, top - 0.03, top + 0.05, 0.03, d); break; }
     case 'bricks': { base(mix(c, 0xffffff, 0.25)); const s = 0.46, t = 0.155; for (let y = 0, i = 0; y < high; y += t, i++) for (let u = a - (i % 2) * s * 0.5; u < b; u += s) block(k, w, Math.max(a, u + 0.01), Math.min(b, u + s - 0.01), y + 0.01, y + t - 0.01, mix(rnd() < 0.6 ? c : d, rnd() < 0.5 ? 0 : 0xffffff, rnd() * 0.07), 0.01); break; }
+    case 'block': { base(mix(c, 0, 0.1)); block(k, w, a, b, 0, 1.2, mix(d, 0, 0.12), 0.004); for (let y = 0, i = 0; y < high - 0.01; y += 0.2, i++) for (let u = a - (i % 2) * 0.2; u < b; u += 0.4) block(k, w, Math.max(a, u + 0.004), Math.min(b, u + 0.396), y + 0.004, Math.min(high, y + 0.196), mix(y < 1.19 ? d : c, 0xffffff, rnd() * 0.035), 0.009); break; }
     case 'boards': each(0.22, (u, v, i) => { block(k, w, u, v, 0, high, i % 3 ? c : d); bar(k, w, v - 0.012, v, 0, high, 0.012, mix(d, 0, 0.12)); }); break;
     case 'slats': { base(c); each(0.2, (u) => bar(k, w, u + 0.05, u + 0.15, 0, high, 0.06, d)); break; }
     case 'waves': {
@@ -116,6 +120,8 @@ function drawCeiling(k: Kits, r: InteriorRoomDef, y: number, color: number, trim
   const spots = (step: number, f: (x: number, z: number) => void) => { const nx = Math.max(1, Math.round(W / step)), nz = Math.max(1, Math.round(D / step)); for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) f(x0 + ((i + 0.5) * W) / nx, z0 + ((j + 0.5) * D) / nz); };
   const style = r.ceilingStyle === 'skylight' && (r.floor ?? 0) === 0 ? 'skylight' : r.ceilingStyle;
   if (style !== 'skylight') lid(x0, x1, z0, z1, top, color);
+  if (style === 'slab') return;
+  if (style === 'office') { const line = mix(color, 0, 0.14); for (let x = x0 + 0.6; x < x1; x += 0.6) s.box(x - 0.01, top - 0.012, z0, x + 0.01, top, z1, line); for (let z = z0 + 1.2; z < z1; z += 1.2) s.box(x0, top - 0.012, z - 0.01, x1, top, z + 0.01, line); spots(2.6, (x, z) => { const u = x0 + Math.round((x - x0) / 0.6) * 0.6, v = z0 + Math.round((z - z0) / 1.2) * 1.2; s.box(u - 0.3, top - 0.022, v - 0.6, u + 0.3, top - 0.004, v + 0.6, 0xf3f4f1); for (const d of [-0.14, 0.14]) k.glow.box(u + d - 0.1, top - 0.028, v - 0.56, u + d + 0.1, top - 0.02, v + 0.56, light); }); return; }
   if (style === 'coffered') spots(3.2, (x, z) => { const a = Math.min(1.25, W / 2.4, D / 2.4); for (const [p, q, u, v] of [[x - a, x + a, z - a, z - a + 0.12], [x - a, x + a, z + a - 0.12, z + a], [x - a, x - a + 0.12, z - a, z + a], [x + a - 0.12, x + a, z - a, z + a]]) s.box(p, top - 0.13, u, q, top, v, trim); s.round(x, top - 0.05, z, 0.34, 0.3, 0.05, trim, 18); k.glow.rod([x, top - 0.04, z], [x, top - 0.09, z], 0.26, light, 18); });
   else if (style === 'rafters') { for (let z = z0 + 1.2; z < z1 - 0.4; z += 2.2) { s.box(x0, top - 0.34, z - 0.11, x1, top - 0.02, z + 0.11, t.wood); } s.box(cx - 0.14, top - 0.5, z0, cx + 0.14, top - 0.3, z1, mix(t.wood, 0, 0.12)); spots(4.4, (x, z) => { s.rod([x, top - 0.4, z], [x, top - 1.05, z], 0.012, INK, 4); s.round(x, top - 1.3, z, 0.3, 0.07, 0.26, t.accent, 16); k.glow.ball(x, top - 1.28, z, 0.1, 0.1, 0.1, light, 8); }); }
   else if (style === 'trusses') {
@@ -166,6 +172,9 @@ function drawWindow(k: Kits, w: NonNullable<InteriorDef['windows']>[number], y: 
   for (let i = 0; i <= n; i++) { const u = w.min + ((w.max - w.min) * i) / n, e = i === 0 || i === n ? f : f * 0.6; box(Math.max(w.min, u - e / 2), Math.min(w.max, u + e / 2), w.sillY, w.topY, 0.08, trim); } const p = at(w.min, w.sillY, 0), q = at(w.max, w.topY, 0); k.clear.quad(p, [q[0], p[1], q[2]], q, [p[0], q[1], p[2]], tint);
 }
 
+/** A cell door, drawn like the fixed ones beside it. */
+function barredLeaf(wide: number): THREE.Group { const k = newKits(), g = new THREE.Group(); barredDoor(k, 0, wide, 0.085); g.add(...meshesOf(k)); return g; }
+
 function doorLeaf(axis: 'x' | 'z', wide: number, high: number, dir: 1 | -1, t: Tone): THREE.Group {
   const k = newKits(), c = mix(t.fabric, 0xffffff, 0.12), w = wide - 0.03, box = (u0: number, u1: number, y0: number, y1: number, o: number, color: number, r = 0) => { const a = Math.min(u0 * dir, u1 * dir), b = Math.max(u0 * dir, u1 * dir); if (axis === 'x') { if (r) pad(k.solid, -o, y0, a, o, y1, b, color, r); else k.solid.box(-o, y0, a, o, y1, b, color); } else if (r) pad(k.solid, a, y0, -o, b, y1, o, color, r); else k.solid.box(a, y0, -o, b, y1, o, color); };
   box(0.01, w, 0.02, high - 0.03, 0.04, c, 0.012); for (const [y0, y1] of [[0.32, high * 0.42], [high * 0.48, high - 0.32]]) { box(w * 0.18, w * 0.82, y0, y1, 0.048, mix(c, 0xffffff, 0.22)); box(w * 0.24, w * 0.76, y0 + 0.07, y1 - 0.07, 0.054, c); } box(0.03, w - 0.03, 0.04, 0.22, 0.046, t.metal); box(w - 0.24, w - 0.08, 1.02, 1.06, 0.1, t.metal); box(w - 0.12, w - 0.08, 0.96, 1.12, 0.06, t.metal); const g = new THREE.Group(); g.add(...meshesOf(k)); return g;
@@ -195,6 +204,7 @@ export function* raiseVenueRooms(def: InteriorDef): Generator<void, VenueRooms> 
     if (i % 3 === 0) yield;
     const k = at(s.floor), w = wallOf(s, getVisualFloorBaseY(s.floor), windows), n = finish(s.room.id), seed = `${def.id}${i}`;
     drawWall(k, w, n, look.trim, seed);
+    if (look.bare) continue;
     const calm = n[3] === 'plain' || n[3] === 'panels' || n[3] === 'stripes' || n[3] === 'boards' || n[3] === 'bricks' || n[3] === 'cast', step = 3.6, m = Math.floor((w.half * 2 - 0.8) / step);
     for (let j = 0; j < m; j++) { const u = (j - (m - 1) / 2) * step; if (!w.open.some(([a, b, , top]) => a <= u - 1 && b >= u + 1 && top > 3)) continue; if (calm && j % 2 === 0 && spots(s, u, 1.7)) picture(k, w, u, 2.05, 1.25 + (i % 3) * 0.2, 1.05, `${seed}${j}`, t, i % 2 ? t.wood : look.trim); else if (j % 2 && spots(s, u, 0.6)) { bar(k, w, u - 0.05, u + 0.05, 2, 2.4, 0.07, t.metal); const p = w.at(u, 2.12, 0.14); k.glow.round(p[0], p[1], p[2], 0.06, 0.1, 0.2, look.light, 10); } }
   }
@@ -224,7 +234,7 @@ export function* raiseVenueRooms(def: InteriorDef): Generator<void, VenueRooms> 
   yield;
   const doors = (def.doors ?? []).map((d): DoorHandle => {
     const y = getVisualFloorBaseY(d.floor), span = d.max - d.min, hang = (leaf: THREE.Group, s: number) => { leaf.position.set(d.axis === 'x' ? d.coord : s, y, d.axis === 'x' ? s : d.coord); group(d.floor).add(leaf); return leaf; };
-    const a = hang(doorLeaf(d.axis, d.doubleDoor ? span / 2 : span, d.height, 1, t), d.min), b = d.doubleDoor ? hang(doorLeaf(d.axis, span / 2, d.height, -1, t), d.max) : null; let led: THREE.MeshBasicMaterial | null = null;
+    const a = d.barred ? hang(barredLeaf(span), d.min) : hang(doorLeaf(d.axis, d.doubleDoor ? span / 2 : span, d.height, 1, t), d.min), b = d.doubleDoor ? hang(doorLeaf(d.axis, span / 2, d.height, -1, t), d.max) : null; let led: THREE.MeshBasicMaterial | null = null;
     if (d.readerSide !== undefined) { const k = newKits(), r = new THREE.Group(), s = d.readerSide; pad(k.solid, -0.055, -0.11, -0.025, 0.055, 0.11, 0.025, INK, 0.012); k.solid.box(-0.035, -0.07, 0.024, 0.035, 0, 0.03, t.metal); led = new THREE.MeshBasicMaterial({ color: 0xff3b5c }); const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.026, 0.012), led); lamp.position.set(0, 0.055, 0.028); r.add(...meshesOf(k), lamp); r.position.set(d.axis === 'x' ? d.coord + s * 0.13 : d.max + 0.16, y + 1.24, d.axis === 'x' ? d.max + 0.16 : d.coord + s * 0.13); r.rotation.y = d.axis === 'x' ? (s * Math.PI) / 2 : s > 0 ? 0 : Math.PI; group(d.floor).add(r); }
     return { def: d, a, b, led, open: 0 };
   });

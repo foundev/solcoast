@@ -3,6 +3,7 @@ import type { InteriorId } from '../world/interiors';
 import { REAL_STORY_HEIGHT as STOREY } from '../world/interiors';
 import { neonText } from './lettering';
 import { type Kits, type P3, newKits, seeded } from './meshKit';
+import { precinct } from './precinct';
 import { DARK, INK, STEEL, WHITE, bottle, mix, pad, pose, within } from './props/core';
 import type { Tone } from './props/core';
 import type { VenueLook } from './roomLooks';
@@ -110,4 +111,4 @@ const terminal = ({ at, t }: SetStage) => {
 };
 
 /** Fixtures that belong to one place. The result moves whatever needs moving. */
-export const SETS: Partial<Record<InteriorId, (stage: SetStage) => ((elapsed: number) => void) | void>> = { 'hotel-solaire': hotel, 'club-neon': club, 'cafe-habana': cafe, 'wynwood-gallery': gallery, 'airport-terminal': terminal };
+export const SETS: Partial<Record<InteriorId, (stage: SetStage) => ((elapsed: number) => void) | void>> = { 'hotel-solaire': hotel, 'club-neon': club, 'cafe-habana': cafe, 'wynwood-gallery': gallery, 'airport-terminal': terminal, 'sol-precinct': precinct };

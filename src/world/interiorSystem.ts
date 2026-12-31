@@ -108,8 +108,8 @@ function movePerson(p: Resident, index: number, elapsed: number, dt: number, flo
   root.rotation.x = 0;
   root.rotation.z = 0;
   if (!root.visible) return;
-  const speed = dt > 0.001 ? Math.hypot(def.x - p.x, def.z - p.z) / dt : 0, walking = speed > 0.15, dx = playerX - def.x, dz = playerZ - def.z;
-  const facing = !def.hostile && speed <= 0.2 && dx * dx + dz * dz < 4.2 * 4.2 ? yawFromDir(dx, dz) : def.yaw;
+  const pace = dt > 0.001 ? Math.hypot(def.x - p.x, def.z - p.z) / dt : 0, speed = pace > 9 ? 0 : pace, walking = speed > 0.15, dx = playerX - def.x, dz = playerZ - def.z;
+  const seated = Boolean(def.seated && !def.hostile && !def.onDuty), facing = !def.hostile && !def.onDuty && !seated && speed <= 0.2 && dx * dx + dz * dz < 4.2 * 4.2 ? yawFromDir(dx, dz) : def.yaw;
   root.rotation.y = -lerpAngle(-root.rotation.y, facing, clamp(dt * (def.hostile ? 12 : 5), 0, 1));
   const phase = elapsed + index;
   if (def.dancing && !def.hostile) {
@@ -117,8 +117,8 @@ function movePerson(p: Resident, index: number, elapsed: number, dt: number, flo
     root.rotation.z = Math.sin(elapsed * 2.7 + index * 0.9) * 0.055;
     rig.update(dt, 0.1, false, true, phase);
   } else {
-    rig.update(dt, def.hostile && speed > 0.2 ? speed * 2.4 : walking ? 2.25 * personality.speedMul : 0, Boolean(def.hostile && speed > 2), true, phase);
-    if (!def.hostile) applyPersonMannerismPose(p.avatarRoot, personality, walking, phase, Boolean(p.bag));
+    rig.update(dt, def.hostile && speed > 0.2 ? speed * 1.3 : speed > 2.6 ? speed * 1.3 : walking ? 2.25 * personality.speedMul : 0, speed > 2.6, true, phase, false, seated ? { seated } : undefined);
+    if (!def.hostile && !seated) applyPersonMannerismPose(p.avatarRoot, personality, walking, phase, Boolean(p.bag));
   }
   if (p.bag && !def.hostile) applyLuggagePullPose(p.avatarRoot, p.bag, walking, phase);
   applyCombatPoseOverlay(p.avatarRoot, { attackKind: def.attackKind ?? 'none', attackTimer: def.attackTimer ?? 0, attackDuration: def.attackDuration ?? 0, hitFlinchTimer: def.hitFlinchTimer ?? 0 });
@@ -127,6 +127,7 @@ function movePerson(p: Resident, index: number, elapsed: number, dt: number, flo
 function moveDoors(v: Venue, dt: number, open: ReadonlySet<string> | undefined, keys: ReadonlySet<string> | undefined): void {
   for (const d of v.rooms.doors) {
     d.open = lerp(d.open, open?.has(d.def.id) ? 1 : 0, clamp(dt * 7.5, 0, 1));
+    if (d.def.barred) { d.a.position.x = d.def.min + d.open * d.def.barred; continue; }
     const swing = d.open * Math.PI * 0.52 * d.def.swingDir;
     d.a.rotation.y = swing;
     if (d.b) d.b.rotation.y = -swing;
@@ -218,9 +219,8 @@ export function createInteriorSystem(scene: THREE.Scene, streetLamps: readonly R
       for (const r of v.rings) { r.visible = (r.userData.floor ?? 0) === floor; r.scale.setScalar(pulse); }
       moveDoors(v, dt, openDoorIds, ownedKeycards);
       v.rooms.animate(elapsed);
-      for (const p of v.people) { p.x = p.def.x; p.z = p.def.z; }
       stepInteriorPatrols(v.def, dt, playerX, playerZ, floor);
-      v.people.forEach((p, i) => movePerson(p, i, elapsed, dt, floor, playerX, playerZ));
+      v.people.forEach((p, i) => { movePerson(p, i, elapsed, dt, floor, playerX, playerZ); p.x = p.def.x; p.z = p.def.z; });
       if (v.airport) {
         v.airport.baggage.update(elapsed, dt, floor === 0);
         v.airport.gates.update(elapsed, dt, floor === 0, floor === 1);

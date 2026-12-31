@@ -478,6 +478,8 @@ export class HudController {
     arrestProgress?: number;
     collectedStashCount?: number;
     activeInteriorId?: InteriorId | null;
+    /** Where the player stands with the police inside their station; shown in place of what they are doing. */
+    lawStatus?: string | null;
     fps?: number;
     frameMs?: number;
     drawCalls?: number;
@@ -513,6 +515,7 @@ export class HudController {
       arrestProgress = 0,
       collectedStashCount = 0,
       activeInteriorId = null,
+      lawStatus = null,
       fps,
       frameMs,
       drawCalls,
@@ -658,7 +661,7 @@ export class HudController {
       this.setText(this.targetHpNameEl, targetInfo.label);
       this.setText(
         this.targetHpValueEl,
-        targetInfo.hp <= 0 ? 'DESTROYED' : `${Math.ceil(targetInfo.hp)} / ${Math.round(targetInfo.maxHp)}`,
+        targetInfo.hp <= 0 ? (targetInfo.kind === 'person' ? 'KNOCKED OUT' : 'DESTROYED') : `${Math.ceil(targetInfo.hp)} / ${Math.round(targetInfo.maxHp)}`,
       );
       if (tPct !== this.lastTargetHpPct) {
         this.lastTargetHpPct = tPct;
@@ -770,6 +773,8 @@ export class HudController {
           ? `Knocked out in ${district.name}`
           : player.blocking
             ? 'High Guard — Blocking [Q / RMB]'
+            : lawStatus !== null
+            ? lawStatus
             : player.attackTimer > 0 || player.combatMove !== 'none'
               ? `${player.attackKind === 'heavy' ? 'Heavy Kick' : `Melee Strike (${activeCombo}/3)`} in ${district.name}`
               : player.combatStanceTimer > 0 && player.speed < 0.4

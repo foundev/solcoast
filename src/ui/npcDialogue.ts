@@ -166,7 +166,9 @@ export class NpcDialogueController {
     this.nameEl.style.color = payload.accentColor;
     this.roleEl.textContent = payload.npcRole;
     this.locationEl.textContent = payload.locationLabel;
-    this.speechEl.textContent = `"${payload.speechText}"`;
+    // Venue lines are written as `Name: "..."` for the toasts; the panel already shows the name.
+    const said = /^[^":]+: "(.*)"$/s.exec(payload.speechText)?.[1] ?? payload.speechText;
+    this.speechEl.textContent = `"${said}"`;
 
     // Render Quest Offer / Briefing Card if present
     this.questCardEl.replaceChildren();

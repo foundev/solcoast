@@ -31,6 +31,7 @@ import {
   type InteriorDef,
   type InteriorNpcDef,
 } from '../world/interiors';
+import { armsReachClear } from '../world/venueNav';
 import type { CityBlueprint } from '../world/types';
 
 export interface DestructiblePropState {
@@ -94,6 +95,8 @@ export interface CombatEvent {
   targetMaxHp?: number;
   targetKind?: 'person' | 'vehicle' | 'boat' | 'prop';
   targetDead?: boolean;
+  /** The person hit inside a venue. */
+  targetNpcId?: string;
 }
 
 interface AttackSpec {
@@ -865,6 +868,7 @@ function resolvePlayerMeleeStrike(
     propRegistry?: DestructiblePropRegistry | null;
     interior?: InteriorDef | null;
     currentFloor?: number;
+    openDoorIds?: ReadonlySet<string>;
   },
   events: CombatEvent[],
 ): void {
@@ -883,6 +887,8 @@ function resolvePlayerMeleeStrike(
       if (d > spec.range || d < 0.05) continue;
       const dot = (dx * fwd.x + dz * fwd.z) / d;
       if (dot < spec.minDot) continue;
+      // No punching through walls, glass or cell bars.
+      if (!armsReachClear(params.interior, floor, params.openDoorIds, player.x, player.z, npc.x, npc.z)) continue;
       if (d < bestDist) {
         bestDist = d;
         bestNpc = npc;
@@ -934,7 +940,8 @@ function resolvePlayerMeleeStrike(
         nz,
         intensity: clamp(applied / 30, 0.35, 1),
         heavy: spec.knockdown || justZeroed,
-        cashReward: justZeroed ? 25 : 0,
+        cashReward: justZeroed && bestNpc.uniform !== 'police' ? 25 : 0,
+        targetNpcId: bestNpc.id,
       };
       recordTargetEvent(
         events,
@@ -1209,7 +1216,7 @@ export function stepInteriorNpcCombat(
       continue;
     }
 
-    if (dist <= 1.75) {
+    if (dist <= 1.75 && armsReachClear(interior, npcFloor, openDoorIds, npc.x, npc.z, player.x, player.z)) {
       if ((npc.attackCooldown ?? 0) <= 0) {
         npc.attackKind = Math.random() < 0.5 ? 'jab' : 'cross';
         npc.attackDuration = 0.36;
@@ -1220,6 +1227,8 @@ export function stepInteriorNpcCombat(
       }
       continue;
     }
+
+    if (npc.onDuty) continue;
 
     // Pursue player across room while respecting walls & closed doors
     const speed = 3.2;
@@ -1328,6 +1337,7 @@ export function stepCombatSystem(
           propRegistry: params.propRegistry,
           interior: params.activeInterior,
           currentFloor,
+          openDoorIds: params.openDoorIds,
         },
         events,
       );

@@ -41,7 +41,11 @@ export type CeilingStyle =
   | 'trusses'
   | 'skylight'
   | 'gallery-track'
-  | 'neon-cove';
+  | 'neon-cove'
+  /** Tiles in a metal grid with flat light panels. */
+  | 'office'
+  /** Bare concrete. */
+  | 'slab';
 
 export interface InteriorRoomDef {
   id: string;
@@ -130,6 +134,10 @@ export interface InteriorNpcDef {
   actionCost?: number;
   actionToast?: string;
   dancing?: boolean;
+  /** Sits on the chair or bench at this spot, facing `yaw`, unless provoked. */
+  seated?: boolean;
+  /** Being moved by the police station's rules, so the usual patrol waits. */
+  onDuty?: boolean;
   floor?: number;
   /** Optional 3D hotel staff uniform (bellhop, maid, concierge, bartender, waiter, security) */
   uniform?: Uniform;
@@ -194,6 +202,10 @@ export interface InteriorDoorDef {
   knockLines?: string[];
   /** Side (+1 or -1 along wall normal) where electronic keycard reader sits (for suite entry doors) */
   readerSide?: 1 | -1;
+  /** Said instead of the hotel's keycard hint when the door is locked. */
+  lockedPrompt?: string;
+  /** A cell door of steel bars that slides this many metres along the wall. */
+  barred?: number;
 }
 
 export interface InteriorElevatorDef {
@@ -397,7 +409,7 @@ export function stepInteriorPatrols(
 ): void {
   const safeDt = clamp(dt, 0.001, 0.05);
   for (const npc of def.npcs) {
-    if (npc.knockedOut || npc.hostile) continue;
+    if (npc.knockedOut || npc.hostile || npc.onDuty) continue;
     if (!npc.patrol || npc.patrol.length < 2) continue;
     const npcFloor = npc.floor ?? 0;
     // Pause politely when a guest approaches on the same floor
@@ -627,7 +639,29 @@ const PROP_FOOTPRINTS: Partial<Record<PropKind, [number, number]>> = {
   hospital_exam_bed: [1.04, 2.02],
   medical_monitor_cart: [0.72, 0.58],
   police_dispatch_desk: [2.72, 1.02],
-  holding_cell_bars: [2.88, 0.90],
+  police_desk: [1.52, 0.76],
+  office_chair: [0.56, 0.56],
+  dispatch_console: [2.60, 1.00],
+  filing_cabinet: [0.46, 0.62],
+  office_copier: [0.94, 0.64],
+  coffee_station: [1.46, 0.60],
+  linked_seats: [2.20, 0.54],
+  leaflet_rack: [0.72, 0.36],
+  water_cooler: [0.36, 0.34],
+  booking_counter: [3.32, 1.10],
+  fingerprint_station: [0.74, 0.66],
+  mugshot_camera: [0.50, 0.50],
+  cuff_bench: [2.60, 0.46],
+  interview_table: [1.52, 0.84],
+  steel_chair: [0.44, 0.46],
+  cell_bunk: [1.96, 0.72],
+  cell_toilet: [0.50, 0.62],
+  cell_bench: [2.24, 0.48],
+  evidence_lockers: [1.50, 0.50],
+  gun_lockers: [0.86, 0.24],
+  staff_lockers: [1.50, 0.46],
+  evidence_shelving: [2.14, 0.52],
+  wall_flag: [0.34, 0.34],
   prop_trash_bin: [0.55, 0.55],
   prop_bollard: [0.3, 0.3],
   prop_park_bench: [1.9, 0.65],
@@ -3953,7 +3987,9 @@ export const INTERIORS: InteriorDef[] = [
     ],
   }),
 
-  // ─── 12. SOL COAST METRO PRECINCT (BISCAYNE CIVIC — 3-ROOM HEADQUARTERS) ────
+  // ─── 12. SOL COAST METRO PRECINCT ───────────────────────────────────────────
+  // Laid out like a working station. The public gets the lobby; staff pass a locked door into the squad room,
+  // with dispatch, interview and evidence off it; prisoners come in by the sally port to booking and the cells.
   makeVenue({
     id: 'sol-precinct',
     name: 'Sol Coast Metro Precinct',
@@ -3977,173 +4013,289 @@ export const INTERIORS: InteriorDef[] = [
     exitZ: 9.4,
     rooms: [
       {
-        id: 'desk-lobby',
-        name: 'Precinct Front Desk',
-        shortLabel: 'FRONT DESK',
-        minX: -10,
-        maxX: 10,
-        minZ: 0,
-        maxZ: 10,
-        height: 4.8,
-        floorColorA: '#cfd6e0',
-        floorColorB: '#bfc8d4',
-        floorMapTint: '#363f4c',
-        wallColor: 0xdfdbcf,
-        ceilingColor: 0xdcd9cf,
-        lightColor: 0xf8f6f0,
-        lightIntensity: 1.5,
-        ambientIntensity: 0.9,
-        floorRoughness: 0.35,
-        floorPbr: 'marble',
-        floorTint: 0xb9b5ab,
-        wallPbr: 'plaster',
-        wallTint: 0xdfdbcf,
-        wainscotColor: 0x4b6175,
-        crownColor: 0x5a6a76,
-        ceilingStyle: 'gallery-track',
+        id: 'public-lobby', name: 'Public Lobby', shortLabel: 'LOBBY',
+        minX: -6, maxX: 6, minZ: 2, maxZ: 10, height: 3.8,
+        floorColorA: '#e6e5de', floorColorB: '#d9d8d0', floorMapTint: '#3a4654',
+        wallColor: 0xf3f0e6, ceilingColor: 0xf0f0ea, lightColor: 0xf4f8ff, lightIntensity: 1.4, ambientIntensity: 0.85,
+        floorPbr: 'concrete', wallPbr: 'plaster', ceilingStyle: 'office',
       },
       {
-        id: 'dispatch-ops',
-        name: 'Dispatch & Radio Operations',
-        shortLabel: 'DISPATCH',
-        minX: -10,
-        maxX: 10,
-        minZ: -14,
-        maxZ: 0,
-        height: 4.6,
-        floorColorA: '#1d2430',
-        floorColorB: '#252e3d',
-        floorMapTint: '#1a2230',
-        wallColor: 0xa9abaa,
-        ceilingColor: 0x3a3e42,
-        lightColor: 0xeef4fa,
-        lightIntensity: 1.35,
-        ambientIntensity: 0.72,
-        floorRoughness: 0.45,
-        floorPbr: 'concrete',
-        floorTint: 0x7f8183,
-        wallPbr: 'concrete',
-        wallTint: 0xa9abaa,
-        crownColor: 0x4a5258,
-        ceilingStyle: 'trusses',
+        id: 'squad-room', name: 'Squad Room', shortLabel: 'SQUAD ROOM',
+        minX: -6, maxX: 6, minZ: -8, maxZ: 2, height: 3.4,
+        floorColorA: '#6d7f8e', floorColorB: '#677989', floorMapTint: '#2f3c48',
+        wallColor: 0xeeeade, ceilingColor: 0xf0f0ea, lightColor: 0xf4f8ff, lightIntensity: 1.4, ambientIntensity: 0.85,
+        floorPbr: 'concrete', wallPbr: 'plaster', ceilingStyle: 'office',
       },
       {
-        id: 'holding-cells',
-        name: 'Booking & Holding',
-        shortLabel: 'HOLDING',
-        minX: 10,
-        maxX: 20,
-        minZ: -12,
-        maxZ: 4,
-        height: 4.4,
-        floorColorA: '#3a404a',
-        floorColorB: '#444b57',
-        floorMapTint: '#2b303a',
-        wallColor: 0xc9cfc6,
-        ceilingColor: 0x9a9c98,
-        lightColor: 0xf4f6f2,
-        lightIntensity: 1.4,
-        ambientIntensity: 0.82,
-        floorRoughness: 0.5,
-        floorPbr: 'concrete',
-        floorTint: 0x8f8f8a,
-        wallPbr: 'tile_white',
-        wallTint: 0xc9cfc6,
-        crownColor: 0x6a6f70,
-        ceilingStyle: 'gallery-track',
+        id: 'dispatch', name: '911 Dispatch', shortLabel: 'DISPATCH',
+        minX: -6, maxX: 6, minZ: -14, maxZ: -8, height: 3.4,
+        floorColorA: '#46535f', floorColorB: '#414e5a', floorMapTint: '#1c2833',
+        wallColor: 0x8fa0ad, ceilingColor: 0xf0f0ea, lightColor: 0xf4f8ff, lightIntensity: 1.4, ambientIntensity: 0.85,
+        floorPbr: 'concrete', wallPbr: 'plaster', ceilingStyle: 'office',
+      },
+      {
+        id: 'interview', name: 'Interview Room 1', shortLabel: 'INTERVIEW',
+        minX: -10.5, maxX: -6, minZ: -2, maxZ: 2, height: 3.2,
+        floorColorA: '#767d80', floorColorB: '#70777a', floorMapTint: '#343b40',
+        wallColor: 0xd5d8d4, ceilingColor: 0xf0f0ea, lightColor: 0xf4f8ff, lightIntensity: 1.4, ambientIntensity: 0.85,
+        floorPbr: 'concrete', wallPbr: 'plaster', ceilingStyle: 'office',
+      },
+      {
+        id: 'observation', name: 'Observation', shortLabel: 'OBSERVE',
+        minX: -10.5, maxX: -6, minZ: -5, maxZ: -2, height: 3.2,
+        floorColorA: '#4c565e', floorColorB: '#475159', floorMapTint: '#20282e',
+        wallColor: 0x6f7f8b, ceilingColor: 0xf0f0ea, lightColor: 0xf4f8ff, lightIntensity: 1.4, ambientIntensity: 0.85,
+        floorPbr: 'concrete', wallPbr: 'plaster', ceilingStyle: 'office',
+      },
+      {
+        id: 'evidence', name: 'Evidence & Property', shortLabel: 'EVIDENCE',
+        minX: -12, maxX: -6, minZ: -14, maxZ: -5, height: 3.2,
+        floorColorA: '#a9aba6', floorColorB: '#a2a49f', floorMapTint: '#3b4044',
+        wallColor: 0xe9e6da, ceilingColor: 0xf0f0ea, lightColor: 0xf4f8ff, lightIntensity: 1.4, ambientIntensity: 0.85,
+        floorPbr: 'concrete', wallPbr: 'plaster', ceilingStyle: 'slab',
+      },
+      {
+        id: 'booking', name: 'Booking & Intake', shortLabel: 'BOOKING',
+        minX: 6, maxX: 16, minZ: -4, maxZ: 3, height: 3.4,
+        floorColorA: '#a7a59c', floorColorB: '#9f9d94', floorMapTint: '#2b3f57',
+        wallColor: 0xf0ede2, ceilingColor: 0xf0f0ea, lightColor: 0xf4f8ff, lightIntensity: 1.4, ambientIntensity: 0.85,
+        floorPbr: 'concrete', wallPbr: 'plaster', ceilingStyle: 'office',
+      },
+      {
+        id: 'cell-block', name: 'Cell Block', shortLabel: 'CELLS',
+        minX: 6, maxX: 18, minZ: -11, maxZ: -4, height: 3.2,
+        floorColorA: '#9d9b92', floorColorB: '#959389', floorMapTint: '#3a3c3a',
+        wallColor: 0xe9e6da, ceilingColor: 0xf0f0ea, lightColor: 0xf4f8ff, lightIntensity: 1.4, ambientIntensity: 0.85,
+        floorPbr: 'concrete', wallPbr: 'plaster', ceilingStyle: 'slab',
       },
     ],
     doorways: [
-      { axis: 'z', coord: 0, min: -3.0, max: 3.0, height: 3.5, frameColor: 0x4a5a68 },
-      { axis: 'x', coord: 10, min: -7.5, max: -2.5, height: 3.4, frameColor: 0x4a5a68 },
+      // Doors
+      { axis: 'z', coord: 2, min: 3.4, max: 4.8, height: 2.3, frameColor: 0x2f4a63 },
+      { axis: 'z', coord: 2, min: -5.6, max: -4.4, height: 2.3, frameColor: 0x2f4a63 },
+      { axis: 'x', coord: -6, min: 0.1, max: 1.3, height: 2.3, frameColor: 0x2f4a63 },
+      { axis: 'x', coord: -6, min: -4.4, max: -3.2, height: 2.3, frameColor: 0x2f4a63 },
+      { axis: 'x', coord: -6, min: -7.6, max: -6.4, height: 2.3, frameColor: 0x2f4a63 },
+      { axis: 'z', coord: -8, min: 2.4, max: 3.9, height: 2.3, frameColor: 0x2f4a63 },
+      { axis: 'x', coord: 6, min: -1.2, max: 0.6, height: 2.3, frameColor: 0x2f4a63 },
+      { axis: 'z', coord: -4, min: 7.2, max: 8.6, height: 2.3, frameColor: 0x2f4a63 },
+      // Openings filled with glass
+      { axis: 'z', coord: -8, min: -4.2, max: 1.4, height: 2.3, frameColor: 0x2f4a63 },
+      { axis: 'z', coord: -2, min: -9.6, max: -7, height: 2.1, frameColor: 0x2f4a63 },
+      { axis: 'z', coord: -4, min: 12.9, max: 15.2, height: 2.3, frameColor: 0x2f4a63 },
     ],
     windows: [
-      { axis: 'z', coord: 10, min: -8.2, max: -2.8, sillY: 0.7, topY: 3.6, frameColor: 0x4a5a68, cols: 3 },
-      { axis: 'z', coord: 10, min: 2.8, max: 8.2, sillY: 0.7, topY: 3.6, frameColor: 0x4a5a68, cols: 3 },
-      { axis: 'x', coord: -10, min: -10.5, max: -3.5, sillY: 0.9, topY: 3.4, frameColor: 0x4a5a68, cols: 3 },
+      { axis: 'z', coord: 10, min: -5.4, max: -2.2, sillY: 0.7, topY: 3, frameColor: 0x2f4a63, cols: 2 },
+      { axis: 'z', coord: 10, min: 2.2, max: 5.4, sillY: 0.7, topY: 3, frameColor: 0x2f4a63, cols: 2 },
+      { axis: 'z', coord: 3, min: 13.2, max: 15.4, sillY: 2.45, topY: 2.95, frameColor: 0x2f4a63, cols: 2 },
+      { axis: 'z', coord: -11, min: 6.75, max: 7.75, sillY: 2.35, topY: 2.8, frameColor: 0x2f4a63, cols: 1 },
+      { axis: 'z', coord: -11, min: 9.25, max: 10.25, sillY: 2.35, topY: 2.8, frameColor: 0x2f4a63, cols: 1 },
+      { axis: 'z', coord: -11, min: 11.75, max: 12.75, sillY: 2.35, topY: 2.8, frameColor: 0x2f4a63, cols: 1 },
+      { axis: 'z', coord: -11, min: 15.1, max: 16.1, sillY: 2.35, topY: 2.8, frameColor: 0x2f4a63, cols: 1 },
     ],
-    colliders: [],
+    doors: [
+      { id: 'precinct-staff-door', label: 'Staff Door', floor: 0, axis: 'z', coord: 2, min: 3.4, max: 4.8, height: 2.3, swingDir: 1, readerSide: 1, requiredKeycard: 'precinct-visitor', lockedPrompt: 'Staff only. Sign in at the front desk', lockedToast: 'Staff only. Officer Vance at the front desk can sign you in.' },
+      { id: 'precinct-desk-door', label: 'Front Desk', floor: 0, axis: 'z', coord: 2, min: -5.6, max: -4.4, height: 2.3, swingDir: -1, readerSide: -1, requiredKeycard: 'precinct-staff', lockedPrompt: 'Officers only', lockedToast: 'Only officers go behind the front desk.' },
+      { id: 'precinct-interview-door', label: 'Interview Room 1', floor: 0, axis: 'x', coord: -6, min: 0.1, max: 1.3, height: 2.3, swingDir: 1, readerSide: 1, requiredKeycard: 'precinct-staff', lockedPrompt: 'Interview in progress', lockedToast: 'Interview in progress. Officers only.' },
+      { id: 'precinct-observation-door', label: 'Observation', floor: 0, axis: 'x', coord: -6, min: -4.4, max: -3.2, height: 2.3, swingDir: 1, readerSide: 1, requiredKeycard: 'precinct-staff', lockedPrompt: 'Officers only', lockedToast: 'Observation is for officers only.' },
+      { id: 'precinct-evidence-door', label: 'Evidence', floor: 0, axis: 'x', coord: -6, min: -7.6, max: -6.4, height: 2.3, swingDir: 1, readerSide: 1, requiredKeycard: 'precinct-staff', lockedPrompt: 'Officers only', lockedToast: 'The evidence store is for officers only.' },
+      { id: 'precinct-custody-door', label: 'Custody', floor: 0, axis: 'x', coord: 6, min: -1.2, max: 0.6, height: 2.3, swingDir: 1, doubleDoor: true, readerSide: -1, requiredKeycard: 'precinct-staff', lockedPrompt: 'Custody. Escort required', lockedToast: 'Nobody goes into custody without an officer.' },
+      { id: 'precinct-cells-door', label: 'Cell Block', floor: 0, axis: 'z', coord: -4, min: 7.2, max: 8.6, height: 2.3, swingDir: 1, readerSide: 1, requiredKeycard: 'precinct-staff', lockedPrompt: 'Cell block. Escort required', lockedToast: 'Nobody goes into the cell block without an officer.' },
+      { id: 'precinct-cell-2', label: 'Cell 2', floor: 0, axis: 'z', coord: -7.4, min: 9.25, max: 10.15, height: 2.4, swingDir: 1, barred: 0.86, requiredKeycard: 'precinct-staff', lockedPrompt: 'Cell 2 is locked', lockedToast: 'The cell door does not move.' },
+    ],
+    colliders: [
+      // Front desk
+      { minX: -6, maxX: 2.5, minZ: 4.2, maxZ: 4.8, minY: 0, maxY: 3.8 },
+      { minX: 2.3, maxX: 2.5, minZ: 2, maxZ: 4.5, minY: 0, maxY: 3.8 },
+      // Glass into dispatch, the one-way mirror and the window onto the cells
+      { minX: -4.2, maxX: 1.4, minZ: -8.1, maxZ: -7.9, minY: 0, maxY: 3.4 },
+      { minX: -9.6, maxX: -7, minZ: -2.1, maxZ: -1.9, minY: 0, maxY: 3.2 },
+      { minX: 12.9, maxX: 15.2, minZ: -4.1, maxZ: -3.9, minY: 0, maxY: 3.4 },
+      // Cell fronts (the gap is the door of cell 2) and the walls between them
+      { minX: 6, maxX: 8.5, minZ: -7.5, maxZ: -7.25, minY: 0, maxY: 3.2 },
+      { minX: 8.5, maxX: 9.25, minZ: -7.5, maxZ: -7.25, minY: 0, maxY: 3.2 },
+      { minX: 10.15, maxX: 11, minZ: -7.5, maxZ: -7.25, minY: 0, maxY: 3.2 },
+      { minX: 11, maxX: 18, minZ: -7.5, maxZ: -7.25, minY: 0, maxY: 3.2 },
+      { minX: 8.42, maxX: 8.58, minZ: -11, maxZ: -7.4, minY: 0, maxY: 3.2 },
+      { minX: 10.92, maxX: 11.08, minZ: -11, maxZ: -7.4, minY: 0, maxY: 3.2 },
+      { minX: 13.42, maxX: 13.58, minZ: -11, maxZ: -7.4, minY: 0, maxY: 3.2 },
+      { minX: 16.36, maxX: 16.48, minZ: -11, maxZ: -10.05, minY: 0, maxY: 1.25 },
+    ],
     props: [
-      // Front Desk Lobby: duty counter, public waiting benches, records/forms shelving
-      { kind: 'police_dispatch_desk', x: 0, z: 3.6, rotY: 0, scale: 1.0 },
-      { kind: 'dining_chair', x: -1.7, z: 5.4, rotY: Math.PI, scale: 1.05 },
-      { kind: 'dining_chair', x: 1.7, z: 5.4, rotY: Math.PI, scale: 1.05 },
-      { kind: 'gallery_bench', x: -6.8, z: 6.4, rotY: Math.PI * 0.5, scale: 1.2 },
-      { kind: 'gallery_bench', x: 6.8, z: 6.4, rotY: -Math.PI * 0.5, scale: 1.2 },
-      { kind: 'prop_trash_bin', x: -8.6, z: 1.4, rotY: 0, scale: 1.0 },
-      { kind: 'metal_shelves', x: 8.8, z: 2.5, rotY: -Math.PI * 0.5, scale: 1.0 },
-      { kind: 'cabinet', x: -8.8, z: 5.2, rotY: Math.PI * 0.5, scale: 1.0 },
-      { kind: 'potted_plant_1', x: -8.8, z: 8.8, scale: 1.2 },
-      { kind: 'pendant_lamp', x: -4.5, y: 4.8, z: 5.0, scale: 1.2, hangFromCeiling: true },
-      { kind: 'pendant_lamp', x: 4.5, y: 4.8, z: 5.0, scale: 1.2, hangFromCeiling: true },
-      // Dispatch & Radio Operations: console desks, radio bench, evidence shelving
-      { kind: 'police_dispatch_desk', x: 0, z: -11.2, rotY: 0, scale: 1.1 },
-      { kind: 'police_dispatch_desk', x: -6.2, z: -5.8, rotY: Math.PI * 0.5, scale: 0.92 },
-      { kind: 'police_dispatch_desk', x: 6.2, z: -5.8, rotY: -Math.PI * 0.5, scale: 0.92 },
-      { kind: 'tactical_workbench', x: 0, z: -6.4, rotY: 0, scale: 1.05 },
-      { kind: 'metal_shelves', x: -8.8, z: -12.6, rotY: 0, scale: 1.0 },
-      { kind: 'metal_shelves', x: 8.8, z: -12.6, rotY: 0, scale: 1.0 },
-      { kind: 'dining_chair', x: 0, z: -9.4, rotY: Math.PI, scale: 1.05 },
-      { kind: 'dining_chair', x: -6.2, z: -7.7, rotY: Math.PI, scale: 1.05 },
-      { kind: 'dining_chair', x: 6.2, z: -7.7, rotY: Math.PI, scale: 1.05 },
-      { kind: 'pendant_lamp', x: 0, y: 4.6, z: -7.5, scale: 1.3, hangFromCeiling: true },
-      // Booking & Holding: barred cells, steel bench inside, booking counter & property cabinet
-      { kind: 'holding_cell_bars', x: 16.2, z: -9.8, rotY: 0, scale: 1.0 },
-      { kind: 'holding_cell_bars', x: 16.2, z: -4.2, rotY: 0, scale: 1.0 },
-      { kind: 'holding_cell_bars', x: 16.2, z: 1.6, rotY: 0, scale: 1.0 },
-      { kind: 'gallery_bench', x: 18.4, z: -7.0, rotY: Math.PI * 0.5, scale: 1.15 },
-      { kind: 'cabinet', x: 11.4, z: 2.2, rotY: Math.PI * 0.5, scale: 1.1 },
-      { kind: 'cabinet', x: 11.4, z: -10.8, rotY: Math.PI * 0.5, scale: 1.0 },
-      { kind: 'pendant_lamp', x: 15.0, y: 4.4, z: -4.2, scale: 1.2, hangFromCeiling: true },
-      { kind: 'pendant_lamp', x: 15.0, y: 4.4, z: 1.4, scale: 1.1, hangFromCeiling: true },
+      // Public lobby and the desk behind the glass
+      { kind: 'linked_seats', x: -5.55, z: 7.7, rotY: Math.PI * 0.5 },
+      { kind: 'linked_seats', x: 5.55, z: 6.3, rotY: -Math.PI * 0.5 },
+      { kind: 'linked_seats', x: 5.55, z: 8.6, rotY: -Math.PI * 0.5 },
+      { kind: 'airport_vending_machine', x: -5.45, z: 5.35, rotY: Math.PI * 0.5 },
+      { kind: 'leaflet_rack', x: 2.95, z: 2.3, rotY: 0 },
+      { kind: 'wall_flag', x: 5.55, z: 2.5, rotY: 0 },
+      { kind: 'potted_plant_1', x: -5.4, z: 9.45, rotY: 0 },
+      { kind: 'police_desk', x: -2.9, z: 3.85, rotY: 0 },
+      { kind: 'police_desk', x: 0.9, z: 3.85, rotY: 0 },
+      { kind: 'office_chair', x: -2.9, z: 3.05, rotY: 0 },
+      { kind: 'filing_cabinet', x: -0.9, z: 2.42, rotY: 0 },
+      { kind: 'filing_cabinet', x: -0.4, z: 2.42, rotY: 0 },
+      // Squad room: four pairs of desks, files, copier and coffee
+      { kind: 'police_desk', x: -3.6, z: -2.09, rotY: 0 },
+      { kind: 'police_desk', x: -3.6, z: -1.31, rotY: Math.PI },
+      { kind: 'office_chair', x: -3.6, z: -2.82, rotY: 0 },
+      { kind: 'office_chair', x: -3.6, z: -0.58, rotY: Math.PI },
+      { kind: 'police_desk', x: -3.6, z: -5.59, rotY: 0 },
+      { kind: 'police_desk', x: -3.6, z: -4.81, rotY: Math.PI },
+      { kind: 'office_chair', x: -3.6, z: -6.32, rotY: 0 },
+      { kind: 'office_chair', x: -3.6, z: -4.08, rotY: Math.PI },
+      { kind: 'police_desk', x: 0.6, z: -2.09, rotY: 0 },
+      { kind: 'police_desk', x: 0.6, z: -1.31, rotY: Math.PI },
+      { kind: 'office_chair', x: 0.6, z: -2.82, rotY: 0 },
+      { kind: 'office_chair', x: 0.6, z: -0.58, rotY: Math.PI },
+      { kind: 'police_desk', x: 0.6, z: -5.59, rotY: 0 },
+      { kind: 'police_desk', x: 0.6, z: -4.81, rotY: Math.PI },
+      { kind: 'office_chair', x: 0.6, z: -4.08, rotY: Math.PI },
+      { kind: 'evidence_lockers', x: -5.72, z: -5.45, rotY: Math.PI * 0.5 },
+      { kind: 'office_copier', x: 5.62, z: -7.2, rotY: -Math.PI * 0.5 },
+      { kind: 'filing_cabinet', x: 5.66, z: -6.2, rotY: -Math.PI * 0.5 },
+      { kind: 'filing_cabinet', x: 5.66, z: -5.7, rotY: -Math.PI * 0.5 },
+      { kind: 'filing_cabinet', x: 5.66, z: -5.2, rotY: -Math.PI * 0.5 },
+      { kind: 'coffee_station', x: 5.68, z: -3.6, rotY: -Math.PI * 0.5 },
+      { kind: 'water_cooler', x: 5.76, z: -2.5, rotY: -Math.PI * 0.5 },
+      { kind: 'staff_lockers', x: 5.75, z: 1.18, rotY: -Math.PI * 0.5 },
+      // Dispatch
+      { kind: 'dispatch_console', x: -3.9, z: -12.2, rotY: Math.PI },
+      { kind: 'dispatch_console', x: 0, z: -12.2, rotY: Math.PI },
+      { kind: 'dispatch_console', x: 3.9, z: -12.2, rotY: Math.PI },
+      { kind: 'office_chair', x: 0, z: -11.2, rotY: Math.PI },
+      { kind: 'filing_cabinet', x: 5.66, z: -9, rotY: -Math.PI * 0.5 },
+      { kind: 'water_cooler', x: -5.7, z: -8.6, rotY: Math.PI * 0.5 },
+      // Interview and observation
+      { kind: 'interview_table', x: -8.3, z: 0, rotY: Math.PI },
+      { kind: 'steel_chair', x: -8.75, z: -0.85, rotY: 0 },
+      { kind: 'steel_chair', x: -7.85, z: -0.85, rotY: 0 },
+      { kind: 'police_desk', x: -8.3, z: -2.5, rotY: 0 },
+      { kind: 'office_chair', x: -8.3, z: -3.35, rotY: 0 },
+      // Evidence store
+      { kind: 'evidence_shelving', x: -11.68, z: -12.3, rotY: Math.PI * 0.5 },
+      { kind: 'evidence_shelving', x: -11.68, z: -10.1, rotY: Math.PI * 0.5 },
+      { kind: 'evidence_shelving', x: -11.68, z: -7.9, rotY: Math.PI * 0.5 },
+      { kind: 'evidence_shelving', x: -9.35, z: -12.1, rotY: Math.PI * 0.5 },
+      { kind: 'evidence_shelving', x: -8.8, z: -12.1, rotY: -Math.PI * 0.5 },
+      { kind: 'evidence_shelving', x: -9.35, z: -9.9, rotY: Math.PI * 0.5 },
+      { kind: 'evidence_shelving', x: -8.8, z: -9.9, rotY: -Math.PI * 0.5 },
+      { kind: 'evidence_shelving', x: -6.32, z: -12.3, rotY: -Math.PI * 0.5 },
+      { kind: 'evidence_shelving', x: -6.32, z: -10.1, rotY: -Math.PI * 0.5 },
+      { kind: 'police_desk', x: -9.2, z: -5.9, rotY: Math.PI },
+      { kind: 'filing_cabinet', x: -10.4, z: -5.36, rotY: Math.PI },
+      // Booking
+      { kind: 'booking_counter', x: 11.6, z: 1.3, rotY: Math.PI },
+      { kind: 'filing_cabinet', x: 8.6, z: 2.66, rotY: Math.PI },
+      { kind: 'filing_cabinet', x: 9.1, z: 2.66, rotY: Math.PI },
+      { kind: 'staff_lockers', x: 6.28, z: 2.0, rotY: Math.PI * 0.5 },
+      { kind: 'mugshot_camera', x: 13.95, z: 1.9, rotY: Math.PI * 0.5 },
+      { kind: 'fingerprint_station', x: 15.55, z: 0.72, rotY: -Math.PI * 0.5 },
+      { kind: 'cuff_bench', x: 11.0, z: -3.7, rotY: 0 },
+      { kind: 'gun_lockers', x: 6.62, z: -3.85, rotY: 0 },
+      // Cells: a bunk and steel toilet each, benches in the holding tank
+      { kind: 'cell_bunk', x: 7.12, z: -10.6, rotY: 0 },
+      { kind: 'cell_toilet', x: 8.13, z: -8.5, rotY: -Math.PI * 0.5 },
+      { kind: 'cell_bunk', x: 9.62, z: -10.6, rotY: 0 },
+      { kind: 'cell_toilet', x: 10.63, z: -8.5, rotY: -Math.PI * 0.5 },
+      { kind: 'cell_bunk', x: 12.12, z: -10.6, rotY: 0 },
+      { kind: 'cell_toilet', x: 13.13, z: -8.5, rotY: -Math.PI * 0.5 },
+      { kind: 'cell_bench', x: 15.1, z: -10.7, rotY: 0 },
+      { kind: 'cell_bench', x: 17.7, z: -8.75, rotY: -Math.PI * 0.5 },
+      { kind: 'cell_toilet', x: 17.1, z: -10.7, rotY: 0 },
     ],
     npcs: [
       {
-        id: 'precinct-morales',
-        name: 'Detective Morales',
-        role: 'Metro Investigations',
-        x: -2.0,
-        z: -5.4,
-        yaw: 0.4,
-        variantIndex: 10,
-        uniform: 'police',
+        id: 'precinct-morales', name: 'Detective Morales', role: 'Metro Investigations', x: -1.8, z: -5.4, yaw: 0.4, variantIndex: 10, uniform: 'police',
         lines: [
           'Detective Morales: "Our dispatch grid watches all 3 causeways and the Airfield runway."',
           'Detective Morales: "Keep your record clean — or help us track down missing evidence."',
         ],
       },
       {
-        id: 'precinct-harper',
-        name: 'Sgt. Harper',
-        role: 'Tactical Dispatch',
-        x: 0,
-        z: -9.8,
-        yaw: Math.PI,
-        variantIndex: 23,
-        uniform: 'police',
-        lines: ['Sgt. Harper: "All patrol sectors quiet across Ocean Drive and Key Sol."'],
+        id: 'precinct-harper', name: 'Sgt. Harper', role: 'Tactical Dispatch', x: 0, z: -9.8, yaw: 0, variantIndex: 23, uniform: 'police',
+        lines: [
+          'Sgt. Harper: "All patrol sectors quiet across Ocean Drive and Key Sol."',
+        ],
       },
       {
-        id: 'precinct-vance',
-        name: 'Officer Vance',
-        role: 'Front Desk',
-        x: 0,
-        z: 2.15,
-        yaw: 0,
-        variantIndex: 16,
-        uniform: 'police',
-        lines: ['Officer Vance: "Welcome to Sol Coast Metro Precinct. Need to file a report?"'],
+        id: 'precinct-vance', name: 'Officer Vance', role: 'Front Desk', x: -0.75, z: 3.4, yaw: Math.PI, variantIndex: 16, uniform: 'police',
+        lines: [
+          'Officer Vance: "Welcome to Sol Coast Metro Precinct. Need to file a report?"',
+          'Officer Vance: "Staff door stays locked. Sign in with me and tell me who you are here to see."',
+        ],
       },
       {
-        id: 'precinct-reyes',
-        name: 'Guard Reyes',
-        role: 'Holding Wing',
-        x: 12.6,
-        z: -4.2,
-        yaw: Math.PI * 0.5,
-        variantIndex: 32,
-        uniform: 'police',
-        lines: ['Guard Reyes: "All cells clear on tonight’s shift."'],
+        id: 'precinct-reyes', name: 'Guard Reyes', role: 'Holding Wing', x: 8.4, z: -5.6, yaw: Math.PI * 0.5, variantIndex: 32, uniform: 'police', patrol: [{ x: 8.4, z: -5.6 }, { x: 16.6, z: -5.6 }], patrolSpeed: 0.9,
+        lines: [
+          'Guard Reyes: "Three singles and a tank. Two is free, and I would like to keep it that way."',
+        ],
+      },
+      {
+        id: 'precinct-tate', name: 'Officer Tate', role: 'Escort Duty', x: 5.35, z: 3.7, yaw: -Math.PI * 0.5, variantIndex: 34, uniform: 'police',
+        lines: [
+          'Officer Tate: "Nobody goes past this door alone. Sign in at the desk first."',
+        ],
+      },
+      {
+        id: 'precinct-delgado', name: 'Luis Delgado', role: 'Public Defender', x: -5.5, z: 7.43, yaw: Math.PI * 0.5, variantIndex: 2, seated: true,
+        lines: [
+          'Luis Delgado: "Forty clients, one bench. I practically live in this lobby."',
+        ],
+      },
+      {
+        id: 'precinct-ortiz', name: 'Officer Ortiz', role: 'Booking', x: 11.6, z: 2.25, yaw: 0, variantIndex: 28, uniform: 'police',
+        lines: [
+          'Officer Ortiz: "Prints, photo, property, phone call. In that order."',
+        ],
+      },
+      {
+        id: 'precinct-dunn', name: 'Dispatcher Dunn', role: '911 Operator', x: -3.9, z: -11.2, yaw: 0, variantIndex: 7, uniform: 'police', seated: true,
+        lines: [
+          'Dispatcher Dunn: "911, what is the address of your emergency?"',
+        ],
+      },
+      {
+        id: 'precinct-abara', name: 'Dispatcher Abara', role: '911 Operator', x: 3.9, z: -11.2, yaw: 0, variantIndex: 14, uniform: 'police', seated: true,
+        lines: [
+          'Dispatcher Abara: "Unit 14, copy. Show you on scene at the Airfield."',
+        ],
+      },
+      {
+        id: 'precinct-kline', name: 'Detective Kline', role: 'Burglary', x: 0.6, z: -6.32, yaw: Math.PI, variantIndex: 41, uniform: 'police', seated: true,
+        lines: [
+          'Detective Kline: "Forty reports, one typewriter finger. Come back Tuesday."',
+        ],
+      },
+      {
+        id: 'precinct-suspect', name: 'Man in Interview', role: 'Detained', x: -8.3, z: 0.95, yaw: 0, variantIndex: 20, seated: true,
+        lines: [
+          'Man in Interview: "I said I want my lawyer. Twice."',
+        ],
+      },
+      {
+        id: 'precinct-intake', name: 'New Arrival', role: 'Awaiting Booking', x: 10.4, z: -3.66, yaw: Math.PI, variantIndex: 19, seated: true,
+        lines: [
+          'New Arrival: "It was a rental. Ask anybody."',
+        ],
+      },
+      {
+        id: 'precinct-cell-one', name: 'Eddie Salas', role: 'Cell 1', x: 7.0, z: -10.45, yaw: Math.PI, variantIndex: 18, seated: true,
+        lines: [
+          'Eddie Salas: "Hey. What time is it out there?"',
+        ],
+      },
+      {
+        id: 'precinct-tank-a', name: 'Holding Tank', role: 'Detained', x: 15.3, z: -10.62, yaw: Math.PI, variantIndex: 32, seated: true,
+        lines: [
+          'Holding Tank: "They had doughnuts. I could smell them."',
+        ],
+      },
+      {
+        id: 'precinct-tank-b', name: 'Holding Tank', role: 'Detained', x: 14.9, z: -8.2, yaw: Math.PI, variantIndex: 42,
+        lines: [
+          'Holding Tank: "You here to bail somebody out?"',
+        ],
       },
     ],
   }),

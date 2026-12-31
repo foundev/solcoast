@@ -74,6 +74,7 @@ SPECIAL_VOICE_MAP = {
     "casino-camila": ("en-US-EmmaNeural", "+3%"),
     "med-dr-lin": ("en-US-JennyNeural", "+4%"),
     "precinct-morales": ("en-US-ChristopherNeural", "+4%"),
+    "precinct-delgado": ("en-US-BrianNeural", "+3%"),
     "hangar-ace": ("en-US-GuyNeural", "+6%"),
     "solaire-concierge": ("en-GB-SoniaNeural", "+2%"),
 }
@@ -100,6 +101,14 @@ SYSTEM_VOICE_LINES = [
     ("venue_hotel_checkin", "en-GB-SoniaNeural", "+2%", "Welcome to Hotel Solaire. Your private suite keycard is active on the elevator."),
     ("venue_bail_cleared", "en-US-ChristopherNeural", "+3%", "Bail posted and warrant cleared. Keep it clean out on the streets."),
     ("venue_gym_boost", "en-US-SteffanNeural", "+6%", "Solid set! Coastal sprint turbo is active — go crush the boardwalk!"),
+    # Said by officers in the police station (src/systems/precinctLaw.ts)
+    ("custody_warrant", "en-US-GuyNeural", "+2%", "There is a warrant out for you. Come to the desk and settle it, or we settle it for you."),
+    ("custody_follow", "en-US-RogerNeural", "+0%", "You are processed. On your feet, and follow me."),
+    ("custody_property", "en-US-SteffanNeural", "+3%", "Wallet, keys, phone. All there. Sign here and you can go."),
+    ("custody_goodbye", "en-US-RogerNeural", "+0%", "Door is right behind you. I do not want to see you back here."),
+    ("custody_stay", "en-US-EricNeural", "+4%", "Stay with me. You do not wander around in here."),
+    ("custody_visit", "en-US-EricNeural", "+2%", "Here for a prisoner? You get searched first. Walk with me."),
+    ("custody_trespass", "en-US-EricNeural", "+8%", "Hey! You cannot be back here. Out, now."),
 ]
 
 

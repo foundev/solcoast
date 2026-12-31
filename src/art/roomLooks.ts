@@ -2,7 +2,7 @@ import type { InteriorId } from '../world/interiors';
 import type { Tone } from './props/core';
 
 export type FloorPattern = 'checker' | 'planks' | 'herringbone' | 'terrazzo' | 'tiles' | 'slabs' | 'sunburst' | 'carpet' | 'diamonds' | 'bands';
-export type WallPattern = 'plain' | 'panels' | 'stripes' | 'scallops' | 'tiles' | 'bricks' | 'boards' | 'slats' | 'mural' | 'waves' | 'foam' | 'cast' | 'leaves';
+export type WallPattern = 'plain' | 'panels' | 'stripes' | 'scallops' | 'tiles' | 'bricks' | 'boards' | 'slats' | 'mural' | 'waves' | 'foam' | 'cast' | 'leaves' | 'block';
 /** Floor pattern and its two colours, wall pattern and its two colours, then the ceiling. */
 export type Finish = readonly [floor: FloorPattern, a: number, b: number, wall: WallPattern, c: number, d: number, ceiling: number];
 export interface VenueLook {
@@ -12,6 +12,8 @@ export interface VenueLook {
   light: number;
   /** Lets the lamps set the mood, with little light in between. */
   dim?: boolean;
+  /** Leaves the walls free of pictures and sconces. */
+  bare?: boolean;
   rooms: Readonly<Record<string, Finish>>;
 }
 
@@ -55,8 +57,10 @@ export const VENUE_LOOKS: Record<InteriorId, VenueLook> = {
   'emerald-casino': { tone: tone(0x178a5c, 0xe8c75a, 0x7a4726, 0xf0c95a, 0xf4ecd8, 0xd23b4e), trim: 0xf0c95a, light: 0xffe0a8, dim: true, rooms: {
     'casino-floor': ['carpet', 0xa8283f, 0xf0c95a, 'scallops', 0x1b7a58, 0x238c66, 0xf7edd6], 'high-limit': ['carpet', 0x1a5f8a, 0xf0c95a, 'panels', 0x7b2140, 0x8f2b4d, 0x2b1c2f], 'cashier-cage': ['diamonds', 0xf7f0df, 0x178a5c, 'stripes', 0xf7ecd2, 0xe8d19b, 0xfbf5e6],
   } },
-  'sol-precinct': { tone: tone(0x2c4f7c, 0xb9c6d2, 0xa87b4e, 0xaab5be, 0xeef0ee, 0xf2b233), trim: 0x2c4f7c, light: 0xf4f8ff, rooms: {
-    'desk-lobby': ['terrazzo', 0xe6e9ea, 0xd8dddf, 'plain', 0xf2f1ea, 0x3f6a9c, 0xffffff], 'dispatch-ops': ['slabs', 0x8d99a3, 0x84909a, 'foam', 0x5b7ba0, 0x4d6c90, 0xdfe5e8], 'holding-cells': ['slabs', 0xb4b8b6, 0xa9adab, 'bricks', 0xdfe0d8, 0xcfd1c8, 0xe6e8e4],
+  'sol-precinct': { tone: tone(0x3a5f82, 0xb9c6d2, 0xa87b4e, 0xaab5be, 0xeef0ee, 0xf2b233), trim: 0x2f4a63, light: 0xf4f8ff, bare: true, rooms: {
+    'public-lobby': ['terrazzo', 0xe6e5de, 0xd9d8d0, 'plain', 0xf3f0e6, 0x3a5f82, 0xf6f5f0], 'squad-room': ['checker', 0x6d7f8e, 0x677989, 'plain', 0xeeeade, 0xc9cfcf, 0xf4f4f0], 'dispatch': ['checker', 0x46535f, 0x414e5a, 'plain', 0x8fa0ad, 0x5d7182, 0xd5dadc],
+    'interview': ['checker', 0x767d80, 0x70777a, 'plain', 0xd5d8d4, 0xa9b4b8, 0xf0f0ec], 'observation': ['checker', 0x4c565e, 0x475159, 'plain', 0x6f7f8b, 0x56656f, 0xb9c0c4], 'evidence': ['slabs', 0xa9aba6, 0xa2a49f, 'block', 0xe9e6da, 0xe9e6da, 0xe4e4de],
+    'booking': ['slabs', 0xa7a59c, 0x9f9d94, 'block', 0xf0ede2, 0x2f5580, 0xeeeee8], 'cell-block': ['slabs', 0x9d9b92, 0x959389, 'block', 0xe9e6da, 0xe9e6da, 0xdcdcd4],
   } },
   'biscayne-med': { tone: tone(0x2fa7a0, 0xe7f6f4, 0xd8b487, 0xcdd8dc, 0xffffff, 0xff7f6e), trim: 0x7fd0ca, light: 0xf6fbff, rooms: {
     'er-reception': ['bands', 0xf5f7f5, 0xa9e0da, 'waves', 0xfafcfb, 0x8fdcd4, 0xffffff], 'trauma-wing': ['tiles', 0xeef4f3, 0xdfe9e8, 'plain', 0xf9fbfa, 0xffb9a8, 0xffffff], 'pharmacy-lab': ['checker', 0xf7faf9, 0xcdebe6, 'boards', 0xf3faf7, 0xd5ece3, 0xffffff],

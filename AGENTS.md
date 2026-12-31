@@ -50,7 +50,7 @@ All art is TypeScript in `src/art/`, built when the game loads. There are no mod
 - **`meshKit.ts`** is the drawing kit: `quad`, `poly`, `box`, `bevel`, `round`, `rod`, `ball` and so on, written into a `Kits` object with one list per surface (`solid`, `glass`, `glow`, `room` for lit windows, `leaf`, `pool`, `clear`). `surfaces.ts` holds their materials. Use `model(...)` for something that moves; draw into `Cells.at(x, z)` for something that never does.
 - **Neighborhoods must not look alike.** `neighborhoods.ts` gives each district its own building type, paving, road colour, kerb, lamps, trees and street-furniture colours. The builders are in `decoHotel.ts`, `tower.ts`, `lowrise.ts` and `outskirts.ts`. Buildings in the same neighborhood must differ too; `tests/art.test.ts` checks both.
 - **Walls:** build them from `storey`, `face`, `slab` and `spread` in `facade.ts`, which cut real window openings.
-- **Venues:** exteriors are themes in `landmarks.ts`; rooms take their floors, walls and colours from `roomLooks.ts` and are built by `rooms.ts`. Furniture and props are in `src/art/props/` — add a kind to `PropKind` and it can be used in `interiors.ts`.
+- **Venues:** exteriors are themes in `landmarks.ts`; rooms take their floors, walls and colours from `roomLooks.ts` and are built by `rooms.ts`. Furniture and props are in `src/art/props/` — add a kind to `PropKind` and it can be used in `interiors.ts`. Built-ins that belong to one venue go in `roomSets.ts` (the police station's are in `precinct.ts`), with matching `colliders` in the venue. An NPC with `seated: true` sits, so give them a chair or bench.
 - **Vehicles** (`vehicles.ts`, `carBody.ts`, `boats.ts`, `aircraft.ts`) and **people** (`people.ts`, `skeleton.ts`, `src/entities/walker.ts`) face **-Z**; props face **+Z**. Everything stands on `y = 0`. Boats have the keel at 0 and are placed lower by the entity code.
 - **Ground:** `ground.ts` and `street.ts`; planting comes from `planLandscape` in `src/world/landscaping.ts`, which keeps plants off roads, doors and mission starts.
 - **Lights:** rooms and street lamps share the eight lights in `lampPool.ts`. Don't add others.
@@ -91,6 +91,7 @@ All automated tests in `tests/` enforce strict spatial, gameplay, and integrity 
 
 ### Map, Districts & Buildings (`src/world/cityData.ts`, `src/art/city.ts`)
 - **Road clearance:** Every building and every outdoor mission giver MUST satisfy `isOnRoad(x, z) === false` / `isPointOnRoad(x, z, blueprint.roads) === false` and `isDeepWater(x, z) === false`.
+- **Roads lead somewhere:** a road ends at another road or a turning circle (`TOWN_TURNAROUNDS`), never at a wall, and nothing solid or paved stands on it (`tests/roads.test.ts`). Use `avenueHalfWidth(ax, z)` for kerb positions: the expressway is wider than the other avenues.
 - **Terrain flattening:** Every new mainland enterable building MUST add an entry to `TERRAIN_FLAT_PADS` in `src/world/cityData.ts` so its storefront sits flush on level ground (`getTerrainHeight(x, z) === 0`).
 - **Building colliders:** Every enterable storefront must bolt flush onto a real `BuildingSpec` in `blueprint.buildings` (verified by `tests/world.test.ts`), with matching exterior `colliders` in `cityData.ts`.
 - **Traffic graph:** Do not remove or disconnect existing `trafficNodes` — `tests/world.test.ts` and `tests/simulation.test.ts` assert zero traffic deadlocks across 1,200 frames.
@@ -103,6 +104,8 @@ All automated tests in `tests/` enforce strict spatial, gameplay, and integrity 
   - Named `InteriorNpcDef` entries (avoid overlapping prop/wall AABBs)
   - A look in `src/art/roomLooks.ts` and `props` of kinds that exist in `src/art/props`
 - Update any interior count assertions or add dedicated coverage in `tests/world.test.ts`.
+- **Locked doors:** give an `InteriorDoorDef` a `requiredKeycard` and a `lockedPrompt` that says who it is for; `barred` makes it a sliding cell door.
+- **Police station rules** live in `src/systems/precinctLaw.ts`: who may pass which door, how officers answer an assault or trespass, the wait in Cell 2 after an arrest, and the escorts. Every arrest goes through `bookIntoCell` in `main.ts`. Officers find their way with `VenueNav` (`src/world/venueNav.ts`), so keep a clear path from each room to the lobby. `tests/precinct.test.ts` walks these routes.
 
 ### Missions (`src/systems/missions.ts`, `src/systems/missionsExtra.ts`, `src/systems/missionNpcs.ts`)
 - Every mission must have a globally unique `id` and unique `giver.npcId`.

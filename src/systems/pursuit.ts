@@ -179,6 +179,8 @@ export interface PursuitUpdateEvent {
   message?: string;
   fineCash?: number;
   charges?: string[];
+  /** Wanted stars at the moment of arrest. */
+  stars?: number;
   releaseX?: number;
   releaseZ?: number;
   releaseYaw?: number;
@@ -893,6 +895,15 @@ export class PursuitManager {
   public getDispatchProgressNormalized(): number {
     if (this.dispatchTotalSec <= 0) return 0;
     return clamp(1 - this.dispatchEtaSec / this.dispatchTotalSec, 0, 1);
+  }
+
+  /** Ends the chase with an arrest: what it costs and what for. */
+  public takeIntoCustody(extraCharge: string | null = null): { fineCash: number; charges: string[]; stars: number } {
+    const stars = this.heatLevel, charges = [...this.rapSheet];
+    if (extraCharge && !charges.includes(extraCharge)) charges.push(extraCharge);
+    const fineCash = Math.max(250, this.getFineForCurrentLevel());
+    this.onHospitalRelease(METRO_PRECINCT_RELEASE.x, METRO_PRECINCT_RELEASE.z);
+    return { fineCash, charges: charges.length > 0 ? charges : ['Outstanding Warrant'], stars };
   }
 
   public getFineForCurrentLevel(): number {
@@ -2910,7 +2921,7 @@ export class PursuitManager {
     if (this.isBeingArrested) {
       this.arrestProgress = clamp(this.arrestProgress + dt / ARREST_SECONDS, 0, 1);
       if (this.arrestProgress >= 1) {
-        const fineCash = this.getFineForCurrentLevel();
+        const fineCash = this.getFineForCurrentLevel(), stars = this.heatLevel;
         const charges =
           this.rapSheet.length > 0 ? [...this.rapSheet] : ['Evading Sol Coast Metro Police'];
         this.clearHeat();
@@ -2918,6 +2929,7 @@ export class PursuitManager {
         return {
           type: 'busted',
           heatLevel: 0,
+          stars,
           fineCash,
           charges,
           releaseX: METRO_PRECINCT_RELEASE.x,

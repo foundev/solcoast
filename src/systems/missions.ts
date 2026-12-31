@@ -1727,7 +1727,8 @@ export class MissionManager {
 
 export interface MissionBeaconRenderer {
   root: THREE.Group;
-  update: (elapsed: number, manager: MissionManager, activeInteriorId?: InteriorId | null) => void;
+  /** `player` is in the venue's own coordinates when indoors. */
+  update: (elapsed: number, manager: MissionManager, activeInteriorId?: InteriorId | null, player?: { x: number; z: number }) => void;
 }
 
 /**
@@ -1783,6 +1784,7 @@ export function createMissionBeacons(scene: THREE.Scene): MissionBeaconRenderer 
 
   const indoorBeacon = makeBeacon(0xffcf5c, 1.15, 2.6);
   indoorBeacon.visible = false;
+  indoorBeacon.children[2].scale.setScalar(0.24);
   root.add(indoorBeacon);
 
   // Subtle GPS highlight ring when tracking an unstarted mission from the Quest Journal
@@ -1794,7 +1796,7 @@ export function createMissionBeacons(scene: THREE.Scene): MissionBeaconRenderer 
 
   return {
     root,
-    update(elapsed: number, manager: MissionManager, activeInteriorId: InteriorId | null = null) {
+    update(elapsed: number, manager: MissionManager, activeInteriorId: InteriorId | null = null, player?: { x: number; z: number }) {
       const pulse = 1 + Math.sin(elapsed * 3.5) * 0.1;
 
       if (manager.active) {
@@ -1814,7 +1816,11 @@ export function createMissionBeacons(scene: THREE.Scene): MissionBeaconRenderer 
             indoorBeacon.position.set(wp.x, wp.y, wp.z);
             const gem = indoorBeacon.children[2];
             gem.rotation.y = elapsed * 3.4;
-            gem.position.y = 1.6 + Math.sin(elapsed * 4.0) * 0.2;
+            gem.position.y = 2.2 + Math.sin(elapsed * 4.0) * 0.08;
+            // Once the player is there, only the ring on the floor stays, so nothing hides who they came to see.
+            const arrived = player !== undefined && Math.hypot(player.x - step.interiorX, player.z - step.interiorZ) < 2.4;
+            gem.visible = !arrived;
+            indoorBeacon.children[0].visible = !arrived;
             indoorBeacon.children[1].scale.set(pulse, pulse, 1);
           } else {
             indoorBeacon.visible = false;

@@ -8,6 +8,7 @@ import {
   interiorLocalToWorld,
   type InteriorDef,
 } from '../world/interiors';
+import { clearShare } from '../world/venueNav';
 import {
   ESTATE_LOTS,
   ESTATE_VARIANT_BLOCKS,
@@ -99,6 +100,7 @@ export class CameraController {
     player: PlayerState,
     activeVehicle: VehicleState | null,
     activeInterior?: InteriorDef | null,
+    openDoorIds?: ReadonlySet<string>,
   ): void {
     const safeDt = clamp(dt, 0.001, 0.05);
     if (this.orbitCooldown > 0) {
@@ -185,6 +187,13 @@ export class CameraController {
         if (!camInsideRoom) {
           px = clamp(px, room.minX + 0.55, room.maxX - 0.55);
           pz = clamp(pz, room.minZ + 0.55, room.maxZ - 0.55);
+        }
+        // Stay on the player's side of walls and shut doors.
+        const away = Math.hypot(px - player.x, pz - player.z), share = clearShare(activeInterior, floor, openDoorIds, player.x, player.z, px, pz);
+        if (share < 1 && away > 0.01) {
+          const keep = Math.max(0.45, share * away - 0.3) / away;
+          px = player.x + (px - player.x) * Math.min(1, keep);
+          pz = player.z + (pz - player.z) * Math.min(1, keep);
         }
         const ceilH = Math.min(room.height, camRoom.height);
         py = clamp(py, player.y + 0.9, player.y + ceilH - 0.5);

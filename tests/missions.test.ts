@@ -312,7 +312,7 @@ describe('Mission System & World Persistence', () => {
   });
 
   it('tracks RPG Mission Giver NPC quest markers (! / ? / replayable) and seamless indoor briefing acceptance', () => {
-    expect(MISSIONS.length).toBe(66);
+    expect(MISSIONS.length).toBe(67);
     const ids = new Set<string>();
     const npcIds = new Set<string>();
     const fleetIds = new Set(DEFAULT_VEHICLES.map((v) => v.id));
@@ -426,7 +426,7 @@ describe('Mission System & World Persistence', () => {
     expect(pursuit.arrestProgress).toBe(0);
   });
 
-  it('ships verified neural-TTS voice MP3s for all 66 mission givers and validates every indoor targetNpcId', () => {
+  it('ships verified neural-TTS voice MP3s for all 67 mission givers and validates every indoor targetNpcId', () => {
     const voicesDir = path.resolve(__dirname, '../public/assets/audio/voices');
     expect(AVAILABLE_NPC_VOICE_STEMS.size).toBeGreaterThanOrEqual(208);
 

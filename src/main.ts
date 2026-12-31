@@ -189,6 +189,7 @@ import { buildLaneGraph } from './world/laneGraph';
 import { buildSidewalkGraph } from './world/sidewalkGraph';
 import { createTrafficSignalController } from './world/trafficSignals';
 import type { DistrictId } from './world/types';
+import { JAIL_CELL, JAIL_VISIT_ID, PRECINCT_ID, PrecinctLaw, VISITOR_PASS, type LawEvent } from './systems/precinctLaw';
 
 async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -853,6 +854,11 @@ async function bootstrap(): Promise<void> {
           } else if (ev.kind === 'ko') {
             cameraCtrl.addImpactShake(0.24);
           }
+          if (indoorDef && ev.targetNpcId) {
+            const officer = indoorDef.npcs.find((n) => n.id === ev.targetNpcId)?.uniform === 'police';
+            if (officer) reportLawOffense('assault-officer');
+            if (indoorDef.id === PRECINCT_ID) handleLawEvents(precinctLaw.struck(officer ? null : 'Assault Inside a Police Station'));
+          }
           if (!indoorDef && ev.targetKind === 'person') {
             reportLawOffense('assault');
             if (ev.kind === 'ko') {
@@ -940,6 +946,10 @@ async function bootstrap(): Promise<void> {
         case 'player-ko': {
           sound.playPunchHit('flesh', true);
           cameraCtrl.addImpactShake(0.45);
+          if (indoorDef?.id === PRECINCT_ID) {
+            hud.showToast('Officers have you on the floor. You are under arrest.', 'warn');
+            break;
+          }
           missions.cancelMission();
           const hadHeat = pursuit.heatLevel > 0;
           pursuit.onPlayerDowned();
@@ -966,6 +976,10 @@ async function bootstrap(): Promise<void> {
   let lastDistrictId: DistrictId = getDistrictAt(player.x, player.z).id;
   let activeInterior: InteriorDef | null = null;
   let interiorTransitionCooldown = 0;
+  const precinctLaw = new PrecinctLaw();
+  /** Keycards in the player's pocket plus whatever the police station has issued for this visit. */
+  const heldPasses = (): ReadonlySet<string> =>
+    activeInterior?.id === PRECINCT_ID ? new Set([...ownedKeycards, ...precinctLaw.passes]) : ownedKeycards;
   const npcTalkCounts = new Map<string, number>();
 
   // Footstep, jump/land & spatialized nearby-walker audio tracking
@@ -1245,20 +1259,91 @@ async function bootstrap(): Promise<void> {
     bustedModalOpen = false;
     hud.hideBustedSlip();
     input.clearAll();
-    hud.showDistrictBanner('SOL COAST METRO PRECINCT');
+    hud.showDistrictBanner('CELL 2 — SOL COAST METRO PRECINCT');
+    hud.showToast(`You are in custody. Guard Reyes lets you out in ${Math.ceil(precinctLaw.heldFor)} seconds.`, 'info');
   };
   hud.btnBustedContinue?.addEventListener('click', dismissBustedSlip);
+
+  /** Shows a venue at once, for the frame in which the player is put inside it. */
+  const drawVenueNow = (venue: InteriorDef, dt: number) => {
+    interiorSystem.update(elapsed, dt, venue.id, player.x, player.z, player.y, openDoorIds, heldPasses());
+    const at = interiorLocalToWorld(venue, player.x, player.y, player.z, 0);
+    playerMesh.syncFromState(player, elapsed, dt, null, null, false);
+    playerMesh.root.position.set(at.x, at.y, at.z);
+    playerMesh.root.rotation.y = at.rotY - player.yaw;
+    cameraCtrl.update(camera, dt, player, null, venue, openDoorIds);
+    minimap.render(blueprint, player, vehicles, trafficCars, missions, venue, openDoorIds, heldPasses(), worldActivities.collectedStashes, pursuit.cruisers, pursuit.patrolCruisers, pursuit.officers, activeTrafficCount);
+    renderFrame(lastNightFactor, 0);
+    lastDrawCalls = renderer.info.render.calls;
+    lastTriangles = renderer.info.render.triangles;
+  };
+
+  /** Every arrest ends here: the fine is taken, the booking slip comes up, and the player is in cell 2. */
+  const bookIntoCell = (booking: { fineCash: number; charges: string[]; stars: number }) => {
+    const venue = INTERIORS.find((d) => d.id === PRECINCT_ID)!;
+    const paid = Math.min(cash, booking.fineCash);
+    cash -= paid;
+    missions.cancelMission();
+    npcDialogue.close();
+    respawnKnockedOutPlayer(player, venue.entranceX, venue.entranceZ, JAIL_CELL.yaw);
+    activeInterior = venue;
+    openDoorIds.clear();
+    precinctLaw.hold(booking.stars);
+    interiorTransitionCooldown = 0.4;
+    setOutdoorVisible(true);
+    sky.setIndoors(true);
+    cityHandles.setActiveInteriorBuilding(venue.id);
+    interiorSystem.setActiveInterior(venue.id);
+    player.x = JAIL_CELL.x;
+    player.y = INTERIOR_ORIGIN_Y;
+    player.z = JAIL_CELL.z;
+    player.grounded = true;
+    player.ragdollMode = 'normal';
+    player.ragdollTimer = 0;
+    player.fallPitch = 0;
+    player.fallRoll = 0;
+    cameraCtrl.yaw = JAIL_CELL.yaw;
+    cameraCtrl.snap();
+    activeTargetInfo = null;
+    bustedModalOpen = true;
+    input.clearAll();
+    input.releasePointerLock();
+    sound.silenceContinuous();
+    sound.playChime('fail');
+    sound.playPoliceVoice('dispatch_busted', true);
+    hud.showBustedSlip(booking.charges, paid, cash);
+    drawVenueNow(venue, 0.016);
+    persistNow(true);
+  };
+
+  const handleLawEvents = (events: LawEvent[]) => {
+    for (const ev of events) {
+      if (ev.type === 'say') {
+        hud.showToast(ev.text, ev.tone);
+        if (ev.voice && sound.hasNpcVoice(ev.voice)) sound.playNpcVoice(ev.voice);
+      } else if (ev.type === 'door') {
+        sound.playDoorLatch('room');
+      } else if (ev.type === 'alarm') {
+        npcDialogue.close();
+        sound.playPoliceVoice('officer_halt', true);
+        hud.showToast('The station is locked down and officers are coming for you. Stand still to surrender.', 'warn');
+      } else {
+        bookIntoCell(pursuit.takeIntoCustody(ev.charge));
+      }
+    }
+  };
 
   let wasBeingArrested = false;
   let wasActiveVehicleWrecked = false;
   let officerShoutToggle = false;
 
   const reportLawOffense = (kind: LawOffenseKind) => {
+    // Indoors the player's position is relative to the venue, so the street door stands in for it.
     const res = pursuit.reportOffense(
       kind,
       blueprint.trafficNodes,
-      player.x,
-      player.z,
+      activeInterior ? activeInterior.entranceX : player.x,
+      activeInterior ? activeInterior.entranceZ : player.z,
       blueprint.colliders,
     );
     if (!res) return;
@@ -1747,7 +1832,20 @@ async function bootstrap(): Promise<void> {
             }
           },
         });
-      } else if (npc.id === 'precinct-morales' && pursuit.heatLevel > 0) {
+      } else if (npc.id === 'precinct-vance' && pursuit.heatLevel <= 0 && !precinctLaw.passes.has(VISITOR_PASS)) {
+        opts.push({
+          id: 'svc-visitor-pass',
+          label: 'Sign in to see a detective or dispatch',
+          sublabel: 'Opens the staff door. Custody and evidence stay off limits',
+          tone: 'service',
+          onSelect: () => {
+            precinctLaw.signIn();
+            sound.playChime('checkpoint');
+            npcDialogue.setSpeech('Signed in. Squad room and dispatch only. The door on your right is open for you.');
+            hud.showToast('Visitor pass issued. The staff door will open for you.', 'success');
+          },
+        });
+      } else if (npc.id === 'precinct-vance' && pursuit.heatLevel > 0) {
         const fine = pursuit.getFineForCurrentLevel();
         opts.push({
           id: 'svc-bail',
@@ -1767,6 +1865,16 @@ async function bootstrap(): Promise<void> {
               sound.playChime('fail');
               npcDialogue.setSpeech(`Bail for your current Wanted Level is $${fine.toLocaleString()}.`);
             }
+          },
+        });
+        opts.push({
+          id: 'svc-surrender',
+          label: 'Turn yourself in',
+          sublabel: 'You are fined, booked and put in a cell until they release you',
+          tone: 'danger',
+          onSelect: () => {
+            npcDialogue.close();
+            bookIntoCell(pursuit.takeIntoCustody());
           },
         });
       } else if (npc.id === 'customs-rico') {
@@ -2282,6 +2390,10 @@ async function bootstrap(): Promise<void> {
       if (player.koTimer > 0) {
         const prevKo = player.koTimer;
         player.koTimer = Math.max(0, player.koTimer - dt);
+        if (activeInterior.id === PRECINCT_ID && prevKo > 0 && player.koTimer === 0) {
+          bookIntoCell(pursuit.takeIntoCustody('Assaulting a Police Officer'));
+          return;
+        }
         if (prevKo > 0 && player.koTimer === 0) {
           const fee = cash >= 100 ? 100 : cash;
           cash -= fee;
@@ -2319,8 +2431,14 @@ async function bootstrap(): Promise<void> {
       const currentFloor = getFloorFromPlayerY(player.y, def);
       const nearExit = currentFloor === 0 && distXZ(player.x, player.z, def.exitX, def.exitZ) <= 2.4;
       const nearbyElevator = nearExit ? null : findNearbyInteriorElevator(def, currentFloor, player.x, player.z);
-      const nearbyDoor =
+      const closestDoor =
         nearExit || nearbyElevator ? null : findNearbyInteriorDoor(def, currentFloor, player.x, player.z);
+      // A door an officer is holding open is not the player's to use.
+      const heldOpen =
+        closestDoor?.lockedPrompt !== undefined &&
+        openDoorIds.has(closestDoor.id) &&
+        !heldPasses().has(closestDoor.requiredKeycard ?? '');
+      const nearbyDoor = heldOpen ? null : closestDoor;
       const nearbyNpc =
         nearExit || nearbyElevator || nearbyDoor
           ? null
@@ -2342,7 +2460,7 @@ async function bootstrap(): Promise<void> {
       if (indoorMissionPrompt) {
         promptText = indoorMissionPrompt;
       } else if (nearExit) {
-        promptText = `Exit to ${def.districtLabel}`;
+        promptText = def.id === PRECINCT_ID && precinctLaw.exitLocked ? 'Locked down. Nobody leaves' : `Exit to ${def.districtLabel}`;
       } else if (nearbyElevator && def.elevators && def.elevators.length > 1) {
         const curIdx = accessibleElevators.findIndex((e) => e.floor === currentFloor);
         const nextFloor =
@@ -2355,11 +2473,11 @@ async function bootstrap(): Promise<void> {
       } else if (nearbyDoor) {
         if (nearbyDoor.occupied) {
           promptText = `Knock on ${nearbyDoor.label}`;
-        } else if (nearbyDoor.requiredKeycard && !ownedKeycards.has(nearbyDoor.requiredKeycard)) {
-          promptText = `Locked — ${nearbyDoor.label} (Keycard Required at 1F Front Desk)`;
+        } else if (nearbyDoor.requiredKeycard && !heldPasses().has(nearbyDoor.requiredKeycard)) {
+          promptText = nearbyDoor.lockedPrompt ?? `Locked — ${nearbyDoor.label} (Keycard Required at 1F Front Desk)`;
         } else {
           const verb = openDoorIds.has(nearbyDoor.id) ? 'Close' : 'Open';
-          const badge = nearbyDoor.requiredKeycard ? ' (Keycard)' : '';
+          const badge = nearbyDoor.requiredKeycard && !nearbyDoor.lockedPrompt ? ' (Keycard)' : '';
           promptText = `${verb} ${nearbyDoor.label}${badge}`;
         }
       } else if (nearbyNpc) {
@@ -2425,7 +2543,12 @@ async function bootstrap(): Promise<void> {
             heatLevel: pursuit.heatLevel,
           });
           handleMissionEvent(mEv, def.entranceX, def.entranceZ);
+        } else if (nearExit && def.id === PRECINCT_ID && precinctLaw.exitLocked) {
+          interactConsumed = true;
+          sound.playChime('fail');
+          hud.showToast('The front doors are locked. Stand still to surrender.', 'warn');
         } else if (nearExit) {
+          if (def.id === PRECINCT_ID) precinctLaw.reset();
           // Step back outside onto the city sidewalk — consume interact so we NEVER re-enter on the same frame!
           interactConsumed = true;
           interiorTransitionCooldown = 0.4;
@@ -2464,7 +2587,7 @@ async function bootstrap(): Promise<void> {
             sound.playChime('fail');
             const lines = nearbyDoor.knockLines ?? [`${nearbyDoor.label} is occupied.`];
             hud.showToast(lines[count % lines.length], 'info');
-          } else if (nearbyDoor.requiredKeycard && !ownedKeycards.has(nearbyDoor.requiredKeycard)) {
+          } else if (nearbyDoor.requiredKeycard && !heldPasses().has(nearbyDoor.requiredKeycard)) {
             sound.playChime('fail');
             hud.showToast(
               nearbyDoor.lockedToast ?? `${nearbyDoor.label} is locked — keycard required!`,
@@ -2478,7 +2601,7 @@ async function bootstrap(): Promise<void> {
             } else {
               openDoorIds.add(nearbyDoor.id);
               sound.playDoorLatch('room');
-              if (nearbyDoor.requiredKeycard) {
+              if (nearbyDoor.requiredKeycard && !nearbyDoor.lockedPrompt) {
                 hud.showToast(`Keycard accepted — unlocked ${nearbyDoor.label}`, 'success');
               }
             }
@@ -2576,6 +2699,18 @@ async function bootstrap(): Promise<void> {
         if (indoorEvents.length > 0 || combatEvents.length > 0) {
           handleCombatEvents([...indoorEvents, ...combatEvents], activeInterior);
         }
+        if (activeInterior.id === PRECINCT_ID) {
+          const visiting = missions.active?.def.id === JAIL_VISIT_ID ? missions.active.stepIndex : -1;
+          handleLawEvents(
+            precinctLaw.update(dt, {
+              player,
+              heatLevel: pursuit.heatLevel,
+              openDoors: openDoorIds,
+              visit: visiting < 2 ? null : visiting === 2 ? 'search' : visiting === 3 ? 'cell' : 'leave',
+            }),
+          );
+          if (bustedModalOpen) return;
+        }
 
         const updatedFloor = getFloorFromPlayerY(player.y, activeInterior);
         const pWorld = interiorLocalToWorld(activeInterior, player.x, player.y, player.z, updatedFloor);
@@ -2633,22 +2768,26 @@ async function bootstrap(): Promise<void> {
         trafficMeshes.syncFromState(trafficCars, skyRes.nightFactor, pWorld.x, pWorld.z, elapsed);
         pedestrianMeshes.syncFromState(pedestrians, dt, pWorld.x, pWorld.z, ragdollWorld);
         boatMeshes.update(elapsed, dt, pWorld.x, pWorld.z);
-        beaconRenderer.update(elapsed, missions, activeInterior.id);
+        beaconRenderer.update(elapsed, missions, activeInterior.id, player);
         const indoorAutoEv = missions.update(dt, player.x, player.z, null, {
           activeInteriorId: activeInterior.id,
           interactPressed: false,
           heatLevel: pursuit.heatLevel,
         });
         handleMissionEvent(indoorAutoEv, activeInterior.entranceX, activeInterior.entranceZ);
-        const indoorPursuitEv = pursuit.update(
-          dt,
-          activeInterior.entranceX,
-          activeInterior.entranceZ,
-          blueprint.trafficNodes,
-          blueprint.colliders,
-          true,
-          { playerDowned: player.koTimer > 0 || player.hp <= 0 },
-        );
+        // The police do not lose track of somebody standing in their own station.
+        const wantedInStation = activeInterior.id === PRECINCT_ID && pursuit.heatLevel > 0;
+        const indoorPursuitEv = wantedInStation
+          ? null
+          : pursuit.update(
+              dt,
+              activeInterior.entranceX,
+              activeInterior.entranceZ,
+              blueprint.trafficNodes,
+              blueprint.colliders,
+              true,
+              { playerDowned: player.koTimer > 0 || player.hp <= 0 },
+            );
         if (indoorPursuitEv) {
           if (indoorPursuitEv.type === 'evaded' && indoorPursuitEv.message) {
             sound.playChime('complete');
@@ -2673,13 +2812,13 @@ async function bootstrap(): Promise<void> {
           player.z,
           player.y,
           openDoorIds,
-          ownedKeycards,
+          heldPasses(),
           playerFlightTicket,
         );
         playerMesh.syncFromState(player, elapsed, dt, null, null, false);
         playerMesh.root.position.set(pWorld.x, pWorld.y, pWorld.z);
         playerMesh.root.rotation.y = pWorld.rotY - player.yaw;
-        cameraCtrl.update(camera, dt, player, null, activeInterior);
+        cameraCtrl.update(camera, dt, player, null, activeInterior, openDoorIds);
         missionNpcRenderer.update(dt, elapsed, camera, pWorld.x, pWorld.z, missions, activeInterior, false, updatedFloor);
         sound.updateDriving(false, 0, 0, 0, false);
 
@@ -2703,7 +2842,7 @@ async function bootstrap(): Promise<void> {
 
         // Spatialized stereo-panned footsteps for patrolling hotel staff / indoor NPCs on your floor!
         for (const npc of activeInterior.npcs) {
-          if ((npc.floor ?? 0) !== updatedFloor || !npc.patrol || npc.patrol.length < 2) continue;
+          if ((npc.floor ?? 0) !== updatedFloor || (!npc.onDuty && (!npc.patrol || npc.patrol.length < 2))) continue;
           const prev = indoorNpcStepAccum.get(npc.id);
           if (!prev) {
             indoorNpcStepAccum.set(npc.id, { x: npc.x, z: npc.z, dist: 0 });
@@ -2772,9 +2911,10 @@ async function bootstrap(): Promise<void> {
           wantedDispatchPct: pursuit.getDispatchProgressNormalized(),
           wantedHelicopterActive: pursuit.helicopter.active,
           wantedIndoorStakedOut: pursuit.indoorStakedOut,
-          arrestProgress: 0,
+          arrestProgress: activeInterior.id === PRECINCT_ID ? precinctLaw.arrest : 0,
           collectedStashCount: worldActivities.collectedStashes.size,
           activeInteriorId: activeInterior.id,
+          lawStatus: activeInterior.id === PRECINCT_ID ? precinctLaw.status : null,
           fps: currentFps,
           frameMs: currentFrameMs,
           drawCalls: lastDrawCalls,
@@ -2815,7 +2955,7 @@ async function bootstrap(): Promise<void> {
           missions,
           activeInterior,
           openDoorIds,
-          ownedKeycards,
+          heldPasses(),
           worldActivities.collectedStashes,
           pursuit.cruisers,
           pursuit.patrolCruisers,
@@ -3297,7 +3437,9 @@ async function bootstrap(): Promise<void> {
         hud.showToast(`${nearbyEstateDoor.label} ${open ? 'opened' : 'closed'}`, 'info');
       } else if (nearbyEntrance && interiorTransitionCooldown <= 0) {
         // Stepping inside Key Sol Villa Safehouse or Biscayne Coastal Medical drops active City Heat!
-        if (nearbyEntrance.id === 'keysol-safehouse' && pursuit.heatLevel > 0) {
+        if (nearbyEntrance.id === PRECINCT_ID) {
+          // No hiding in a police station; the front desk deals with warrants.
+        } else if (nearbyEntrance.id === 'keysol-safehouse' && pursuit.heatLevel > 0) {
           pursuit.clearHeat();
           hud.showToast('Laid low inside Key Sol Villa Safehouse — City Heat cleared!', 'success');
         } else if (nearbyEntrance.id === 'biscayne-med' && pursuit.heatLevel > 0) {
@@ -3345,39 +3487,8 @@ async function bootstrap(): Promise<void> {
 
         // Render the newly entered interior immediately and return so outdoor stepPlayerOnFoot
         // NEVER runs on this frame and pulls player.y upward from INTERIOR_ORIGIN_Y!
-        interiorSystem.update(
-          elapsed,
-          dt,
-          nearbyEntrance.id,
-          player.x,
-          player.z,
-          player.y,
-          openDoorIds,
-          ownedKeycards,
-        );
-        const pWorldEnter = interiorLocalToWorld(nearbyEntrance, player.x, player.y, player.z, 0);
-        playerMesh.syncFromState(player, elapsed, dt, null, null, false);
-        playerMesh.root.position.set(pWorldEnter.x, pWorldEnter.y, pWorldEnter.z);
-        playerMesh.root.rotation.y = pWorldEnter.rotY - player.yaw;
-        cameraCtrl.update(camera, dt, player, null, nearbyEntrance);
-        minimap.render(
-          blueprint,
-          player,
-          vehicles,
-          trafficCars,
-          missions,
-          nearbyEntrance,
-          openDoorIds,
-          ownedKeycards,
-          worldActivities.collectedStashes,
-          pursuit.cruisers,
-          pursuit.patrolCruisers,
-          pursuit.officers,
-          activeTrafficCount,
-        );
-        renderFrame(lastNightFactor, 0);
-        lastDrawCalls = renderer.info.render.calls;
-        lastTriangles = renderer.info.render.triangles;
+        if (nearbyEntrance.id === PRECINCT_ID) handleLawEvents(precinctLaw.enter(pursuit.heatLevel));
+        drawVenueNow(nearbyEntrance, dt);
         return;
       } else if (activeVehicle) {
         const exitSpeedLimit = activeVehicle.style === 'bicycle' ? 1.2 : 10;
@@ -4066,16 +4177,9 @@ async function bootstrap(): Promise<void> {
     }
     if (pursuitEvent) {
       if (pursuitEvent.type === 'busted') {
-        const fine = pursuitEvent.fineCash ?? 250;
-        const paid = Math.min(cash, fine);
-        cash = Math.max(0, cash - fine);
-        if (missions.active) {
-          missions.cancelMission();
-        }
-        // Release player cleanly on foot outside Sol Coast Metro Precinct + park primary vehicle nearby
+        // The car is impounded outside the station and the player goes to a cell.
         const rx = pursuitEvent.releaseX ?? METRO_PRECINCT_RELEASE.x;
         const rz = pursuitEvent.releaseZ ?? METRO_PRECINCT_RELEASE.z;
-        const ryaw = pursuitEvent.releaseYaw ?? METRO_PRECINCT_RELEASE.yaw;
         if (activeVehicle) {
           activeVehicle.x = rx + 10.5;
           activeVehicle.z = rz;
@@ -4086,27 +4190,12 @@ async function bootstrap(): Promise<void> {
           activeVehicle = null;
         }
         player.vehicleId = null;
-        player.x = rx;
-        player.z = rz;
-        player.y = getGroundHeight(rx, rz);
-        player.yaw = ryaw;
-        player.vx = 0;
-        player.vy = 0;
-        player.vz = 0;
-        player.speed = 0;
-        player.ragdollMode = 'normal';
-        player.ragdollTimer = 0;
-        cameraCtrl.yaw = ryaw;
-        cameraCtrl.snap();
-
-        bustedModalOpen = true;
-        input.clearAll();
-        input.releasePointerLock();
-        sound.silenceContinuous();
-        sound.playChime('fail');
-        sound.playPoliceVoice('dispatch_busted', true);
-        hud.showBustedSlip(pursuitEvent.charges ?? ['Breaking Sol Coast Law'], paid, cash);
-        persistNow(true);
+        bookIntoCell({
+          fineCash: pursuitEvent.fineCash ?? 250,
+          charges: pursuitEvent.charges ?? ['Breaking Sol Coast Law'],
+          stars: pursuitEvent.stars ?? 1,
+        });
+        return;
       } else if (pursuitEvent.type === 'speeding-spotted' && pursuitEvent.message) {
         sound.playPoliceDispatch();
         sound.playPoliceVoice('dispatch_speeding');
