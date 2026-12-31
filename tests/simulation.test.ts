@@ -655,6 +655,41 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     expect(maxRightAhead).toBeGreaterThan(0.35);
   });
 
+  it('leans into a run, kicks the heels up, leaps between steps and never sinks through the ground', () => {
+    const { scene: model, animations } = createHero(), wp = (name: string) => model.getObjectByName(name)!.getWorldPosition(new THREE.Vector3());
+    model.rotation.y = 0; // measured with +Z as forward
+    const lean: Record<string, number> = {}, bend: Record<string, number> = {};
+    for (const name of ['Walk', 'Jog', 'Run']) {
+      const clip = animations.find((a) => a.name === name)!, mixer = new THREE.AnimationMixer(model), toes: number[] = [];
+      mixer.clipAction(clip).play();
+      lean[name] = bend[name] = 0;
+      for (let i = 0; i < 48; i++) {
+        mixer.setTime((clip.duration * i) / 48);
+        model.updateMatrixWorld(true);
+        const hips = wp('Hips'), neck = wp('Neck'), hip = wp('LeftUpLeg'), knee = wp('LeftLeg'), foot = wp('LeftFoot');
+        lean[name] += (Math.atan2(neck.z - hips.z, neck.y - hips.y) * 180) / Math.PI / 48;
+        bend[name] = Math.max(bend[name], (knee.clone().sub(hip).angleTo(foot.clone().sub(knee)) * 180) / Math.PI);
+        toes.push(Math.min(wp('LeftToeBase').y, wp('RightToeBase').y));
+      }
+      expect(Math.min(...toes), `${name} stays above ground`).toBeGreaterThan(0.015);
+      if (name !== 'Walk') expect(Math.max(...toes), `${name} leaves the ground`).toBeGreaterThan(0.06);
+      mixer.stopAllAction();
+      mixer.uncacheRoot(model);
+    }
+    expect(lean.Jog).toBeGreaterThan(lean.Walk + 4);
+    expect(lean.Run).toBeGreaterThan(lean.Jog + 4);
+    expect(bend.Jog).toBeGreaterThan(90);
+    expect(bend.Run).toBeGreaterThan(115);
+  });
+
+  it('picks the gait from the speed: strolling walks, the usual pace jogs, sprinting runs', () => {
+    const { scene: model, animations } = createHero(), rig = createHumanRigController(model, animations);
+    for (const [speed, sprint, mode] of [[2, false, 'walk'], [6.4, false, 'jog'], [12.2, true, 'run'], [6.4, false, 'jog'], [2, false, 'walk'], [0, false, 'idle']] as const) {
+      for (let i = 0; i < 20; i++) rig.update(1 / 60, speed, sprint, true, i / 60);
+      expect(rig.getActiveMode(), `${speed} m/s`).toBe(mode);
+    }
+  });
+
   it('plays every combat clip on the player figure and lands the 3-hit melee combo', async () => {
     const { scene: model, animations } = createHero();
     model.rotation.y = 0; // measured with +Z as forward

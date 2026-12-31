@@ -4,8 +4,10 @@ import { clamp, lerp } from '../core/math';
 
 export type HumanLocomotionMode =
   | 'idle'
+  | 'sit'
   | 'combatIdle'
   | 'walk'
+  | 'jog'
   | 'run'
   | 'jump'
   | 'block'
@@ -57,6 +59,8 @@ export function makeInPlaceClip(clip: THREE.AnimationClip): THREE.AnimationClip 
 export interface HumanRigCombatOptions {
   combatStance?: boolean;
   blocking?: boolean;
+  /** Sits while not moving. */
+  seated?: boolean;
 }
 
 export interface HumanRigController {
@@ -74,7 +78,7 @@ export interface HumanRigController {
   ) => void;
 }
 
-/** Plays a person's clips (idle, walk, run, jump, punches, kick, block, hit) with quick blends, at a speed that matches how fast they move. */
+/** Plays a person's clips (idle, walk, jog, run, jump, punches, kick, block, hit) with quick blends, at a speed that matches how fast they move. */
 export function createHumanRigController(
   model: THREE.Object3D,
   clips: THREE.AnimationClip[],
@@ -93,6 +97,8 @@ export function createHumanRigController(
     findByPattern(/^walk$/i) ??
     findByPattern(/walk(?!.*jump)/i);
   const runClip = findByPattern(/^run$/i) ?? findByPattern(/run|jog/i);
+  const sitClip = findByPattern(/^sit$/i);
+  const jogClip = findByPattern(/^jog$/i);
   const jumpClip = findByPattern(/^jump$/i) ?? findByPattern(/jump/i);
   const blockClip = findByPattern(/^block$/i) ?? findByPattern(/block|guard/i);
   const punchLeftClip = findByPattern(/^punchleft$/i) ?? findByPattern(/punch_?l/i);
@@ -114,6 +120,8 @@ export function createHumanRigController(
   const combatIdleAction = makeAction(combatIdleClip);
   const walkAction = makeAction(walkClip);
   const runAction = makeAction(runClip);
+  const sitAction = makeAction(sitClip);
+  const jogAction = makeAction(jogClip);
   const jumpAction = makeAction(jumpClip, true);
   const blockAction = makeAction(blockClip);
   const punchLeftAction = makeAction(punchLeftClip, true);
@@ -137,6 +145,10 @@ export function createHumanRigController(
         return combatIdleAction ?? idleAction;
       case 'walk':
         return walkAction ?? idleAction;
+      case 'sit':
+        return sitAction ?? idleAction;
+      case 'jog':
+        return jogAction ?? runAction ?? walkAction ?? idleAction;
       case 'run':
         return runAction ?? walkAction ?? idleAction;
       case 'jump':
@@ -158,6 +170,8 @@ export function createHumanRigController(
     idleAction,
     combatIdleAction,
     walkAction,
+    sitAction,
+    jogAction,
     runAction,
     jumpAction,
     blockAction,
@@ -166,6 +180,8 @@ export function createHumanRigController(
     kickAction,
     hitReactAction,
   ].filter((a): a is THREE.AnimationAction => a !== null);
+
+  const isGait = (mode: HumanLocomotionMode) => mode === 'walk' || mode === 'jog' || mode === 'run';
 
   const transitionTo = (
     target: HumanLocomotionMode,
@@ -187,11 +203,14 @@ export function createHumanRigController(
         act.stop();
       }
     }
+    const fresh = forceRestart || !to.isRunning() || to.getEffectiveWeight() < 0.01;
     to.enabled = true;
     // Only reset one-shot combat clips or actions that haven't started playing yet —
     // preserving walk/idle stride phase eliminates stiff lockstep restarts in stop-and-go lines!
-    if (forceRestart || !to.isRunning()) {
+    if (fresh) {
       to.reset();
+      // Every gait starts as the left foot lands, so a change of pace carries on from the same point of the stride.
+      if (from && isGait(target) && isGait(activeMode)) to.time = (from.time / from.getClip().duration) * to.getClip().duration;
     }
     to.setEffectiveTimeScale(timeScale);
     to.setEffectiveWeight(1);
@@ -246,9 +265,11 @@ export function createHumanRigController(
         } else if (combatOpts?.blocking && blockAction) {
           desired = 'block';
         } else if (speed < 0.35) {
-          desired = combatOpts?.combatStance && combatIdleAction ? 'combatIdle' : 'idle';
-        } else if (sprinting || speed > 7.5) {
+          desired = combatOpts?.seated ? 'sit' : combatOpts?.combatStance && combatIdleAction ? 'combatIdle' : 'idle';
+        } else if (speed > (activeMode === 'run' ? 8.4 : 9.2)) {
           desired = 'run';
+        } else if (sprinting || speed > (activeMode === 'jog' ? 4.9 : 5.4)) {
+          desired = 'jog';
         } else {
           desired = 'walk';
         }
@@ -262,18 +283,20 @@ export function createHumanRigController(
                   activeMode === 'kick' ||
                   activeMode === 'hitReact'
                 ? 0.12
-                : desired === 'run'
+                : desired === 'run' || desired === 'jog'
                   ? 0.18
                   : 0.22;
-          transitionTo(desired, fade, false, desired === 'walk' || desired === 'run');
+          transitionTo(desired, fade, false, isGait(desired));
         }
       }
 
       if (walkAction && activeMode === 'walk') {
         // Calibrated to optical mocap walk stride (~1.65 m/s at 1.0x) so feet stay planted with zero moonwalk glide!
         walkAction.timeScale = clamp(speed / 1.72, 0.56, 1.48);
+      } else if (jogAction && activeMode === 'jog') {
+        jogAction.timeScale = clamp(speed / 5, 0.85, 1.35);
       } else if (runAction && activeMode === 'run') {
-        runAction.timeScale = clamp(speed / 7.2, 0.85, 1.45);
+        runAction.timeScale = clamp(speed / 8.6, 0.9, 1.45);
       } else if (jumpAction && activeMode === 'jump') {
         jumpAction.timeScale = 1.0;
       } else if (combatIdleAction && activeMode === 'combatIdle') {
