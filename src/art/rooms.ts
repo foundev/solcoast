@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { type InteriorDef, type InteriorDoorDef, type InteriorRoomDef, type WallSegment, computeRoomWallSegments, getVisualFloorBaseY } from '../world/interiors';
+import { subtractRects } from '../world/landscaping';
 import { luggageTone } from '../world/luggageVariety';
 import { type Kits, type P2, type P3, newKits, seeded } from './meshKit';
 import { neonText } from './lettering';
@@ -194,14 +195,18 @@ export function* raiseVenueRooms(def: InteriorDef): Generator<void, VenueRooms> 
   const finish = (id: string): Finish => look.rooms[id] ?? Object.values(look.rooms)[0];
   for (const r of def.rooms) {
     yield;
+    if (r.open) continue;
     const f = r.floor ?? 0, y = getVisualFloorBaseY(f), k = at(f), n = finish(r.id), w = r.maxX - r.minX, d = r.maxZ - r.minZ;
-    drawFloor(k, r, y, n, `${def.id}${r.id}`); drawCeiling(k, r, y, n[6], look.trim, t, look.light);
+    // Stairs leave holes, so the rest is laid piece by piece.
+    for (const p of r.floorHoles ? subtractRects(r, r.floorHoles) : [r]) drawFloor(k, { ...r, ...p }, y, n, `${def.id}${r.id}`);
+    for (const p of r.ceilingHoles ? subtractRects(r, r.ceilingHoles) : [r]) drawCeiling(k, { ...r, ...p }, y, n[6], look.trim, t, look.light);
     const nx = Math.max(1, Math.round(w / 11)), nz = Math.max(1, Math.round(d / 13));
     for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) lights.push({ floor: f, x: r.minX + ((i + 0.5) * w) / nx, y: y + r.height * 0.72, z: r.minZ + ((j + 0.5) * d) / nz, color: look.dim ? mix(look.light, (i + j) % 2 ? t.accent : t.second, 0.45) : look.light, power: Math.min(26, 6 + (w * d) / nx / nz / 9) * (look.dim ? 1.25 : 1), reach: Math.max(12, Math.hypot(w / nx, d / nz) * 1.25) });
   }
   const spots = (s: WallSegment, u: number, wide: number): boolean => { const o = s.outwardSign, along = s.axis === 'x' ? o : -o, mid = (s.start + s.end) / 2 + along * u; return !def.props.some((p) => (p.floor ?? 0) === s.floor && Math.abs((s.axis === 'x' ? p.x : p.z) - s.coord) < 1.1 && Math.abs((s.axis === 'x' ? p.z : p.x) - mid) < wide * 0.5 + 0.7) && !def.colliders.some((c) => (c.floor ?? 0) === s.floor && (s.axis === 'x' ? Math.min(Math.abs(c.minX - s.coord), Math.abs(c.maxX - s.coord)) < 0.8 && mid > c.minZ - wide / 2 && mid < c.maxZ + wide / 2 : Math.min(Math.abs(c.minZ - s.coord), Math.abs(c.maxZ - s.coord)) < 0.8 && mid > c.minX - wide / 2 && mid < c.maxX + wide / 2)); };
   for (const [i, s] of computeRoomWallSegments(def.rooms, def.doorways).entries()) {
     if (i % 3 === 0) yield;
+    if (s.room.open) continue;
     const k = at(s.floor), w = wallOf(s, getVisualFloorBaseY(s.floor), windows), n = finish(s.room.id), seed = `${def.id}${i}`;
     drawWall(k, w, n, look.trim, seed);
     if (look.bare) continue;
@@ -214,7 +219,7 @@ export function* raiseVenueRooms(def: InteriorDef): Generator<void, VenueRooms> 
     const f = o.floor ?? 0, y = getVisualFloorBaseY(f), k = at(f), box = (a: number, b: number, c: number, d: number, e: number, color: number) => (o.axis === 'x' ? k.solid.box(o.coord - e, c, a, o.coord + e, d, b, color) : k.solid.box(a, c, o.coord - e, b, d, o.coord + e, color));
     for (const s of [-1, 1] as const) {
       const room = def.rooms.find((r) => (r.floor ?? 0) === f && (o.axis === 'x' ? Math.abs((s > 0 ? r.maxX : r.minX) - o.coord) < 0.08 && r.minZ < (o.min + o.max) / 2 && r.maxZ > (o.min + o.max) / 2 : Math.abs((s > 0 ? r.maxZ : r.minZ) - o.coord) < 0.08 && r.minX < (o.min + o.max) / 2 && r.maxX > (o.min + o.max) / 2));
-      if (!room || room.height <= o.height + 0.05) continue;
+      if (!room || room.open || room.height <= o.height + 0.05) continue;
       const w = wallOf({ axis: o.axis, coord: o.coord, start: o.min, end: o.max, outwardSign: s, height: room.height, wallColor: 0, room, floor: f, isExterior: false }, y, []);
       drawWall(k, { ...w, open: [[-w.half, w.half, o.height, room.height]] }, finish(room.id), look.trim, `${def.id}${o.coord}${o.min}`);
     }
@@ -228,7 +233,7 @@ export function* raiseVenueRooms(def: InteriorDef): Generator<void, VenueRooms> 
   if (!SETS[def.id]) for (const p of def.props) if (p.kind === 'coffee_table' || p.kind === 'tea_ceremony_table') { const r = def.rooms.find((q) => (q.floor ?? 0) === (p.floor ?? 0) && p.x > q.minX && p.x < q.maxX && p.z > q.minZ && p.z < q.maxZ); if (!r) continue; const w = Math.min(3.8, 2 * Math.min(p.x - r.minX, r.maxX - p.x) - 0.6), d = Math.min(3, 2 * Math.min(p.z - r.minZ, r.maxZ - p.z) - 0.6); if (w > 1.4 && d > 1.4) rug(at(p.floor ?? 0), p.x, p.z, w, d, getVisualFloorBaseY(p.floor ?? 0), Math.round(p.x) % 2 ? t.accent : t.fabric, mix(t.second, 0xffffff, 0.3)); }
   const root = new THREE.Group(), floors = new Map<number, THREE.Group>(), group = (f: number) => { let g = floors.get(f); if (!g) { floors.set(f, (g = new THREE.Group())); root.add(g); } return g; };
   yield;
-  const animate = SETS[def.id]?.({ at, group, t, look }) ?? (() => {});
+  const animate = SETS[def.id]?.({ at, group, lights, t, look }) ?? (() => {});
   root.name = `rooms ${def.id}`;
   for (const [f, k] of kits) { yield; for (const m of meshesOf(k)) group(f).add(m); }
   yield;

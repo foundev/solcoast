@@ -281,6 +281,7 @@ const DISTRICT_POLICE_PROFILES: Record<DistrictId, DistrictPoliceProfile> = {
   'everglade-edge': { tier: 'sparse', baseEtaSec: 95, label: 'Western Outskirts' },
   'palmetto-estates': { tier: 'high-security', baseEtaSec: 26, label: 'Gated Estates Security Liaison' },
   'sunset-village': { tier: 'sparse', baseEtaSec: 80, label: 'North Plains Outskirts' },
+  'arena-plaza': { tier: 'standard', baseEtaSec: 40, label: 'Arena Event Detail' },
 };
 
 export function getDistrictPoliceProfile(districtId: DistrictId): DistrictPoliceProfile {
@@ -1441,6 +1442,7 @@ export class PursuitManager {
   public resolveVehicleCruiserCollision(
     vehicle: {
       x: number;
+      y?: number;
       z: number;
       vx: number;
       vz: number;
@@ -1467,7 +1469,7 @@ export class PursuitManager {
 
     for (const pool of [this.cruisers, this.patrolCruisers]) {
       for (const c of pool) {
-        if (!c.active) continue;
+        if (!c.active || (vehicle.y !== undefined && Math.abs(vehicle.y - c.y) > 2.2)) continue;
         // Fast broadphase check
         const bdx = vehicle.x - c.x;
         const bdz = vehicle.z - c.z;

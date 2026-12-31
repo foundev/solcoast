@@ -552,7 +552,7 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
 
       if (activeInterior && !hideNameplates) {
         for (const npc of activeInterior.npcs) {
-          if (npc.knockedOut) continue;
+          if (npc.knockedOut || npc.away) continue;
           // Strictly hide nameplates for NPCs on other floors (never bleed through floors/ceilings!)
           if ((npc.floor ?? 0) !== activeFloor) continue;
           const state = missions.getNpcQuestMarkerState(npc.id);

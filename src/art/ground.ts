@@ -1,4 +1,5 @@
 import { AIRFIELD_LAYOUT, CAUSEWAY, EMERALD_CAUSEWAY, EXPRESSWAY, EXPRESSWAY_MEDIANS, GROVE_BRIDGE, ISLAND_LINK_BRIDGE, MAINLAND_BOUNDS, NORTH_CAUSEWAY, PELICAN_CAUSEWAY, PELICAN_EMERALD_BRIDGE, SEAWALL_HEIGHT, SOUTH_PIER, TOWN, TOWN_TURNAROUNDS, avenueHalfWidth, getBeachHeight, getDistrictAt, getGroundHeight, getShorelineX, getStuntRampLift, getTerrainHeight, isDeepWater, isOnEstateSidewalk } from '../world/cityData';
+import { NORTH_DRIVE } from '../world/arenaSite';
 import type { CityBlueprint } from '../world/types';
 import { type Kits, type P3, newKits, seeded } from './meshKit';
 import { neighborhoodOf } from './neighborhoods';
@@ -136,12 +137,12 @@ function layOuterRoads(cells: Cells, map: CityBlueprint): void {
   const outer = map.roads.filter((r) => !r.isBridge && !(Math.min(r.x1, r.x2) >= -740 && Math.max(r.x1, r.x2) <= 140 && Math.min(r.z1, r.z2) >= -740 && Math.max(r.z1, r.z2) <= 160 && r.width === 16));
   outer.forEach((r, i) => {
     const along = r.x1 === r.x2 ? 'z' : 'x', half = r.width / 2, a0 = Math.min(along === 'z' ? r.z1 : r.x1, along === 'z' ? r.z2 : r.x2), a1 = Math.max(along === 'z' ? r.z1 : r.x1, along === 'z' ? r.z2 : r.x2), mid = along === 'z' ? r.x1 : r.z1;
-    if (r.width >= EXPRESSWAY.width) return layExpressway(cells, mid, a0, Math.min(a1, EXPRESSWAY.startZ - 7.6), map.streetZs);
+    if (r.width >= EXPRESSWAY.width) return layExpressway(cells, mid, a0, Math.min(a1, EXPRESSWAY.startZ - 7.6), [...map.streetZs, NORTH_DRIVE]);
     // Gravel lies lowest, so the lanes that meet the boulevard or cross the expressway pass under the tar.
     const gravel = r.width === 9 && r.z1 > TOWN.boulevardZ - 1, lift = gravel ? 0.03 + (i % 3) * 0.004 : 0.065 + (i % 9) * 0.004, tar = gravel ? 0xc6b48c : areaAt(r.x1, r.z1).tar;
     const cuts = outer.filter((o) => (o.x1 === o.x2) !== (along === 'z')).map((o) => { const c = along === 'z' ? o.z1 : o.x1, lo = Math.min(along === 'z' ? o.x1 : o.z1, along === 'z' ? o.x2 : o.z2), hi = Math.max(along === 'z' ? o.x1 : o.z1, along === 'z' ? o.x2 : o.z2); return mid > lo - 9 && mid < hi + 9 ? ([c - o.width / 2, c + o.width / 2] as const) : null; }).filter((c) => c !== null);
     for (let s = a0; s < a1; s += 30) {
-      const e = Math.min(a1, s + 30), first = s === a0 ? half : 0, last = e === a1 ? half : 0, m = (s + e) / 2, k = cells.at(along === 'z' ? mid : m, along === 'z' ? m : mid), base = landAt(along === 'z' ? mid : m, along === 'z' ? m : mid);
+      const e = Math.min(a1, s + 30), first = s === a0 ? half : 0, last = e === a1 && !r.flush ? half : 0, m = (s + e) / 2, k = cells.at(along === 'z' ? mid : m, along === 'z' ? m : mid), base = landAt(along === 'z' ? mid : m, along === 'z' ? m : mid);
       const rect = along === 'z' ? { x0: mid - half, x1: mid + half, z0: s - first, z1: e + last } : { x0: s - first, x1: e + last, z0: mid - half, z1: mid + half };
       if (gravel || r.width < 12) strip(k, rect, base + lift, tar);
       else { k.solid.drape = () => base; buildRoad(k, rect, along, cuts, lift, tar); k.solid.drape = null; }

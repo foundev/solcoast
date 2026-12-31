@@ -52,7 +52,7 @@ const PLACES: Record<DistrictId, Neighborhood> = {
   'ocean-drive': OCEAN, 'sol-beach': OCEAN, 'south-pier': PELICAN, 'marina-cove': OCEAN,
   'downtown-biscayne': DOWNTOWN, 'palm-plaza': DOWNTOWN, 'midtown-medical': CIVIC, 'neon-strip': STRIP,
   'coral-heights': CORAL, 'wynwood-arts': WYNWOOD, 'coconut-grove': GROVE, 'north-beach': NORTH,
-  'sunset-hills': HILLS, 'palmetto-estates': HILLS, 'key-sol': KEY, 'everglade-edge': EDGE, 'sunset-village': EDGE,
+  'sunset-hills': HILLS, 'palmetto-estates': HILLS, 'key-sol': KEY, 'everglade-edge': EDGE, 'sunset-village': EDGE, 'arena-plaza': { ...EDGE, tree: { kind: 'royal', every: 21 } },
   'north-highlands': HIGHLANDS, 'bayview-heights': BAYVIEW, 'starlight-key': STARLIGHT, 'emerald-cay': EMERALD,
   'pelican-cay': PELICAN, 'port-sol': PORT, 'sol-airfield': PORT,
 };

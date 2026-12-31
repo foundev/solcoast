@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { GARAGE_LIGHTS } from '../art/arenaOutside';
+import { BOWL_LAMPS } from '../art/arenaBowl';
+import { arenaStage } from './arenaInside';
+import { GARAGE, garageLevel, inGarage } from './arenaSite';
 import { VENUE_LOOKS } from '../art/roomLooks';
 import { LampPool } from '../art/lampPool';
 import { type RoomLight, type VenueRooms, finishNow, raiseVenueRooms } from '../art/rooms';
@@ -11,7 +15,7 @@ import type { PlayerFlightTicket } from './airportSimulation';
 import { type AirportTerminalLiveSystem, createAirportTerminalLiveSystem } from './airportTerminalLiveSystem';
 import { type BaggageClaimSystem, createBaggageClaimSystem } from './baggageClaimSystem';
 import { getGroundHeight } from './cityData';
-import { INTERIORS, INTERIOR_ORIGIN_Y, REAL_STORY_HEIGHT, type InteriorDef, type InteriorId, type InteriorNpcDef, getFloorFromPlayerY, getInteriorWorldAnchor, getVisualFloorBaseY, stepInteriorPatrols } from './interiors';
+import { INTERIORS, INTERIOR_ORIGIN_Y, REAL_STORY_HEIGHT, type InteriorDef, type InteriorId, type InteriorNpcDef, getFloorFromPlayerY, getInteriorRoomAt, getInteriorWorldAnchor, getVisualFloorBaseY, stepInteriorPatrols } from './interiors';
 import { createVariedLuggageMesh } from './luggageVariety';
 import { skyUniforms } from './sky';
 
@@ -71,7 +75,9 @@ function* openVenue(def: InteriorDef): Generator<void, Venue> {
   }
   const exit = ringOf(EXIT_GREEN);
   exit.position.set(def.exitX, 0.048, def.exitZ);
-  const rings = [exit, ...(def.elevators ?? []).map((e) => { const r = ringOf(LIFT_BLUE); r.position.set(e.x, getVisualFloorBaseY(e.floor) + 0.048, e.z); r.userData.floor = e.floor; return r; })];
+  const side = def.sideDoor ? [ringOf(EXIT_GREEN)] : [];
+  side[0]?.position.set(def.sideDoor!.x, 0.048, def.sideDoor!.z);
+  const rings = [exit, ...side, ...(def.elevators ?? []).map((e) => { const r = ringOf(LIFT_BLUE); r.position.set(e.x, getVisualFloorBaseY(e.floor) + 0.048, e.z); r.userData.floor = e.floor; return r; })];
   root.add(...rings);
   let airport: Venue['airport'] = null;
   if (def.id === 'airport-terminal') {
@@ -95,12 +101,14 @@ function closeVenue(v: Venue): void {
   });
 }
 
-function movePerson(p: Resident, index: number, elapsed: number, dt: number, floor: number, playerX: number, playerZ: number): void {
+function movePerson(p: Resident, venue: InteriorDef, index: number, elapsed: number, dt: number, floor: number, playerX: number, playerZ: number, hall: boolean): void {
   const { def, root, rig, personality } = p, f = def.floor ?? 0, base = getVisualFloorBaseY(f);
-  root.visible = f === floor;
-  root.position.set(def.x, base, def.z);
+  // In an open-plan venue people on the floor of the hall can be seen from any storey of it, and the rest up to a distance.
+  const seen = !venue.openPlan ? f === floor : getInteriorRoomAt(venue, def.x, def.z, f).bowl ? hall || f === floor : f === floor && Math.hypot(def.x - playerX, def.z - playerZ) < 55;
+  root.visible = !def.away && seen;
+  root.position.set(def.x, base + (def.lift ?? 0) + (venue.rise?.(f, def.x, def.z) ?? 0), def.z);
   if (def.knockedOut) {
-    root.position.y = base + 0.19;
+    root.position.y += 0.19;
     root.rotation.set(-Math.PI * 0.48, -def.yaw, 0);
     if (root.visible) rig.update(dt, 0, false, true, elapsed + index, true);
     return;
@@ -113,7 +121,7 @@ function movePerson(p: Resident, index: number, elapsed: number, dt: number, flo
   root.rotation.y = -lerpAngle(-root.rotation.y, facing, clamp(dt * (def.hostile ? 12 : 5), 0, 1));
   const phase = elapsed + index;
   if (def.dancing && !def.hostile) {
-    root.position.y = base + Math.abs(Math.sin(elapsed * 5.4 + index * 1.1)) * 0.08;
+    root.position.y += Math.abs(Math.sin(elapsed * 5.4 + index * 1.1)) * 0.08;
     root.rotation.z = Math.sin(elapsed * 2.7 + index * 0.9) * 0.055;
     rig.update(dt, 0.1, false, true, phase);
   } else {
@@ -145,7 +153,7 @@ export function createInteriorSystem(scene: THREE.Scene, streetLamps: readonly R
   });
   ceiling.visible = false;
   scene.add(ceiling);
-  let current: Venue | null = null, lastFloor = -1, coming: { id: InteriorId; job: Generator<void, Venue> } | null = null;
+  let current: Venue | null = null, lastFloor = -1, lastDeck = -1, coming: { id: InteriorId; job: Generator<void, Venue> } | null = null;
 
   /** Gets the closest venue ready while the player is on the way to its door, a few milliseconds per frame. */
   const prepare = (x: number, z: number): void => {
@@ -209,28 +217,34 @@ export function createInteriorSystem(scene: THREE.Scene, streetLamps: readonly R
       if (!current) {
         prepare(playerX, playerZ);
         const evening = Math.max(skyUniforms.uNight.value, skyUniforms.uDusk.value * 0.3);
+        const deck = inGarage(playerX, playerZ) && playerY > -1 ? garageLevel(playerY) : GARAGE.decks;
+        // Under the decks of the arena garage the strip lights are on all day.
+        if (deck < GARAGE.decks && lamps.budget > 2) { lamps.shine(GARAGE_LIGHTS, deck, null, playerX, playerZ, dt, Math.max(0.55, evening), lastDeck !== deck); lastDeck = deck; lastFloor = -1; return; }
+        if (lastDeck >= 0) { lastDeck = -1; lastFloor = 0; }
         if (evening > 0.08 && lamps.budget > 2) lamps.shine(streetLamps, 0, null, playerX, playerZ, dt, evening, lastFloor !== -1);
         else lamps.off();
         lastFloor = -1;
         return;
       }
-      const v = current, floor = getFloorFromPlayerY(playerY, v.def);
-      for (const [f, g] of v.rooms.floors) g.visible = f === floor;
-      for (const r of v.rings) { r.visible = (r.userData.floor ?? 0) === floor; r.scale.setScalar(pulse); }
+      const v = current, floor = getFloorFromPlayerY(playerY, v.def), here = v.def.openPlan ? getInteriorRoomAt(v.def, playerX, playerZ, floor) : null, hall = Boolean(here?.bowl), wide = here !== null && v.def.storeysSeenFrom?.(here.id) !== 'own';
+      for (const [f, g] of v.rooms.floors) g.visible = f === floor || wide;
+      for (const r of v.rings) { r.visible = (r.userData.floor ?? 0) === floor || Boolean(v.def.openPlan); r.scale.setScalar(pulse); }
+      if (v.def.openPlan) { arenaStage.eye.x = playerX; arenaStage.eye.z = playerZ; arenaStage.eye.floor = floor; }
       moveDoors(v, dt, openDoorIds, ownedKeycards);
       v.rooms.animate(elapsed);
       stepInteriorPatrols(v.def, dt, playerX, playerZ, floor);
-      v.people.forEach((p, i) => { movePerson(p, i, elapsed, dt, floor, playerX, playerZ); p.x = p.def.x; p.z = p.def.z; });
+      v.people.forEach((p, i) => { movePerson(p, v.def, i, elapsed, dt, floor, playerX, playerZ, hall); p.x = p.def.x; p.z = p.def.z; });
       if (v.airport) {
         v.airport.baggage.update(elapsed, dt, floor === 0);
         v.airport.gates.update(elapsed, dt, floor === 0, floor === 1);
         v.airport.security.update(elapsed, dt, floor === 1, { x: playerX, z: playerZ, floor, ticket: flightTicket ?? null });
       }
       const dim = VENUE_LOOKS[v.def.id].dim;
-      lamps.shine(v.rooms.lights, floor, v.root.matrixWorld, playerX, playerZ, dt, lamps.budget === 2 ? 1.35 : lamps.budget === 4 ? 1.15 : 1, floor !== lastFloor);
+      const lampFloor = hall ? BOWL_LAMPS : floor, house = hall ? arenaStage.lights : 1;
+      lamps.shine(v.rooms.lights, lampFloor, v.root.matrixWorld, playerX, playerZ, dt, (lamps.budget === 2 ? 1.35 : lamps.budget === 4 ? 1.15 : 1) * house, lampFloor !== lastFloor);
       ceiling.color.setHex(dim ? 0xb9b3e6 : 0xffffff);
-      ceiling.intensity = (dim ? 0.5 : 0.62) * (lamps.budget === 2 ? 1.45 : lamps.budget === 4 ? 1.2 : 1);
-      lastFloor = floor;
+      ceiling.intensity = (dim ? 0.5 : 0.62) * (0.3 + 0.7 * house) * (lamps.budget === 2 ? 1.45 : lamps.budget === 4 ? 1.2 : 1);
+      lastFloor = lampFloor;
       // Signs and lampshades indoors are lit at any hour.
       surfaces.glow.color.setScalar(1.5);
     },

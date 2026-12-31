@@ -582,12 +582,12 @@ export function stepHumanRagdollPhysics(
         body.vx *= -0.25;
         body.vz *= -0.25;
       }
-    });
+    }, body.y);
     if (!isDeepWater(nextX, nextZ)) {
       body.x = nextX;
       body.z = nextZ;
     }
-    const groundY = getGroundHeight(body.x, body.z);
+    const groundY = getGroundHeight(body.x, body.z, body.y);
     body.y += (groundY - body.y) * clamp(safeDt * 20, 0, 1);
     body.vy = 0;
 
@@ -634,7 +634,7 @@ export function stepHumanRagdollPhysics(
           body.lastImpactKind = 'bump';
         }
       }
-    });
+    }, body.y);
 
     if (isDeepWater(nextX, nextZ)) {
       nextX = prevX;
@@ -652,7 +652,7 @@ export function stepHumanRagdollPhysics(
     body.fallRoll += body.angVelRoll * safeDt;
     body.yaw += body.angVelYaw * safeDt;
 
-    const groundY = getGroundHeight(body.x, body.z);
+    const groundY = getGroundHeight(body.x, body.z, body.y);
     if (body.y <= groundY) {
       body.y = groundY;
       if (body.vy < -2.4) {
@@ -695,12 +695,12 @@ export function stepHumanRagdollPhysics(
         body.vx *= -0.2;
         body.vz *= -0.2;
       }
-    });
+    }, body.y);
     if (!isDeepWater(nextX, nextZ)) {
       body.x = nextX;
       body.z = nextZ;
     }
-    body.y = getGroundHeight(body.x, body.z);
+    body.y = getGroundHeight(body.x, body.z, body.y);
     body.vy = 0;
 
     // Settle cleanly flat onto the ground (either supine -PI/2 or prone +PI/2)
@@ -723,7 +723,7 @@ export function stepHumanRagdollPhysics(
 
   if (body.ragdollMode === 'recovering') {
     body.ragdollTimer -= safeDt;
-    body.y = getGroundHeight(body.x, body.z);
+    body.y = getGroundHeight(body.x, body.z, body.y);
     body.fallPitch *= Math.exp(-7.5 * safeDt);
     body.fallRoll *= Math.exp(-7.5 * safeDt);
     if (body.ragdollTimer <= 0) {

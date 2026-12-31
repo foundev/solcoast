@@ -231,7 +231,7 @@ export const STROLL_ROUTES: { x: number; z: number }[][] = [
     { x: -95, z: -302 },
     { x: -275, z: -302 },
   ],
-  // 15. Sol Coast Arena Perimeter Plaza
+  // 15. Round the Palm Grove lofts
   [
     { x: -365, z: -276 },
     { x: -305, z: -276 },

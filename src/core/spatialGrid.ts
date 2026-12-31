@@ -3,6 +3,11 @@ import type { AABB, OBB2D } from './math';
 const STATIC_CELL_SIZE = 32;
 const STATIC_INV_CELL = 1 / STATIC_CELL_SIZE;
 
+/** Height of something on the street, for callers that never leave it. */
+const STREET_LEVEL = 0.4;
+/** Whether a box is in the way at this height. */
+export const standsAt = (box: AABB, y: number): boolean => !box.level || (y >= box.level[0] && y < box.level[1]);
+
 function cellKey(cx: number, cz: number): number {
   // Supports cell coords in [-32768..32767] without string allocation!
   return ((cx + 32768) << 16) | ((cz + 32768) & 0xffff);
@@ -74,6 +79,7 @@ function buildObbGrid(items: readonly OBB2D[]): StaticGrid<OBB2D> {
 /**
  * Visits every AABB in `colliders` whose spatial-grid cells overlap `[x - radius, x + radius] x [z - radius, z + radius]`.
  * Automatically caches a uniform 2D grid per array instance via WeakMap for O(1) lookups with zero caller API changes.
+ * `y` is the height of the feet or wheels, which matters on the decks of a car park; left out, they are on the street.
  */
 export function forEachNearbyAABB(
   colliders: readonly AABB[],
@@ -81,11 +87,12 @@ export function forEachNearbyAABB(
   z: number,
   radius: number,
   visitor: (box: AABB) => void,
+  y = STREET_LEVEL,
 ): void {
   const len = colliders.length;
   if (len === 0) return;
   if (len <= 16) {
-    for (let i = 0; i < len; i++) visitor(colliders[i]);
+    for (let i = 0; i < len; i++) if (standsAt(colliders[i], y)) visitor(colliders[i]);
     return;
   }
   let grid = aabbGridCache.get(colliders);
@@ -102,7 +109,7 @@ export function forEachNearbyAABB(
   if (minCx === maxCx && minCz === maxCz) {
     const bucket = grid.cells.get(cellKey(minCx, minCz));
     if (!bucket) return;
-    for (let i = 0; i < bucket.length; i++) visitor(bucket[i]);
+    for (let i = 0; i < bucket.length; i++) if (standsAt(bucket[i], y)) visitor(bucket[i]);
     return;
   }
 
@@ -122,7 +129,7 @@ export function forEachNearbyAABB(
         const idx = itemIndex.get(box)!;
         if (stamp[idx] === qid) continue;
         stamp[idx] = qid;
-        visitor(box);
+        if (standsAt(box, y)) visitor(box);
       }
     }
   }

@@ -16,6 +16,8 @@ export interface AABB {
   maxZ: number;
   minY: number;
   maxY: number;
+  /** Only solid for things whose feet are between these heights. Left out, it is solid at any height. */
+  level?: readonly [number, number];
 }
 
 /** Tight 2D Oriented Bounding Box in world XZ (rotY matches Three.js mesh.rotation.y). */

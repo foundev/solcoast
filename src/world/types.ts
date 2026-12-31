@@ -25,7 +25,8 @@ export type DistrictId =
   | 'sol-airfield'
   | 'midtown-medical'
   | 'palmetto-estates'
-  | 'sunset-village';
+  | 'sunset-village'
+  | 'arena-plaza';
 
 export interface DistrictInfo {
   id: DistrictId;
@@ -67,6 +68,8 @@ export interface RoadSegment {
   z2: number;
   width: number;
   isBridge?: boolean;
+  /** The far end stops against the side of a wider road instead of running into it. */
+  flush?: boolean;
 }
 
 export interface PalmSpec {

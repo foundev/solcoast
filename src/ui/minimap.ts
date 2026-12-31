@@ -25,6 +25,7 @@ import {
   getInteriorFloorLabel,
   type InteriorDef,
 } from '../world/interiors';
+import { CAR_PARKS, GARAGE, PLAZA, TRUCK_YARD } from '../world/arenaSite';
 import type { CityBlueprint } from '../world/types';
 import type { MinimapMode } from '../systems/graphicsSettings';
 import { MISSIONS, type MissionManager } from '../systems/missions';
@@ -38,7 +39,7 @@ import { CASH_STASHES, RESPRAY_BAYS } from '../systems/worldActivities';
 
 const WORLD_MIN_X = -1140;
 const WORLD_MAX_X = 650;
-const WORLD_MIN_Z = -800;
+const WORLD_MIN_Z = -1450;
 const WORLD_MAX_Z = 340;
 const CACHE_SCALE = 0.45; // pixels per meter on pre-rendered static map
 
@@ -198,6 +199,11 @@ export class MinimapRenderer {
     ctx.fillRect(px(-368), pz(-8), 66 * CACHE_SCALE, 66 * CACHE_SCALE);
     ctx.fillRect(px(-548), pz(-98), 66 * CACHE_SCALE, 66 * CACHE_SCALE);
     ctx.fillRect(px(-188), pz(-728), 66 * CACHE_SCALE, 66 * CACHE_SCALE);
+    // The arena's car parks, plaza and garage
+    for (const [area, color] of [...CAR_PARKS.map((p) => [p, '#2c3445'] as const), [TRUCK_YARD, '#2c3445'], [PLAZA, '#5b5a66'], [GARAGE, '#3f6f8f']] as const) {
+      ctx.fillStyle = color;
+      ctx.fillRect(px(area.minX), pz(area.minZ), (area.maxX - area.minX) * CACHE_SCALE, (area.maxZ - area.minZ) * CACHE_SCALE);
+    }
     // Everglade Stunt Plaza
     ctx.fillStyle = '#2c3445';
     ctx.fillRect(px(-728), pz(-278), 66 * CACHE_SCALE, 66 * CACHE_SCALE);
@@ -395,6 +401,8 @@ export class MinimapRenderer {
       for (const room of roomsToDraw) {
         const rcx = ix((room.minX + room.maxX) * 0.5);
         const rcz = iz((room.minZ + room.maxZ) * 0.5);
+        // A room too small for its label goes without, so labels never run into each other.
+        if ((room.maxX - room.minX) * roomScale < ctx.measureText(room.shortLabel).width || (room.maxZ - room.minZ) * roomScale < 7) continue;
         ctx.fillText(room.shortLabel, rcx, rcz + 2);
       }
 
@@ -420,7 +428,7 @@ export class MinimapRenderer {
       // 6. Indoor NPCs on this floor (gold dots)
       ctx.fillStyle = '#ffd166';
       for (const npc of activeInterior.npcs) {
-        if ((npc.floor ?? 0) !== floor) continue;
+        if ((npc.floor ?? 0) !== floor || npc.away) continue;
         ctx.beginPath();
         ctx.arc(ix(npc.x), iz(npc.z), 3.3, 0, Math.PI * 2);
         ctx.fill();

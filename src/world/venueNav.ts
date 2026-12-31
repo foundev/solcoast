@@ -1,8 +1,8 @@
 import { type AABB, resolveCircleAABB, resolveCircleOBB } from '../core/math';
 import type { InteriorDef, InteriorDoorDef } from './interiors';
 
-/** How finely the floor is divided, and how wide a person is. */
-const CELL = 0.25, BODY = 0.29;
+/** How wide a person is. */
+const BODY = 0.29;
 
 export const doorBox = (d: InteriorDoorDef): AABB => (d.axis === 'x'
   ? { minX: d.coord - 0.14, maxX: d.coord + 0.14, minZ: d.min, maxZ: d.max, minY: 0, maxY: d.height }
@@ -50,7 +50,10 @@ export function armsReachClear(def: InteriorDef, floor: number, open: ReadonlySe
 /** Walking distance from every spot on the ground floor to one place. */
 export interface NavField { at(x: number, z: number): number; next(x: number, z: number): { x: number; z: number } | null }
 
-/** Finds ways through a venue's ground floor. Doors count as passable, except the ones named in `shut`. */
+/**
+ * Finds ways through a venue's ground floor. Doors count as passable, except the ones named in `shut`.
+ * `cell` is how finely the floor is divided, in metres.
+ */
 export class VenueNav {
   private readonly x0: number;
   private readonly z0: number;
@@ -58,7 +61,8 @@ export class VenueNav {
   private readonly h: number;
   private readonly free: Uint8Array;
 
-  constructor(def: InteriorDef, shut: readonly string[] = []) {
+  constructor(def: InteriorDef, shut: readonly string[] = [], private readonly cell = 0.25) {
+    const CELL = cell;
     const rooms = def.rooms.filter((r) => (r.floor ?? 0) === 0);
     this.x0 = Math.min(...rooms.map((r) => r.minX));
     this.z0 = Math.min(...rooms.map((r) => r.minZ));
@@ -70,12 +74,21 @@ export class VenueNav {
     for (let j = 0; j < this.h; j++) for (let i = 0; i < this.w; i++) {
       const x = this.x0 + (i + 0.5) * CELL, z = this.z0 + (j + 0.5) * CELL;
       const inside = rooms.some((r) => x > r.minX && x < r.maxX && z > r.minZ && z < r.maxZ);
-      this.free[j * this.w + i] = inside && !solid.some((b) => resolveCircleAABB(x, z, BODY, b).hit) && !props.some((o) => resolveCircleOBB(x, z, BODY, o).hit) ? 1 : 0;
+      this.free[j * this.w + i] = inside && !def.solidAt?.(0, x, z) ? 1 : 0;
     }
+    // Each obstacle only concerns the spots around it.
+    const block = (minX: number, maxX: number, minZ: number, maxZ: number, hits: (x: number, z: number) => boolean) => {
+      for (let j = Math.max(0, Math.floor((minZ - BODY - this.z0) / CELL) - 1); j <= Math.min(this.h - 1, Math.ceil((maxZ + BODY - this.z0) / CELL)); j++) for (let i = Math.max(0, Math.floor((minX - BODY - this.x0) / CELL) - 1); i <= Math.min(this.w - 1, Math.ceil((maxX + BODY - this.x0) / CELL)); i++) {
+        if (this.free[j * this.w + i] && hits(this.x0 + (i + 0.5) * CELL, this.z0 + (j + 0.5) * CELL)) this.free[j * this.w + i] = 0;
+      }
+    };
+    for (const b of solid) block(b.minX, b.maxX, b.minZ, b.maxZ, (x, z) => resolveCircleAABB(x, z, BODY, b).hit);
+    for (const o of props) { const r = Math.hypot(o.halfW, o.halfD); block(o.cx - r, o.cx + r, o.cz - r, o.cz + r, (x, z) => resolveCircleOBB(x, z, BODY, o).hit); }
   }
 
   /** The closest spot somebody can stand on, as a cell number. */
   private nearest(x: number, z: number): number {
+    const CELL = this.cell;
     const ci = Math.floor((x - this.x0) / CELL), cj = Math.floor((z - this.z0) / CELL);
     let best = -1, away = Infinity;
     for (let j = Math.max(0, cj - 5); j <= Math.min(this.h - 1, cj + 5); j++) for (let i = Math.max(0, ci - 5); i <= Math.min(this.w - 1, ci + 5); i++) {
@@ -94,6 +107,7 @@ export class VenueNav {
   }
 
   field(goalX: number, goalZ: number): NavField {
+    const CELL = this.cell;
     const dist = new Float32Array(this.w * this.h).fill(Infinity), start = this.nearest(goalX, goalZ);
     if (start >= 0) {
       dist[start] = 0;

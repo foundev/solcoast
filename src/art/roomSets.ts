@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import type { InteriorId } from '../world/interiors';
 import { REAL_STORY_HEIGHT as STOREY } from '../world/interiors';
+import { arena } from './arenaFittings';
 import { neonText } from './lettering';
 import { type Kits, type P3, newKits, seeded } from './meshKit';
 import { precinct } from './precinct';
 import { DARK, INK, STEEL, WHITE, bottle, mix, pad, pose, within } from './props/core';
 import type { Tone } from './props/core';
 import type { VenueLook } from './roomLooks';
-import { type Wall, picture, rug } from './rooms';
+import { type RoomLight, type Wall, picture, rug } from './rooms';
 import { meshesOf } from './surfaces';
 
 export interface SetStage {
@@ -15,6 +16,8 @@ export interface SetStage {
   at(floor: number): Kits;
   /** Holds things on a floor that move. */
   group(floor: number): THREE.Group;
+  /** Lamps of the venue; more can be added. */
+  lights: RoomLight[];
   t: Tone;
   look: VenueLook;
 }
@@ -111,4 +114,4 @@ const terminal = ({ at, t }: SetStage) => {
 };
 
 /** Fixtures that belong to one place. The result moves whatever needs moving. */
-export const SETS: Partial<Record<InteriorId, (stage: SetStage) => ((elapsed: number) => void) | void>> = { 'hotel-solaire': hotel, 'club-neon': club, 'cafe-habana': cafe, 'wynwood-gallery': gallery, 'airport-terminal': terminal, 'sol-precinct': precinct };
+export const SETS: Partial<Record<InteriorId, (stage: SetStage) => ((elapsed: number) => void) | void>> = { 'hotel-solaire': hotel, 'club-neon': club, 'cafe-habana': cafe, 'wynwood-gallery': gallery, 'airport-terminal': terminal, 'sol-precinct': precinct, 'sol-arena': arena };

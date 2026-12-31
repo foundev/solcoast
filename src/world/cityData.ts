@@ -1,4 +1,5 @@
 import { clamp, createRng, type AABB, type OBB2D } from '../core/math';
+import { ARENA_CENTRE, ARENA_COLLIDERS, ARENA_FRONT_DOOR, ARENA_GROUND, ARENA_HALL, ARENA_ROADS, ARENA_SITE, FLOOD_MASTS, LAWN_TREES, LOT_ISLANDS, NORTH_DRIVE, PLAZA_LAMPS, PLAZA_PALMS, STAGE_DOOR, garageFloor } from './arenaSite';
 import { planLandscape, type GroveSpec, type LawnRect } from './landscaping';
 import type {
   BeachPropSpec,
@@ -121,7 +122,7 @@ export const EXPRESSWAY = {
 /** Median barrier runs along the expressway, open at every cross street. The sound walls follow the ones inside the city. */
 export const EXPRESSWAY_MEDIANS: ReadonlyArray<readonly [number, number]> = [
   [-369, -301], [-459, -391], [-549, -481], [-639, -571], [-729, -661], // between the city streets
-  [-978, -751], [-1023, -992], [-1069, -1037], // the plains, open where the trailer-park lanes cross
+  [-904, -751], [-978, -926], [-1023, -992], [-1069, -1037], // the plains, open where the arena drive joins and the trailer-park lanes cross
 ];
 
 /** Half the carriageway of an avenue at a given Z: the expressway is wider than the rest. */
@@ -186,7 +187,7 @@ export const TOWN_TURNAROUNDS: ReadonlyArray<{ x: number; z: number; r: number }
 export function isOnTownRoad(x: number, z: number, margin = 0): boolean {
   if (Math.abs(x - EXPRESSWAY.centerX) <= EXPRESSWAY.halfWidth + margin && z <= -740 && z >= TOWN.boulevardZ) return true;
   if (TOWN_TURNAROUNDS.some((t) => Math.hypot(x - t.x, z - t.z) <= t.r + margin)) return true;
-  return isPointOnRoad(x, z, TOWN_ROADS, margin);
+  return isPointOnRoad(x, z, TOWN_ROADS, margin) || isPointOnRoad(x, z, ARENA_ROADS, margin);
 }
 
 export interface EstateLot {
@@ -1268,7 +1269,7 @@ const TERRAIN_FLAT_PADS = [
   { minX: -734, maxX: -656, minZ: -284, maxZ: -206 }, // Everglade Stunt Plaza
   { minX: -12, maxX: 62, minZ: -12, maxZ: 62 }, // Palm Plaza Central Park
   { minX: -372, maxX: -298, minZ: -12, maxZ: 62 }, // Coral Park & Basketball Courts
-  { minX: -372, maxX: -298, minZ: -282, maxZ: -208 }, // Sol Coast Stadium / Arena
+  { minX: -372, maxX: -298, minZ: -282, maxZ: -208 }, // Palm Grove lofts
   { minX: -197, maxX: -153, minZ: -157, maxZ: -113 }, // Biscayne Express Respray garage lot
   { minX: 73, maxX: 117, minZ: -287, maxZ: -243 }, // North Beach Paint & Tune garage lot
   { minX: -67, maxX: -23, minZ: -697, maxZ: -653 }, // Bayview Ridge Service garage lot
@@ -1328,7 +1329,6 @@ const UNPLANTED_GROUND: readonly LawnRect[] = [
   { minX: -20, maxX: 70, minZ: -20, maxZ: 70 }, // Palm Plaza
   { minX: -380, maxX: -290, minZ: -20, maxZ: 70 }, // Coral Park
   { minX: -560, maxX: -470, minZ: -110, maxZ: -20 }, // Banyan Grove
-  { minX: -380, maxX: -290, minZ: -290, maxZ: -200 }, // Arena
   { minX: -200, maxX: -110, minZ: -110, maxZ: -20 }, // Biscayne Reserve Plaza
   { minX: -200, maxX: -110, minZ: -290, maxZ: -200 }, // Wynwood Courtyard
   { minX: -740, maxX: -650, minZ: -290, maxZ: -200 }, // Stunt plaza
@@ -1362,8 +1362,8 @@ const GROVES: readonly GroveSpec[] = (() => {
   return [
     { area: { minX: estatesRect.minX + 6, maxX: estatesRect.maxX - 6, minZ: estatesRect.minZ + 5, maxZ: estatesRect.maxZ - 5 }, spacing: 13, holes: plots },
     { area: { minX: trailerRect.minX + 8, maxX: trailerRect.maxX - 8, minZ: trailerRect.minZ + 6, maxZ: trailerRect.maxZ - 6 }, spacing: 22, holes: [] },
-    { area: { minX: -735, maxX: estatesRect.minX - 10, minZ: -1310, maxZ: -765 }, spacing: 24, holes: [] },
-    { area: { minX: trailerRect.minX, maxX: trailerRect.maxX, minZ: trailerRect.maxZ + 12, maxZ: -765 }, spacing: 24, holes: [] },
+    { area: { minX: -735, maxX: estatesRect.minX - 10, minZ: -1310, maxZ: -765 }, spacing: 24, holes: [ARENA_SITE] },
+    { area: { minX: trailerRect.minX, maxX: trailerRect.maxX, minZ: trailerRect.maxZ + 12, maxZ: -765 }, spacing: 24, holes: [ARENA_SITE] },
   ];
 })();
 
@@ -1841,7 +1841,7 @@ export const DISTRICTS: Record<DistrictId, DistrictInfo> = {
   'wynwood-arts': {
     id: 'wynwood-arts',
     name: 'Wynwood Arts',
-    tagline: 'Street-art mural warehouses, galleries & Sol Coast Arena',
+    tagline: 'Street-art mural warehouses, galleries & Palm Grove lofts',
   },
   'coral-heights': {
     id: 'coral-heights',
@@ -1917,6 +1917,11 @@ export const DISTRICTS: Record<DistrictId, DistrictInfo> = {
     id: 'sunset-village',
     name: 'Sunset Village',
     tagline: 'Trailer park community off the Biscayne Expressway north plains',
+  },
+  'arena-plaza': {
+    id: 'arena-plaza',
+    name: 'Arena Plaza',
+    tagline: 'Sol Coast Arena, its five-level garage & the car parks around it',
   },
 };
 
@@ -2340,9 +2345,14 @@ function getBaseGroundHeight(x: number, z: number): number {
 }
 
 /**
- * Computes walkable/drivable ground elevation at world coordinate (x, z).
+ * Computes walkable/drivable ground elevation at world coordinate (x, z). With `y`, the height of
+ * whatever stands there, the decks and ramps of the arena garage count too.
  */
-export function getGroundHeight(x: number, z: number): number {
+export function getGroundHeight(x: number, z: number, y?: number): number {
+  if (y !== undefined) {
+    const deck = garageFloor(x, z, y);
+    if (deck !== null) return deck;
+  }
   const base = getBaseGroundHeight(x, z);
   const rampLift = getStuntRampLift(x, z);
   return base + rampLift;
@@ -2553,6 +2563,7 @@ export function getDistrictAt(x: number, z: number): DistrictInfo {
   if (z >= 190 && x >= PORT_SOL_BOUNDS.minX - 10 && x <= PORT_SOL_BOUNDS.maxX + 10) return DISTRICTS['port-sol'];
   if (z >= 168 && x < 216) return DISTRICTS['marina-cove'];
   if (x >= 152 && z > -186) return DISTRICTS['sol-beach'];
+  if (x > ARENA_SITE.minX && x < ARENA_SITE.maxX && z > ARENA_SITE.minZ && z < ARENA_SITE.maxZ) return DISTRICTS['arena-plaza'];
   if (z < -770) {
     return z < TOWN.boulevardZ ? DISTRICTS['palmetto-estates'] : DISTRICTS['sunset-village'];
   }
@@ -2579,6 +2590,7 @@ export function getDistrictAt(x: number, z: number): DistrictInfo {
 
 export function isOnRoad(x: number, z: number): boolean {
   const half = ROAD_WIDTH * 0.5 + 1.5;
+  if (z < -740 && isPointOnRoad(x, z, ARENA_ROADS, 1.5)) return true;
   // Main avenues (11 avenues spanning -740..140, Z: -740..160)
   for (const ax of AVENUE_XS) {
     if (Math.abs(x - ax) <= half && z >= -748 && z <= 168) return true;
@@ -2831,7 +2843,7 @@ export function createCityBlueprint(): CityBlueprint {
   // Expressway continues at grade across the north plains rim into the town.
   roads.push({ x1: EXPRESSWAY.centerX, z1: -740, x2: EXPRESSWAY.centerX, z2: TOWN.boulevardZ, width: EXPRESSWAY.width });
   // Suburban town streets: boulevard + gated-estate loop + trailer-park gravel grid.
-  roads.push(...TOWN_ROADS);
+  roads.push(...TOWN_ROADS, ...ARENA_ROADS);
   for (const sz of STREET_ZS) {
     roads.push({ x1: -740, z1: sz, x2: 140, z2: sz, width: ROAD_WIDTH });
   }
@@ -2883,6 +2895,17 @@ export function createCityBlueprint(): CityBlueprint {
     { minX: -617.4, maxX: -616.6, minZ: 196, maxZ: 286, minY: 0, maxY: 2.6 },
     { minX: -343.4, maxX: -342.6, minZ: 196, maxZ: 286, minY: 0, maxY: 2.6 },
   );
+
+  // Sol Coast Arena, its garage and car parks (north plains, see arenaSite.ts).
+  {
+    const h = ARENA_HALL;
+    const collider: AABB = { minX: h.minX, maxX: h.maxX, minZ: h.minZ, maxZ: h.maxZ, minY: 0, maxY: h.height };
+    buildings.push({
+      id: 'sol-arena', x: ARENA_CENTRE.x, z: ARENA_CENTRE.z, width: h.maxX - h.minX, depth: h.maxZ - h.minZ, height: h.height,
+      baseY: ARENA_GROUND, style: 'stadium', wallColor: 0xf4efe4, accentColor: 0x1f9fb0, neonColor: 0xff5ca8, collider,
+    });
+    colliders.push(collider, ...ARENA_COLLIDERS);
+  }
 
   // Biscayne Expressway + suburban town colliders (north plains):
   // median barrier + sound walls (gapped at cross streets), gated-estates
@@ -3179,34 +3202,14 @@ export function createCityBlueprint(): CityBlueprint {
         continue;
       }
 
-      // Landmark Arena Block: Sol Coast Stadium / Arena (-380..-290, -290..-200)
+      // Palm Grove lofts: four mural warehouses round a crossing of two lanes (-380..-290, -290..-200)
       if (AVENUE_XS[bx] === -380 && STREET_ZS[bz] === -290) {
-        const w = 52;
-        const d = 52;
-        const h = 23;
-        const collider: AABB = {
-          minX: centerX - w * 0.5,
-          maxX: centerX + w * 0.5,
-          minZ: centerZ - d * 0.5,
-          maxZ: centerZ + d * 0.5,
-          minY: 0,
-          maxY: h,
-        };
-        buildings.push({
-          id: `stadium-arena`,
-          x: centerX,
-          z: centerZ,
-          width: w,
-          depth: d,
-          height: h,
-          baseY: SIDEWALK_HEIGHT,
-          style: 'stadium',
-          wallColor: 0xeaf0f7,
-          accentColor: 0x00e5ff,
-          neonColor: 0xff2e93,
-          collider,
-        });
-        colliders.push(collider);
+        for (const [i, [sx, sz, h, wall, accent]] of ([[-1, -1, 9, 0xe8c7a0, 0xff6b4a], [1, -1, 7.5, 0xbfd8d2, 0xf2b233], [-1, 1, 7.5, 0xf0dfc4, 0x2fa79f], [1, 1, 10.5, 0xd9a08a, 0x3a4bd8]] as const).entries()) {
+          const x = centerX + sx * 14.5, z = centerZ + sz * 14.5;
+          const collider: AABB = { minX: x - 12, maxX: x + 12, minZ: z - 12, maxZ: z + 12, minY: 0, maxY: h };
+          buildings.push({ id: `grove-loft-${i + 1}`, x, z, width: 24, depth: 24, height: h, baseY: SIDEWALK_HEIGHT, style: 'warehouse-mural', wallColor: wall, accentColor: accent, collider });
+          colliders.push(collider);
+        }
         continue;
       }
 
@@ -4686,6 +4689,10 @@ export function createCityBlueprint(): CityBlueprint {
       streetLights.push({ x, y: getGroundHeight(x, sz - 6), z: sz - 6, yaw: 0, color: 0xffd9a0 });
     }
   }
+  // Arena plaza, drives and car parks
+  for (const l of PLAZA_LAMPS) streetLights.push({ x: l.x, y: getGroundHeight(l.x, l.z), z: l.z, yaw: l.yaw, color: 0xffe0a3 });
+  for (const m of FLOOD_MASTS) for (const yaw of [0, Math.PI]) streetLights.push({ x: m.x, y: ARENA_GROUND, z: m.z, yaw, color: 0xffe0a3 });
+  for (const p of PLAZA_PALMS) palms.push({ x: p.x, y: ARENA_GROUND, z: p.z, height: 11, leanX: 0, leanZ: 0, seed: Math.abs(p.z) % 83 });
   // Expressway median palms + boulevard palms + estate-lot palms
   for (let z = -310; z >= -1065; z -= 26) {
     if (!EXPRESSWAY_MEDIANS.some(([z1, z2]) => z > z1 + 1 && z < z2 - 1)) continue;
@@ -4925,6 +4932,15 @@ export function createCityBlueprint(): CityBlueprint {
     // Cul-de-sac lane + bulb off the -1245 estate street (dead-end turnaround).
     tn(TOWN.culDeSac.x, TOWN.culDeSac.streetZ, [N(11), N(12), N(27)]);
     tn(TOWN.culDeSac.x, TOWN.culDeSac.bulbZ, [N(26)]);
+    // Arena loop: up the west drive, along the north drive to the expressway, and back down the east drive.
+    const west = gridNodeId(AVENUE_XS.indexOf(-650), 0), east = gridNodeId(AVENUE_XS.indexOf(-380), 0);
+    tn(-650, NORTH_DRIVE, [west, N(29)]);
+    tn(-380, NORTH_DRIVE, [N(28), N(30), east]);
+    tn(-200, NORTH_DRIVE, [N(29), N(1), N(2)]);
+    trafficNodes[west].neighbors.push(N(28));
+    trafficNodes[east].neighbors.push(N(29));
+    trafficNodes[N(1)].neighbors = trafficNodes[N(1)].neighbors.map((n) => (n === N(2) ? N(30) : n));
+    trafficNodes[N(2)].neighbors = trafficNodes[N(2)].neighbors.map((n) => (n === N(1) ? N(30) : n));
     trafficNodes[rimIdx].neighbors.push(N(0));
     const link = (a: number, b: number) => {
       if (!trafficNodes[a].neighbors.includes(b)) trafficNodes[a].neighbors.push(b);
@@ -4999,7 +5015,7 @@ export function createCityBlueprint(): CityBlueprint {
     { title: 'VELVET PALMS', sub: 'MIDTOWN NIGHTCLUB', bg: '#220f24', fg: '#ff70a6', acc: '#ffe066', x: -5, z: 25 },
     { title: 'MARINA CLUB', sub: 'YACHT CHARTERS & GRILL', bg: '#0c2032', fg: '#72efdd', acc: '#ffb703', x: 12, z: 145 },
     { title: 'WYNWOOD WALLS', sub: 'STREET ART · GALLERIES', bg: '#1a1030', fg: '#ffcf5c', acc: '#ff2e93', x: -185, z: -245 },
-    { title: 'SOL ARENA', sub: 'LIVE CONCERTS & HOOPS', bg: '#0c182e', fg: '#2cf3ff', acc: '#ff4d8d', x: -275, z: -245 },
+    { title: 'GROVE LOFTS', sub: 'STUDIOS TO LET · RING BELL 4', bg: '#0c182e', fg: '#2cf3ff', acc: '#ff4d8d', x: -275, z: -245 },
     { title: 'CAFE HABANA', sub: 'CORAL HEIGHTS · ESPRESSO', bg: '#2c1610', fg: '#ffd166', acc: '#ff8a3d', x: -275, z: 25 },
     { title: 'BAYSIDE RESORT', sub: 'NORTH BEACH TOWERS', bg: '#0c2233', fg: '#72efdd', acc: '#2cf3ff', x: 125, z: -245 },
   ];
@@ -5091,7 +5107,7 @@ export function createCityBlueprint(): CityBlueprint {
     [483.5, -200.0], [-215.5, -155.0], [-215.5, -65.0], [124.5, 115.0], [273.5, -405.0],
     [-814.5, -380.0], [-550.5, 224.0], [-483.5, -335.0], [-393.5, -65.0], [56.5, -515.0],
     [483.5, -380.0],
-    [-783.5, -480.0],
+    [-783.5, -480.0], [ARENA_FRONT_DOOR.x, ARENA_FRONT_DOOR.z], [STAGE_DOOR.x, STAGE_DOOR.z],
   ];
   for (let i = palms.length - 1; i >= 0; i--) if (venueClearZones.some(([x, z]) => Math.hypot(palms[i].x - x, palms[i].z - z) < 6.5)) palms.splice(i, 1);
   for (const palm of palms) {
@@ -5170,6 +5186,7 @@ export function createCityBlueprint(): CityBlueprint {
   }
 
   // 10m. What stands outside each venue's front door
+  for (const t of [...LAWN_TREES, ...LOT_ISLANDS]) propObbs.push({ cx: t.x, cz: t.z, halfW: 0.35, halfD: 0.35, rotY: 0 });
   propObbs.push(...STOREFRONT_PROPS, ...SQUARE_THINGS);
 
   // 10n. Club Neon Rear VIP Parking Lot & North Valet Lot: Drivable 3D Nightclub Cars, Floodlight Poles & Entrance Arch!

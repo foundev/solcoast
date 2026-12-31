@@ -27,7 +27,7 @@ import {
   type HumanRagdollMode,
   type OrientedCarHull,
 } from '../core/physics';
-import { forEachNearbyAABB, forEachNearbyOBB } from '../core/spatialGrid';
+import { forEachNearbyAABB, forEachNearbyOBB, standsAt } from '../core/spatialGrid';
 import { getGroundHeight, isDeepWater } from '../world/cityData';
 import { CAR_PLANS } from '../art/carBody';
 import { createHero } from '../art/people';
@@ -288,7 +288,7 @@ export function resolvePlayerAgainstCruisers(
         p.x += res.dx;
         p.z += res.dz;
       }
-    });
+    }, p.y);
     forEachNearbyOBB(propObbs, p.x, p.z, radius + 0.5, (obb) => {
       const res = resolveCircleOBB(p.x, p.z, radius, obb);
       if (res.hit) {
@@ -340,7 +340,7 @@ export function stepPlayerOnFoot(
     p.sprinting = false;
     p.blocking = false;
     p.fallPitch = -Math.PI * 0.48;
-    p.y = getGroundHeight(p.x, p.z);
+    p.y = getGroundHeight(p.x, p.z, p.y);
     p.grounded = true;
     return;
   }
@@ -391,7 +391,7 @@ export function stepPlayerOnFoot(
       nextX += res.dx;
       nextZ += res.dz;
     }
-  });
+  }, p.y);
   forEachNearbyOBB(propObbs, nextX, nextZ, radius + 0.5, (obb) => {
     const res = resolveCircleOBB(nextX, nextZ, radius, obb);
     if (res.hit) {
@@ -407,6 +407,7 @@ export function stepPlayerOnFoot(
   for (let pass = 0; pass < 2; pass++) {
     for (let vi = 0; vi < vehicles.length; vi++) {
       const v = vehicles[vi];
+      if (Math.abs(p.y - v.y) > 2.2) continue;
       const dxv = p.x - v.x;
       const dzv = p.z - v.z;
       if (dxv * dxv + dzv * dzv > 16) continue;
@@ -461,7 +462,7 @@ export function stepPlayerOnFoot(
         p.x += res.dx;
         p.z += res.dz;
       }
-    });
+    }, p.y);
     forEachNearbyOBB(propObbs, p.x, p.z, radius + 0.5, (obb) => {
       const res = resolveCircleOBB(p.x, p.z, radius, obb);
       if (res.hit) {
@@ -567,7 +568,7 @@ export function stepPlayerOnFoot(
   p.x = nextX;
   p.z = nextZ;
 
-  const groundY = getGroundHeight(p.x, p.z);
+  const groundY = getGroundHeight(p.x, p.z, p.y);
   if (p.grounded && input.jump && p.ragdollMode === 'normal') {
     p.vy = 8.4;
     p.grounded = false;
@@ -708,7 +709,7 @@ export function stepPlayerCombat(
           nx += res.dx;
           nz += res.dz;
         }
-      });
+      }, p.y);
       p.x = nx;
       p.z = nz;
     }
@@ -800,10 +801,13 @@ export function findNearestVehicle(
   z: number,
   vehicles: VehicleState[],
   maxRange = 5.2,
+  y?: number,
 ): { vehicle: VehicleState; dist: number } | null {
   let best: VehicleState | null = null;
   let bestDist = maxRange;
   for (const v of vehicles) {
+    // Not through the floor of a car park.
+    if (y !== undefined && Math.abs(v.y - y) > 2.2) continue;
     const d = distXZ(x, z, v.x, v.z);
     if (d <= bestDist) {
       bestDist = d;
@@ -834,17 +838,17 @@ export function computeSafeExitPosition(
     if (isDeepWater(c.x, c.z)) continue;
     let blocked = false;
     for (const box of colliders) {
-      if (resolveCircleAABB(c.x, c.z, 0.65, box).hit) {
+      if (standsAt(box, v.y) && resolveCircleAABB(c.x, c.z, 0.65, box).hit) {
         blocked = true;
         break;
       }
     }
     if (!blocked) {
-      return { x: c.x, y: getGroundHeight(c.x, c.z), z: c.z };
+      return { x: c.x, y: getGroundHeight(c.x, c.z, v.y), z: c.z };
     }
   }
 
-  return { x: v.x, y: getGroundHeight(v.x, v.z) + 0.5, z: v.z };
+  return { x: v.x, y: getGroundHeight(v.x, v.z, v.y) + 0.5, z: v.z };
 }
 
 /**

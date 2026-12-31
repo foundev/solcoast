@@ -27,7 +27,7 @@ const DT = 1 / 60;
 /** Park a traffic car (wrecked, settled) on the Everglade Way lane just north of the junkyard gate. */
 function placeWreckedTrafficCar(graph: LaneGraph, cars: TrafficCarState[]): TrafficCarState {
   const lane = graph.lanes.find(
-    (l) => Math.abs(l.startX - -646) < 6 && Math.abs(l.endX - -646) < 6 && l.startZ > l.endZ,
+    (l) => Math.abs(l.startX - -646) < 6 && Math.abs(l.endX - -646) < 6 && l.startZ > l.endZ && l.startZ > -290,
   ) ?? graph.lanes[0];
   const pos = sampleRoadLane(lane, lane.length * 0.4);
   const car = cars[0];

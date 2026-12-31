@@ -213,15 +213,28 @@ export class MeshKit {
     }
   }
 
-  /** A smooth ball or egg. */
-  ball(x: number, y: number, z: number, rx: number, ry: number, rz: number, color: number, seg = 10): void {
+  /** A smooth upright body through oval rings [height, half width, half depth, how far back], from the bottom up. */
+  loft(rings: readonly (readonly [number, number, number, number])[], color: number, seg = 10): void {
+    const n = rings.length, tall = rings[n - 1][0] - rings[0][0], s = this.size || Math.sqrt(tall * Math.max(...rings.map((r) => r[1])) * 2);
+    const at = (i: number, j: number): [P3, P3] => {
+      const [y, w, d, z] = rings[i], a = (j / seg) * Math.PI * 2, u = Math.sin(a), v = Math.cos(a), lo = rings[Math.max(0, i - 1)], hi = rings[Math.min(n - 1, i + 1)], slope = -((hi[1] + hi[2]) - (lo[1] + lo[2])) / 2 / Math.max(1e-4, hi[0] - lo[0]);
+      const nx = u / w, nz = v / d, l = Math.hypot(nx, nz), m = Math.hypot(1, slope);
+      return [[u * w, y, z + v * d], [nx / l / m, slope / m, nz / l / m]];
+    };
+    const put = (q: [P3, P3]) => this.vertex(q[0], q[1], color, s);
+    for (let i = 0; i + 1 < n; i++) for (let j = 0; j < seg; j++) { const a = at(i, j), b = at(i, j + 1), c = at(i + 1, j + 1), d = at(i + 1, j); put(a); put(b); put(c); put(a); put(c); put(d); }
+  }
+
+  /** A smooth ball or egg. `color` may depend on the direction from its middle. */
+  ball(x: number, y: number, z: number, rx: number, ry: number, rz: number, color: number | ((x: number, y: number, z: number) => number), seg = 10): void {
+    const paint = (a: P3, b: P3, c: P3): number => (typeof color === 'number' ? color : color((a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3, (a[2] + b[2] + c[2]) / 3));
     const rows = Math.max(3, Math.round(seg * 0.6)), s = this.size || Math.sqrt(Math.max(rx * ry, ry * rz, rx * rz)) * 2;
     const at = (i: number, j: number): P3 => { const t = (i / rows) * Math.PI, a = (j / seg) * Math.PI * 2; return [Math.sin(t) * Math.sin(a), Math.cos(t), Math.sin(t) * Math.cos(a)]; };
-    const put = (q: P3) => { const l = Math.hypot(q[0] / rx, q[1] / ry, q[2] / rz) || 1; this.vertex([x + q[0] * rx, y + q[1] * ry, z + q[2] * rz], [q[0] / rx / l, q[1] / ry / l, q[2] / rz / l], color, s); };
+    const put = (q: P3, tone: number) => { const l = Math.hypot(q[0] / rx, q[1] / ry, q[2] / rz) || 1; this.vertex([x + q[0] * rx, y + q[1] * ry, z + q[2] * rz], [q[0] / rx / l, q[1] / ry / l, q[2] / rz / l], tone, s); };
     for (let i = 0; i < rows; i++) for (let j = 0; j < seg; j++) {
       const a = at(i + 1, j), b = at(i + 1, j + 1), c = at(i, j + 1), d = at(i, j);
-      if (i < rows - 1) { put(a); put(b); put(c); }
-      if (i > 0) { put(a); put(c); put(d); }
+      if (i < rows - 1) { const t = paint(a, b, c); put(a, t); put(b, t); put(c, t); }
+      if (i > 0) { const t = paint(a, c, d); put(a, t); put(c, t); put(d, t); }
     }
   }
 

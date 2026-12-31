@@ -820,7 +820,7 @@ export function startPlayerAttack(
   if (targets.interior) {
     const floor = targets.currentFloor ?? 0;
     for (const npc of targets.interior.npcs) {
-      if ((npc.floor ?? 0) !== floor || npc.knockedOut) continue;
+      if ((npc.floor ?? 0) !== floor || npc.knockedOut || npc.away) continue;
       considerTarget(npc.x, npc.z);
     }
   } else if (targets.pedestrians) {
@@ -880,7 +880,7 @@ function resolvePlayerMeleeStrike(
     let bestNpc: InteriorNpcDef | null = null;
     let bestDist = spec.range;
     for (const npc of params.interior.npcs) {
-      if ((npc.floor ?? 0) !== floor || npc.knockedOut) continue;
+      if ((npc.floor ?? 0) !== floor || npc.knockedOut || npc.away) continue;
       const dx = npc.x - player.x;
       const dz = npc.z - player.z;
       const d = Math.hypot(dx, dz);
@@ -1015,7 +1015,7 @@ function resolvePlayerMeleeStrike(
   for (let i = 0; i < params.vehicles.length; i++) {
     const v = params.vehicles[i];
     if (v.wrecked) continue;
-    if (distXZ(strikeX, strikeZ, v.x, v.z) > 4.2) continue;
+    if (distXZ(strikeX, strikeZ, v.x, v.z) > 4.2 || Math.abs(player.y - v.y) > 2.2) continue;
     const hit = resolveCircleOrientedCar(strikeX, strikeZ, punchHullReach, v);
     if (hit.hit) {
       v.suspVel -= spec.knockdown ? 0.85 : 0.45;

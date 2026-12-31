@@ -1,9 +1,12 @@
 import * as THREE from 'three';
+import { GARAGE, GARAGE_ROOF, inGarage } from '../world/arenaSite';
 import { clamp, forwardFromYaw, lerp, lerpAngle, wrapAngle } from '../core/math';
 import type { PlayerState } from '../entities/player';
 import type { VehicleState } from '../entities/vehicle';
 import {
   getFloorFromPlayerY,
+  FLOOR_STRIDE_Y,
+  INTERIOR_ORIGIN_Y,
   getInteriorRoomAt,
   interiorLocalToWorld,
   type InteriorDef,
@@ -28,6 +31,9 @@ function garageAt(x: number, z: number): { minX: number; maxX: number; minZ: num
   }
   return null;
 }
+
+/** The arena garage, for somebody with a deck over their head. */
+const underDeck = (x: number, z: number, y: number) => (inGarage(x, z) && y < GARAGE_ROOF - 1 ? GARAGE : null);
 
 export class CameraController {
   public yaw = 0;
@@ -147,11 +153,11 @@ export class CameraController {
           activeVehicle.z - camFwd.z * horiz,
         );
         // Inside a garage the chase cam stays inside the shell
-        const vehBlock = this.estateBlockAt(activeVehicle.x, activeVehicle.z) ?? garageAt(activeVehicle.x, activeVehicle.z);
+        const decked = underDeck(activeVehicle.x, activeVehicle.z, activeVehicle.y), vehBlock = this.estateBlockAt(activeVehicle.x, activeVehicle.z) ?? garageAt(activeVehicle.x, activeVehicle.z) ?? decked;
         if (vehBlock) {
           desiredPos.x = clamp(desiredPos.x, vehBlock.minX + 0.7, vehBlock.maxX - 0.7);
           desiredPos.z = clamp(desiredPos.z, vehBlock.minZ + 0.7, vehBlock.maxZ - 0.7);
-          desiredPos.y = clamp(desiredPos.y, activeVehicle.y + 1.0, activeVehicle.y + 2.6);
+          desiredPos.y = clamp(desiredPos.y, activeVehicle.y + 1.0, activeVehicle.y + (decked ? 2.2 : 2.6));
         }
         desiredLook.set(
           activeVehicle.x + fwd.x * 4.2,
@@ -162,7 +168,7 @@ export class CameraController {
       }
     } else {
       // Smooth 3rd-person on-foot orbit camera (tighter & wall-clamped inside building interiors!)
-      const estateBlock = activeInterior ? null : this.estateBlockAt(player.x, player.z);
+      const decked = activeInterior ? null : underDeck(player.x, player.z, player.y), estateBlock = activeInterior ? null : this.estateBlockAt(player.x, player.z) ?? decked;
       const interiorLike = Boolean(activeInterior || estateBlock);
       const dist = interiorLike
         ? clamp(3.1 + this.zoomOffset * 0.35, 1.7, 4.8)
@@ -197,6 +203,7 @@ export class CameraController {
         }
         const ceilH = Math.min(room.height, camRoom.height);
         py = clamp(py, player.y + 0.9, player.y + ceilH - 0.5);
+        if (activeInterior.eyeFloor) py = Math.max(py, INTERIOR_ORIGIN_Y + floor * FLOOR_STRIDE_Y + activeInterior.eyeFloor(floor, px, pz) + 1);
       } else if (estateBlock) {
         // Inside a Palmetto mansion: keep the camera inside the shell so the
         // stucco/roof outside never blocks the view of the room you're in.

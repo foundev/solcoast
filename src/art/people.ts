@@ -5,7 +5,7 @@ import { type P3, seeded } from './meshKit';
 import { boneIndex, createBones, personClips } from './skeleton';
 import { surfaces } from './surfaces';
 
-export type Uniform = 'concierge' | 'bellhop' | 'maid' | 'bartender' | 'waiter' | 'security' | 'police' | 'ramp' | 'kid';
+export type Uniform = 'concierge' | 'bellhop' | 'maid' | 'bartender' | 'waiter' | 'security' | 'police' | 'ramp' | 'kid' | 'hoops-home' | 'hoops-away' | 'referee' | 'boxer-red' | 'boxer-blue' | 'fan';
 export interface Person { scene: THREE.Object3D; animations: THREE.AnimationClip[]; preferredWalkClip: string }
 
 type Weights = readonly (readonly [string, number])[];
@@ -214,6 +214,12 @@ const SKINS = [0xf3cdab, 0xe2ab83, 0xc98a5e, 0xa3683f, 0x7a4a2e, 0x57331f], HAIR
 const BRIGHTS = [0xff7a66, 0x2fa8a3, 0xf6c445, 0x4d7fc4, 0xf4f1e8, 0xe85d8a, 0x7cc08a, 0xf29b4b, 0x8b6fc0, 0x2c3e57], CALM = [0x2f3f56, 0xe6dac2, 0x8d6e52, 0x33373d, 0x7f9bb4, 0xf3efe4, 0x5d6b4c], SHOES = [0xf6f3ea, 0x33373d, 0xc06a45, 0x8a5a3c, 0xf6f3ea];
 
 /** A passer-by, different for every number. */
+/** Somebody out at a Breakers game: a team jersey or shirt more often than not, some caps, and every build. */
+function fanLook(n: number): Look {
+  const r = seeded(`fan-${n}`), base = civilianLook(n * 2 + (n % 5 < 2 ? 1 : 0) + 60), team = n % 10, plain = [0xe9e6de, 0x23272d, 0x7d858c, 0x2b3a55][n % 4];
+  const shirt: Partial<Look> = team < 4 ? { top: 'tank', topColor: team === 3 ? 0xf4efe4 : 0x1f9fb0, trim: team === 3 ? 0x1f9fb0 : 0xffffff } : team < 7 ? { top: 'tee', topColor: team === 6 ? 0xf4efe4 : 0x1f9fb0, trim: team === 6 ? 0x1f9fb0 : 0xf4efe4 } : { top: 'tee', topColor: plain, trim: plain };
+  return { ...base, ...shirt, hat: n % 10 === 1 || n % 10 === 5 || n % 10 === 8 ? 'cap' : 'none', hatColor: n % 10 === 8 ? 0x23272d : 0x1f9fb0, cut: /afro|curly|swept/.test(base.cut) ? 'crop' : base.cut, shades: false, build: [0.88, 1.0, 1.32, 0.95, 1.2, 1.05, 1.42, 1.1][n % 8] * (0.98 + r() * 0.04), bottom: n % 3 === 0 ? 'shorts' : 'trousers', bottomColor: [0x2f3f56, 0x23262b, 0x5f7fa3, 0xb9a688][(n >> 1) % 4] };
+}
 export function civilianLook(n: number): Look {
   const r = seeded(`local-${n}`), pick = <T,>(a: readonly T[]) => a[Math.floor(r() * a.length)], woman = n % 2 === 1, topColor = pick(BRIGHTS), beach = n % 7 === 3;
   const top: Top = beach ? (woman ? 'bikini' : 'bare') : pick(woman ? (['tee', 'tank', 'dress', 'dress', 'crop', 'shirt'] as const) : (['tee', 'tee', 'shirt', 'shirt', 'tank', 'polo', 'hoodie', 'suit'] as const));
@@ -229,12 +235,15 @@ export function civilianLook(n: number): Look {
 const HERO: Look = { woman: false, skin: 0xd59a6c, hair: 0x2a1a12, cut: 'swept', hat: 'none', hatColor: 0, shades: true, beard: true, build: 1.02, top: 'shirt', topColor: 0x1fa6a0, trim: 0xfdf3dc, bottom: 'trousers', bottomColor: 0x29313d, shoes: 0xf6f3ea };
 
 function uniformLook(kind: Exclude<Uniform, 'kid'>, n: number): Look {
+  if (kind === 'fan') return fanLook(n);
   const base = civilianLook(n * 5 + (kind === 'maid' || kind === 'concierge' ? 1 : 2)), worn: Look = { ...base, hat: 'none', shades: false, build: Math.min(1.12, base.build), cut: base.woman ? (base.cut === 'long' || base.cut === 'afro' ? 'bun' : base.cut) : base.cut, shoes: 0x23262b, bottom: 'trousers', bottomColor: 0x23262b };
-  const over: Record<Exclude<Uniform, 'kid'>, Partial<Look>> = {
+  const over: Record<Exclude<Uniform, 'kid' | 'fan'>, Partial<Look>> = {
     concierge: { top: 'suit', topColor: 0x1f5f6b, trim: 0xfdf6e6, tie: 0xe6b64a, bottomColor: 0x1f5f6b }, bellhop: { top: 'suit', topColor: 0xb23a48, trim: 0xf7e3b0, hat: 'pillbox', hatColor: 0xb23a48, bottomColor: 0x23262b },
     maid: { top: 'dress', topColor: 0x4f9d94, trim: 0xf7f3e8, bottom: 'skirt', bottomColor: 0x4f9d94, apron: true, shoes: 0xf6f3ea }, bartender: { top: 'vest', topColor: 0x23262b, trim: 0xf7f3ea, tie: 0xb23a48 },
     waiter: { top: 'suit', topColor: 0xf7f3ea, trim: 0xf7f3ea, tie: 0x23262b }, security: { top: 'suit', topColor: 0x262a31, trim: 0xf2f0ea, tie: 0x262a31, shades: true, build: 1.14 },
     police: { top: 'shirt', topColor: 0x2b4272, trim: 0x2b4272, bottomColor: 0x1b2742, hat: 'police', badge: true, shades: n % 3 === 0 }, ramp: { top: 'tee', topColor: 0xf28a1e, trim: 0xf28a1e, band: true, bottom: 'shorts', bottomColor: 0x2f3f56, hat: 'ears', shoes: 0x8a5a3c },
+    'hoops-home': { woman: false, top: 'tank', topColor: 0x1f9fb0, trim: 0xffffff, bottom: 'shorts', bottomColor: 0x1f9fb0, shoes: 0xf6f3ea }, 'hoops-away': { woman: false, top: 'tank', topColor: 0xf4efe4, trim: 0xc23b3b, bottom: 'shorts', bottomColor: 0xc23b3b, shoes: 0xf6f3ea },
+    referee: { top: 'shirt', topColor: 0xf4f1ea, trim: 0x1c1f24 }, 'boxer-red': { woman: false, top: 'bare', bottom: 'shorts', bottomColor: 0xc8302f, shoes: 0xc8302f }, 'boxer-blue': { woman: false, top: 'bare', bottom: 'shorts', bottomColor: 0x2f63c8, shoes: 0x2f63c8 },
   };
   const look = { ...worn, ...over[kind] };
   if (look.hat !== 'none' && /afro|curly|swept/.test(look.cut)) look.cut = 'crop';
@@ -278,7 +287,7 @@ export function createPerson(variant = 0, uniform?: Uniform): Person {
     p.scene.scale.setScalar(KID_SCALES[i]);
     return p;
   }
-  const i = uniform ? n % 6 : n % 48, p = assemble(uniform ? `${uniform}-${i}` : `local-${i}`, uniform ? uniformLook(uniform, i) : civilianLook(i), i, false), tall = 0.95 + (((n * 37) % 13) / 12) * 0.09;
+  const i = uniform === 'fan' ? n % 20 : uniform ? n % 6 : n % 48, p = assemble(uniform ? `${uniform}-${i}` : `local-${i}`, uniform ? uniformLook(uniform, i) : civilianLook(i), i, false), tall = (0.95 + (((n * 37) % 13) / 12) * 0.09) * (uniform === 'hoops-home' || uniform === 'hoops-away' ? 1.12 : 1);
   p.scene.scale.setScalar(tall);
   return p;
 }

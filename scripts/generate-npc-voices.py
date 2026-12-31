@@ -76,6 +76,10 @@ SPECIAL_VOICE_MAP = {
     "precinct-morales": ("en-US-ChristopherNeural", "+4%"),
     "precinct-delgado": ("en-US-BrianNeural", "+3%"),
     "hangar-ace": ("en-US-GuyNeural", "+6%"),
+    "arena-vendor": ("en-US-RogerNeural", "+6%"),
+    "arena-nora": ("en-US-MichelleNeural", "+0%"),
+    "arena-store": ("en-US-EmmaNeural", "+6%"),
+    "arena-rico": ("en-US-GuyNeural", "+12%"),
     "solaire-concierge": ("en-GB-SoniaNeural", "+2%"),
 }
 
@@ -108,6 +112,12 @@ SYSTEM_VOICE_LINES = [
     ("custody_goodbye", "en-US-RogerNeural", "+0%", "Door is right behind you. I do not want to see you back here."),
     ("custody_stay", "en-US-EricNeural", "+4%", "Stay with me. You do not wander around in here."),
     ("custody_visit", "en-US-EricNeural", "+2%", "Here for a prisoner? You get searched first. Walk with me."),
+    # Said by the door staff and guards at the arena (src/systems/arenaLaw.ts)
+    ("arena_ticket", "en-US-BrianNeural", "+3%", "Ticket first, my friend. Box office is right behind you on the left."),
+    ("arena_pass", "en-US-SteffanNeural", "+4%", "You there. Where is your crew pass?"),
+    ("arena_floor", "en-US-ChristopherNeural", "+3%", "Off the floor. Back behind the rail, please."),
+    ("arena_bag", "en-US-EricNeural", "+4%", "Hold on. What is in the bag?"),
+    ("arena_chase", "en-US-ChristopherNeural", "+8%", "All units, we have one to walk out."),
     ("custody_trespass", "en-US-EricNeural", "+8%", "Hey! You cannot be back here. Out, now."),
 ]
 

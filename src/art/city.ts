@@ -15,7 +15,9 @@ import { createAirfieldLife } from './airfieldLife';
 import { plantParks } from './parks';
 import { paveSquares } from './squares';
 import { type Footprint, Planting, plantInto } from './plants';
-import { buildAnnex, buildControlTower, buildFuelFarm, buildLighthouse, buildStadium, buildVenue, venueWalls } from './landmarks';
+import { type Billing, buildArenaHall, createMarquee, raiseArenaGrounds } from './arenaOutside';
+import { buildAnnex, buildControlTower, buildFuelFarm, buildLighthouse, buildVenue, venueWalls } from './landmarks';
+import { createParkedCars } from './parkedCars';
 import { streetLamp } from './lampPool';
 import type { Kits } from './meshKit';
 import type { RoomLight } from './rooms';
@@ -41,7 +43,9 @@ export interface CityScene {
   streetLamps: readonly RoomLight[];
   applyGraphicsOptions(options: CityGraphicsOptions): void;
   /** Picks how much of each square to draw from where the player is. */
-  update(elapsed: number, x: number, z: number): void;
+  update(elapsed: number, x: number, z: number, y?: number): void;
+  /** Fills or empties the arena's car parks and changes the big screens. */
+  setArenaNight(full: boolean, billing: Billing): void;
   /** Swaps an intact street prop for its wreck. */
   markPropBroken(kind: Breakable, index: number, x: number, y: number, z: number, yaw: number, nx?: number, nz?: number): void;
   setPrecinctGateOpen(open: boolean): void;
@@ -93,7 +97,10 @@ function* raise(cells: Cells, map: CityBlueprint, venues: Map<string, Cells>): G
   for (const b of map.buildings) {
     const venue = venueOf.get(b), own = venue ? new Cells() : cells, k = own.at(b.x, b.z), n = areaAt(b.x, b.z), y = groundAt(b.x, b.z);
     const plot: Plot = { id: `${b.id}@${Math.round(b.x)}`, x: b.x, z: b.z, y, width: b.width, depth: b.depth, height: b.height, front: 0, name: '' };
-    if (venue) {
+    if (b.style === 'stadium') {
+      if (venue) venues.set(venue.id, own);
+      buildArenaHall(k);
+    } else if (venue) {
       venues.set(venue.id, own);
       const dx = venue.entranceX - b.x, dz = venue.entranceZ - b.z;
       plot.front = Math.abs(dx) - b.width / 2 > Math.abs(dz) - b.depth / 2 ? (dx > 0 ? 1 : 3) : dz > 0 ? 0 : 2;
@@ -111,8 +118,7 @@ function* raise(cells: Cells, map: CityBlueprint, venues: Map<string, Cells>): G
       const i = used.get(n) ?? 0;
       used.set(n, i + 1);
       plot.name = n.names[i % n.names.length];
-      if (b.style === 'stadium') buildStadium(k, plot);
-      else if (b.id === 'airfield-atc-tower') buildControlTower(k, plot);
+      if (b.id === 'airfield-atc-tower') buildControlTower(k, plot);
       else if (b.id === 'airfield-fuel-farm') buildFuelFarm(k, plot);
       else if (b.id === 'south-pier-lighthouse') buildLighthouse(k, b.x, y, b.z, 13, 2.9, 0xf08a6b);
       else if (b.id === 'pelican-282') buildLighthouse(k, b.x, y, b.z, 23, 4.2, 0x2e5a6b);
@@ -160,10 +166,12 @@ export async function createCity(scene: THREE.Scene, map: CityBlueprint, progres
     buildLamp(standing.at(l.x, l.z), l.x, y, l.z, dx, dz, lamp);
     return streetLamp(l.x, y, l.z, dx, dz, lamp);
   });
-  const life = furnish(standing, ground, map), estates = raiseEstates(standing), outposts = raiseOutposts(standing), docks = raiseDocks(standing), live = [life, estates, outposts, docks, createAirfieldLife()];
+  const life = furnish(standing, ground, map), estates = raiseEstates(standing), outposts = raiseOutposts(standing), docks = raiseDocks(standing), parked = createParkedCars(), marquee = createMarquee(), live = [life, estates, outposts, docks, createAirfieldLife(), parked];
   plantParks(standing);
   paveSquares(ground, standing);
   raiseAirfield(ground, standing);
+  raiseArenaGrounds(ground, standing);
+  marquee.show({ title: 'SOL COAST ARENA', small: 'DOORS OPEN AT SIX', color: 0x1f9fb0 });
   extra(standing, ground);
   plantInto(null);
   const showPlants = plants.plant(root);
@@ -184,7 +192,7 @@ export async function createCity(scene: THREE.Scene, map: CityBlueprint, progres
   await progress(0.92);
   shut(standing, true);
   for (const [id, cells] of venues) shut(cells, true, id);
-  root.add(createSea(), ...live.map((l) => l.root));
+  root.add(createSea(), marquee.root, ...live.map((l) => l.root));
   scene.add(root);
 
   let near = 150, scale = 1, palms = true, inside: string | null = null, rooms: Footprint[] = [], lastX = Infinity, lastZ = Infinity;
@@ -212,7 +220,8 @@ export async function createCity(scene: THREE.Scene, map: CityBlueprint, progres
       life.applyGraphicsOptions(options);
       refresh(lastX, lastZ);
     },
-    update(elapsed, x, z) {
+    update(elapsed, x, z, y = 0) {
+      parked.focus(y);
       if (Math.hypot(x - lastX, z - lastZ) > 8) refresh(x, z);
       for (const l of live) l.update(elapsed, x, z);
     },
@@ -225,6 +234,7 @@ export async function createCity(scene: THREE.Scene, map: CityBlueprint, progres
       });
       refresh(lastX, lastZ);
     },
+    setArenaNight(full, billing) { parked.setEvent(full); marquee.show(billing); },
     setPrecinctGateOpen: outposts.setGateOpen,
     setEstateDoorOpen: estates.setDoorOpen,
     setEstateLootVisible: estates.setLootVisible,

@@ -70,6 +70,8 @@ export interface WorldSaveData {
   estateAlarms?: (string | null)[];
   /** Index-aligned flags: alarm code for that lot has been found written down in the house. */
   estateKnownCodes?: boolean[];
+  /** Days gone by, which sets what is on at the arena (omitted on the first day). */
+  arenaDay?: number;
 }
 
 export interface StorageLike {
@@ -110,6 +112,7 @@ export function serializeWorldState(params: {
   duffleLoot?: readonly string[];
   estateAlarms?: readonly (string | null)[];
   estateKnownCodes?: readonly boolean[];
+  arenaDay?: number;
 }): WorldSaveData {
   const bestTimes: Record<string, number> = {};
   for (const [key, val] of Object.entries(params.missions.bestTimes)) {
@@ -157,6 +160,7 @@ export function serializeWorldState(params: {
     duffleLoot: params.duffleLoot ? [...params.duffleLoot] : [],
     estateAlarms: params.estateAlarms ? [...params.estateAlarms] : [],
     estateKnownCodes: params.estateKnownCodes ? [...params.estateKnownCodes] : [],
+    ...(params.arenaDay ? { arenaDay: Math.max(0, Math.trunc(params.arenaDay)) % 7000 } : {}),
   };
 }
 
@@ -346,6 +350,7 @@ export function parseAndValidateSaveData(raw: string): WorldSaveData | null {
     playerSave.hp = playerHp;
   }
 
+  const arenaDay = Math.floor(asFiniteNumber(parsed.arenaDay, 0, 7000) ?? 0);
   const lockpickTierRaw = asFiniteNumber(parsed.lockpickTier, 0, 2);
   const lockpickTier = lockpickTierRaw === null ? undefined : Math.floor(lockpickTierRaw);
 
@@ -367,6 +372,7 @@ export function parseAndValidateSaveData(raw: string): WorldSaveData | null {
     duffleLoot,
     estateAlarms,
     estateKnownCodes,
+    ...(arenaDay > 0 ? { arenaDay } : {}),
   };
 }
 

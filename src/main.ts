@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { garageLevel, inGarage } from './world/arenaSite';
 import { enableVisibleOnlyMatrixUpdates, updateVisibleWorldMatrices } from './world/sceneMatrices';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
@@ -189,6 +190,10 @@ import { buildLaneGraph } from './world/laneGraph';
 import { buildSidewalkGraph } from './world/sidewalkGraph';
 import { createTrafficSignalController } from './world/trafficSignals';
 import type { DistrictId } from './world/types';
+import { ARENA_ID, CREW_PASS, arenaStage } from './world/arenaInside';
+import { ARENA_CENTRE, setEventParking } from './world/arenaSite';
+import { ArenaLaw, type ArenaLawEvent, GO_IN_AGAIN } from './systems/arenaLaw';
+import { ArenaShow, DOORS_OPEN, SHOW_START, nextEvent } from './systems/arenaShow';
 import { JAIL_CELL, JAIL_VISIT_ID, PRECINCT_ID, PrecinctLaw, VISITOR_PASS, type LawEvent } from './systems/precinctLaw';
 
 async function bootstrap(): Promise<void> {
@@ -203,7 +208,7 @@ async function bootstrap(): Promise<void> {
 
   const tips = [
     'Tip: Look for glowing golden [!] markers above sidewalk & indoor contacts — press [E] to talk, ask for intel, and accept contracts!',
-    'Tip: Press [J] anytime to open your full Mission Journal, inspect all 50 contracts, and lock GPS directly onto any contact.',
+    'Tip: Press [J] anytime to open your full Mission Journal, read up on every contract, and lock GPS directly onto any contact.',
     'Tip: On foot, tap Left-Click (or [G]) for a 3-hit melee combo (Jab → Cross → Power Kick KO) and hold [Q] or Right-Click to guard!',
     'Tip: Drive into any paint-splattered Respray Garage (follow the minimap square) — the door opens, closes behind you, and reopens when the respray is done. Press [E] inside for paint, repair & heat clear.',
     'Tip: Wrecked cars get towed to the Everglade Junkyard on the west edge — reclaim yours there, or steal a junker and limp it to a garage for a full rebuild.',
@@ -857,6 +862,7 @@ async function bootstrap(): Promise<void> {
           if (indoorDef && ev.targetNpcId) {
             const officer = indoorDef.npcs.find((n) => n.id === ev.targetNpcId)?.uniform === 'police';
             if (officer) reportLawOffense('assault-officer');
+            if (indoorDef.id === ARENA_ID) handleArenaEvents(arenaLaw.struck(indoorDef.npcs.find((n) => n.id === ev.targetNpcId)?.uniform === 'security'));
             if (indoorDef.id === PRECINCT_ID) handleLawEvents(precinctLaw.struck(officer ? null : 'Assault Inside a Police Station'));
           }
           if (!indoorDef && ev.targetKind === 'person') {
@@ -979,7 +985,78 @@ async function bootstrap(): Promise<void> {
   const precinctLaw = new PrecinctLaw();
   /** Keycards in the player's pocket plus whatever the police station has issued for this visit. */
   const heldPasses = (): ReadonlySet<string> =>
-    activeInterior?.id === PRECINCT_ID ? new Set([...ownedKeycards, ...precinctLaw.passes]) : ownedKeycards;
+    activeInterior?.id === PRECINCT_ID
+      ? new Set([...ownedKeycards, ...precinctLaw.passes])
+      : activeInterior?.id === ARENA_ID && arenaCrew()
+        ? new Set([...ownedKeycards, CREW_PASS])
+        : ownedKeycards;
+
+  // ─── The arena: what is on, who may go where, and the trade in the locker rooms ───
+  const arenaShow = new ArenaShow();
+  const arenaLaw = new ArenaLaw();
+  arenaShow.day = saved?.arenaDay ?? 0;
+  /** The day a crew pass was bought for, the day Skeet last sold a bag, and whether that bag is in hand. */
+  let crewPassDay = -1;
+  let bagDay = -1;
+  let hasBag = false;
+  const arenaJob = (): string | null => (missions.active?.def.id.startsWith('arena-') ? missions.active.def.id : null);
+  // People who hire the player for a job in the arena lend them a pass.
+  const arenaCrew = (): boolean => crewPassDay === arenaShow.day || arenaJob() !== null;
+  const jobBag = (): boolean => (arenaJob() === 'arena-locker-connect' || arenaJob() === 'arena-shake-the-tree') && missions.active!.stepIndex === 2;
+  let arenaNight = '';
+  /** Fills or empties the car parks and changes the screens outside, when nobody is there to see cars appear. */
+  const syncArenaNight = () => {
+    const full = arenaShow.phase() !== 'closed', next = nextEvent(arenaShow.day, timeOfDayHours), key = `${arenaShow.day}${full}${next.inDays}`;
+    if (key === arenaNight || (arenaNight !== '' && !activeInterior && distXZ(player.x, player.z, ARENA_CENTRE.x, ARENA_CENTRE.z) < 330)) return;
+    arenaNight = key;
+    setEventParking(full, (x, y, z) => vehicles.some((v) => Math.abs(v.y - y) < 2 && distXZ(v.x, v.z, x, z) < 4.6));
+    cityHandles.setArenaNight(full, { title: next.event.title, small: next.inDays === 0 ? next.event.small : next.inDays === 1 ? 'TOMORROW 19:30' : `IN ${next.inDays} DAYS`, color: next.event.color });
+  };
+  /** Puts the player back on the street, by the front door or the side door. */
+  const leaveVenue = (def: InteriorDef, side: boolean) => {
+    const door = side && def.sideDoor ? { x: def.sideDoor.outX, z: def.sideDoor.outZ, yaw: def.sideDoor.outYaw } : { x: def.entranceX, z: def.entranceZ, yaw: def.outdoorExitYaw };
+    if (def.id === ARENA_ID) arenaLaw.reset();
+    interiorTransitionCooldown = 0.4;
+    activeInterior = null;
+    openDoorIds.clear();
+    interiorSystem.setActiveInterior(null);
+    cityHandles.setActiveInteriorBuilding(null);
+    setOutdoorVisible(true);
+    sky.setIndoors(false);
+    player.x = door.x;
+    player.y = getGroundHeight(door.x, door.z);
+    player.z = door.z;
+    player.yaw = door.yaw;
+    player.vx = 0;
+    player.vy = 0;
+    player.vz = 0;
+    player.speed = 0;
+    player.grounded = true;
+    cameraCtrl.yaw = door.yaw;
+    cameraCtrl.snap();
+    camera.far = DRAW_DISTANCE_PROFILES[graphicsSettings.drawDistance].cameraFar;
+    camera.updateProjectionMatrix();
+    sound.playDoorLatch('room');
+  };
+  const handleArenaEvents = (events: ArenaLawEvent[]) => {
+    for (const ev of events) {
+      if (ev.type === 'say') { hud.showToast(ev.text, ev.tone); if (ev.voice && sound.hasNpcVoice(ev.voice)) sound.playNpcVoice(ev.voice); }
+      else if (ev.type === 'door') sound.playDoorLatch('room');
+      else if (ev.type === 'police') pursuit.setHeat(Math.max(ev.stars, pursuit.heatLevel), blueprint.trafficNodes, activeInterior?.entranceX ?? player.x, activeInterior?.entranceZ ?? player.z);
+      else if (activeInterior?.id === ARENA_ID) {
+        const job = arenaJob() ? missions.active!.def.title : null;
+        hasBag = false;
+        crewPassDay = -1;
+        npcDialogue.close();
+        if (job) missions.cancelMission();
+        leaveVenue(activeInterior, false);
+        if (ev.stars > 0) pursuit.setHeat(Math.max(ev.stars, pursuit.heatLevel), blueprint.trafficNodes, player.x, player.z);
+        sound.playChime('fail');
+        hud.showToast(job ? `${ev.text} "${job}" is off.` : ev.text, 'warn');
+        persistNow(false);
+      }
+    }
+  };
   const npcTalkCounts = new Map<string, number>();
 
   // Footstep, jump/land & spatialized nearby-walker audio tracking
@@ -1141,6 +1218,7 @@ async function bootstrap(): Promise<void> {
       duffleLoot: duffle.carriedIds,
       estateAlarms: estateSecurity.map((sec) => sec.alarm),
       estateKnownCodes: ESTATE_LOTS.map((_, i) => estateKnownCodes.has(i)),
+      arenaDay: arenaShow.day,
     });
     if (saveWorld(payload) && showBadge) {
       hud.flashSaved();
@@ -1233,6 +1311,7 @@ async function bootstrap(): Promise<void> {
       duffleLoot: duffle.carriedIds,
       estateAlarms: estateSecurity.map((sec) => sec.alarm),
       estateKnownCodes: ESTATE_LOTS.map((_, i) => estateKnownCodes.has(i)),
+      arenaDay: arenaShow.day,
     });
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -1754,6 +1833,91 @@ async function bootstrap(): Promise<void> {
               if (healed > 0) hud.showToast(`Rested at Key Sol Villa${healNote}`, 'success');
             }
             persistNow(true);
+          },
+        });
+      } else if (npc.id === 'arena-boxoffice') {
+        const { event, inDays } = nextEvent(arenaShow.day, timeOfDayHours), tonight = inDays === 0;
+        if (tonight && !arenaLaw.hasTicket(arenaShow.day)) {
+          opts.push({
+            id: 'svc-ticket',
+            label: `One ticket for tonight: ${event.title} ($${event.ticket})`,
+            sublabel: `Doors ${DOORS_OPEN}:00, starts 19:30`,
+            tone: 'service',
+            onSelect: () => {
+              if (cash < event.ticket) { sound.playChime('fail'); npcDialogue.setSpeech(`It is $${event.ticket}, sweetheart, and I count what I am given.`); return; }
+              cash -= event.ticket;
+              arenaLaw.ticketDay = arenaShow.day;
+              sound.playChime('paint');
+              npcDialogue.setSpeech('There you go. Through the turnstiles, and any seat you can find.');
+              hud.showToast(`Ticket for ${event.title} (-$${event.ticket})`, 'success');
+              persistNow(false);
+            },
+          });
+        }
+        const until = !tonight ? null : timeOfDayHours < DOORS_OPEN ? DOORS_OPEN : timeOfDayHours < SHOW_START ? SHOW_START : null;
+        if (until !== null) {
+          opts.push({
+            id: 'svc-wait',
+            label: until === DOORS_OPEN ? 'Wait here until the doors open' : 'Wait here until it starts',
+            sublabel: until === DOORS_OPEN ? `Moves the clock to ${DOORS_OPEN}:00` : 'Moves the clock to 19:30',
+            tone: 'service',
+            onSelect: () => { timeOfDayHours = until + 0.02; arenaShow.tell(timeOfDayHours); sound.playChime('checkpoint'); npcDialogue.close(); hud.showToast(until === DOORS_OPEN ? 'The doors are open' : `${event.title} is about to start`, 'info'); },
+          });
+        }
+        if (!tonight) {
+          opts.push({
+            id: 'svc-programme',
+            label: 'What is on next?',
+            sublabel: 'The arena is dark tonight',
+            tone: 'intel',
+            onSelect: () => npcDialogue.setSpeech(`${event.title}, ${inDays === 1 ? 'tomorrow' : `in ${inDays} days`}. Doors at six, and it starts at half past seven.`),
+          });
+        }
+      } else if (npc.id === 'arena-rico' && !arenaCrew()) {
+        opts.push({
+          id: 'svc-pass',
+          label: 'Borrow a crew pass for the day ($250)',
+          sublabel: 'Opens every staff door, and the guards leave you be',
+          tone: 'service',
+          onSelect: () => {
+            if (cash < 250) { sound.playChime('fail'); npcDialogue.setSpeech('Two fifty. I have a mortgage and a drummer to feed.'); return; }
+            cash -= 250;
+            crewPassDay = arenaShow.day;
+            sound.playChime('paint');
+            npcDialogue.setSpeech('Wear it on the outside, look tired, and carry something. You will fit right in.');
+            hud.showToast('Crew pass for today (-$250)', 'success');
+            persistNow(false);
+          },
+        });
+      } else if (npc.id === 'arena-skeet' && arenaShow.phase() !== 'closed' && bagDay !== arenaShow.day && !arenaJob()) {
+        opts.push({
+          id: 'svc-bag',
+          label: 'Buy the gym bag ($300)',
+          sublabel: 'Dash Carter pays $700 for it. Guards will want to look inside',
+          tone: 'danger',
+          onSelect: () => {
+            if (cash < 300) { sound.playChime('fail'); npcDialogue.setSpeech('Three hundred. This is not a charity shower.'); return; }
+            cash -= 300;
+            bagDay = arenaShow.day;
+            hasBag = true;
+            sound.playChime('checkpoint');
+            npcDialogue.close();
+            hud.showToast('Bought the bag (-$300). Take it to Dash in the Breakers locker room, and keep away from the guards.', 'info');
+          },
+        });
+      } else if (npc.id === 'arena-dash' && hasBag) {
+        opts.push({
+          id: 'svc-sell-bag',
+          label: 'Hand over the gym bag (+$700)',
+          sublabel: 'He does not want to talk about it',
+          tone: 'service',
+          onSelect: () => {
+            hasBag = false;
+            cash += 700;
+            sound.playChime('complete');
+            npcDialogue.close();
+            hud.showToast('Dash took the bag (+$700)', 'success');
+            persistNow(false);
           },
         });
       } else if (npc.id === 'casino-camila') {
@@ -2311,6 +2475,8 @@ async function bootstrap(): Promise<void> {
 
     elapsed += dt;
     timeOfDayHours = (timeOfDayHours + dt * (1 / 150)) % 24;
+    arenaShow.tell(timeOfDayHours);
+    syncArenaNight();
 
     if (snap.timeCyclePressed) {
       timePresetIdx = (timePresetIdx + 1) % TIME_PRESETS.length;
@@ -2357,6 +2523,8 @@ async function bootstrap(): Promise<void> {
         pursuit.setHeat(missionEvent.setHeatLevel, blueprint.trafficNodes, wx, wz);
       }
       if (missionEvent.type === 'complete') {
+        // A pass lent for a job is good until midnight, so nobody is thrown out for finishing backstage.
+        if (activeInterior?.id === ARENA_ID) crewPassDay = arenaShow.day;
         cash += missionEvent.rewardCash ?? 0;
         sound.playChime('complete');
         sound.playNpcVoice(missions.completedIds.size % 2 === 0 ? 'mission_complete_2' : 'mission_complete_1');
@@ -2400,6 +2568,8 @@ async function bootstrap(): Promise<void> {
           missions.cancelMission();
           pursuit.onHospitalRelease(HOSPITAL_RELEASE.x, HOSPITAL_RELEASE.z);
           sound.updatePoliceSiren(false, elapsed, 0, 0, 0);
+          arenaLaw.reset();
+          hasBag = false;
           activeInterior = null;
           openDoorIds.clear();
           interiorSystem.setActiveInterior(null);
@@ -2429,7 +2599,8 @@ async function bootstrap(): Promise<void> {
     if (activeInterior) {
       const def = activeInterior;
       const currentFloor = getFloorFromPlayerY(player.y, def);
-      const nearExit = currentFloor === 0 && distXZ(player.x, player.z, def.exitX, def.exitZ) <= 2.4;
+      const nearSideDoor = currentFloor === 0 && def.sideDoor !== undefined && distXZ(player.x, player.z, def.sideDoor.x, def.sideDoor.z) <= 2.2;
+      const nearExit = nearSideDoor || (currentFloor === 0 && distXZ(player.x, player.z, def.exitX, def.exitZ) <= 2.4);
       const nearbyElevator = nearExit ? null : findNearbyInteriorElevator(def, currentFloor, player.x, player.z);
       const closestDoor =
         nearExit || nearbyElevator ? null : findNearbyInteriorDoor(def, currentFloor, player.x, player.z);
@@ -2454,13 +2625,15 @@ async function bootstrap(): Promise<void> {
         null,
         def.id,
         pursuit.heatLevel,
+        0,
+        currentFloor,
       );
 
       let promptText: string | null = null;
       if (indoorMissionPrompt) {
         promptText = indoorMissionPrompt;
       } else if (nearExit) {
-        promptText = def.id === PRECINCT_ID && precinctLaw.exitLocked ? 'Locked down. Nobody leaves' : `Exit to ${def.districtLabel}`;
+        promptText = def.id === PRECINCT_ID && precinctLaw.exitLocked ? 'Locked down. Nobody leaves' : nearSideDoor ? 'Leave by the stage door' : `Exit to ${def.districtLabel}`;
       } else if (nearbyElevator && def.elevators && def.elevators.length > 1) {
         const curIdx = accessibleElevators.findIndex((e) => e.floor === currentFloor);
         const nextFloor =
@@ -2541,6 +2714,7 @@ async function bootstrap(): Promise<void> {
             activeInteriorId: def.id,
             interactPressed: true,
             heatLevel: pursuit.heatLevel,
+            floor: currentFloor,
           });
           handleMissionEvent(mEv, def.entranceX, def.entranceZ);
         } else if (nearExit && def.id === PRECINCT_ID && precinctLaw.exitLocked) {
@@ -2551,27 +2725,7 @@ async function bootstrap(): Promise<void> {
           if (def.id === PRECINCT_ID) precinctLaw.reset();
           // Step back outside onto the city sidewalk — consume interact so we NEVER re-enter on the same frame!
           interactConsumed = true;
-          interiorTransitionCooldown = 0.4;
-          activeInterior = null;
-          openDoorIds.clear();
-          interiorSystem.setActiveInterior(null);
-          cityHandles.setActiveInteriorBuilding(null);
-          setOutdoorVisible(true);
-          sky.setIndoors(false);
-          player.x = def.entranceX;
-          player.y = getGroundHeight(def.entranceX, def.entranceZ);
-          player.z = def.entranceZ;
-          player.yaw = def.outdoorExitYaw;
-          player.vx = 0;
-          player.vy = 0;
-          player.vz = 0;
-          player.speed = 0;
-          player.grounded = true;
-          cameraCtrl.yaw = def.outdoorExitYaw;
-          cameraCtrl.snap();
-          camera.far = DRAW_DISTANCE_PROFILES[graphicsSettings.drawDistance].cameraFar;
-          camera.updateProjectionMatrix();
-          sound.playDoorLatch('room');
+          leaveVenue(def, nearSideDoor);
           hud.showToast(`Stepped back out onto ${def.districtLabel}`, 'info');
           persistNow(false);
         } else if (nearbyElevator && accessibleElevators.length > 1) {
@@ -2699,6 +2853,13 @@ async function bootstrap(): Promise<void> {
         if (indoorEvents.length > 0 || combatEvents.length > 0) {
           handleCombatEvents([...indoorEvents, ...combatEvents], activeInterior);
         }
+        if (activeInterior.id === ARENA_ID) {
+          const spot = getInteriorRoomAt(activeInterior, player.x, player.z, getFloorFromPlayerY(player.y, activeInterior)), loud = spot.open || spot.bowl || spot.id === 'court' ? 1 : 0.35;
+          for (const ev of arenaShow.update(dt, new Set(arenaJob() === 'arena-encore' ? ['arena-luna'] : []))) if (ev.sound) sound.playArena(ev.sound, loud);
+          arenaLaw.carrying = hasBag || jobBag();
+          handleArenaEvents(arenaLaw.update(dt, { player, floor: getFloorFromPlayerY(player.y, activeInterior), phase: arenaShow.phase(), day: arenaShow.day, crew: arenaCrew(), openDoors: openDoorIds }));
+          if (!activeInterior) return;
+        }
         if (activeInterior.id === PRECINCT_ID) {
           const visiting = missions.active?.def.id === JAIL_VISIT_ID ? missions.active.stepIndex : -1;
           handleLawEvents(
@@ -2773,6 +2934,7 @@ async function bootstrap(): Promise<void> {
           activeInteriorId: activeInterior.id,
           interactPressed: false,
           heatLevel: pursuit.heatLevel,
+          floor: updatedFloor,
         });
         handleMissionEvent(indoorAutoEv, activeInterior.entranceX, activeInterior.entranceZ);
         // The police do not lose track of somebody standing in their own station.
@@ -2842,7 +3004,7 @@ async function bootstrap(): Promise<void> {
 
         // Spatialized stereo-panned footsteps for patrolling hotel staff / indoor NPCs on your floor!
         for (const npc of activeInterior.npcs) {
-          if ((npc.floor ?? 0) !== updatedFloor || (!npc.onDuty && (!npc.patrol || npc.patrol.length < 2))) continue;
+          if ((npc.floor ?? 0) !== updatedFloor || npc.away || (!npc.onDuty && (!npc.patrol || npc.patrol.length < 2))) continue;
           const prev = indoorNpcStepAccum.get(npc.id);
           if (!prev) {
             indoorNpcStepAccum.set(npc.id, { x: npc.x, z: npc.z, dist: 0 });
@@ -2866,7 +3028,9 @@ async function bootstrap(): Promise<void> {
           inCar: false,
           inInteriorId: activeInterior.id,
           oceanProximity: 0,
-          clubProximity: activeInterior.id === 'club-neon' ? 1.0 : 0,
+          clubProximity: activeInterior.id === 'club-neon' ? 1.0 : activeInterior.id === ARENA_ID && arenaShow.phase() === 'show' && arenaShow.event?.kind === 'concert' ? (currentRoom.open || currentRoom.bowl ? 1 : 0.45) : 0,
+          crowd: activeInterior.id === ARENA_ID ? Math.max(arenaStage.fill, arenaStage.fillLow) * (currentRoom.open || currentRoom.bowl ? 1 : 0.35) : 0,
+          crowdKeen: activeInterior.id === ARENA_ID ? arenaStage.cheer : 0,
           nearestTraffic: findNearestPassingTrafficAudio(pWorld.x, pWorld.z, cameraCtrl.yaw),
         });
 
@@ -2911,10 +3075,10 @@ async function bootstrap(): Promise<void> {
           wantedDispatchPct: pursuit.getDispatchProgressNormalized(),
           wantedHelicopterActive: pursuit.helicopter.active,
           wantedIndoorStakedOut: pursuit.indoorStakedOut,
-          arrestProgress: activeInterior.id === PRECINCT_ID ? precinctLaw.arrest : 0,
+          arrestProgress: activeInterior.id === PRECINCT_ID ? precinctLaw.arrest : activeInterior.id === ARENA_ID ? arenaLaw.grip : 0,
           collectedStashCount: worldActivities.collectedStashes.size,
           activeInteriorId: activeInterior.id,
-          lawStatus: activeInterior.id === PRECINCT_ID ? precinctLaw.status : null,
+          lawStatus: activeInterior.id === PRECINCT_ID ? precinctLaw.status : activeInterior.id === ARENA_ID ? arenaLaw.status({ phase: arenaShow.phase(), day: arenaShow.day, crew: arenaCrew() }) : null,
           fps: currentFps,
           frameMs: currentFrameMs,
           drawCalls: lastDrawCalls,
@@ -3073,6 +3237,7 @@ async function bootstrap(): Promise<void> {
             player.vehicleId,
             null,
             pursuit.heatLevel,
+            player.y,
           );
     const nearbyOutdoorGiver =
       !activeVehicle && !player.rapierControlled && player.koTimer <= 0
@@ -3088,8 +3253,10 @@ async function bootstrap(): Promise<void> {
         : null;
     const nearbyEntrance =
       !activeVehicle && !player.rapierControlled && player.koTimer <= 0
-        ? findNearbyBuildingEntrance(player.x, player.z)
+        ? findNearbyBuildingEntrance(player.x, player.z) ?? INTERIORS.find((d) => d.sideDoor && distXZ(player.x, player.z, d.sideDoor.outX, d.sideDoor.outZ) < 3) ?? null
         : null;
+    const byStageDoor = nearbyEntrance?.sideDoor && distXZ(player.x, player.z, nearbyEntrance.entranceX, nearbyEntrance.entranceZ) > 3.8 ? nearbyEntrance.sideDoor : null;
+    const arenaBarred = nearbyEntrance?.id === ARENA_ID && arenaLaw.barred(arenaShow.day);
     // Palmetto Estates burglary contacts (north plains only; cheap reject elsewhere)
     const inEstateArea = player.z < -900 && player.z > -1420 && player.x > -560 && player.x < 160;
     const nearbyFence =
@@ -3153,7 +3320,7 @@ async function bootstrap(): Promise<void> {
         }
       }
     }
-    const nearbyCar = activeVehicle || player.koTimer > 0 ? null : findNearestVehicle(player.x, player.z, vehicles);
+    const nearbyCar = activeVehicle || player.koTimer > 0 ? null : findNearestVehicle(player.x, player.z, vehicles, undefined, player.y);
     const nearbyTraffic =
       activeVehicle || activeTrafficCount === 0 || player.koTimer > 0
         ? null
@@ -3267,9 +3434,11 @@ async function bootstrap(): Promise<void> {
         : nearbyEntrance.npcs
             .map((n) => missions.findMissionByIndoorNpc(n.id))
             .find((m): m is MissionDef => m !== null && !missions.completedIds.has(m.id));
-      promptText = indoorQuest
+      promptText = arenaBarred
+        ? `Barred for the day. Pay the door $${GO_IN_AGAIN} to look the other way`
+        : indoorQuest
         ? `Enter ${nearbyEntrance.name} — [!] ${indoorQuest.giver.name} (${indoorQuest.title})`
-        : `Enter ${nearbyEntrance.name}`;
+        : byStageDoor ? `Enter ${nearbyEntrance.name} by the stage door` : `Enter ${nearbyEntrance.name}`;
     } else if (nearbyTakedownLot >= 0) {
       promptText = estateSecurity[nearbyTakedownLot].resident === 'alerting'
         ? 'Take down the resident — NOW, before the panel!'
@@ -3330,6 +3499,7 @@ async function bootstrap(): Promise<void> {
           interactPressed: true,
           speedMph,
           heatLevel: pursuit.heatLevel,
+          playerY: player.y,
         });
         handleMissionEvent(mEv, player.x, player.z);
       } else if (nearbyOutdoorGiver) {
@@ -3435,7 +3605,12 @@ async function bootstrap(): Promise<void> {
         interactConsumed = true;
         const open = toggleEstateDoor(nearbyEstateDoor);
         hud.showToast(`${nearbyEstateDoor.label} ${open ? 'opened' : 'closed'}`, 'info');
+      } else if (nearbyEntrance && arenaBarred && cash < GO_IN_AGAIN) {
+        interactConsumed = true;
+        sound.playChime('fail');
+        hud.showToast('Security: "Not today. Come back tomorrow."', 'warn');
       } else if (nearbyEntrance && interiorTransitionCooldown <= 0) {
+        if (arenaBarred) { cash -= GO_IN_AGAIN; arenaLaw.barredDay = null; }
         // Stepping inside Key Sol Villa Safehouse or Biscayne Coastal Medical drops active City Heat!
         if (nearbyEntrance.id === PRECINCT_ID) {
           // No hiding in a police station; the front desk deals with warrants.
@@ -3460,10 +3635,11 @@ async function bootstrap(): Promise<void> {
         cityHandles.setActiveInteriorBuilding(nearbyEntrance.id);
         interiorSystem.setActiveInterior(nearbyEntrance.id);
         player.vehicleId = null;
-        player.x = nearbyEntrance.spawnX;
+        const inside = byStageDoor ? { x: byStageDoor.x, z: byStageDoor.z, yaw: byStageDoor.yaw } : { x: nearbyEntrance.spawnX, z: nearbyEntrance.spawnZ, yaw: nearbyEntrance.spawnYaw };
+        player.x = inside.x;
         player.y = INTERIOR_ORIGIN_Y;
-        player.z = nearbyEntrance.spawnZ;
-        player.yaw = nearbyEntrance.spawnYaw;
+        player.z = inside.z;
+        player.yaw = inside.yaw;
         player.vx = 0;
         player.vy = 0;
         player.vz = 0;
@@ -3473,7 +3649,7 @@ async function bootstrap(): Promise<void> {
         player.ragdollTimer = 0;
         player.fallPitch = 0;
         player.fallRoll = 0;
-        cameraCtrl.yaw = nearbyEntrance.spawnYaw;
+        cameraCtrl.yaw = inside.yaw;
         cameraCtrl.snap();
         camera.far = DRAW_DISTANCE_PROFILES[graphicsSettings.drawDistance].cameraFar;
         camera.updateProjectionMatrix();
@@ -3487,6 +3663,7 @@ async function bootstrap(): Promise<void> {
 
         // Render the newly entered interior immediately and return so outdoor stepPlayerOnFoot
         // NEVER runs on this frame and pulls player.y upward from INTERIOR_ORIGIN_Y!
+        if (nearbyEntrance.id === ARENA_ID) { arenaLaw.reset(); arenaShow.update(0); if (arenaShow.phase() !== 'closed') hud.showToast(`Tonight at the arena: ${arenaShow.event!.title}. ${arenaCrew() || arenaLaw.hasTicket(arenaShow.day) ? 'You are on the list.' : 'Tickets at the box office on the left.'}`, 'info'); }
         if (nearbyEntrance.id === PRECINCT_ID) handleLawEvents(precinctLaw.enter(pursuit.heatLevel));
         drawVenueNow(nearbyEntrance, dt);
         return;
@@ -4052,6 +4229,7 @@ async function bootstrap(): Promise<void> {
       interactPressed: false,
       speedMph,
       heatLevel: pursuit.heatLevel,
+      playerY: player.y,
     });
     handleMissionEvent(missionEvent, player.x, player.z);
 
@@ -4117,7 +4295,8 @@ async function bootstrap(): Promise<void> {
       player.z,
       blueprint.trafficNodes,
       blueprint.colliders,
-      false,
+      // Police on the street cannot see or grab somebody on an upper deck of the arena garage.
+      inGarage(player.x, player.z) && garageLevel(player.y) > 0,
       {
         playerSpeedMps: activeVehicle ? Math.abs(activeVehicle.speed) : player.speed,
         inVehicle: activeVehicle !== null,
@@ -4276,7 +4455,7 @@ async function bootstrap(): Promise<void> {
     focusVec.set(player.x, player.y, player.z);
     const skyRes = sky.update(timeOfDayHours, elapsed, focusVec);
     lightLamps(skyRes.nightFactor);
-    cityHandles.update(elapsed, player.x, player.z);
+    cityHandles.update(elapsed, player.x, player.z, player.y);
 
     for (const v of vehicles) {
       const occupied = activeVehicle !== null && activeVehicle.id === v.id;
@@ -4313,7 +4492,7 @@ async function bootstrap(): Promise<void> {
     } else {
       sound.updateHelicopterRotor(false, 0, 0);
     }
-    interiorSystem.update(elapsed, dt, null, player.x, player.z);
+    interiorSystem.update(elapsed, dt, null, player.x, player.z, player.y);
 
     cameraCtrl.update(camera, dt, player, activeVehicle);
     missionNpcRenderer.update(dt, elapsed, camera, player.x, player.z, missions, null, false);
@@ -4735,6 +4914,14 @@ async function bootstrap(): Promise<void> {
         if (hudEl) hudEl.style.display = '';
         inspectOverride = null;
         paused = false;
+      },
+      /** Moves the player about inside the venue they are in, in its own coordinates, with the game running. */
+      stand(x: number, z: number, yaw = 0, floor = 0) {
+        if (!activeInterior) return false;
+        Object.assign(player, { x, z, yaw, y: INTERIOR_ORIGIN_Y + floor * 12 + (activeInterior.rise?.(floor, x, z) ?? 0), vx: 0, vy: 0, vz: 0, speed: 0 });
+        cameraCtrl.yaw = yaw;
+        cameraCtrl.snap();
+        return true;
       },
       state: () => ({ x: player.x, y: player.y, z: player.z, vehicle: player.vehicleId, venue: activeInterior?.id ?? null, draws: lastDrawCalls, triangles: lastTriangles, cars: vehicles.map((v) => v.id) }),
       // Stage the player beside the locked bike nearest (x,z) in the LIVE

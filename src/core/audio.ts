@@ -277,6 +277,9 @@ export interface WorldAmbienceParams {
   inInteriorId: string | null;
   oceanProximity: number; // 0 (inland) .. 1 (on the beach/pier/marina)
   clubProximity: number; // 0 (far) .. 1 (inside Club Neon)
+  /** Murmur of a full hall, 0 to 1, and how excited it is. */
+  crowd?: number;
+  crowdKeen?: number;
   nearestTraffic: {
     gain: number;
     pan: number;
@@ -352,6 +355,8 @@ export class SoundEngine {
 
   // Coastal ocean surf & Club Neon subtle low-end ambience
   private oceanGain: GainNode | null = null;
+  private crowdGain: GainNode | null = null;
+  private crowdFilter: BiquadFilterNode | null = null;
   private oceanFilter: BiquadFilterNode | null = null;
   private clubOsc: OscillatorNode | null = null;
   private clubGain: GainNode | null = null;
@@ -678,6 +683,23 @@ export class SoundEngine {
     this.oceanFilter = oceanFilter;
     this.oceanGain = oceanGain;
 
+    // 5b. Thousands of people talking at once
+    const crowdNoise = ctx.createBufferSource();
+    crowdNoise.buffer = warmBuf;
+    crowdNoise.loop = true;
+    const crowdFilter = ctx.createBiquadFilter();
+    crowdFilter.type = 'bandpass';
+    crowdFilter.frequency.value = 520;
+    crowdFilter.Q.value = 0.55;
+    const crowdGain = ctx.createGain();
+    crowdGain.gain.value = 0;
+    crowdNoise.connect(crowdFilter);
+    crowdFilter.connect(crowdGain);
+    crowdGain.connect(ctx.destination);
+    crowdNoise.start(0, 0.7);
+    this.crowdFilter = crowdFilter;
+    this.crowdGain = crowdGain;
+
     // 6. Muffled Club Neon deep sub-bass pulse
     const clubOsc = ctx.createOscillator();
     clubOsc.type = 'sine';
@@ -922,6 +944,7 @@ export class SoundEngine {
     this.hornGain?.gain.setTargetAtTime(0, now, 0.03);
     this.trafficGain?.gain.setTargetAtTime(0, now, 0.08);
     this.oceanGain?.gain.setTargetAtTime(0, now, 0.12);
+    this.crowdGain?.gain.setTargetAtTime(0, now, 0.12);
     this.clubGain?.gain.setTargetAtTime(0, now, 0.08);
     this.sirenGain?.gain.setTargetAtTime(0, now, 0.06);
     this.sirenMp3Gain?.gain.setTargetAtTime(0, now, 0.06);
@@ -1340,6 +1363,11 @@ export class SoundEngine {
       this.oceanGain?.gain.setTargetAtTime(0, now, 0.15);
     }
 
+    const crowd = clamp(params.crowd ?? 0, 0, 1), keen = clamp(params.crowdKeen ?? 0, 0, 1);
+    const sway = 0.85 + 0.15 * Math.sin(params.elapsed * 0.7) * Math.sin(params.elapsed * 0.23 + 1);
+    this.crowdGain?.gain.setTargetAtTime(crowd * sway * (0.05 + keen * 0.09), now, 0.35);
+    this.crowdFilter?.frequency.setTargetAtTime(480 + keen * 520, now, 0.35);
+
     // Subtle muffled Club Neon 124 BPM sub-bass pulse inside or right outside the nightclub
     if (params.clubProximity > 0.04) {
       const beatPhase = (params.elapsed * (124 / 60)) % 1;
@@ -1674,6 +1702,45 @@ export class SoundEngine {
     ng.connect(this.ctx.destination);
     autoDisconnect(snap, filter, ng);
     snap.start(now, Math.random() * 1.2, heavy ? 0.12 : 0.075);
+  }
+
+  /** Sounds from an arena floor: the crowd, the referee's whistle, the bell and the ball. */
+  public playArena(kind: 'cheer' | 'groan' | 'whistle' | 'bell' | 'bounce', volume = 1): void {
+    if (!this.ctx || !this.noiseBuf || !this.enabled || volume < 0.02) return;
+    const now = this.ctx.currentTime, g = this.ctx.createGain();
+    g.connect(this.ctx.destination);
+    g.gain.setValueAtTime(0.0008, now);
+    if (kind === 'cheer' || kind === 'groan') {
+      const src = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), long = kind === 'cheer' ? 2.8 : 1.3;
+      src.buffer = this.noiseBuf;
+      src.loop = true;
+      f.type = 'bandpass';
+      f.Q.value = 0.8;
+      f.frequency.setValueAtTime(kind === 'cheer' ? 700 : 620, now);
+      f.frequency.linearRampToValueAtTime(kind === 'cheer' ? 1250 : 330, now + long * 0.4);
+      g.gain.linearRampToValueAtTime((kind === 'cheer' ? 0.13 : 0.05) * volume, now + 0.25);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + long);
+      src.connect(f);
+      f.connect(g);
+      autoDisconnect(src, f, g);
+      src.start(now, Math.random());
+      src.stop(now + long + 0.05);
+      return;
+    }
+    const long = kind === 'whistle' ? 0.5 : kind === 'bell' ? 1.8 : 0.12, tones = kind === 'whistle' ? [2650, 2790] : kind === 'bell' ? [880, 2210, 3540] : [92];
+    g.gain.linearRampToValueAtTime((kind === 'whistle' ? 0.035 : kind === 'bell' ? 0.07 : 0.16) * volume, now + 0.008);
+    if (kind === 'whistle') g.gain.setValueAtTime(0.035 * volume, now + 0.38);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + long);
+    tones.forEach((hz, i) => {
+      const osc = this.ctx!.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(kind === 'bounce' ? 150 : hz, now);
+      if (kind === 'bounce') osc.frequency.exponentialRampToValueAtTime(hz, now + 0.05);
+      osc.connect(g);
+      if (i === tones.length - 1) autoDisconnect(osc, g); else autoDisconnect(osc);
+      osc.start(now);
+      osc.stop(now + long + 0.02);
+    });
   }
 
   public playChime(kind: 'checkpoint' | 'complete' | 'enter' | 'paint' | 'fail'): void {

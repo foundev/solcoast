@@ -444,13 +444,14 @@ export function computeGroundSlopeTilt(
   x: number,
   z: number,
   yaw: number,
+  y?: number,
 ): { pitch: number; roll: number } {
   const fwd = forwardFromYaw(yaw);
   const right = rightFromYaw(yaw);
-  const yFwd = getGroundHeight(x + fwd.x * 1.8, z + fwd.z * 1.8);
-  const yBack = getGroundHeight(x - fwd.x * 1.8, z - fwd.z * 1.8);
-  const yRight = getGroundHeight(x + right.x * 0.9, z + right.z * 0.9);
-  const yLeft = getGroundHeight(x - right.x * 0.9, z - right.z * 0.9);
+  const yFwd = getGroundHeight(x + fwd.x * 1.8, z + fwd.z * 1.8, y);
+  const yBack = getGroundHeight(x - fwd.x * 1.8, z - fwd.z * 1.8, y);
+  const yRight = getGroundHeight(x + right.x * 0.9, z + right.z * 0.9, y);
+  const yLeft = getGroundHeight(x - right.x * 0.9, z - right.z * 0.9, y);
   // Right-hand rule in local car frame (-Z forward, +X right, +Y up):
   //  - +pitch (rotation.x > 0) lifts nose (-Z -> +Y): positive when uphill (yFwd > yBack)
   //  - +roll  (rotation.z > 0) lifts right side (+X -> +Y): positive when right is higher (yRight > yLeft)
@@ -725,7 +726,7 @@ export function stepVehiclePhysics(
       v.pitchVel -= clamp(impact * 0.042, 0, 0.9);
       v.suspVel -= clamp(impact * 0.065, 0, 1.3);
     }
-  });
+  }, v.y);
   let bestPropImpact = 0;
   forEachNearbyOBB(propObbs, v.x, v.z, 4.0, (obb) => {
     const contact = resolveCarVsObbSAT(v, obb);
@@ -769,8 +770,8 @@ export function stepVehiclePhysics(
   v.z = nextZ;
 
   // 5. Real 3D vertical gravity, crest jumps (Causeway, dunes, pier!) & spring-damper suspension!
-  const prevGroundY = getGroundHeight(prevX, prevZ);
-  const groundY = getGroundHeight(v.x, v.z);
+  const prevGroundY = getGroundHeight(prevX, prevZ, v.y);
+  const groundY = getGroundHeight(v.x, v.z, v.y);
   const terrainDrop = groundY - prevGroundY;
   const horizMoved = Math.hypot(v.x - prevX, v.z - prevZ);
 
@@ -902,7 +903,7 @@ export function stepVehiclePhysics(
   let groundPitch = 0;
   let groundRoll = 0;
   if (v.grounded) {
-    const slope = computeGroundSlopeTilt(v.x, v.z, v.yaw);
+    const slope = computeGroundSlopeTilt(v.x, v.z, v.yaw, v.y);
     groundPitch = slope.pitch;
     groundRoll = slope.roll;
   }
@@ -992,6 +993,8 @@ export function resolveVehiclePairCollisions(vehicles: VehicleState[]): void {
     const aMoving = Math.abs(a.vx) > 0.02 || Math.abs(a.vz) > 0.02 || Math.abs(a.yawRate) > 0.02;
     for (let j = i + 1; j < n; j++) {
       const b = vehicles[j];
+      // Cars on different decks of the garage pass over each other.
+      if (Math.abs(a.y - b.y) > 2.2) continue;
       if (!aMoving && Math.abs(b.vx) <= 0.02 && Math.abs(b.vz) <= 0.02 && Math.abs(b.yawRate) <= 0.02) {
         // Two stationary parked vehicles — quick AABB pre-check only if someone spawned/teleported overlapping
         if (Math.abs(a.x - b.x) > 6.5 || Math.abs(a.z - b.z) > 6.5) continue;

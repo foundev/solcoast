@@ -245,6 +245,7 @@ export class RagdollPhysicsWorld {
     // Add all building & landmark AABBs as real static Rapier cuboids so ragdolls bounce off walls!
     const staticBody = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
     for (const box of blueprint.colliders) {
+      if (box.level) continue; // parked cars and walls of single garage decks
       const hx = Math.max(0.25, (box.maxX - box.minX) * 0.5);
       const hy = Math.max(0.5, (box.maxY - box.minY) * 0.5);
       const hz = Math.max(0.25, (box.maxZ - box.minZ) * 0.5);

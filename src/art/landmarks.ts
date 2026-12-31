@@ -154,25 +154,6 @@ function buildTerminal(k: Kits, p: Plot): void {
   for (const u of [-40, 40]) { doorway(k, (a, y, o) => f.at(a + u, y, o), p.y, blue, 0xeaf4ff); neonText(k.glow, f.at, u < 0 ? 'DEPARTURES' : 'ARRIVALS', u, p.y + 3.5, 0.6, 5.5, 0xffd23f); }
 }
 
-/** Sol Coast Arena: a white bowl wrapped in slanted fins under a ring roof. */
-export function buildStadium(k: Kits, p: Plot): void {
-  const n = 48, R = p.width / 2, at = (i: number, r: number, y: number): P3 => { const a = (i / n) * 6.2832; return [p.x + Math.sin(a) * r, y, p.z + Math.cos(a) * r]; }, y = p.y, h = p.height, hue = [0xff6b4a, 0x2fa79f, 0xffc145, 0xf08fb0];
-  for (let i = 0; i < n; i++) {
-    const open = i % 6 === 0;
-    if (!open) k.solid.quad(at(i, R - 2, y), at(i + 1, R - 2, y), at(i + 1, R - 2, y + 4.6), at(i, R - 2, y + 4.6), 0xe9e2d2);
-    else { k.room.quad(at(i, R - 2.6, y), at(i + 1, R - 2.6, y), at(i + 1, R - 2.6, y + 4), at(i, R - 2.6, y + 4), 0xffd9a0); k.solid.quad(at(i, R - 2, y + 4), at(i + 1, R - 2, y + 4), at(i + 1, R - 2, y + 4.6), at(i, R - 2, y + 4.6), hue[(i / 6) % 4]); }
-    k.solid.quad(at(i, R - 2, y + 4.6), at(i + 1, R - 2, y + 4.6), at(i + 1, R, y + 5.2), at(i, R, y + 5.2), 0xd3ccbd);
-    (i % 3 ? k.glass : k.room).quad(at(i, R - 1.2, y + 5.2), at(i + 1, R - 1.2, y + 5.2), at(i + 1, R - 1.2, y + h - 3), at(i, R - 1.2, y + h - 3), i % 3 ? 0x2b4a5a : 0xffd9a0);
-    const c = at(i, R, y + 5.2), d = at(i + 1.6, R + 0.6, y + h - 1); k.solid.size = 2; k.solid.rod(c, d, 0.32, 0xfaf7f0, 6); k.solid.size = 0;
-    for (const v of [9, 13, 17]) k.solid.quad(at(i, R - 0.9, y + v), at(i + 1, R - 0.9, y + v), at(i + 1, R - 0.9, y + v + 0.7), at(i, R - 0.9, y + v + 0.7), hue[(i >> 2) % 4], undefined, 2);
-    k.solid.quad(at(i, R + 1.2, y + h - 1.6), at(i + 1, R + 1.2, y + h - 1.6), at(i + 1, R + 1.2, y + h), at(i, R + 1.2, y + h), 0xffffff); k.glow.quad(at(i, R + 1.26, y + h - 1), at(i + 1, R + 1.26, y + h - 1), at(i + 1, R + 1.26, y + h - 0.7), at(i, R + 1.26, y + h - 0.7), 0x6fe8ff);
-    k.solid.quad(at(i, R + 1.2, y + h), at(i + 1, R + 1.2, y + h), at(i + 1, R * 0.56, y + h + 1.6), at(i, R * 0.56, y + h + 1.6), i % 2 ? 0xf1ede3 : 0xe3ded1); k.solid.quad(at(i + 1, R + 1.2, y + h - 1.6), at(i, R + 1.2, y + h - 1.6), at(i, R * 0.56, y + h + 1.2), at(i + 1, R * 0.56, y + h + 1.2), 0xcfc9bb); k.solid.quad(at(i + 1, R * 0.56, y + h + 1.2), at(i, R * 0.56, y + h + 1.2), at(i, R * 0.56, y + h + 1.6), at(i + 1, R * 0.56, y + h + 1.6), 0xffffff);
-    for (let s = 0; s < 6; s++) { const r0 = R - 2.5 - s * 1.6, r1 = r0 - 1.6, v = y + h - 4 - s * 2.6; k.solid.quad(at(i + 1, r1, v - 2.6), at(i, r1, v - 2.6), at(i, r0, v), at(i + 1, r0, v), hue[(s + (i >> 2)) % 4], undefined, 2); }
-  }
-  k.solid.round(p.x, y - 0.1, p.z, R * 0.5, R * 0.5, 0.2, 0x5fae52, 40);
-  for (let s = 0; s < 4; s++) { const a = face(blockOf(p, 0), s); neonText(k.glow, a.at, 'ARENA', 0, y + h + 0.6, 3.2, 0.9, 0xff5ca8); }
-}
-
 /** Airport control tower. */
 export function buildControlTower(k: Kits, p: Plot): void {
   const y = p.y, h = p.height, b = blockOf({ ...p, height: 5 }, y + 5), rnd = seeded(p.id);

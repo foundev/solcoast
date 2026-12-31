@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { distXZ } from '../core/math';
 import type { Uniform as NpcUniformKind } from '../art/people';
 import { getGroundHeight } from '../world/cityData';
-import { INTERIORS, INTERIOR_ORIGIN_Y, interiorLocalToWorld, type InteriorId } from '../world/interiors';
+import { FLOOR_STRIDE_Y, INTERIORS, INTERIOR_ORIGIN_Y, interiorLocalToWorld, type InteriorId } from '../world/interiors';
 import { EXTRA_MISSIONS } from './missionsExtra';
 import { EXPANSION_MISSIONS } from './missionsExpansion';
 
@@ -60,6 +60,10 @@ export interface MissionStep {
   interiorX?: number;
   interiorZ?: number;
   interiorRadius?: number;
+  /** Storey of the venue, where several lie above one another. */
+  interiorFloor?: number;
+  /** Least height for an outdoor step, such as the roof of a car park. */
+  minY?: number;
   /** Optional NPC ID for indoor/outdoor turn-in marker (?) matching. */
   targetNpcId?: string;
   /** If true, player must press [E] within radius instead of auto-triggering on proximity. */
@@ -80,6 +84,9 @@ export interface MissionUpdateContext {
   interactPressed?: boolean;
   speedMph?: number;
   heatLevel?: number;
+  /** Height of the player outdoors, and their storey indoors. */
+  playerY?: number;
+  floor?: number;
 }
 
 export interface MissionDef {
@@ -365,10 +372,10 @@ const CORE_MISSIONS: MissionDef[] = [
       facingYaw: Math.PI * 0.5,
       greeting: 'Fresh limited-edition mural prints just came off the press — and the Arena exhibition opens in two minutes!',
       briefing:
-        'Swing past Wynwood Central Gallery to grab the tube, thread north through the mural alleys, and deliver the prints straight to Sol Coast Arena Plaza before 105 seconds run out.',
+        'Swing past Wynwood Central Gallery to grab the tube, thread north through the mural alleys, and run the prints up the expressway side of town to Sol Coast Arena Plaza before 105 seconds run out.',
       intelPrompt: 'Any shortcut to the Arena?',
       intelResponse:
-        'Wynwood blocks are super square — stay in the wide center lanes and brake early before turning onto Palm Grove Ave.',
+        'Wynwood blocks are super square — stay in the wide center lanes, then take Coral Way straight north. It runs right to the Arena doors.',
       acceptLine: 'Tubes are sealed — fly through Wynwood and drop them at the Arena!',
       inProgressLine: 'The Arena crowd is waiting on those prints — keep moving!',
       replayGreeting: 'Second print run is dry if you want another $3,400 Wynwood dash.',
@@ -376,7 +383,7 @@ const CORE_MISSIONS: MissionDef[] = [
     steps: [
       { label: 'Pick up prints at Wynwood Central Gallery', x: -200, z: -290, radius: 14, requireInCar: true },
       { label: 'Cut north past the mural alleys', x: -290, z: -380, radius: 14, requireInCar: true },
-      { label: 'Deliver to Sol Coast Arena Plaza', x: -290, z: -200, radius: 16, requireInCar: true },
+      { label: 'Deliver to Sol Coast Arena Plaza', x: -380, z: -838, radius: 16, requireInCar: true },
     ],
   },
   {
@@ -1610,12 +1617,14 @@ export class MissionManager {
     vehicleId: string | null,
     activeInteriorId: InteriorId | null = null,
     heatLevel = 0,
+    playerY = 0,
+    floor = 0,
   ): string | null {
     if (!this.active) return null;
     const step = this.active.def.steps[this.active.stepIndex];
     if (!step.requireInteract) return null;
     if (step.requireInteriorId) {
-      if (activeInteriorId !== step.requireInteriorId) return null;
+      if (activeInteriorId !== step.requireInteriorId || (step.interiorFloor !== undefined && step.interiorFloor !== floor)) return null;
       const ix = step.interiorX ?? 0;
       const iz = step.interiorZ ?? 0;
       const ir = step.interiorRadius ?? 4.2;
@@ -1624,7 +1633,7 @@ export class MissionManager {
       }
       return null;
     }
-    if (activeInteriorId) return null;
+    if (activeInteriorId || (step.minY !== undefined && playerY < step.minY)) return null;
     if (step.requireOnFoot && vehicleId !== null) return null;
     if (step.requireInCar && vehicleId === null) return null;
     if (step.requireZeroHeat && heatLevel > 0) return 'Lose City Heat first (hit a Respray Bay or evade patrol)';
@@ -1666,10 +1675,10 @@ export class MissionManager {
       const ix = step.interiorX ?? 0;
       const iz = step.interiorZ ?? 0;
       const ir = step.interiorRadius ?? 4.2;
-      inRange = distXZ(playerX, playerZ, ix, iz) <= ir;
+      inRange = distXZ(playerX, playerZ, ix, iz) <= ir && (step.interiorFloor === undefined || step.interiorFloor === (ctx?.floor ?? 0));
     } else {
       if (activeInteriorId !== null) return null;
-      inRange = distXZ(playerX, playerZ, step.x, step.z) <= step.radius;
+      inRange = distXZ(playerX, playerZ, step.x, step.z) <= step.radius && (step.minY === undefined || (ctx?.playerY ?? 0) >= step.minY);
     }
 
     if (inRange) {
@@ -1811,7 +1820,7 @@ export function createMissionBeacons(scene: THREE.Scene): MissionBeaconRenderer 
           const venue = INTERIORS.find((v) => v.id === step.requireInteriorId);
           activeBeacon.visible = false;
           if (venue) {
-            const wp = interiorLocalToWorld(venue, step.interiorX, INTERIOR_ORIGIN_Y, step.interiorZ, 0);
+            const floor = step.interiorFloor ?? 0, wp = interiorLocalToWorld(venue, step.interiorX, INTERIOR_ORIGIN_Y + floor * FLOOR_STRIDE_Y, step.interiorZ, floor);
             indoorBeacon.visible = true;
             indoorBeacon.position.set(wp.x, wp.y, wp.z);
             const gem = indoorBeacon.children[2];
@@ -1829,7 +1838,7 @@ export function createMissionBeacons(scene: THREE.Scene): MissionBeaconRenderer 
           indoorBeacon.visible = false;
           activeBeacon.visible = activeInteriorId === null;
           if (activeBeacon.visible) {
-            activeBeacon.position.set(step.x, getGroundHeight(step.x, step.z), step.z);
+            activeBeacon.position.set(step.x, getGroundHeight(step.x, step.z, step.minY === undefined ? undefined : step.minY + 1.6), step.z);
             const gem = activeBeacon.children[2];
             gem.rotation.y = elapsed * 3.0;
             gem.position.y = 4.0 + Math.sin(elapsed * 3.6) * 0.55;

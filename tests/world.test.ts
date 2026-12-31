@@ -56,11 +56,11 @@ import {
 describe('Sol Coast World Blueprint', () => {
   const blueprint = createCityBlueprint();
 
-  it('builds an expanded 11x11 coastal metropolis with 24 districts, 4 islands, airfield, Port Sol, north-plains town, and 177-node traffic graph', () => {
+  it('builds an expanded 11x11 coastal metropolis with 25 districts, 4 islands, airfield, Port Sol, north-plains town, and 180-node traffic graph', () => {
     expect(blueprint.roads.length).toBeGreaterThanOrEqual(48);
     expect(blueprint.buildings.length).toBeGreaterThanOrEqual(210);
     expect(blueprint.palms.length).toBeGreaterThanOrEqual(160);
-    expect(blueprint.trafficNodes.length).toBe(177); // 11x11 grid + 5 Key Sol + 6 Starlight + 1 Port gate + 6 Emerald + 2 Airfield + 8 Pelican Reef + 28 Expressway/town (highway chain, boulevard, estates loop, trailer grid, cul-de-sac lane + bulb)
+    expect(blueprint.trafficNodes.length).toBe(180); // 11x11 grid + 5 Key Sol + 6 Starlight + 1 Port gate + 6 Emerald + 2 Airfield + 8 Pelican Reef + 28 Expressway/town (highway chain, boulevard, estates loop, trailer grid, cul-de-sac lane + bulb) + 3 arena loop
     expect(blueprint.streetSigns.length).toBe(121); // 11x11 intersection corner street-name signs!
     expect(blueprint.streetSigns.some((s) => s.avenueName === 'OCEAN DR' && s.streetName === '5TH ST')).toBe(true);
     expect(blueprint.streetSigns.some((s) => s.avenueName === 'PALMETTO EXPWY' && s.streetName === 'NORTHLINE PKWY')).toBe(true);
@@ -406,13 +406,15 @@ describe('Sol Coast World Blueprint', () => {
             isOnRoad(wp.x, wp.z),
             `${venue.id} room "${room.id}" corner (${wp.x.toFixed(1)}, ${wp.z.toFixed(1)}) must not protrude onto a road`,
           ).toBe(false);
+          // Level with the front door, that is: most of the town lies at 0 and the arena's site a kerb higher.
           expect(
-            getTerrainHeight(wp.x, wp.z),
+            getTerrainHeight(wp.x, wp.z) - getTerrainHeight(venue.entranceX, venue.entranceZ),
             `${venue.id} room "${room.id}" corner (${wp.x.toFixed(1)}, ${wp.z.toFixed(1)}) must sit on a level pad`,
           ).toBe(0);
         }
       }
-      for (const [fl, count] of lightsPerFloor) {
+      // The arena's great hall is lit as a whole and lends its lamps to whichever room the player is in.
+      for (const [fl, count] of venue.openPlan ? [] : lightsPerFloor) {
         expect(count, `${venue.id} floor ${fl} lights must fit inside 8-light pool without swapping`).toBeLessThanOrEqual(8);
       }
 

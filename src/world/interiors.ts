@@ -6,6 +6,7 @@ import type { FootMoveInput, PlayerState } from '../entities/player';
 import type { DynamicSolidCircle } from './airportSecuritySystem';
 import type { PlayerFlightTicket } from './airportSimulation';
 import { AIRPORT_TERMINAL_CONFIG } from './airportTerminalInterior';
+import { ARENA_CONFIG } from './arenaInside';
 import { getGroundHeight } from './cityData';
 
 /** What a floor or wall is made of. */
@@ -33,7 +34,8 @@ export type InteriorId =
   | 'grove-conservatory'
   | 'highlands-motorsport'
   | 'pelican-lighthouse'
-  | 'airport-terminal';
+  | 'airport-terminal'
+  | 'sol-arena';
 
 export type CeilingStyle =
   | 'coffered'
@@ -78,6 +80,13 @@ export interface InteriorRoomDef {
   crownColor?: number;
   ceilingStyle: CeilingStyle;
   sconceColor?: number;
+  /** Drawn by the venue itself: no walls, floor, ceiling or lamps of its own. */
+  open?: boolean;
+  /** Part of one great space shared by several storeys, such as the seats of an arena. */
+  bowl?: boolean;
+  /** Holes for stairs. */
+  floorHoles?: readonly { minX: number; maxX: number; minZ: number; maxZ: number }[];
+  ceilingHoles?: readonly { minX: number; maxX: number; minZ: number; maxZ: number }[];
 }
 
 export interface InteriorDoorwayDef {
@@ -138,6 +147,10 @@ export interface InteriorNpcDef {
   seated?: boolean;
   /** Being moved by the police station's rules, so the usual patrol waits. */
   onDuty?: boolean;
+  /** Not in the building at the moment. */
+  away?: boolean;
+  /** Stands on something this high. */
+  lift?: number;
   floor?: number;
   /** Optional 3D hotel staff uniform (bellhop, maid, concierge, bartender, waiter, security) */
   uniform?: Uniform;
@@ -254,7 +267,8 @@ export interface StorefrontDef {
     | 'botanical-conservatory'
     | 'motorsport-club'
     | 'lighthouse-lounge'
-    | 'international-terminal';
+    | 'international-terminal'
+    | 'arena';
 }
 
 export interface InteriorPropObb extends OBB2D {
@@ -295,6 +309,21 @@ export interface InteriorDef {
   spawnYaw: number;
   exitX: number;
   exitZ: number;
+  /** A second way in and out: where it is inside, and where it leads. */
+  sideDoor?: { x: number; z: number; yaw: number; outX: number; outZ: number; outYaw: number; label: string };
+  /** Every storey can be seen from the others, so all are drawn at once. */
+  openPlan?: boolean;
+  /** Which storeys can be seen from a room of an open-plan venue. */
+  storeysSeenFrom?(roomId: string): 'own' | 'all';
+  floorNames?: readonly string[];
+  /** Height of the walking surface above its storey: stairs, ramps and rows of seats. */
+  rise?(floor: number, x: number, z: number): number;
+  /** Like `rise`, for the ground under the camera. */
+  eyeFloor?(floor: number, x: number, z: number): number;
+  /** The storey somebody belongs to after walking to a spot. */
+  floorAfter?(floor: number, x: number, z: number): number;
+  /** Whether a spot is taken up by something that is not a box. */
+  solidAt?(floor: number, x: number, z: number): boolean;
   /** Exact architectural built-in colliders (bars, counters, DJ stage, sculpture plinths) */
   colliders: InteriorAABB[];
   props: InteriorPropPlacement[];
@@ -355,6 +384,7 @@ export function interiorLocalToWorld(
 
 export function getInteriorFloorLabel(def: InteriorDef, floor: number): string | null {
   const elev = def.elevators?.find((e) => e.floor === floor);
+  if (def.floorNames) return def.floorNames[floor] ?? null;
   return elev ? elev.shortFloor : null;
 }
 
@@ -409,7 +439,7 @@ export function stepInteriorPatrols(
 ): void {
   const safeDt = clamp(dt, 0.001, 0.05);
   for (const npc of def.npcs) {
-    if (npc.knockedOut || npc.hostile || npc.onDuty) continue;
+    if (npc.knockedOut || npc.hostile || npc.onDuty || npc.away) continue;
     if (!npc.patrol || npc.patrol.length < 2) continue;
     const npcFloor = npc.floor ?? 0;
     // Pause politely when a guest approaches on the same floor
@@ -6033,6 +6063,9 @@ export const INTERIORS: InteriorDef[] = [
 
   // ─── 22. SOL COAST INTERNATIONAL AIRPORT TERMINAL (2-FLOOR, 8-HALL ~9,000 m² WALKABLE MAJOR TERMINAL!) ──
   makeVenue(AIRPORT_TERMINAL_CONFIG),
+
+  // ─── 23. SOL COAST ARENA (see arenaInside.ts) ──
+  makeVenue(ARENA_CONFIG),
 ];
 
 /** Returns the specific room the point (x, z) is inside on the given floor (or closest room on that floor). */
@@ -6078,7 +6111,7 @@ export function findNearbyInteriorNpc(
   let bestDist = maxRange;
   for (const npc of def.npcs) {
     if ((npc.floor ?? 0) !== floor) continue;
-    if (npc.knockedOut || npc.hostile) continue;
+    if (npc.knockedOut || npc.hostile || npc.away) continue;
     const d = distXZ(x, z, npc.x, npc.z);
     if (d <= bestDist) {
       bestDist = d;
@@ -6216,7 +6249,7 @@ export function stepPlayerInInterior(
   // Solid indoor NPC bodies on this floor (tight natural 60cm personal space)
   const npcMinDist = 0.6;
   for (const npc of def.npcs) {
-    if ((npc.floor ?? 0) !== floor || npc.knockedOut) continue;
+    if ((npc.floor ?? 0) !== floor || npc.knockedOut || npc.away) continue;
     const dx = nextX - npc.x;
     const dz = nextZ - npc.z;
     const d = Math.hypot(dx, dz);
@@ -6282,12 +6315,22 @@ export function stepPlayerInInterior(
     nextZ = prevZ;
   }
 
+  // Seats, rails and platforms: slide along them.
+  if (def.solidAt?.(floor, nextX, nextZ)) {
+    if (!def.solidAt(floor, nextX, prevZ)) nextZ = prevZ;
+    else if (!def.solidAt(floor, prevX, nextZ)) nextX = prevX;
+    else if (!def.solidAt(floor, prevX, prevZ)) { nextX = prevX; nextZ = prevZ; }
+  }
+
   p.x = nextX;
   p.z = nextZ;
   p.vx = (nextX - prevX) / safeDt;
   p.vz = (nextZ - prevZ) / safeDt;
 
-  const floorY = INTERIOR_ORIGIN_Y + floor * FLOOR_STRIDE_Y;
+  // Stairs lead to the next storey. Its floor is drawn 4.8 m up but lies 12 m up in the player's numbers.
+  const landed = def.floorAfter?.(floor, nextX, nextZ) ?? floor;
+  if (landed !== floor) p.y += (landed - floor) * (FLOOR_STRIDE_Y - REAL_STORY_HEIGHT);
+  const floorY = INTERIOR_ORIGIN_Y + landed * FLOOR_STRIDE_Y + (def.rise?.(landed, nextX, nextZ) ?? 0);
   if (input.jump && p.grounded) {
     p.vy = 6.2;
     p.grounded = false;

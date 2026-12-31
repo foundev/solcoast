@@ -107,6 +107,15 @@ All automated tests in `tests/` enforce strict spatial, gameplay, and integrity 
 - **Locked doors:** give an `InteriorDoorDef` a `requiredKeycard` and a `lockedPrompt` that says who it is for; `barred` makes it a sliding cell door.
 - **Police station rules** live in `src/systems/precinctLaw.ts`: who may pass which door, how officers answer an assault or trespass, the wait in Cell 2 after an arrest, and the escorts. Every arrest goes through `bookIntoCell` in `main.ts`. Officers find their way with `VenueNav` (`src/world/venueNav.ts`), so keep a clear path from each room to the lobby. `tests/precinct.test.ts` walks these routes.
 
+### The Arena (`src/world/arenaSite.ts`, `src/world/arenaInside.ts`)
+- **Outside:** `arenaSite.ts` is the one source for the building, the five-level garage, the car parks and every parking space; `arenaOutside.ts` and `parkedCars.ts` draw from it. Its ground lies at 0.35, not 0.
+- **Floors above the ground:** `getGroundHeight(x, z, y)` takes the height of whoever is asking; leave `y` out and you get the ground under the garage. A collider with a `level` only stops things at that height. Compare heights before letting two things touch.
+- **Inside:** the hall is one room open through all floors (`openPlan`), so the venue has its own `rise` (steps), `floorAfter` (stairs) and `solidAt` (seats, rails, gates). NPCs who are off tonight are `away`: skip them.
+- **Nights:** `src/systems/arenaShow.ts` holds the week's programme and moves the show; `src/systems/arenaLaw.ts` holds tickets, passes, bag searches and who is thrown out.
+- **The crowd** (`src/art/arenaBowl.ts`) is dressed by `outfit()` from photos of real games. Most people wear plain clothes, about a quarter wear the team's.
+- **Mission steps** upstairs need `interiorFloor`; steps on a garage deck need `minY`.
+- `tests/arena.test.ts` walks the routes, drives to the roof and tries the rules.
+
 ### Missions (`src/systems/missions.ts`, `src/systems/missionsExtra.ts`, `src/systems/missionNpcs.ts`)
 - Every mission must have a globally unique `id` and unique `giver.npcId`.
 - **Zero road-middle starts:** Outdoor `startX, startZ` must sit on sidewalks, boardwalks, plazas, parks, docks, or islands (`!isPointOnRoad` & `!isDeepWater`).

@@ -312,7 +312,7 @@ describe('Mission System & World Persistence', () => {
   });
 
   it('tracks RPG Mission Giver NPC quest markers (! / ? / replayable) and seamless indoor briefing acceptance', () => {
-    expect(MISSIONS.length).toBe(67);
+    expect(MISSIONS.length).toBe(71);
     const ids = new Set<string>();
     const npcIds = new Set<string>();
     const fleetIds = new Set(DEFAULT_VEHICLES.map((v) => v.id));
