@@ -1274,6 +1274,7 @@ const UNPLANTED_GROUND: readonly LawnRect[] = [
   { minX: -740, maxX: -650, minZ: -290, maxZ: -200 }, // Stunt plaza
   { minX: 1, maxX: 64, minZ: -103, maxZ: -31 }, // Club valet lots
   { minX: -277, maxX: -210, minZ: -197, maxZ: -118 }, // Precinct yard and forecourt
+  { minX: -728, maxX: -654, minZ: -189, maxZ: -121 }, // Junkyard and its gate
   { minX: -548, maxX: -542, minZ: -488, maxZ: -482 }, // Sunset Hills hillclimb start
 ];
 
@@ -2631,6 +2632,103 @@ const TERRACOTTA_ROOFS = [0xa84c32, 0x9c422a, 0xb55939, 0x8f3a23];
 const RESORT_WALLS = [0xf1efe9, 0xe3ddd0, 0xd3e0e2, 0xecd9c4];
 const MURAL_SEEDS = [0x110000, 0x110001, 0x110002, 0x110003];
 
+export interface SquareThing extends OBB2D {
+  kind: 'royal' | 'bloom' | 'statue' | 'bar' | 'table' | 'mast' | 'leg' | 'totem' | 'stand' | 'tyres' | 'post';
+}
+
+/** Solid things in the public squares, drawn by `src/art/squares.ts`. Legs and posts come in pairs with something across the top. */
+export const SQUARE_THINGS: readonly SquareThing[] = (() => {
+  const at = (kind: SquareThing['kind'], halfW: number, halfD: number, spots: readonly (readonly [number, number])[]): SquareThing[] => spots.map(([cx, cz]) => ({ kind, cx, cz, halfW, halfD, rotY: 0 }));
+  return [
+    // Biscayne Reserve Plaza
+    ...at('royal', 0.32, 0.32, [[-178, -88], [-178, -72], [-178, -57], [-164, -88], [-164, -72], [-164, -57], [-149, -88], [-134, -88]]),
+    ...at('statue', 0.9, 0.9, [[-171, -64.5]]),
+    // Wynwood Courtyard
+    ...at('bar', 3.05, 1.2, [[-131, -266], [-131, -222]]),
+    ...at('table', 0.62, 0.62, [[-136.5, -260.5], [-131.5, -259.8], [-127, -260.8], [-136, -228], [-128.5, -227.6]]),
+    ...at('mast', 0.14, 0.14, [[-149, -257], [-127, -257], [-127, -233], [-149, -233]]),
+    ...at('leg', 0.42, 0.42, [[-147.4, -249], [-142.6, -249], [-138, -242.4], [-138, -237.6]]),
+    ...at('totem', 0.8, 0.8, [[-146, -239]]),
+    ...at('bloom', 0.32, 0.32, [[-175, -266], [-166, -272], [-161, -262]]),
+    // Everglade Stunt Yard
+    ...at('stand', 1.9, 9, [[-723, -245]]),
+    ...at('tyres', 3.2, 0.36, [[-722, -275.4], [-668, -275.4], [-722, -214.6], [-668, -214.6]]),
+    ...at('tyres', 0.36, 3.2, [[-725.4, -272], [-664.6, -272], [-725.4, -218], [-664.6, -218]]),
+    ...at('post', 0.14, 0.14, [[-675.7, -252], [-675.7, -238]]),
+  ];
+})();
+
+/** What stands on the pavement outside each venue's front door. The footprint says what it is; see `furnish`. */
+export const STOREFRONT_PROPS: readonly OBB2D[] = [
+  // Hotel Solaire (wallX: 124, centerZ: -62.0, facing +X)
+  { cx: 125.8, cz: -59.9, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  { cx: 125.8, cz: -64.1, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  // Club Neon (wallX: -1.8, centerZ: -48.4, facing -X)
+  { cx: -3.2, cz: -51.4, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  { cx: -3.2, cz: -45.4, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  // Café Habana (wallX: -272.9, centerZ: 8.4, facing -X)
+  { cx: -274.6, cz: 6.2, halfW: 0.4, halfD: 0.32, rotY: 0.35 },
+  { cx: -274.5, cz: 10.7, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  { cx: -274.7, cz: 13.2, halfW: 0.62, halfD: 0.62, rotY: 0 },
+  { cx: -274.7, cz: 3.6, halfW: 0.62, halfD: 0.62, rotY: 0 },
+  // Wynwood Art Gallery (wallX: -183.6, centerZ: -228.4, facing -X)
+  { cx: -185.2, cz: -231.6, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  { cx: -185.2, cz: -225.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  // Sol Coast Customs (wallX: -578.0, centerZ: -155.0, facing +X)
+  { cx: -576.4, cz: -158.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  { cx: -576.4, cz: -151.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  // Biscayne Reserve Bank (wallX: -128.0, centerZ: -65.0, facing +X)
+  { cx: -126.4, cz: -68.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  { cx: -126.4, cz: -61.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  // Marina Cove Yacht Club (wallX: -38.0, centerZ: 115.0, facing +X)
+  { cx: -36.4, cz: 111.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  { cx: -36.4, cz: 118.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  // Sunset Arcade & Vinyl Lounge (wallX: -2.0, centerZ: -245.0, facing -X)
+  { cx: -3.6, cz: -248.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  { cx: -3.6, cz: -241.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  // Key Sol Villa Safehouse (wallX: 276.0, centerZ: -222.0, facing -X)
+  { cx: 274.4, cz: -225.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  { cx: 274.4, cz: -218.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  // Bayview Sky Lounge & Boutique (wallX: -38.0, centerZ: -605.0, facing +X)
+  { cx: -36.4, cz: -608.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  { cx: -36.4, cz: -601.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  // The Emerald Royale Casino (wallX: 486.0, centerZ: -200.0, facing -X)
+  { cx: 484.4, cz: -203.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  { cx: 484.4, cz: -196.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  // Sol Coast Metro Precinct (wallX: -218.0, centerZ: -155.0, facing +X): door bollards, bench, bike rack
+  { cx: -215.8, cz: -152.7, halfW: 0.16, halfD: 0.16, rotY: 0 },
+  { cx: -215.8, cz: -157.3, halfW: 0.16, halfD: 0.16, rotY: 0 },
+  { cx: -216.1, cz: -159.4, halfW: 0.95, halfD: 0.32, rotY: Math.PI * 0.5 },
+  { cx: -216.1, cz: -150.6, halfW: 0.8, halfD: 0.25, rotY: Math.PI * 0.5 },
+  // Biscayne Coastal Medical Center (wallX: -218.0, centerZ: -65.0, facing +X)
+  { cx: -216.4, cz: -68.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  { cx: -216.4, cz: -61.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  // Sol Beach Iron & Surf Club (wallX: 122.0, centerZ: 115.0, facing +X)
+  { cx: 123.6, cz: 111.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  { cx: 123.6, cz: 118.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  // Starlight Sound & Cinema Studio (wallX: 276.0, centerZ: -405.0, facing -X)
+  { cx: 274.4, cz: -408.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  { cx: 274.4, cz: -401.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  // Sol Airfield Private Hangar Lounge (wallX: -812.0, centerZ: -380.0, facing -X)
+  { cx: -813.6, cz: -383.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  { cx: -813.6, cz: -376.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  // Port Sol Maritime Exchange (wallX: -548.0, centerZ: 224.0, facing -X)
+  { cx: -549.6, cz: 220.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  { cx: -549.6, cz: 227.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  // Sunset Ridge Observatory (wallX: -486.0, centerZ: -335.0, facing +X)
+  { cx: -484.4, cz: -338.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  { cx: -484.4, cz: -331.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  // Grove Botanical Conservatory (wallX: -396.0, centerZ: -65.0, facing +X)
+  { cx: -394.4, cz: -68.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  { cx: -394.4, cz: -61.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  // Highlands Motorsport & Fight Club (wallX: 54.0, centerZ: -515.0, facing +X)
+  { cx: 55.6, cz: -518.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  { cx: 55.6, cz: -511.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  // Pelican Reef Lighthouse Lounge (wallX: 486.0, centerZ: -380.0, facing -X)
+  { cx: 484.4, cz: -383.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
+  { cx: 484.4, cz: -376.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
+];
+
 export function createCityBlueprint(): CityBlueprint {
   const rng = createRng(3052026);
   const roads: RoadSegment[] = [];
@@ -2996,7 +3094,8 @@ export function createCityBlueprint(): CityBlueprint {
           maxY: 4,
         });
         for (let i = 0; i < 12; i++) {
-          const angle = (i / 12) * Math.PI * 2;
+          // Those on the axes step aside, off the paths.
+          const angle = (i / 12) * Math.PI * 2 + (i % 3 ? 0 : 0.17);
           const r = 21 + (i % 2) * 4;
           palms.push({
             x: centerX + Math.cos(angle) * r,
@@ -3023,7 +3122,7 @@ export function createCityBlueprint(): CityBlueprint {
           maxY: 2.5,
         });
         for (let i = 0; i < 10; i++) {
-          const angle = (i / 10) * Math.PI * 2;
+          const angle = (i / 10) * Math.PI * 2 + (i % 5 ? 0 : 0.42);
           const r = 26;
           palms.push({
             x: centerX + Math.cos(angle) * r,
@@ -3910,7 +4009,7 @@ export function createCityBlueprint(): CityBlueprint {
   }
 
   // 3b3. Sol Coast Executive Airport — ATC Control Tower, Barrel-Roof Aviation Hangars & Jet-A Fuel Farm
-  //      (Rendered via bespoke Blender aviation GLBs in cityBuilder.ts — never generic slum bodega kits!)
+  //      (Drawn by src/art/airfield.ts and src/art/landmarks.ts)
   const airfieldBuildings = [
     { id: 'airfield-atc-tower', ...AIRFIELD_LAYOUT.atcTower, wall: 0xdce4ee, acc: 0xffcf5c },
     { id: 'airfield-fuel-farm', ...AIRFIELD_LAYOUT.fuelFarm, wall: 0xe6ecf2, acc: 0xe03a3a },
@@ -4932,6 +5031,21 @@ export function createCityBlueprint(): CityBlueprint {
   }
 
   // 10i. Palm Tree Trunks (~150+ palms — tight 0.48m diameter trunk colliders!)
+  // Nothing grows or stands on a garage's drive.
+  const garageLots = RESPRAY_GARAGES.map(resprayGarageLotRect);
+  for (const list of [palms, streetLights]) {
+    for (let i = list.length - 1; i >= 0; i--) if (garageLots.some((r) => list[i].x > r.minX && list[i].x < r.maxX && list[i].z > r.minZ && list[i].z < r.maxZ)) list.splice(i, 1);
+  }
+  // Nor straight in front of a venue's door and sign.
+  const venueClearZones: [number, number][] = [
+    [126.5, -62.0], [-4.3, -48.4], [-275.4, 8.4], [-186.1, -228.4], [-575.5, -155.0],
+    [-125.5, -65.0], [-35.5, 115.0], [-4.5, -245.0], [273.5, -222.0], [-35.5, -605.0],
+    [483.5, -200.0], [-215.5, -155.0], [-215.5, -65.0], [124.5, 115.0], [273.5, -405.0],
+    [-814.5, -380.0], [-550.5, 224.0], [-483.5, -335.0], [-393.5, -65.0], [56.5, -515.0],
+    [483.5, -380.0],
+    [-783.5, -480.0],
+  ];
+  for (let i = palms.length - 1; i >= 0; i--) if (venueClearZones.some(([x, z]) => Math.hypot(palms[i].x - x, palms[i].z - z) < 6.5)) palms.splice(i, 1);
   for (const palm of palms) {
     propObbs.push({ cx: palm.x, cz: palm.z, halfW: 0.24, halfD: 0.24, rotY: 0 });
   }
@@ -5007,77 +5121,8 @@ export function createCityBlueprint(): CityBlueprint {
     }
   }
 
-  // 10m. Outdoor Enterable Storefront Sidewalk Props (potted palms, Café Habana bistro sets & chalkboard!)
-  const storefrontPropObbs: OBB2D[] = [
-    // Hotel Solaire (wallX: 124, centerZ: -62.0, facing +X)
-    { cx: 125.8, cz: -59.9, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    { cx: 125.8, cz: -64.1, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    // Club Neon (wallX: -1.8, centerZ: -48.4, facing -X)
-    { cx: -3.2, cz: -51.4, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    { cx: -3.2, cz: -45.4, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    // Café Habana (wallX: -272.9, centerZ: 8.4, facing -X)
-    { cx: -274.6, cz: 6.2, halfW: 0.4, halfD: 0.32, rotY: 0.35 },
-    { cx: -274.5, cz: 10.7, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    { cx: -274.7, cz: 13.2, halfW: 0.62, halfD: 0.62, rotY: 0 },
-    { cx: -274.7, cz: 3.6, halfW: 0.62, halfD: 0.62, rotY: 0 },
-    // Wynwood Art Gallery (wallX: -183.6, centerZ: -228.4, facing -X)
-    { cx: -185.2, cz: -231.6, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    { cx: -185.2, cz: -225.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    // Sol Coast Customs (wallX: -578.0, centerZ: -155.0, facing +X)
-    { cx: -576.4, cz: -158.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    { cx: -576.4, cz: -151.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    // Biscayne Reserve Bank (wallX: -128.0, centerZ: -65.0, facing +X)
-    { cx: -126.4, cz: -68.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    { cx: -126.4, cz: -61.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    // Marina Cove Yacht Club (wallX: -38.0, centerZ: 115.0, facing +X)
-    { cx: -36.4, cz: 111.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    { cx: -36.4, cz: 118.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    // Sunset Arcade & Vinyl Lounge (wallX: -2.0, centerZ: -245.0, facing -X)
-    { cx: -3.6, cz: -248.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    { cx: -3.6, cz: -241.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    // Key Sol Villa Safehouse (wallX: 276.0, centerZ: -222.0, facing -X)
-    { cx: 274.4, cz: -225.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    { cx: 274.4, cz: -218.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    // Bayview Sky Lounge & Boutique (wallX: -38.0, centerZ: -605.0, facing +X)
-    { cx: -36.4, cz: -608.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    { cx: -36.4, cz: -601.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    // The Emerald Royale Casino (wallX: 486.0, centerZ: -200.0, facing -X)
-    { cx: 484.4, cz: -203.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    { cx: 484.4, cz: -196.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    // Sol Coast Metro Precinct (wallX: -218.0, centerZ: -155.0, facing +X): door bollards, bench, bike rack
-    { cx: -215.8, cz: -152.7, halfW: 0.16, halfD: 0.16, rotY: 0 },
-    { cx: -215.8, cz: -157.3, halfW: 0.16, halfD: 0.16, rotY: 0 },
-    { cx: -216.1, cz: -159.4, halfW: 0.95, halfD: 0.32, rotY: Math.PI * 0.5 },
-    { cx: -216.1, cz: -150.6, halfW: 0.8, halfD: 0.25, rotY: Math.PI * 0.5 },
-    // Biscayne Coastal Medical Center (wallX: -218.0, centerZ: -65.0, facing +X)
-    { cx: -216.4, cz: -68.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    { cx: -216.4, cz: -61.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    // Sol Beach Iron & Surf Club (wallX: 122.0, centerZ: 115.0, facing +X)
-    { cx: 123.6, cz: 111.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    { cx: 123.6, cz: 118.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    // Starlight Sound & Cinema Studio (wallX: 276.0, centerZ: -405.0, facing -X)
-    { cx: 274.4, cz: -408.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    { cx: 274.4, cz: -401.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    // Sol Airfield Private Hangar Lounge (wallX: -812.0, centerZ: -380.0, facing -X)
-    { cx: -813.6, cz: -383.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    { cx: -813.6, cz: -376.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    // Port Sol Maritime Exchange (wallX: -548.0, centerZ: 224.0, facing -X)
-    { cx: -549.6, cz: 220.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    { cx: -549.6, cz: 227.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    // Sunset Ridge Observatory (wallX: -486.0, centerZ: -335.0, facing +X)
-    { cx: -484.4, cz: -338.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    { cx: -484.4, cz: -331.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    // Grove Botanical Conservatory (wallX: -396.0, centerZ: -65.0, facing +X)
-    { cx: -394.4, cz: -68.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    { cx: -394.4, cz: -61.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    // Highlands Motorsport & Fight Club (wallX: 54.0, centerZ: -515.0, facing +X)
-    { cx: 55.6, cz: -518.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    { cx: 55.6, cz: -511.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    // Pelican Reef Lighthouse Lounge (wallX: 486.0, centerZ: -380.0, facing -X)
-    { cx: 484.4, cz: -383.2, halfW: 0.28, halfD: 0.28, rotY: 0 },
-    { cx: 484.4, cz: -376.8, halfW: 0.28, halfD: 0.28, rotY: 0 },
-  ];
-  propObbs.push(...storefrontPropObbs);
+  // 10m. What stands outside each venue's front door
+  propObbs.push(...STOREFRONT_PROPS, ...SQUARE_THINGS);
 
   // 10n. Club Neon Rear VIP Parking Lot & North Valet Lot: Drivable 3D Nightclub Cars, Floodlight Poles & Entrance Arch!
   //      (Spawned as live drivable VehicleStates in main.ts so players can hop into & drive every VIP lot car!)
@@ -5111,14 +5156,6 @@ export function createCityBlueprint(): CityBlueprint {
   // 10o. Real Urban Streetscape: Green Bike Lanes, Curbside Parallel Parking Bays + Drivable Street Cars,
   //      Restaurant Dining Terraces, City Bike Racks, Metrobus Shelters, Solar Parking Meters,
   //      Twin Trash & Recycling Bins, and Expanded Sidewalk Benches!
-  const venueClearZones: [number, number][] = [
-    [126.5, -62.0], [-4.3, -48.4], [-275.4, 8.4], [-186.1, -228.4], [-575.5, -155.0],
-    [-125.5, -65.0], [-35.5, 115.0], [-4.5, -245.0], [273.5, -222.0], [-35.5, -605.0],
-    [483.5, -200.0], [-215.5, -155.0], [-215.5, -65.0], [124.5, 115.0], [273.5, -405.0],
-    [-814.5, -380.0], [-550.5, 224.0], [-483.5, -335.0], [-393.5, -65.0], [56.5, -515.0],
-    [483.5, -380.0],
-    [-783.5, -480.0],
-  ];
   const missionClearZones: [number, number][] = [
     [154.5, 10.0], [154.5, 132.0], [-9.5, -34.0], [34.0, 24.0], [10.0, 175.0],
     [-98.5, -98.5], [-122.0, -276.0], [-314.0, 46.0], [82.0, -278.0], [152.5, -290.0],
@@ -5384,6 +5421,7 @@ export function createCityBlueprint(): CityBlueprint {
       const blocked =
         colliders.some((c) => x > c.minX - 2 && x < c.maxX + 2 && z > c.minZ - 2 && z < c.maxZ + 2) ||
         propObbs.some((o) => Math.hypot(o.cx - x, o.cz - z) < Math.max(o.halfW, o.halfD) + 2) ||
+        garageLots.some((r) => x > r.minX && x < r.maxX && z > r.minZ && z < r.maxZ) ||
         // keep the way from the road to each front door open
         buildings.some((b) => Math.abs(b.z - z) < 5 && Math.abs(b.x - x) < 40);
       if (blocked) continue;
@@ -5406,7 +5444,7 @@ export function createCityBlueprint(): CityBlueprint {
     buildings,
     colliders,
     propObbs,
-    reserved: [...UNPLANTED_GROUND, { minX: 314, maxX: 338, minZ: -396, maxZ: -372 }], // and the Starlight Key helipad
+    reserved: [...UNPLANTED_GROUND, ...garageLots, { minX: 314, maxX: 338, minZ: -396, maxZ: -372 }], // and the Starlight Key helipad
     gardens: ISLAND_GARDENS,
     groves: GROVES,
     roads,

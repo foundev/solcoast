@@ -22,7 +22,6 @@ import {
 } from '../core/physics';
 import { DynamicPointGrid, forEachNearbyAABB, forEachNearbyOBB } from '../core/spatialGrid';
 import { SpatialHash2D } from '../core/spatialHash';
-import type { ClonedPerson } from '../world/assets';
 import { getGroundHeight, isDeepWater } from '../world/cityData';
 import {
   buildSidewalkGraph,
@@ -30,14 +29,14 @@ import {
   type SidewalkGraph,
   type SidewalkPoi,
 } from '../world/sidewalkGraph';
-import { createContactShadowTexture } from '../world/textures';
+import { createPerson } from '../art/people';
+import { groundShade } from '../art/vehicles';
 import type { TrafficSignalController } from '../world/trafficSignals';
 import type { RagdollPhysicsWorld } from '../systems/ragdollWorld';
 import {
   applyCombatPoseOverlay,
   applyGroundedPose,
   createHumanRigController,
-  type HumanRigController,
 } from './humanRig';
 import type { TrafficCarState } from './traffic';
 import type { VehicleState } from './vehicle';
@@ -112,7 +111,7 @@ export interface PedestrianState extends HumanBodyPhysics {
   angVelYaw: number;
   lastImpactSpeed: number;
   lastImpactKind: 'none' | 'bump' | 'body';
-  /** Triggers Blender HitReact skeletal flinch animation when struck in melee */
+  /** Triggers the flinch animation when struck in melee */
   pendingHitReact?: boolean;
   hp: number;
   maxHp: number;
@@ -501,8 +500,6 @@ export const STROLL_ROUTES: { x: number; z: number }[][] = [
 const BASE_AVATAR_COUNT = 6;
 export const PED_RENDER_DIST = 110;
 /** Eyes, back-of-head hair and sunglasses are separate skinned draws that vanish at range. */
-const PED_DETAIL_DIST_SQ = 20 * 20;
-const PED_DETAIL_PART_RE = /eye|teeth|hairback|shades/i;
 const PED_RECYCLE_DIST = 175;
 const PED_SPAWN_MIN = 112;
 const PED_SPAWN_MAX = 170;
@@ -1423,7 +1420,6 @@ export function stepPedestrians(
 
 export interface PedestrianRenderer {
   root: THREE.Group;
-  attachGltfPeople: (clonePerson: (variantIndex: number) => ClonedPerson | null) => void;
   applyGraphicsOptions: (opts: { renderDist: number; activeCount: number }) => void;
   spawnPendingRagdolls: (peds: PedestrianState[], ragdollWorld: RagdollPhysicsWorld, focusX: number, focusZ: number) => void;
   syncFromState: (
@@ -1435,49 +1431,26 @@ export interface PedestrianRenderer {
   ) => void;
 }
 
-interface PedInstance {
-  root: THREE.Group;
-  tumblePivot: THREE.Group;
-  avatarRoot: THREE.Object3D | null;
-  /** Small facial/hair submeshes (eyes, back hair, shades) only drawn up close. */
-  detailMeshes?: THREE.Mesh[];
-  detailShown?: boolean;
-  variantIndex: number;
-  rig: HumanRigController | null;
-}
-
-/**
- * Renders 144 varied locals across all 14 districts using styled Ready Player Me
- * civilian avatars driven by 4 distinct studio optical mocap walk clips + idle/run,
- * seamlessly handing off to live 11-limb Rapier3D articulated ragdolls & 3-stage physical get-ups on impact!
- */
+/** Draws the people in the streets, each with their own looks. People knocked down hand over to the ragdoll physics. */
 export function createPedestrianMeshes(peds: PedestrianState[], scene: THREE.Scene): PedestrianRenderer {
   const container = new THREE.Group();
-  const shadowTex = createContactShadowTexture();
-  const shadowMat = new THREE.MeshBasicMaterial({
-    map: shadowTex,
-    transparent: true,
-    depthWrite: false,
-    opacity: 0.65,
-  });
-  const shadowGeo = new THREE.PlaneGeometry(1.0, 1.0);
-  shadowGeo.rotateX(-Math.PI * 0.5);
-
-  const instances: PedInstance[] = [];
-  for (const p of peds) {
-    const pedRoot = new THREE.Group();
-    pedRoot.position.set(p.x, p.y, p.z);
-    pedRoot.rotation.y = -p.yaw;
-    pedRoot.visible = false;
-
-    const tumblePivot = new THREE.Group();
-    tumblePivot.position.y = 0.92;
-    pedRoot.add(tumblePivot);
-
-    container.add(pedRoot);
-    instances.push({ root: pedRoot, tumblePivot, avatarRoot: null, variantIndex: p.variantIndex, rig: null });
-  }
   scene.add(container);
+  const instances = peds.map((p, i) => {
+    const root = new THREE.Group(), tumblePivot = new THREE.Group(), person = createPerson(p.variantIndex);
+    root.position.set(p.x, p.y, p.z);
+    root.rotation.y = -p.yaw;
+    root.visible = false;
+    tumblePivot.position.y = 0.92;
+    person.scene.position.y = -0.92;
+    person.scene.traverse((o) => { o.castShadow = false; });
+    tumblePivot.add(person.scene);
+    root.add(tumblePivot, groundShade(0.8, 0.8, 0.4));
+    container.add(root);
+    const rig = createHumanRigController(person.scene, person.animations, person.preferredWalkClip);
+    rig.update(0.016, 4, false, true, i * 0.73);
+    rig.mixer.setTime((i * 0.73) % 2);
+    return { root, tumblePivot, avatarRoot: person.scene, rig };
+  });
 
   let elapsedAccum = 0;
   let frameCount = 0;
@@ -1493,41 +1466,6 @@ export function createPedestrianMeshes(peds: PedestrianState[], scene: THREE.Sce
         instances[i].root.visible = false;
       }
     },
-    attachGltfPeople(clonePerson) {
-      for (let i = 0; i < instances.length; i++) {
-        const inst = instances[i];
-        const cloned = clonePerson(inst.variantIndex);
-        if (!cloned) continue;
-
-        cloned.scene.position.y = -0.92;
-        const detailMeshes: THREE.Mesh[] = [];
-        cloned.scene.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
-            obj.castShadow = false;
-            obj.receiveShadow = false;
-            if (PED_DETAIL_PART_RE.test(obj.name)) detailMeshes.push(obj);
-          }
-        });
-        inst.detailMeshes = detailMeshes;
-        inst.detailShown = true;
-
-        const shadow = new THREE.Mesh(shadowGeo, shadowMat);
-        shadow.position.y = 0.03;
-        inst.root.add(shadow);
-        inst.tumblePivot.add(cloned.scene);
-        inst.avatarRoot = cloned.scene;
-
-        const rig = createHumanRigController(
-          cloned.scene,
-          cloned.animations,
-          cloned.preferredWalkClip,
-        );
-        rig.update(0.016, 4.0, false, true, i * 0.73);
-        rig.mixer.setTime((i * 0.73) % 2.0);
-        inst.rig = rig;
-      }
-    },
-
     spawnPendingRagdolls(statePeds, ragdollWorld, focusX, focusZ) {
       for (let i = 0; i < statePeds.length && i < instances.length; i++) {
         const p = statePeds[i];
@@ -1536,7 +1474,6 @@ export function createPedestrianMeshes(peds: PedestrianState[], scene: THREE.Sce
         p.pendingRagdollImpact = null;
 
         const inst = instances[i];
-        if (!inst.avatarRoot) continue;
         const dSq = (p.x - focusX) * (p.x - focusX) + (p.z - focusZ) * (p.z - focusZ);
         if (dSq > PED_RENDER_DIST * PED_RENDER_DIST) continue;
 
@@ -1576,7 +1513,6 @@ export function createPedestrianMeshes(peds: PedestrianState[], scene: THREE.Sce
       for (let i = 0; i < activeLim; i++) {
         const p = statePeds[i];
         const inst = instances[i];
-        if (!inst.rig) continue;
 
         // Sync active Rapier3D ragdoll / knocked-out sprawl / 3-stage physical get-up back into PedestrianState
         if (p.rapierControlled && ragdollWorld) {
@@ -1616,12 +1552,6 @@ export function createPedestrianMeshes(peds: PedestrianState[], scene: THREE.Sce
         inst.tumblePivot.position.y = computeTumblePivotY(p.fallPitch, p.fallRoll, p.ragdollMode);
         inst.tumblePivot.rotation.set(p.fallPitch, 0, p.fallRoll);
 
-        const showDetail = dSq < PED_DETAIL_DIST_SQ;
-        if (inst.detailMeshes && showDetail !== inst.detailShown) {
-          inst.detailShown = showDetail;
-          for (let m = 0; m < inst.detailMeshes.length; m++) inst.detailMeshes[m].visible = showDetail;
-        }
-
         const animStride = dSq > quarterRateSq ? 4 : dSq > halfRateSq ? 2 : 1;
         if (animStride > 1 && (i + frameCount) % animStride !== 0 && p.behaviorMode !== 'fight' && p.hitFlinchTimer <= 0) {
           continue;
@@ -1641,11 +1571,9 @@ export function createPedestrianMeshes(peds: PedestrianState[], scene: THREE.Sce
               ? 0.1
               : 1.0;
         inst.rig.update(rigDt, animSpeed, isJogging, p.ragdollMode !== 'airborne', elapsedAccum + i, ragdollFrozen);
-        if (inst.avatarRoot && (ragdollFrozen || p.ragdollMode === 'recovering')) {
+        if (ragdollFrozen || p.ragdollMode === 'recovering') {
           applyGroundedPose(inst.avatarRoot, p.fallPitch, p.fallRoll, p.ragdollMode, p.id);
         } else if (
-          inst.avatarRoot &&
-          !ragdollFrozen &&
           p.ragdollMode === 'normal' &&
           inst.rig.getActiveMode() !== 'hitReact'
         ) {

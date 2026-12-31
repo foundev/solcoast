@@ -1,12 +1,12 @@
 # Sol Coast — Agent & Contributor Engineering Guide
 
-This guide documents the Sol Coast development environment, 3D Blender asset pipeline, neural TTS voice generation workflow, map/interior/mission conventions, and verification standards for AI coding agents and human contributors.
+This guide documents the Sol Coast development environment, how its art is made, the voice generation workflow, map/interior/mission conventions, and verification standards for AI coding agents and human contributors.
 
 ---
 
 ## 1. Quick-Start Tooling Bootstrap (Fresh / Disposable Containers)
 
-In fresh Linux containers (such as Mjolnir), run the one-command bootstrap script before building, running tests, sculpting 3D models, or generating neural TTS voices:
+In fresh Linux containers (such as Mjolnir), run the one-command bootstrap script before building, running tests or generating voices:
 
 ```bash
 bash scripts/setup-tools.sh
@@ -14,11 +14,9 @@ bash scripts/setup-tools.sh
 
 What `scripts/setup-tools.sh` installs & verifies:
 - **Node.js 22 LTS + npm** (Vitest 5 requires Node `>= 22.12`)
-- **Blender 4.0.2+** (headless `--background --python` 3D mesh, PBR material, skeletal animation, and Draco GLB export)
 - **ffmpeg** (audio mastering, radio bandpass DSP, and MP3 encoding)
 - **Python 3 + private virtualenv** at `~/.cache/solcoast/venv` (`chmod 700`) with `edge-tts`, `numpy`, `scipy`, and `pillow`
   - Exposed on `PATH` as `solcoast-python` and `edge-tts`
-- **GLB Optimizer** (`@gltf-transform/core`, `@gltf-transform/extensions`, `@gltf-transform/functions`, `draco3dgltf`, `meshoptimizer`) at `~/.cache/solcoast/gltf-opt` (`chmod 700`)
 - **Project npm dependencies** (`node_modules/`)
 
 Useful flags:
@@ -38,60 +36,27 @@ npm run dev          # Vite dev server
 npm run typecheck    # Strict TypeScript check (tsc --noEmit)
 npm test             # Run full Vitest suite (world, missions, pursuit, combat, simulation, graphics, security)
 npm run build        # Production check + Vite bundle (tsc --noEmit && vite build)
-node scripts/visual-inspect.mjs [outDir]  # Headless WebGL screenshot audit (requires --with-playwright)
+node scripts/visual-inspect.mjs [outDir]  # Photographs every neighborhood and venue (after a build; requires --with-playwright)
 ```
 
 Always run `npm run typecheck && npm test && npm run build` before committing.
 
 ---
 
-## 3. Blender 3D Asset Pipeline
+## 3. Art
 
-All custom 3D props, landmark buildings, police fleet vehicles, staff uniforms, and skeletal combat animations are generated reproducibly with headless Blender Python scripts in `scripts/generate-blender-*.py`.
+All art is TypeScript in `src/art/`, built when the game loads. There are no model, texture or photo files, and none should be added. Shapes are flat-coloured, seeded by name (so a building looks the same on every visit), and merged into shared meshes.
 
-### Running a Blender Generator
-```bash
-blender --background --python scripts/generate-blender-<name>.py
-```
+- **`meshKit.ts`** is the drawing kit: `quad`, `poly`, `box`, `bevel`, `round`, `rod`, `ball` and so on, written into a `Kits` object with one list per surface (`solid`, `glass`, `glow`, `room` for lit windows, `leaf`, `pool`, `clear`). `surfaces.ts` holds their materials. Use `model(...)` for something that moves; draw into `Cells.at(x, z)` for something that never does.
+- **Neighborhoods must not look alike.** `neighborhoods.ts` gives each district its own building type, paving, road colour, kerb, lamps, trees and street-furniture colours. The builders are in `decoHotel.ts`, `tower.ts`, `lowrise.ts` and `outskirts.ts`. Buildings in the same neighborhood must differ too; `tests/art.test.ts` checks both.
+- **Walls:** build them from `storey`, `face`, `slab` and `spread` in `facade.ts`, which cut real window openings.
+- **Venues:** exteriors are themes in `landmarks.ts`; rooms take their floors, walls and colours from `roomLooks.ts` and are built by `rooms.ts`. Furniture and props are in `src/art/props/` — add a kind to `PropKind` and it can be used in `interiors.ts`.
+- **Vehicles** (`vehicles.ts`, `carBody.ts`, `boats.ts`, `aircraft.ts`) and **people** (`people.ts`, `skeleton.ts`, `src/entities/walker.ts`) face **-Z**; props face **+Z**. Everything stands on `y = 0`. Boats have the keel at 0 and are placed lower by the entity code.
+- **Ground:** `ground.ts` and `street.ts`; planting comes from `planLandscape` in `src/world/landscaping.ts`, which keeps plants off roads, doors and mission starts.
+- **Lights:** rooms and street lamps share the eight lights in `lampPool.ts`. Don't add others.
+- **Sky:** `src/world/sky.ts`, a shader with no photos.
 
-### Key Blender Conventions (Blender 4.0.2+ Compatible)
-1. **Material nodes:** Always set `mat.use_nodes = True` before accessing `mat.node_tree.nodes.get("Principled BSDF")` (required in Blender 4.0; optional in 5.x).
-2. **Coordinate orientation & grounding:**
-   - Ground every static prop/building cleanly at `min_z = 0` in Blender (Z-up in Blender maps to Y-up in glTF/Three.js).
-   - Vehicles & watercraft face **`-Z` forward** in Three.js (`+Y` or `-Y` in Blender depending on exporter — verify bounding boxes & forward axis when exporting).
-   - Enable smooth shading + `BEVEL` modifiers (`angle_limit = 32°`) on hard-surface props so silhouettes catch PBR specular highlights cleanly.
-3. **Draco GLB Export & Post-Compression:** Always export with Draco compression enabled so assets stay tiny for WebGL:
-   ```python
-   bpy.ops.export_scene.gltf(
-       filepath=out_path,
-       export_format="GLB",
-       export_apply=True,
-       export_draco_mesh_compression_enable=True,
-       export_draco_mesh_compression_level=6,
-       export_normals=True,
-       export_materials="EXPORT",
-   )
-   ```
-   > **Debian/Ubuntu DFSG Blender note:** Distro `blender 4.0.2+dfsg` omits `libextern_draco.so`. After exporting new GLBs with Blender on Linux, always run `node scripts/compress-props.mjs public/assets/props/<new1>.glb ...` (uses `~/.cache/solcoast/gltf-opt` with `draco3dgltf`) to merge draw calls and achieve ~85% Draco size savings.
-4. **Wiring New Props/Models into Three.js:**
-   - Add the new prop key to `InteriorPropKind` and `PROP_FILES` in `src/world/assets.ts` (props live in `public/assets/props/*.glb`, vehicles/avatars/staff in `public/assets/models/*.glb`, building kits in `public/assets/buildings/*.glb`).
-   - Use `optimize-glbs.mjs` (`node scripts/optimize-glbs.mjs`) when optimizing raw third-party CAD vehicle/boat GLBs.
-   - Update `ASSETS.md` if adding third-party licensed assets.
-
-### Existing Blender Scripts
-- `scripts/generate-blender-police.py` — SCPD SUV, Interceptor, Air-1 Helicopter, and rigged Police Officer
-- `scripts/generate-blender-staff.py` — Rigged uniform staff NPCs (concierge, bellhop, maid, bartender, waiter, security)
-- `scripts/generate-blender-combat-anims.py` — 67-bone skeletal melee animation clips
-- `scripts/generate-blender-interiors-v2.py` / `v3.py` / `v4.py` — Bespoke interior furnishings, heist props, and landmark equipment
-- `scripts/generate-blender-buildings.py`, `hotel.py`, `fountains.py`, `beach.py`, `street.py`, `props.py` — Architectural landmarks & world props
-- `scripts/generate-blender-foliage.py` + `scripts/pack-foliage.py` — Tree, hedge and palm sprites used by `src/world/foliage.ts`
-
-### Surfaces, Skies & Planting
-- **Building walls:** get materials from `WallMaterialLibrary` (`src/world/wallMaterials.ts`); per-venue finishes are in `src/world/venueExteriors.ts`. Textures map at real-world scale, so don't set UV repeats.
-- **Venue walls:** choose `wallPbr` / `wallTint` per room in `interiors.ts`. Patterned coverings come from `scripts/generate-wall-coverings.py`, pictures from `scripts/generate-wall-art.py`.
-- **Tarmac:** use `createTarmac(brightness)` in `cityBuilder.ts` for lots and decks.
-- **Planting:** add gardens and groves in `cityData.ts`; `planLandscape` keeps plants off roads, doors and mission starts (`tests/landscaping.test.ts`).
-- **Skies:** `scripts/build-skies.py`; the numbers it prints go into `SKY_PHOTOS` in `src/world/sky.ts`.
+Look at your work in the real game at Ultra, not only in tests: `node scripts/visual-inspect.mjs --filter=<name>` photographs places, and `/art-lab.html` under `npm run dev` shows the city without the game.
 
 ---
 
@@ -124,7 +89,7 @@ Sol Coast uses **Microsoft Edge Neural TTS (`edge-tts`)** + **`ffmpeg` / `numpy`
 
 All automated tests in `tests/` enforce strict spatial, gameplay, and integrity invariants. Respect these whenever expanding the map, interiors, or missions:
 
-### Map, Districts & Buildings (`src/world/cityData.ts`, `src/world/cityBuilder.ts`)
+### Map, Districts & Buildings (`src/world/cityData.ts`, `src/art/city.ts`)
 - **Road clearance:** Every building and every outdoor mission giver MUST satisfy `isOnRoad(x, z) === false` / `isPointOnRoad(x, z, blueprint.roads) === false` and `isDeepWater(x, z) === false`.
 - **Terrain flattening:** Every new mainland enterable building MUST add an entry to `TERRAIN_FLAT_PADS` in `src/world/cityData.ts` so its storefront sits flush on level ground (`getTerrainHeight(x, z) === 0`).
 - **Building colliders:** Every enterable storefront must bolt flush onto a real `BuildingSpec` in `blueprint.buildings` (verified by `tests/world.test.ts`), with matching exterior `colliders` in `cityData.ts`.
@@ -136,7 +101,7 @@ All automated tests in `tests/` enforce strict spatial, gameplay, and integrity 
   - Dry sidewalk `entranceX, entranceZ` matching its exterior building facade
   - At least **3 connected walkable rooms** with doorways aligning cleanly on shared walls
   - Named `InteriorNpcDef` entries (avoid overlapping prop/wall AABBs)
-  - Appropriate lighting, PBR floor/wall materials, and Blender `props`
+  - A look in `src/art/roomLooks.ts` and `props` of kinds that exist in `src/art/props`
 - Update any interior count assertions or add dedicated coverage in `tests/world.test.ts`.
 
 ### Missions (`src/systems/missions.ts`, `src/systems/missionsExtra.ts`, `src/systems/missionNpcs.ts`)
@@ -155,5 +120,5 @@ All automated tests in `tests/` enforce strict spatial, gameplay, and integrity 
 ## 6. Git Workflow
 
 - Verify with `npm run typecheck && npm test && npm run build`.
-- Ensure all newly generated `.glb` and `.mp3` assets in `public/assets/` are staged (`git add`) so nothing is lost across container checkpoints.
+- Ensure all newly generated `.mp3` files in `public/assets/` are staged (`git add`) so nothing is lost across container checkpoints.
 - Use clear conventional commit messages (e.g., `feat(voices): ...`, `feat(world): ...`, `chore(tooling): ...`).

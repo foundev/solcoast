@@ -1,14 +1,11 @@
 import * as THREE from 'three';
-import type { ClonedPerson, InteriorPropKind, NpcUniformKind } from './assets';
 import {
   applyLuggagePullPose,
   applyLuggageTransferPose,
   applyPersonMannerismPose,
-  createHumanRigController,
   createPersonPersonality,
-  type HumanRigController,
-  type PersonPersonalityProfile,
 } from '../entities/humanRig';
+import { type Walker, createWalker } from '../entities/walker';
 import {
   BAGS_PER_FLIGHT,
   evaluateAirportSimulation,
@@ -50,7 +47,7 @@ const CAROUSEL_SPECS: readonly CarouselSpec[] = [
   },
 ];
 
-// Exact racetrack dimensions matching `airport_baggage_carousel.glb` (rotated +PI/2 so Blender +X -> -Z west!)
+// Exact racetrack dimensions matching the `airport_baggage_carousel` prop
 const STRAIGHT_HALF = 3.2;
 const TRACK_RADIUS = 1.36;
 const STRAIGHT_LEN = STRAIGHT_HALF * 2; // 6.4m
@@ -129,18 +126,8 @@ function renderCarouselDisplay(disp: DynamicCarouselDisplay, gate: GateRuntimeSt
   const w = canvas.width;
   const h = canvas.height;
 
-  const bgByAccent: Record<GateRuntimeState['displayAccent'], string> = {
-    standby: '#0c1522',
-    approaching: '#102138',
-    delivering: '#0c2740',
-    winding_down: '#182436',
-  };
-  const pillByAccent: Record<GateRuntimeState['displayAccent'], string> = {
-    standby: '#4a607a',
-    approaching: '#f2b824',
-    delivering: '#24d97c',
-    winding_down: '#f2a830',
-  };
+  const bgByAccent: Record<GateRuntimeState['displayAccent'], string> = { standby: '#1d3f57', approaching: '#1c5d7d', delivering: '#14624f', winding_down: '#7a4a1c' };
+  const pillByAccent: Record<GateRuntimeState['displayAccent'], string> = { standby: '#a9c6d4', approaching: '#ffd23f', delivering: '#6cf5bd', winding_down: '#ffd9a0' };
 
   ctx.fillStyle = bgByAccent[gate.displayAccent];
   ctx.fillRect(0, 0, w, h);
@@ -148,12 +135,9 @@ function renderCarouselDisplay(disp: DynamicCarouselDisplay, gate: GateRuntimeSt
   // Top color accent bar
   ctx.fillStyle = pillByAccent[gate.displayAccent];
   ctx.fillRect(0, 0, w, 10);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(3, 3, w - 6, h - 6);
 
   // Header line (e.g. "CAROUSEL 1 · SC-101" or "CAROUSEL 2 · STANDBY")
-  ctx.fillStyle = gate.displayAccent === 'standby' ? '#a6b8cc' : '#ffffff';
+  ctx.fillStyle = gate.displayAccent === 'standby' ? '#d5e4ea' : '#ffffff';
   ctx.font = '900 34px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -183,18 +167,11 @@ interface TrackedFlightBagSlot {
   layFlat: boolean;
 }
 
-interface TrackedTravelerSlot {
+interface TrackedTravelerSlot extends Walker {
   carouselIdx: 0 | 1;
   bagIdx: number;
-  root: THREE.Group;
-  avatarRoot: THREE.Object3D;
-  rig: HumanRigController;
-  personality: PersonPersonalityProfile;
-  /** Optional traveling kid standing right beside this parent at Baggage Claim! */
-  kidRoot?: THREE.Group;
-  kidAvatar?: THREE.Object3D;
-  kidRig?: HumanRigController;
-  kidPersonality?: PersonPersonalityProfile;
+  /** Child who came along with this traveller. */
+  kid: Walker | null;
   /** Offset along rail so waiting passengers spread naturally without stacking on each other! */
   waitSideSign: 1 | -1;
   waitOffsetZ: number;
@@ -204,10 +181,6 @@ interface TrackedTravelerSlot {
 
 export interface BaggageClaimSystem {
   group: THREE.Group;
-  attachProps: (propsMap: Map<InteriorPropKind, THREE.Group>) => void;
-  attachNpcs: (
-    clonePedestrian: (variantIndex: number, uniform?: NpcUniformKind) => ClonedPerson | null,
-  ) => void;
   update: (elapsed: number, dt: number, visible: boolean) => void;
   getDynamicSolidCircles: () => readonly { x: number; z: number; radius: number }[];
 }
@@ -233,11 +206,7 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
   const solidCircles: { x: number; z: number; radius: number }[] = [];
 
   const cleatGeo = new THREE.BoxGeometry(0.84, 0.020, 0.055);
-  const cleatMat = new THREE.MeshStandardMaterial({
-    color: 0x3b424d,
-    roughness: 0.45,
-    metalness: 0.65,
-  });
+  const cleatMat = new THREE.MeshStandardMaterial({ color: 0x4a525d, roughness: 0.8 });
   const beaconGeo = new THREE.SphereGeometry(0.085, 10, 8);
   const screenGeo = new THREE.PlaneGeometry(2.52, 0.48);
 
@@ -290,95 +259,39 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
     group.add(screenE, screenW);
   }
 
-  const attachProps = (propsMap: Map<InteriorPropKind, THREE.Group>) => {
-    for (const spec of CAROUSEL_SPECS) {
-      for (let bi = 0; bi < BAGS_PER_FLIGHT; bi++) {
-        const bag = createVariedLuggageMesh(propsMap, `flight-carousel-${spec.id}-bag-${bi}`, false);
-        if (!bag) continue;
-        bag.visible = false;
-        group.add(bag);
-        bagSlots.push({
-          carouselIdx: spec.carouselIdx,
-          bagIdx: bi,
-          mesh: bag,
-          yawJitter: (((bi * 37 + spec.carouselIdx * 19) % 11) - 5) * 0.05,
-          layFlat: bi % 4 !== 0,
-        });
+  for (const spec of CAROUSEL_SPECS) {
+    for (let bi = 0; bi < BAGS_PER_FLIGHT; bi++) {
+      const bag = createVariedLuggageMesh(`flight-carousel-${spec.id}-bag-${bi}`, false);
+      bag.visible = false;
+      group.add(bag);
+      bagSlots.push({
+        carouselIdx: spec.carouselIdx,
+        bagIdx: bi,
+        mesh: bag,
+        yawJitter: (((bi * 37 + spec.carouselIdx * 19) % 11) - 5) * 0.05,
+        layFlat: bi % 4 !== 0,
+      });
+      const walker = createWalker(bi * 7 + spec.carouselIdx * 13 + 2, createPersonPersonality(spec.carouselIdx * 37 + bi * 13 + 5), (spec.carouselIdx * 8 + bi) * 0.7);
+      let kid: Walker | null = null;
+      if (bi === 1 || bi === 4) {
+        const k = spec.carouselIdx * 2 + (bi === 1 ? 0 : 1);
+        kid = createWalker(k * 5 + 3, { ...createPersonPersonality(710 + k * 23), kind: 'curious_tourist', heightScale: 1.0 }, k * 0.9, 'kid');
+        kid.root.visible = false;
+        group.add(kid.root);
       }
+      walker.root.visible = false;
+      group.add(walker.root);
+      travelerSlots.push({
+        ...walker,
+        carouselIdx: spec.carouselIdx,
+        bagIdx: bi,
+        kid,
+        waitSideSign: bi % 2 === 0 ? 1 : -1,
+        waitOffsetZ: (Math.floor(bi / 2) - 1.5) * 1.15,
+        arriveAtSec: 40.0 + bi * 3.8,
+      });
     }
-    update(0, 0.016, true);
-  };
-
-  const attachNpcs = (
-    clonePedestrian: (variantIndex: number, uniform?: NpcUniformKind) => ClonedPerson | null,
-  ) => {
-    for (const spec of CAROUSEL_SPECS) {
-      for (let bi = 0; bi < BAGS_PER_FLIGHT; bi++) {
-        const variant = bi * 7 + spec.carouselIdx * 13 + 2;
-        const cloned = clonePedestrian(variant);
-        if (!cloned) continue;
-        cloned.scene.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
-            obj.castShadow = false;
-            obj.receiveShadow = false;
-          }
-        });
-        const personality = createPersonPersonality(spec.carouselIdx * 37 + bi * 13 + 5);
-        const pRoot = new THREE.Group();
-        cloned.scene.scale.setScalar(personality.heightScale);
-        pRoot.add(cloned.scene);
-        pRoot.visible = false;
-        const rig = createHumanRigController(cloned.scene, cloned.animations, personality.walkClip);
-        rig.update(0.016, 0, false, true, (spec.carouselIdx * 8 + bi) * 0.7);
-        group.add(pRoot);
-
-        // Spawn 4 traveling kids beside arriving parents (bi=1 & bi=4 on both Carousels 1 & 2)!
-        let kidRoot: THREE.Group | undefined;
-        let kidAvatar: THREE.Object3D | undefined;
-        let kidRig: HumanRigController | undefined;
-        let kidPersonality: PersonPersonalityProfile | undefined;
-        if (bi === 1 || bi === 4) {
-          const kIdx = spec.carouselIdx * 2 + (bi === 1 ? 0 : 1);
-          const clonedKid = clonePedestrian(kIdx * 5 + 3, 'kid');
-          if (clonedKid) {
-            clonedKid.scene.traverse((obj) => {
-              if (obj instanceof THREE.Mesh) {
-                obj.castShadow = false;
-                obj.receiveShadow = false;
-              }
-            });
-            kidPersonality = { ...createPersonPersonality(710 + kIdx * 23), kind: 'curious_tourist', heightScale: 1.0 };
-            kidRoot = new THREE.Group();
-            kidRoot.add(clonedKid.scene);
-            kidRoot.visible = false;
-            kidAvatar = clonedKid.scene;
-            kidRig = createHumanRigController(clonedKid.scene, clonedKid.animations, kidPersonality.walkClip);
-            kidRig.update(0.016, 0, false, true, kIdx * 0.9);
-            group.add(kidRoot);
-          }
-        }
-
-        // Even bags claim on East flank (+1), odd bags claim on West flank (-1) — matching BAG_PICKUP_ARCS!
-        const waitSideSign: 1 | -1 = bi % 2 === 0 ? 1 : -1;
-        travelerSlots.push({
-          carouselIdx: spec.carouselIdx,
-          bagIdx: bi,
-          root: pRoot,
-          avatarRoot: cloned.scene,
-          rig,
-          personality,
-          kidRoot,
-          kidAvatar,
-          kidRig,
-          kidPersonality,
-          waitSideSign,
-          waitOffsetZ: (Math.floor(bi / 2) - 1.5) * 1.15,
-          arriveAtSec: 40.0 + bi * 3.8, // Staggered passenger arrivals from Customs/Jetbridge!
-        });
-      }
-    }
-    update(0, 0.016, true);
-  };
+  }
 
   const faceDir = (dx: number, dz: number) => Math.atan2(-dx, -dz);
   const _claimFrom = new THREE.Vector3();
@@ -575,21 +488,21 @@ export function createBaggageClaimSystem(): BaggageClaimSystem {
         solidCircles.push({ x: trav.root.position.x, z: trav.root.position.z, radius: 0.34 });
       }
       // Keep tethered Baggage Claim kid right beside Mom/Dad!
-      if (trav.kidRoot && trav.kidAvatar && trav.kidRig && trav.kidPersonality) {
-        trav.kidRoot.visible = trav.root.visible;
+      if (trav.kid) {
+        trav.kid.root.visible = trav.root.visible;
         if (trav.root.visible) {
           const kidWalking = bagState.stage === 'PASSENGER_EXITING' || (gate.tInCycle >= trav.arriveAtSec && gate.tInCycle < trav.arriveAtSec + 9.0 / trav.personality.speedMul);
           const offX = sideSign * 0.56;
           const offZ = 0.42;
-          trav.kidRoot.position.set(trav.root.position.x + offX, 0, trav.root.position.z + offZ);
-          trav.kidRoot.rotation.y = trav.root.rotation.y;
-          trav.kidRig.update(safeDt, kidWalking ? 1.6 : 0, false, true, elapsed + seed + 3.1);
-          applyPersonMannerismPose(trav.kidAvatar, trav.kidPersonality, kidWalking, elapsed + seed + 3.1, false);
-          solidCircles.push({ x: trav.kidRoot.position.x, z: trav.kidRoot.position.z, radius: 0.25 });
+          trav.kid.root.position.set(trav.root.position.x + offX, 0, trav.root.position.z + offZ);
+          trav.kid.root.rotation.y = trav.root.rotation.y;
+          trav.kid.rig.update(safeDt, kidWalking ? 1.6 : 0, false, true, elapsed + seed + 3.1);
+          applyPersonMannerismPose(trav.kid.avatarRoot, trav.kid.personality, kidWalking, elapsed + seed + 3.1, false);
+          solidCircles.push({ x: trav.kid.root.position.x, z: trav.kid.root.position.z, radius: 0.25 });
         }
       }
     }
   };
 
-  return { group, attachProps, attachNpcs, update, getDynamicSolidCircles: () => solidCircles };
+  return { group, update, getDynamicSolidCircles: () => solidCircles };
 }

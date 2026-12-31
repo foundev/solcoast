@@ -1,7 +1,8 @@
 import * as THREE from 'three';
+import { createBoat } from '../art/boats';
 import { BOAT_MAX_HP_TABLE } from '../core/health';
 import { clamp, lerpAngle, yawFromDir } from '../core/math';
-import type { BoatModelKind } from '../world/assets';
+import type { BoatKind as BoatModelKind } from '../art/boats';
 
 export interface BoatState {
   id: string;
@@ -25,9 +26,8 @@ export interface BoatState {
 
 export interface BoatFleetRenderer {
   root: THREE.Group;
-  attachGltfBoats: (cloneBoat: (kind: BoatModelKind) => THREE.Group | null) => void;
   applyGraphicsOptions: (opts: { enabled: boolean; renderDist: number }) => void;
-  update: (elapsed: number, dt: number, nightFactor: number, focusX?: number, focusZ?: number) => void;
+  update: (elapsed: number, dt: number, focusX?: number, focusZ?: number) => void;
 }
 
 /** True while a container ship is berthed at Port Sol loading/unloading.
@@ -338,134 +338,52 @@ export function stepBoats(boats: BoatState[], dt: number): void {
   );
 }
 
-export function createCoastalBoatMeshes(
-  boats: BoatState[],
-  scene: THREE.Scene,
-  onReadyHideFallback?: () => void,
-): BoatFleetRenderer {
-  const container = new THREE.Group();
-  scene.add(container);
+const wakeFoam = new THREE.MeshBasicMaterial({ color: 0xeafcff, transparent: true, opacity: 0.4, depthWrite: false });
+/** Foam spreading in a V from the stern, narrow streaks that widen and thin out. */
+function wakeShape(): THREE.BufferGeometry {
+  const pos: number[] = [];
+  for (const s of [-1, 1]) for (let i = 0; i < 7; i++) {
+    const at = (t: number, w: number) => [s * (0.25 + t * 1.3 + w), 0, t * 16], w = 0.22 * (1 - i / 8), a = at(i / 7, 0), b = at(i / 7, w), c = at((i + 0.7) / 7, 0), d = at((i + 0.7) / 7, w * 0.6);
+    pos.push(...(s > 0 ? [a, c, b, b, c, d] : [a, b, c, b, d, c]).flat());
+  }
+  return new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+}
 
-  const wakeGeo = new THREE.PlaneGeometry(2.6, 16);
-  wakeGeo.rotateX(-Math.PI * 0.5);
-  const wakeMat = new THREE.MeshBasicMaterial({
-    color: 0xdff8ff,
-    transparent: true,
-    opacity: 0.32,
-    depthWrite: false,
+/** Draws the boats. */
+export function createCoastalBoatMeshes(boats: BoatState[], scene: THREE.Scene): BoatFleetRenderer {
+  const root = new THREE.Group(), wake = wakeShape();
+  scene.add(root);
+  const views = boats.map((b) => {
+    const group = new THREE.Group(), model = createBoat(b.kind), ship = b.kind === 'cruiseship' || b.kind === 'containership';
+    model.scale.setScalar(b.scale);
+    group.add(model);
+    if (!b.moored && b.speed > 3) {
+      const foam = new THREE.Mesh(wake, wakeFoam), size = b.kind === 'cruiseship' ? 6.5 : b.scale * 0.9;
+      foam.scale.set(size, 1, b.kind === 'cruiseship' ? 5 : clamp(b.speed / 7, 0.7, 1.8));
+      foam.position.set(0, -b.baseY - 0.36, b.kind === 'cruiseship' ? 75 : 2 * b.scale);
+      group.add(foam);
+    }
+    group.traverse((o) => { o.castShadow = o.castShadow && b.moored && !ship; });
+    root.add(group);
+    return { b, group, ship };
   });
 
-  const handles: {
-    state: BoatState;
-    root: THREE.Group;
-    wake: THREE.Mesh | null;
-    emissiveMats: THREE.MeshStandardMaterial[];
-  }[] = [];
-
-  for (const b of boats) {
-    const root = new THREE.Group();
-    root.position.set(b.x, b.baseY, b.z);
-    root.rotation.y = -b.yaw;
-    root.visible = false; // Shown cleanly once real 3D GLB loads
-    container.add(root);
-
-    let wake: THREE.Mesh | null = null;
-    if (!b.moored && b.speed > 3) {
-      wake = new THREE.Mesh(wakeGeo, wakeMat);
-      const wakeLenScale = b.kind === 'cruiseship' ? 5.0 : clamp(b.speed / 7, 0.7, 1.8);
-      const wakeWidthScale = b.kind === 'cruiseship' ? 6.5 : b.scale * 0.9;
-      wake.scale.set(wakeWidthScale, 1, wakeLenScale);
-      wake.position.set(0, -b.baseY - 0.36, b.kind === 'cruiseship' ? 115 : 8.5 * b.scale);
-      root.add(wake);
-    }
-
-    handles.push({ state: b, root, wake, emissiveMats: [] });
-  }
-
-  let gfxEnabled = true;
-  let gfxRenderDistSq = 1100 * 1100;
-  let hasAttached = false;
-  let lastNight = -999;
-
+  let enabled = true, renderDist = 1100;
   return {
-    root: container,
-    applyGraphicsOptions(opts: { enabled: boolean; renderDist: number }) {
-      gfxEnabled = opts.enabled;
-      gfxRenderDistSq = opts.renderDist * opts.renderDist;
-      container.visible = opts.enabled;
+    root,
+    applyGraphicsOptions(opts) {
+      enabled = root.visible = opts.enabled;
+      renderDist = opts.renderDist;
     },
-    attachGltfBoats(cloneBoat) {
-      let attachedAny = false;
-      for (const h of handles) {
-        const model = cloneBoat(h.state.kind);
-        if (!model) continue;
-        attachedAny = true;
-        model.scale.setScalar(h.state.scale);
-        model.traverse((obj) => {
-          if (!(obj instanceof THREE.Mesh)) return;
-          // Keep water shadows lightweight for high FPS
-          obj.castShadow = h.state.moored && h.state.kind !== 'cruiseship';
-          obj.receiveShadow = false;
-          if (obj.material instanceof THREE.MeshStandardMaterial) {
-            const mName = (obj.material.name ?? '').toLowerCase();
-            if (/window|cabin|bridge|balcony|glazing/i.test(mName) && h.state.kind === 'cruiseship') {
-              const glowMat = obj.material.clone();
-              glowMat.emissive.setHex(0xffe1a0);
-              glowMat.emissiveIntensity = 0.2;
-              obj.material = glowMat;
-              h.emissiveMats.push(glowMat);
-            }
-          }
-        });
-        h.root.add(model);
-        h.root.visible = true;
-      }
-      if (attachedAny) {
-        hasAttached = true;
-        if (onReadyHideFallback) onReadyHideFallback();
-      }
-    },
-
-    update(elapsed: number, dt: number, nightFactor: number, focusX?: number, focusZ?: number) {
-      if (!gfxEnabled || !hasAttached) return;
+    update(elapsed, dt, focusX, focusZ) {
+      if (!enabled) return;
       stepBoats(boats, dt);
-      const nightChanged = Math.abs(nightFactor - lastNight) > 0.004;
-      if (nightChanged) lastNight = nightFactor;
-      for (const h of handles) {
-        const b = h.state;
-        if (focusX !== undefined && focusZ !== undefined) {
-          const dx = b.x - focusX;
-          const dz = b.z - focusZ;
-          const maxSq =
-            b.kind === 'cruiseship' || b.kind === 'containership'
-              ? Math.max(gfxRenderDistSq, 850 * 850)
-              : gfxRenderDistSq;
-          const vis = dx * dx + dz * dz <= maxSq;
-          h.root.visible = vis;
-          if (!vis) continue;
-        }
-        const bobAmp = b.kind === 'cruiseship' ? 0.08 : b.kind === 'containership' ? 0.05 : 0.14;
-        const rollAmp =
-          b.kind === 'containership'
-            ? 0.008
-            : b.kind === 'cruiseship'
-              ? 0.006
-              : b.kind === 'sailboat'
-                ? 0.045
-                : 0.028;
-        const sinkY = b.wrecked ? -0.55 : 0;
-        const listRoll = b.wrecked ? 0.32 : 0;
-        h.root.position.set(b.x, b.baseY + sinkY + Math.sin(elapsed * 1.25 + b.phase) * bobAmp, b.z);
-        // Container ship model bow is +Z (export axis flip): rotate PI to match
-        // the fleet's -Z bow convention so it sails bow-first.
-        h.root.rotation.y = -b.yaw + (b.kind === 'containership' ? Math.PI : 0);
-        h.root.rotation.z = listRoll + Math.sin(elapsed * 0.9 + b.phase) * rollAmp;
-        h.root.rotation.x = Math.cos(elapsed * 1.1 + b.phase) * (rollAmp * 0.45);
-        if (nightChanged) {
-          for (const em of h.emissiveMats) {
-            em.emissiveIntensity = 0.08 + nightFactor * 1.45;
-          }
-        }
+      for (const { b, group, ship } of views) {
+        group.visible = focusX === undefined || focusZ === undefined || Math.hypot(b.x - focusX, b.z - focusZ) <= (ship ? Math.max(renderDist, 850) : renderDist);
+        if (!group.visible) continue;
+        const bob = b.kind === 'cruiseship' ? 0.08 : b.kind === 'containership' ? 0.05 : 0.14, roll = ship ? 0.007 : b.kind === 'sailboat' ? 0.045 : 0.028;
+        group.position.set(b.x, b.baseY + (b.wrecked ? -0.55 : 0) + Math.sin(elapsed * 1.25 + b.phase) * bob, b.z);
+        group.rotation.set(Math.cos(elapsed * 1.1 + b.phase) * roll * 0.45, -b.yaw, (b.wrecked ? 0.32 : 0) + Math.sin(elapsed * 0.9 + b.phase) * roll);
       }
     },
   };

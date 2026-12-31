@@ -1,8 +1,6 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { describe, expect, it } from 'vitest';
+import { createHero } from '../src/art/people';
 import {
   BOAT_MAX_HP_TABLE,
   PLAYER_MAX_HP,
@@ -626,152 +624,134 @@ describe('Hit Points, Punching & Melee Combat System', () => {
     }
   });
 
-  it('extends arms and leg cleanly on the real Ready Player Me avatar GLTF during jab, cross, heavy kick, and guard poses', async () => {
-    const prevSelf = (globalThis as unknown as { self?: unknown }).self;
-    const prevCreateBitmap = (globalThis as unknown as { createImageBitmap?: unknown }).createImageBitmap;
-    try {
-      (globalThis as unknown as { self: unknown }).self = globalThis;
-      (globalThis as unknown as { createImageBitmap: unknown }).createImageBitmap = async () => ({
-        width: 1,
-        height: 1,
-        close() {},
-      });
+  it('extends arms and leg cleanly on the player figure during jab, cross, heavy kick, and guard poses', async () => {
+    const avatar = createHero().scene;
+    const parent = new THREE.Group();
+    avatar.rotation.y = Math.PI;
+    parent.add(avatar);
 
-      const loader = new GLTFLoader();
-      const buf = fs.readFileSync(path.resolve(__dirname, '../public/assets/models/avatar_5.glb'));
-      const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-      const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) =>
-        loader.parse(ab, '', resolve, reject),
-      );
+    // Snapshot rest pose quaternions & positions
+    const restQuats = new Map<string, THREE.Quaternion>();
+    avatar.traverse((o) => restQuats.set(o.name, o.quaternion.clone()));
+    parent.updateMatrixWorld(true);
+    const wp = (name: string) => avatar.getObjectByName(name)!.getWorldPosition(new THREE.Vector3());
+    const restLHand = wp('LeftHand');
+    const restRHand = wp('RightHand');
+    const restRFoot = wp('RightFoot');
 
-      const avatar = gltf.scene;
-      const parent = new THREE.Group();
-      avatar.rotation.y = Math.PI;
-      parent.add(avatar);
-
-      // Snapshot rest pose quaternions & positions
-      const restQuats = new Map<string, THREE.Quaternion>();
-      avatar.traverse((o) => restQuats.set(o.name, o.quaternion.clone()));
-      parent.updateMatrixWorld(true);
-      const wp = (name: string) => avatar.getObjectByName(name)!.getWorldPosition(new THREE.Vector3());
-      const restLHand = wp('LeftHand');
-      const restRHand = wp('RightHand');
-      const restRFoot = wp('RightFoot');
-
-      const resetRest = () => {
-        avatar.traverse((o) => {
-          const q = restQuats.get(o.name);
-          if (q) o.quaternion.copy(q);
-        });
-        parent.updateMatrixWorld(true);
-      };
-
-      // Jab extends LeftHand strongly toward forward (-Z)
-      resetRest();
-      applyCombatPoseOverlay(avatar, { attackKind: 'jab', attackTimer: 0.14, attackDuration: 0.25 });
-      parent.updateMatrixWorld(true);
-      const jabLHand = wp('LeftHand');
-      expect(jabLHand.z).toBeLessThan(restLHand.z - 0.3);
-
-      // Cross extends RightHand strongly toward forward (-Z)
-      resetRest();
-      applyCombatPoseOverlay(avatar, { attackKind: 'cross', attackTimer: 0.16, attackDuration: 0.28 });
-      parent.updateMatrixWorld(true);
-      const crossRHand = wp('RightHand');
-      expect(crossRHand.z).toBeLessThan(restRHand.z - 0.3);
-
-      // Heavy strike kicks RightFoot forward & upward
-      resetRest();
-      applyCombatPoseOverlay(avatar, { attackKind: 'heavy', attackTimer: 0.24, attackDuration: 0.44 });
-      parent.updateMatrixWorld(true);
-      const kickRFoot = wp('RightFoot');
-      expect(kickRFoot.z).toBeLessThan(restRFoot.z - 0.25);
-      expect(kickRFoot.y).toBeGreaterThan(restRFoot.y + 0.35);
-
-      // Guard raises both fists forward and up
-      resetRest();
-      applyCombatPoseOverlay(avatar, {
-        attackKind: 'none',
-        attackTimer: 0,
-        attackDuration: 0,
-        blocking: true,
+    const resetRest = () => {
+      avatar.traverse((o) => {
+        const q = restQuats.get(o.name);
+        if (q) o.quaternion.copy(q);
       });
       parent.updateMatrixWorld(true);
-      const guardLHand = wp('LeftHand');
-      const guardRHand = wp('RightHand');
-      expect(guardLHand.z).toBeLessThan(restLHand.z - 0.12);
-      expect(guardRHand.z).toBeLessThan(restRHand.z - 0.12);
-      expect(guardLHand.y).toBeGreaterThan(restLHand.y + 0.25);
-      expect(guardRHand.y).toBeGreaterThan(restRHand.y + 0.25);
+    };
 
-      // Grounded / Downed / Get-Up checks on the same real Ready Player Me avatar rig:
-      // 1. ragdollFrozen must NEVER trigger mid-air Jump animation
-      const dummyIdle = new THREE.AnimationClip('Idle', 1.0, []);
-      const dummyJump = new THREE.AnimationClip('Jump', 1.0, []);
-      const rig = createHumanRigController(avatar, [dummyIdle, dummyJump]);
-      rig.update(0.016, 0, false, true, 0, true);
-      expect(rig.getActiveMode()).not.toBe('jump');
+    // Jab extends LeftHand strongly toward forward (-Z)
+    resetRest();
+    applyCombatPoseOverlay(avatar, { attackKind: 'jab', attackTimer: 0.14, attackDuration: 0.25 });
+    parent.updateMatrixWorld(true);
+    const jabLHand = wp('LeftHand');
+    expect(jabLHand.z).toBeLessThan(restLHand.z - 0.3);
 
-      // 2. Grounded prone & supine poses keep all limbs resting flush on top of pavement (zero underground burial or sky limbs)
-      resetRest();
-      parent.remove(avatar);
-      const entityRoot = new THREE.Group();
-      const tumblePivot = new THREE.Group();
-      tumblePivot.position.y = 0.92;
-      entityRoot.add(tumblePivot);
-      avatar.position.y = -0.92;
-      tumblePivot.add(avatar);
-      const rest = captureAvatarRestPose(avatar);
+    // Cross extends RightHand strongly toward forward (-Z)
+    resetRest();
+    applyCombatPoseOverlay(avatar, { attackKind: 'cross', attackTimer: 0.16, attackDuration: 0.28 });
+    parent.updateMatrixWorld(true);
+    const crossRHand = wp('RightHand');
+    expect(crossRHand.z).toBeLessThan(restRHand.z - 0.3);
 
-      for (const pitch of [-Math.PI * 0.5, Math.PI * 0.5]) {
-        tumblePivot.position.y = computeTumblePivotY(pitch, 0, 'downed');
-        tumblePivot.rotation.set(pitch, 0, 0);
-        applyGroundedPose(avatar, pitch, 0, 'downed', 3);
-        entityRoot.updateMatrixWorld(true);
-        for (const boneName of ['Head', 'Spine2', 'Hips', 'LeftHand', 'RightHand', 'LeftFoot', 'RightFoot']) {
-          const p = wp(boneName);
-          expect(p.y, `pitch=${pitch.toFixed(2)} ${boneName} must stay above pavement`).toBeGreaterThanOrEqual(0.03);
-          expect(p.y, `pitch=${pitch.toFixed(2)} ${boneName} must not stick up in the air`).toBeLessThanOrEqual(0.32);
-        }
-        // Sneakers/feet must rest flush on pavement (never floating 25cm in the air!)
-        expect(wp('LeftFoot').y).toBeLessThanOrEqual(0.14);
-        expect(wp('RightFoot').y).toBeLessThanOrEqual(0.14);
-      }
+    // Heavy strike kicks RightFoot forward & upward
+    resetRest();
+    applyCombatPoseOverlay(avatar, { attackKind: 'heavy', attackTimer: 0.24, attackDuration: 0.44 });
+    parent.updateMatrixWorld(true);
+    const kickRFoot = wp('RightFoot');
+    expect(kickRFoot.z).toBeLessThan(restRFoot.z - 0.25);
+    expect(kickRFoot.y).toBeGreaterThan(restRFoot.y + 0.35);
 
-      // 3. Vector-aimed get-up 'kneel' & 'crouch' stages must stay symmetric & evenly grounded (zero flamingo leg!)
-      tumblePivot.position.y = 0.92;
-      tumblePivot.rotation.set(0, 0, 0);
-      const kneel = buildGetUpStageQuats(avatar, rest.quats, 'kneel');
-      for (const [k, q] of kneel) {
-        const b = avatar.getObjectByName(k);
-        if (b) b.quaternion.copy(q);
-      }
-      const hips = avatar.getObjectByName('Hips')!;
-      hips.position.y = rest.hipsPos.y * 0.46;
-      entityRoot.updateMatrixWorld(true);
-      const klh = wp('LeftHand');
-      const krh = wp('RightHand');
-      expect(Math.abs(klh.y - krh.y)).toBeLessThan(0.04);
-      expect(Math.abs(klh.x + krh.x)).toBeLessThan(0.04);
-
-      const crouch = buildGetUpStageQuats(avatar, rest.quats, 'crouch');
-      for (const [k, q] of crouch) {
-        const b = avatar.getObjectByName(k);
-        if (b) b.quaternion.copy(q);
-      }
-      hips.position.y = rest.hipsPos.y * 0.72;
-      entityRoot.updateMatrixWorld(true);
-      expect(Math.abs(wp('LeftFoot').y - wp('RightFoot').y)).toBeLessThan(0.05);
-
-      // 4. Gimbal-lock-free cone clamping bounds extreme rotations symmetrically without flipping
-      const qRest = new THREE.Quaternion();
-      const qExtreme = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0.3, -0.5).normalize(), 2.8);
-      clampQuatConeFromRest(qExtreme, qRest, 0.55, 0);
-      const clampedAngle = 2 * Math.acos(Math.min(1, Math.abs(qRest.dot(qExtreme))));
-      expect(clampedAngle).toBeLessThanOrEqual(0.56);
-    } finally {
-      (globalThis as unknown as { self?: unknown }).self = prevSelf;
-      (globalThis as unknown as { createImageBitmap?: unknown }).createImageBitmap = prevCreateBitmap;
+    // Guard holds both fists out in front of the chin
+    resetRest();
+    applyCombatPoseOverlay(avatar, {
+      attackKind: 'none',
+      attackTimer: 0,
+      attackDuration: 0,
+      blocking: true,
+    });
+    parent.updateMatrixWorld(true);
+    const guardLHand = wp('LeftHand');
+    const guardRHand = wp('RightHand');
+    expect(guardLHand.z).toBeLessThan(restLHand.z - 0.12);
+    expect(guardRHand.z).toBeLessThan(restRHand.z - 0.12);
+    const chin = wp('Head').y;
+    for (const fist of [guardLHand, guardRHand]) {
+      expect(fist.y, 'fists guard the face').toBeGreaterThan(chin - 0.25);
+      expect(fist.y, 'fists guard the face').toBeLessThan(chin + 0.15);
     }
+
+    // Grounded / Downed / Get-Up checks on the same figure:
+    // 1. ragdollFrozen must NEVER trigger mid-air Jump animation
+    const dummyIdle = new THREE.AnimationClip('Idle', 1.0, []);
+    const dummyJump = new THREE.AnimationClip('Jump', 1.0, []);
+    const rig = createHumanRigController(avatar, [dummyIdle, dummyJump]);
+    rig.update(0.016, 0, false, true, 0, true);
+    expect(rig.getActiveMode()).not.toBe('jump');
+
+    // 2. Grounded prone & supine poses keep all limbs resting flush on top of pavement (zero underground burial or sky limbs)
+    resetRest();
+    parent.remove(avatar);
+    const entityRoot = new THREE.Group();
+    const tumblePivot = new THREE.Group();
+    tumblePivot.position.y = 0.92;
+    entityRoot.add(tumblePivot);
+    avatar.position.y = -0.92;
+    tumblePivot.add(avatar);
+    const rest = captureAvatarRestPose(avatar);
+
+    for (const pitch of [-Math.PI * 0.5, Math.PI * 0.5]) {
+      tumblePivot.position.y = computeTumblePivotY(pitch, 0, 'downed');
+      tumblePivot.rotation.set(pitch, 0, 0);
+      applyGroundedPose(avatar, pitch, 0, 'downed', 3);
+      entityRoot.updateMatrixWorld(true);
+      for (const boneName of ['Head', 'Spine2', 'Hips', 'LeftHand', 'RightHand', 'LeftFoot', 'RightFoot']) {
+        const p = wp(boneName);
+        expect(p.y, `pitch=${pitch.toFixed(2)} ${boneName} must stay above pavement`).toBeGreaterThanOrEqual(0.03);
+        expect(p.y, `pitch=${pitch.toFixed(2)} ${boneName} must not stick up in the air`).toBeLessThanOrEqual(0.32);
+      }
+      // Sneakers/feet must rest flush on pavement (never floating 25cm in the air!)
+      expect(wp('LeftFoot').y).toBeLessThanOrEqual(0.14);
+      expect(wp('RightFoot').y).toBeLessThanOrEqual(0.14);
+    }
+
+    // 3. Vector-aimed get-up 'kneel' & 'crouch' stages must stay symmetric & evenly grounded (zero flamingo leg!)
+    tumblePivot.position.y = 0.92;
+    tumblePivot.rotation.set(0, 0, 0);
+    const kneel = buildGetUpStageQuats(avatar, rest.quats, 'kneel');
+    for (const [k, q] of kneel) {
+      const b = avatar.getObjectByName(k);
+      if (b) b.quaternion.copy(q);
+    }
+    const hips = avatar.getObjectByName('Hips')!;
+    hips.position.y = rest.hipsPos.y * 0.46;
+    entityRoot.updateMatrixWorld(true);
+    const klh = wp('LeftHand');
+    const krh = wp('RightHand');
+    expect(Math.abs(klh.y - krh.y)).toBeLessThan(0.04);
+    expect(Math.abs(klh.x + krh.x)).toBeLessThan(0.04);
+
+    const crouch = buildGetUpStageQuats(avatar, rest.quats, 'crouch');
+    for (const [k, q] of crouch) {
+      const b = avatar.getObjectByName(k);
+      if (b) b.quaternion.copy(q);
+    }
+    hips.position.y = rest.hipsPos.y * 0.72;
+    entityRoot.updateMatrixWorld(true);
+    expect(Math.abs(wp('LeftFoot').y - wp('RightFoot').y)).toBeLessThan(0.05);
+
+    // 4. Gimbal-lock-free cone clamping bounds extreme rotations symmetrically without flipping
+    const qRest = new THREE.Quaternion();
+    const qExtreme = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0.3, -0.5).normalize(), 2.8);
+    clampQuatConeFromRest(qExtreme, qRest, 0.55, 0);
+    const clampedAngle = 2 * Math.acos(Math.min(1, Math.abs(qRest.dot(qExtreme))));
+    expect(clampedAngle).toBeLessThanOrEqual(0.56);
   });
 });

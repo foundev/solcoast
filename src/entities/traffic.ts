@@ -14,7 +14,10 @@ import {
 import { resolveCarVsBuildingSAT, resolveCarVsCarSAT, resolveCarVsObbSAT } from '../core/physics';
 import { DynamicPointGrid, forEachNearbyAABB, forEachNearbyOBB } from '../core/spatialGrid';
 import type { ReflectionsQuality } from '../systems/graphicsSettings';
-import type { CarModelKind } from '../world/assets';
+import { CAR_PLANS } from '../art/carBody';
+import { carHalos, lampDusk, lamps } from '../art/lamps';
+import { type CarKind, carPaint, createCar, groundShade } from '../art/vehicles';
+import type { VehicleKind as CarModelKind } from '../art/vehicles';
 import { getGroundHeight, isDeepWater } from '../world/cityData';
 import {
   buildLaneGraph,
@@ -26,11 +29,8 @@ import {
   type LaneGraph,
   type RoadLane,
 } from '../world/laneGraph';
-import { createLightGlowTexture } from '../world/postfx';
-import { createContactShadowTexture } from '../world/textures';
 import type { TrafficSignalController } from '../world/trafficSignals';
 import type { TrafficNode } from '../world/types';
-import { createSculptedTrafficBodyGeometry } from './carGeometry';
 import type { VehicleState } from './vehicle';
 
 export interface TrafficCarState {
@@ -1274,340 +1274,77 @@ export function stepTraffic(
 
 export interface TrafficRenderer {
   root: THREE.Group;
-  attachGltfCars: (cloneCar: (kind: CarModelKind) => THREE.Group | null) => void;
   applyGraphicsOptions: (opts: { renderDist: number; activeCount: number; reflections: ReflectionsQuality }) => void;
-  syncFromState: (
-    cars: TrafficCarState[],
-    nightFactor: number,
-    focusX?: number,
-    focusZ?: number,
-    elapsed?: number,
-  ) => void;
+  syncFromState: (cars: TrafficCarState[], nightFactor: number, focusX?: number, focusZ?: number, elapsed?: number) => void;
 }
 
+/** Draws the traffic. Cars of one colour share their paint, and every car shares its lamps. */
 export function createTrafficMeshes(cars: TrafficCarState[], scene: THREE.Scene): TrafficRenderer {
-  const root = new THREE.Group();
-  const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0a1726,
-    roughness: 0.04,
-    metalness: 0.22,
-    clearcoat: 1.0,
-    envMapIntensity: 2.0,
-  });
-  const tireMat = new THREE.MeshStandardMaterial({ color: 0x16181f, roughness: 0.88 });
-  const rimMat = new THREE.MeshStandardMaterial({ color: 0xd8e0ec, metalness: 0.9, roughness: 0.16 });
-  const headMat = new THREE.MeshStandardMaterial({ color: 0xfff8dc, emissive: 0xffe8a3, emissiveIntensity: 1.0 });
-  const tailMat = new THREE.MeshStandardMaterial({ color: 0xff1e3e, emissive: 0xff1133, emissiveIntensity: 0.9 });
-  const brakeGlowMat = new THREE.MeshBasicMaterial({
-    color: 0xff2233,
-    transparent: true,
-    opacity: 0.92,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const blinkerMat = new THREE.MeshBasicMaterial({
-    color: 0xffaa00,
-    transparent: true,
-    opacity: 0.95,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const shadowMat = new THREE.MeshBasicMaterial({
-    map: createContactShadowTexture(),
-    transparent: true,
-    depthWrite: false,
-    opacity: 0.76,
-  });
-  const glowTex = createLightGlowTexture();
-  // Single shared SpriteMaterial across all 68 traffic headlight halos (instead of 68 duplicate materials!)
-  const sharedHeadGlowMat = new THREE.SpriteMaterial({
-    map: glowTex,
-    color: 0xffeeb8,
-    transparent: true,
-    opacity: 0.25,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const sedanGeos = createSculptedTrafficBodyGeometry('sedan');
-  const suvGeos = createSculptedTrafficBodyGeometry('suv');
-  const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 16);
-  wheelGeo.rotateZ(Math.PI * 0.5);
-  const hubGeo = new THREE.CylinderGeometry(0.21, 0.21, 0.26, 12);
-  hubGeo.rotateZ(Math.PI * 0.5);
-  const headBarGeo = new THREE.BoxGeometry(1.42, 0.11, 0.08);
-  const tailBarGeo = new THREE.BoxGeometry(1.46, 0.11, 0.08);
-  const shadowGeo = new THREE.PlaneGeometry(2.7, 5.2);
-  shadowGeo.rotateX(-Math.PI * 0.5);
-  const brakeLampGeo = new THREE.BoxGeometry(0.42, 0.13, 0.06);
-  const blinkerLampGeo = new THREE.BoxGeometry(0.18, 0.12, 0.08);
-
-  const groups: THREE.Group[] = [];
-  const proceduralShells: (THREE.Group | null)[] = [];
-  const paintMats: THREE.MeshPhysicalMaterial[] = [];
-  // Cache traffic clearcoat paint materials by hex color (reuses ~14 materials across all traffic cars)
-  const paintMatByColor = new Map<number, THREE.MeshPhysicalMaterial>();
-  const wreckedCharMat = new THREE.MeshStandardMaterial({
-    color: 0x1c1e22,
-    roughness: 0.94,
-    metalness: 0.14,
-  });
-  const brakeLamps: THREE.Group[] = [];
-  const leftBlinkers: THREE.Group[] = [];
-  const rightBlinkers: THREE.Group[] = [];
-  const headGlowSprites: THREE.Sprite[] = [];
-  const paintMeshesByCar: THREE.Mesh[][] = [];
-  const wreckedApplied: boolean[] = [];
-  // Small GLB submeshes (mirrors, plates, interior, spokes, trim…) hidden beyond DETAIL_DIST:
-  // each is its own draw call, and a traffic car otherwise costs ~14 draws at any distance.
-  const detailMeshesByCar: THREE.Mesh[][] = [];
-  const detailShown: boolean[] = [];
-  const DETAIL_DIST_SQ = 30 * 30;
-  const TINY_PART_RE =
-    /caliper|brake|emblem|badge|logo|mirror|interior|seat|dash|steer|console|grille|exhaust|bolt|handle|wiper|plate|spoke|barrel|lip|insert|trim|chrome|cladding/i;
-
-  for (const c of cars) {
-    const isSuv = c.modelKind === 'suv';
-    const geos = isSuv ? suvGeos : sedanGeos;
-
-    const g = new THREE.Group();
-    let paint = paintMatByColor.get(c.color);
-    if (!paint) {
-      paint = new THREE.MeshPhysicalMaterial({
-        color: c.color,
-        metalness: 0.58,
-        roughness: 0.18,
-        clearcoat: 0.95,
-        clearcoatRoughness: 0.06,
-        envMapIntensity: 1.65,
-      });
-      paintMatByColor.set(c.color, paint);
-    }
-    paintMats.push(paint);
-    const carPaintMeshes: THREE.Mesh[] = [];
-    paintMeshesByCar.push(carPaintMeshes);
-    wreckedApplied.push(false);
-
-    const shadow = new THREE.Mesh(shadowGeo, shadowMat);
-    shadow.position.y = 0.04;
-    g.add(shadow);
-
-    const proc = new THREE.Group();
-    const body = new THREE.Mesh(geos.body, paint);
-    body.castShadow = false;
-    body.receiveShadow = true;
-    proc.add(body);
-    carPaintMeshes.push(body);
-
-    const cabin = new THREE.Mesh(geos.cabin, glassMat);
-    proc.add(cabin);
-
-    const hl = new THREE.Mesh(headBarGeo, headMat);
-    hl.position.set(0, isSuv ? 0.68 : 0.56, -2.18);
-    proc.add(hl);
-
-    const tl = new THREE.Mesh(tailBarGeo, tailMat);
-    tl.position.set(0, isSuv ? 0.76 : 0.66, 2.16);
-    proc.add(tl);
-
-    for (const wx of [-0.94, 0.94]) {
-      for (const wz of [-1.28, 1.28]) {
-        const w = new THREE.Mesh(wheelGeo, tireMat);
-        w.position.set(wx, 0.34, wz);
-        proc.add(w);
-        const h = new THREE.Mesh(hubGeo, rimMat);
-        h.position.set(wx, 0.34, wz);
-        proc.add(h);
-      }
-    }
-    g.add(proc);
-    proceduralShells.push(proc);
-
-    // Per-car brake lamp overlays (shared material, toggled via .visible for zero shader overhead!)
-    const lampY = isSuv ? 0.78 : 0.66;
-    const brakeGroup = new THREE.Group();
-    const bLeft = new THREE.Mesh(brakeLampGeo, brakeGlowMat);
-    bLeft.position.set(-0.62, lampY, 2.22);
-    const bRight = new THREE.Mesh(brakeLampGeo, brakeGlowMat);
-    bRight.position.set(0.62, lampY, 2.22);
-    brakeGroup.add(bLeft, bRight);
-    brakeGroup.visible = false;
-    g.add(brakeGroup);
-    brakeLamps.push(brakeGroup);
-
-    // Per-car left & right amber turn-signal indicators (front + rear corners)
-    const lBlink = new THREE.Group();
-    const lFront = new THREE.Mesh(blinkerLampGeo, blinkerMat);
-    lFront.position.set(-0.84, lampY - 0.04, -2.2);
-    const lRear = new THREE.Mesh(blinkerLampGeo, blinkerMat);
-    lRear.position.set(-0.84, lampY, 2.22);
-    lBlink.add(lFront, lRear);
-    lBlink.visible = false;
-    g.add(lBlink);
-    leftBlinkers.push(lBlink);
-
-    const rBlink = new THREE.Group();
-    const rFront = new THREE.Mesh(blinkerLampGeo, blinkerMat);
-    rFront.position.set(0.84, lampY - 0.04, -2.2);
-    const rRear = new THREE.Mesh(blinkerLampGeo, blinkerMat);
-    rRear.position.set(0.84, lampY, 2.22);
-    rBlink.add(rFront, rRear);
-    rBlink.visible = false;
-    g.add(rBlink);
-    rightBlinkers.push(rBlink);
-
-    // Subtle optical headlight glint at dusk/night only (single shared SpriteMaterial across all traffic cars)
-    const hGlow = new THREE.Sprite(sharedHeadGlowMat);
-    hGlow.position.set(0, isSuv ? 0.68 : 0.56, -2.35);
-    hGlow.scale.set(0.85, 0.42, 1);
-    hGlow.visible = false;
-    g.add(hGlow);
-    headGlowSprites.push(hGlow);
-
-    g.position.set(c.x, c.y, c.z);
-    g.rotation.order = 'YXZ';
-    g.rotation.set(c.pitchTilt, -c.yaw, c.rollTilt);
-    root.add(g);
-    groups.push(g);
-  }
-
+  const root = new THREE.Group(), paints = new Map<number, THREE.MeshPhysicalMaterial>(), blinker = new THREE.BoxGeometry(0.2, 0.1, 0.1);
   scene.add(root);
+  const paintOf = (color: number) => {
+    let p = paints.get(color);
+    if (!p) paints.set(color, (p = carPaint(color)));
+    return p;
+  };
+  const views = cars.map((c) => {
+    const kind = c.modelKind as CarKind, plan = CAR_PLANS[kind], paint = paintOf(c.color), group = new THREE.Group();
+    const model = createCar(kind, { paint, head: lamps.headOn, tail: lamps.tailOn });
+    const headY = plan.belt[0][1] - 0.06, tailY = plan.belt[plan.belt.length - 1][1] - 0.12, halos = carHalos(plan.width, plan.front, -plan.rear, headY, tailY);
+    const signal = (side: number) => {
+      const g = new THREE.Group();
+      for (const [y, z] of [[headY - 0.1, -plan.front], [tailY - 0.1, -plan.rear]] as const) {
+        const lens = new THREE.Mesh(blinker, lamps.blinker);
+        lens.position.set(side * plan.width * 0.4, y, z);
+        g.add(lens);
+      }
+      return g;
+    };
+    const left = signal(-1), right = signal(1);
+    model.root.traverse((o) => { o.castShadow = false; });
+    group.add(model.root, groundShade(plan.width + 0.7, plan.front - plan.rear + 0.7), halos.head, halos.tail, left, right);
+    group.rotation.order = 'YXZ';
+    root.add(group);
+    const part = (name: string) => model.root.getObjectByName(name) as THREE.Mesh;
+    return { group, model, paint, head: part('head'), tail: part('tail'), halos, left, right, burnt: false, x: c.x, z: c.z, radius: plan.wheel };
+  });
 
-  let gfxRenderDist = TRAFFIC_RENDER_DIST;
-  let gfxActiveCount = groups.length;
-  let lastNight = -999;
-
+  let renderDist = TRAFFIC_RENDER_DIST, active = views.length;
   return {
     root,
-    applyGraphicsOptions(opts: { renderDist: number; activeCount: number; reflections: ReflectionsQuality }) {
-      gfxRenderDist = Math.max(40, opts.renderDist);
-      gfxActiveCount = Math.min(groups.length, Math.max(0, Math.round(opts.activeCount)));
-      for (let i = gfxActiveCount; i < groups.length; i++) {
-        groups[i].visible = false;
-      }
-      const wantClearcoat = opts.reflections === 'full' ? 0.95 : 0.0;
-      const wantGlassCc = opts.reflections === 'full' ? 1.0 : 0.0;
-      if (glassMat.clearcoat !== wantGlassCc) {
-        glassMat.clearcoat = wantGlassCc;
-        glassMat.needsUpdate = true;
-      }
-      for (const pm of paintMatByColor.values()) {
-        if (pm.clearcoat !== wantClearcoat) {
-          pm.clearcoat = wantClearcoat;
-          pm.needsUpdate = true;
-        }
+    applyGraphicsOptions(opts) {
+      renderDist = Math.max(40, opts.renderDist);
+      active = clamp(Math.round(opts.activeCount), 0, views.length);
+      for (let i = active; i < views.length; i++) views[i].group.visible = false;
+      for (const p of paints.values()) {
+        p.clearcoat = opts.reflections === 'full' ? 0.85 : 0;
+        p.needsUpdate = true;
       }
     },
-    attachGltfCars(cloneCar) {
-      let replacedAll = true;
-      for (let i = 0; i < cars.length && i < groups.length; i++) {
-        const c = cars[i];
-        const model = cloneCar(c.modelKind);
-        if (!model) {
-          replacedAll = false;
-          continue;
+    syncFromState(state, nightFactor, focusX, focusZ, elapsed = 0) {
+      const dusk = lampDusk(nightFactor), blink = Math.floor(elapsed * 2.6);
+      for (let i = 0; i < active && i < state.length; i++) {
+        const c = state[i], v = views[i];
+        const moved = Math.hypot(c.x - v.x, c.z - v.z);
+        v.x = c.x;
+        v.z = c.z;
+        v.group.visible = focusX === undefined || focusZ === undefined || distXZ(c.x, c.z, focusX, focusZ) <= renderDist;
+        if (!v.group.visible) continue;
+        v.group.position.set(c.x, c.y + c.suspOffset, c.z);
+        v.group.rotation.set(c.pitchTilt, -c.yaw, c.rollTilt);
+        if (moved < 3) for (const w of v.model.wheels) w.rotation.x -= moved / v.radius;
+        if (c.wrecked !== v.burnt) {
+          v.burnt = c.wrecked;
+          for (const m of v.model.paint) m.material = c.wrecked ? lamps.burnt : v.paint;
+          v.head.material = c.wrecked ? lamps.headOff : lamps.headOn;
         }
-
-        const paint = paintMats[i];
-        const detailMeshes: THREE.Mesh[] = [];
-        model.traverse((obj) => {
-          if (!(obj instanceof THREE.Mesh)) return;
-          obj.castShadow = false;
-          obj.receiveShadow = false;
-          const rawMatName = Array.isArray(obj.material) ? '' : (obj.material?.name ?? '');
-          const isTinyPart = TINY_PART_RE.test(`${obj.name} ${rawMatName}`);
-
-          const matName = Array.isArray(obj.material)
-            ? ''
-            : (obj.material?.name ?? '').toLowerCase();
-          if (matName === 'paint' || matName.startsWith('body paint')) {
-            obj.material = paint;
-            paintMeshesByCar[i].push(obj);
-          } else if (matName.startsWith('glass') || matName.includes('tinted glass')) {
-            obj.material = glassMat;
-          } else if (matName === 'redlens' || matName.includes('tail lamp')) {
-            obj.material = tailMat;
-          } else if (matName === 'clearlens' || matName.includes('clear lamp')) {
-            obj.material = headMat;
-          } else if (matName.includes('tire') || matName.includes('rubber') || matName.includes('tyre')) {
-            obj.material = tireMat;
-          } else if (matName.includes('rim') || matName.includes('alloy') || matName.includes('wheel')) {
-            obj.material = rimMat;
-          }
-          const keepsSilhouette =
-            obj.material === paint || obj.material === glassMat || obj.material === tailMat || obj.material === headMat || obj.material === tireMat;
-          if (isTinyPart && !keepsSilhouette) detailMeshes.push(obj);
-        });
-        detailMeshesByCar[i] = detailMeshes;
-        detailShown[i] = true;
-
-        const oldShell = proceduralShells[i];
-        if (oldShell) {
-          groups[i].remove(oldShell);
-          proceduralShells[i] = null;
-        }
-        groups[i].add(model);
-      }
-      if (replacedAll) {
-        sedanGeos.body.dispose();
-        sedanGeos.cabin.dispose();
-        suvGeos.body.dispose();
-        suvGeos.cabin.dispose();
-        wheelGeo.dispose();
-        hubGeo.dispose();
-        headBarGeo.dispose();
-        tailBarGeo.dispose();
-      }
-    },
-
-    syncFromState(
-      stateCars: TrafficCarState[],
-      nightFactor: number,
-      focusX?: number,
-      focusZ?: number,
-      elapsed = 0,
-    ) {
-      const trafficDusk = Math.max(0, Math.min(1, (nightFactor - 0.28) / 0.45));
-      if (Math.abs(nightFactor - lastNight) > 0.004) {
-        lastNight = nightFactor;
-        headMat.emissiveIntensity = 0.25 + trafficDusk * 1.15;
-        tailMat.emissiveIntensity = 0.28 + trafficDusk * 0.95;
-        sharedHeadGlowMat.opacity = trafficDusk * 0.2;
-      }
-      const blinkClock = Math.floor(elapsed * 2.6);
-      const renderSq = gfxRenderDist * gfxRenderDist;
-      const lim = Math.min(stateCars.length, groups.length, gfxActiveCount);
-      for (let i = 0; i < lim; i++) {
-        const c = stateCars[i];
-        if (focusX !== undefined && focusZ !== undefined) {
-          const dSq = (c.x - focusX) * (c.x - focusX) + (c.z - focusZ) * (c.z - focusZ);
-          groups[i].visible = dSq <= renderSq;
-          if (!groups[i].visible) continue;
-          const showDetail = dSq < DETAIL_DIST_SQ;
-          const parts = detailMeshesByCar[i];
-          if (parts && showDetail !== detailShown[i]) {
-            detailShown[i] = showDetail;
-            for (let pIdx = 0; pIdx < parts.length; pIdx++) parts[pIdx].visible = showDetail;
-          }
-        } else {
-          groups[i].visible = true;
-        }
-        groups[i].position.set(c.x, c.y + c.suspOffset, c.z);
-        groups[i].rotation.set(c.pitchTilt, -c.yaw, c.rollTilt);
-
-        if (c.wrecked !== wreckedApplied[i]) {
-          wreckedApplied[i] = c.wrecked;
-          const targetMat = c.wrecked ? wreckedCharMat : paintMats[i];
-          const meshes = paintMeshesByCar[i];
-          for (let mIdx = 0; mIdx < meshes.length; mIdx++) {
-            meshes[mIdx].material = targetMat;
-          }
-        }
-
-        headGlowSprites[i].visible = !c.wrecked && trafficDusk > 0.05;
-        brakeLamps[i].visible = !c.wrecked && c.braking;
-        const blinkOn = !c.wrecked && ((blinkClock + c.id) & 1) === 0;
-        leftBlinkers[i].visible = c.turnSignal === -1 && blinkOn;
-        rightBlinkers[i].visible = c.turnSignal === 1 && blinkOn;
+        v.tail.material = c.wrecked ? lamps.tailOff : c.braking ? lamps.tailBrake : lamps.tailOn;
+        v.halos.head.visible = !c.wrecked && dusk > 0.05;
+        v.halos.tail.visible = !c.wrecked && (c.braking || dusk > 0.05);
+        for (const o of v.halos.tail.children) (o as THREE.Sprite).material = c.braking ? lamps.haloBrake : lamps.haloTail;
+        const on = !c.wrecked && ((blink + c.id) & 1) === 0;
+        v.left.visible = c.turnSignal === -1 && on;
+        v.right.visible = c.turnSignal === 1 && on;
       }
     },
   };

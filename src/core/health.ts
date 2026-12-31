@@ -1,4 +1,5 @@
-import type { BoatModelKind, CarModelKind } from '../world/assets';
+import type { BoatKind as BoatModelKind } from '../art/boats';
+import type { VehicleKind as CarModelKind } from '../art/vehicles';
 
 export const PLAYER_MAX_HP = 100;
 export const PED_MAX_HP = 100;

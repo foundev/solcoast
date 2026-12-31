@@ -10,7 +10,6 @@ export type PostProcessingMode = 'off' | 'filmic' | 'full';
 export type ReflectionsQuality = 'off' | 'standard' | 'full';
 export type OceanQuality = 'simple' | 'standard' | 'ultra';
 export type DrawDistanceLevel = 'near' | 'medium' | 'far' | 'ultra';
-export type WindowPeekMode = 'inside-only' | 'nearby' | 'full';
 export type MinimapMode = 'off' | 'throttled' | 'live';
 
 export interface GraphicsSettings {
@@ -28,22 +27,18 @@ export interface GraphicsSettings {
   shadows: ShadowQuality;
   /** Post-processing pipeline: off (direct render, fastest for tablets), filmic (color grade), full (MSAA bloom + filmic). */
   postProcessing: PostProcessingMode;
-  /** HDRI IBL environment reflections and automotive clearcoat shader lobe. */
+  /** Sky reflections on glass, chrome and car paint. */
   reflections: ReflectionsQuality;
   /** Ocean fragment shader complexity. */
   oceanQuality: OceanQuality;
   /** Maximum active interior point lights (fewer = much lighter PBR shader indoors). */
   interiorLightBudget: 2 | 4 | 8;
-  /** Anisotropic texture filtering level. */
-  anisotropy: 1 | 2 | 4 | 8;
   /** Scales camera far plane, building LOD/cull distances, and prop visibility range. */
   drawDistance: DrawDistanceLevel;
   /** Fraction of AI traffic vehicles simulated and rendered (0 .. 1). */
   trafficDensity: number;
   /** Fraction of pedestrians simulated and skinned (0 .. 1). */
   pedestrianDensity: number;
-  /** Controls whether indoor venue furniture/NPCs render when viewing from outside. */
-  windowPeek: WindowPeekMode;
   /** Sidewalk cafes, loungers, benches, hydrants, umbrellas, signals, bollards, lamp halos. */
   streetProps: boolean;
   /** Palm trees and coastal dune grass. */
@@ -147,11 +142,9 @@ export const GRAPHICS_PRESETS: Record<GraphicsPresetId, GraphicsSettings> = {
     reflections: 'full',
     oceanQuality: 'ultra',
     interiorLightBudget: 8,
-    anisotropy: 8,
     drawDistance: 'ultra',
     trafficDensity: 1.0,
     pedestrianDensity: 1.0,
-    windowPeek: 'full',
     streetProps: true,
     palmTrees: true,
     boats: true,
@@ -173,11 +166,9 @@ export const GRAPHICS_PRESETS: Record<GraphicsPresetId, GraphicsSettings> = {
     reflections: 'full',
     oceanQuality: 'standard',
     interiorLightBudget: 4,
-    anisotropy: 4,
     drawDistance: 'far',
     trafficDensity: 0.75,
     pedestrianDensity: 0.75,
-    windowPeek: 'nearby',
     streetProps: true,
     palmTrees: true,
     boats: true,
@@ -199,11 +190,9 @@ export const GRAPHICS_PRESETS: Record<GraphicsPresetId, GraphicsSettings> = {
     reflections: 'standard',
     oceanQuality: 'standard',
     interiorLightBudget: 4,
-    anisotropy: 4,
     drawDistance: 'far',
     trafficDensity: 0.5,
     pedestrianDensity: 0.45,
-    windowPeek: 'inside-only',
     streetProps: true,
     palmTrees: true,
     boats: true,
@@ -225,11 +214,9 @@ export const GRAPHICS_PRESETS: Record<GraphicsPresetId, GraphicsSettings> = {
     reflections: 'off',
     oceanQuality: 'simple',
     interiorLightBudget: 2,
-    anisotropy: 2,
     drawDistance: 'near',
     trafficDensity: 0.25,
     pedestrianDensity: 0.2,
-    windowPeek: 'inside-only',
     streetProps: true,
     palmTrees: true,
     boats: true,
@@ -346,11 +333,9 @@ const VALID_POSTFX = new Set<string>(['off', 'filmic', 'full']);
 const VALID_REFLECTIONS = new Set<string>(['off', 'standard', 'full']);
 const VALID_OCEAN = new Set<string>(['simple', 'standard', 'ultra']);
 const VALID_DRAW_DIST = new Set<string>(['near', 'medium', 'far', 'ultra']);
-const VALID_WINDOW_PEEK = new Set<string>(['inside-only', 'nearby', 'full']);
 const VALID_MINIMAP = new Set<string>(['off', 'throttled', 'live']);
 const VALID_FPS = new Set<number>([0, 30, 60]);
 const VALID_LIGHTS = new Set<number>([2, 4, 8]);
-const VALID_ANISO = new Set<number>([1, 2, 4, 8]);
 
 function clampNearest(val: unknown, allowed: readonly number[], fallback: number): number {
   if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
@@ -400,11 +385,9 @@ export function parseAndValidateGraphicsSettings(
     reflections: pickEnum(obj.reflections, VALID_REFLECTIONS, base.reflections),
     oceanQuality: pickEnum(obj.oceanQuality, VALID_OCEAN, base.oceanQuality),
     interiorLightBudget: pickNumSet(obj.interiorLightBudget, VALID_LIGHTS, base.interiorLightBudget),
-    anisotropy: pickNumSet(obj.anisotropy, VALID_ANISO, base.anisotropy),
     drawDistance: pickEnum(obj.drawDistance, VALID_DRAW_DIST, base.drawDistance),
     trafficDensity: clampNearest(obj.trafficDensity, TRAFFIC_DENSITY_OPTIONS, base.trafficDensity),
     pedestrianDensity: clampNearest(obj.pedestrianDensity, PEDESTRIAN_DENSITY_OPTIONS, base.pedestrianDensity),
-    windowPeek: pickEnum(obj.windowPeek, VALID_WINDOW_PEEK, base.windowPeek),
     streetProps: pickBool(obj.streetProps, base.streetProps),
     palmTrees: pickBool(obj.palmTrees, base.palmTrees),
     boats: pickBool(obj.boats, base.boats),
@@ -456,11 +439,9 @@ export function matchPresetName(settings: GraphicsSettings): GraphicsPreset {
     'reflections',
     'oceanQuality',
     'interiorLightBudget',
-    'anisotropy',
     'drawDistance',
     'trafficDensity',
     'pedestrianDensity',
-    'windowPeek',
     'streetProps',
     'palmTrees',
     'boats',

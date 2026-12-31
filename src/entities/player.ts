@@ -29,7 +29,10 @@ import {
 } from '../core/physics';
 import { forEachNearbyAABB, forEachNearbyOBB } from '../core/spatialGrid';
 import { getGroundHeight, isDeepWater } from '../world/cityData';
-import { createContactShadowTexture } from '../world/textures';
+import { CAR_PLANS } from '../art/carBody';
+import { createHero } from '../art/people';
+import { model } from '../art/surfaces';
+import { groundShade } from '../art/vehicles';
 import {
   AVATAR_POSE_BONES,
   aimBoneInAvatarSpace,
@@ -38,12 +41,11 @@ import {
   createHumanRigController,
   getAvatarBoneCache,
   type CombatActionKind,
-  type HumanRigController,
 } from './humanRig';
 import type { PedestrianState } from './pedestrians';
 import type { TrafficCarState } from './traffic';
 import { DRIVER_SEAT_OFFSETS, type VehicleState } from './vehicle';
-import type { CarModelKind } from '../world/assets';
+import type { VehicleKind as CarModelKind } from '../art/vehicles';
 
 export type MeleeMoveKind = 'none' | 'punchLeft' | 'punchRight' | 'kick';
 
@@ -78,7 +80,7 @@ export interface PlayerState extends HumanBodyPhysics {
   angVelYaw: number;
   lastImpactSpeed: number;
   lastImpactKind: 'none' | 'bump' | 'body';
-  // Melee combat state (driven by Blender 5.2 skeletal combat clips)
+  // Melee combat state (driven by the combat clips)
   combatMove: MeleeMoveKind;
   combatElapsed: number;
   combatDuration: number;
@@ -765,7 +767,7 @@ export function stepPlayerCombat(
           targetZ: bestTarget.z,
         };
       } else {
-        // Hits 1 & 2 trigger crisp Blender HitReact stagger animation + knockback!
+        // Hits 1 & 2 trigger the stagger animation + knockback!
         bestTarget.vx = nx * spec.impulse;
         bestTarget.vz = nz * spec.impulse;
         bestTarget.ragdollMode = 'stumble';
@@ -1013,7 +1015,7 @@ export function computeCharacterPose(s: PlayerState, elapsed = 0): CharacterPose
 
 export interface PlayerMeshHandles {
   root: THREE.Group;
-  getAvatarRoot: () => THREE.Object3D | null;
+  getAvatarRoot: () => THREE.Object3D;
   syncFromState: (
     state: PlayerState,
     elapsed?: number,
@@ -1022,7 +1024,6 @@ export interface PlayerMeshHandles {
     activeVehicleBodyGroup?: THREE.Group | null,
     hideInHoodCam?: boolean,
   ) => void;
-  attachGltfCharacter: (model: THREE.Object3D, animations: THREE.AnimationClip[]) => void;
   /** Show/hide the worn duffle bag (carrying stolen estate loot). */
   setDuffleVisible: (visible: boolean) => void;
 }
@@ -1034,8 +1035,16 @@ const _seatHeadTurnQ = new THREE.Quaternion();
 const _seatEul = new THREE.Euler(0, 0, 0, 'XYZ');
 const _seatRefWorldQ = new THREE.Quaternion();
 
+/** Average length of the thigh and the shin. */
+const LEG_HALF = 0.451;
+/** How far a driver's ankles sit below the hip joints: from the seat down to just above the car's floor. */
+export function footDropIn(kind: CarModelKind): number {
+  const plan = kind in CAR_PLANS ? CAR_PLANS[kind as keyof typeof CAR_PLANS] : null, seat = DRIVER_SEAT_OFFSETS[kind];
+  return plan && seat ? seat.y - plan.sill - 0.15 : 0.12;
+}
+
 /**
- * Poses the Ready Player Me street-tough protagonist cleanly seated in the driver's bucket seat,
+ * Poses the player seated in the driver's bucket seat,
  * legs tucked into the footwell, torso reclined slightly, head turning into corners, and both
  * hands gripping the steering wheel at 10-and-2!
  */
@@ -1044,6 +1053,7 @@ export function applySeatedDrivingPose(
   restQuats: Map<string, THREE.Quaternion>,
   steerAngle: number,
   truckPose = false,
+  footDrop = 0.12,
 ): void {
   const bones = getAvatarBoneCache(avatarRoot);
 
@@ -1075,17 +1085,19 @@ export function applySeatedDrivingPose(
   const refObj = avatarRoot.parent ?? avatarRoot;
   refObj.getWorldQuaternion(_seatRefWorldQ);
 
-  // Legs: cars aim flat-forward to the pedals; the yard tractor's pedals sit
-  // low in the cab footwell, so shins drop much more steeply.
-  const thighY = truckPose ? -0.18 : -0.02;
-  const shinY = truckPose ? -0.82 : -0.68;
-  const shinZ = truckPose ? -0.55 : -0.73;
+  // Legs: in a car the feet reach forward to the pedals just above its floor, with the knees
+  // raised as far as that leaves them. The yard tractor's pedals sit low in the cab footwell.
+  const reach = 0.76, span = Math.hypot(reach, footDrop), bend = Math.acos(clamp(span / (2 * LEG_HALF), 0, 1)), down = Math.atan2(footDrop, reach);
+  const thighY = truckPose ? -0.18 : Math.sin(bend - down);
+  const thighZ = truckPose ? -0.998 : -Math.cos(bend - down);
+  const shinY = truckPose ? -0.82 : -Math.sin(bend + down);
+  const shinZ = truckPose ? -0.55 : -Math.cos(bend + down);
   if (lUpLeg && lLeg && lFoot) {
-    aimBoneInAvatarSpace(_seatRefWorldQ, lUpLeg, lLeg, _seatPos.set(-0.06, thighY, -0.998));
+    aimBoneInAvatarSpace(_seatRefWorldQ, lUpLeg, lLeg, _seatPos.set(-0.06, thighY, thighZ));
     aimBoneInAvatarSpace(_seatRefWorldQ, lLeg, lFoot, _seatPos.set(0, shinY, shinZ));
   }
   if (rUpLeg && rLeg && rFoot) {
-    aimBoneInAvatarSpace(_seatRefWorldQ, rUpLeg, rLeg, _seatPos.set(0.06, thighY, -0.998));
+    aimBoneInAvatarSpace(_seatRefWorldQ, rUpLeg, rLeg, _seatPos.set(0.06, thighY, thighZ));
     aimBoneInAvatarSpace(_seatRefWorldQ, rLeg, rFoot, _seatPos.set(0, shinY, shinZ));
   }
 
@@ -1390,274 +1402,20 @@ export function resetBikeFingerPose(avatarRoot: THREE.Object3D): void {
   }
 }
 
-/**
- * Cleanly sculpted, anatomically proportioned 3D human character (~1.82m tall):
- * tailored Miami resort linen blazer over coral tee, rolled forearm cuffs,
- * tapered trousers, sculpted sneakers, realistic head/jaw/hair/aviators,
- * articulated hips/knees/ankles/shoulders/elbows, and soft ground contact shadow.
- */
+/** Draws the player character: on foot, seated in a car or riding a bicycle. */
 export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
   const root = new THREE.Group();
-  // Center-of-mass tumble pivot (y = 0.92m) so airborne spins & downed poses lie flush on the ground
+  // Turned about the hips, so falls and downed poses lie flush on the ground.
   const tumblePivot = new THREE.Group();
   tumblePivot.position.y = 0.92;
-  root.add(tumblePivot);
+  const contactShadow = groundShade(0.85, 0.85, 0.45);
+  root.add(tumblePivot, contactShadow);
 
-  const body = new THREE.Group();
-  body.position.y = -0.92;
-  tumblePivot.add(body);
+  const { scene: avatar, animations, preferredWalkClip } = createHero();
+  avatar.position.y = -0.92;
+  avatar.traverse((o) => { o.castShadow = o.receiveShadow = true; });
+  tumblePivot.add(avatar);
 
-  const skinMat = new THREE.MeshStandardMaterial({ color: 0xb97c58, roughness: 0.58 });
-  const shirtMat = new THREE.MeshStandardMaterial({ color: 0xebebea, roughness: 0.8 });
-  const jacketMat = new THREE.MeshStandardMaterial({ color: 0x1c2b3d, roughness: 0.56 });
-  const lapelMat = new THREE.MeshStandardMaterial({ color: 0x111822, roughness: 0.72 });
-  const beltMat = new THREE.MeshStandardMaterial({ color: 0x121316, roughness: 0.38 });
-  const buckleMat = new THREE.MeshStandardMaterial({ color: 0xd1d7e0, metalness: 0.92, roughness: 0.22 });
-  const pantsMat = new THREE.MeshStandardMaterial({ color: 0x21242a, roughness: 0.74 });
-  const shoeMat = new THREE.MeshStandardMaterial({ color: 0xf0f2f5, roughness: 0.34 });
-  const shoeSoleMat = new THREE.MeshStandardMaterial({ color: 0x1f94a3, roughness: 0.4 });
-  const hairMat = new THREE.MeshStandardMaterial({ color: 0x171412, roughness: 0.68 });
-  const shadesMat = new THREE.MeshPhysicalMaterial({
-    color: 0x09101a,
-    roughness: 0.05,
-    metalness: 0.42,
-    clearcoat: 1.0,
-    envMapIntensity: 2.0,
-  });
-
-  // Soft ground contact shadow
-  const contactShadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.12, 1.12),
-    new THREE.MeshBasicMaterial({
-      map: createContactShadowTexture(),
-      transparent: true,
-      depthWrite: false,
-      opacity: 0.7,
-    }),
-  );
-  contactShadow.rotation.x = -Math.PI * 0.5;
-  contactShadow.position.y = 0.025;
-  root.add(contactShadow);
-
-  // Pelvis / tailored waist + belt
-  const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.155, 0.17, 16), pantsMat);
-  pelvis.scale.set(1.14, 1, 0.76);
-  pelvis.position.y = 0.92;
-  pelvis.castShadow = true;
-  body.add(pelvis);
-
-  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.168, 0.168, 0.042, 16), beltMat);
-  belt.scale.set(1.15, 1, 0.78);
-  belt.position.y = 0.99;
-  body.add(belt);
-
-  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.046, 0.022), buckleMat);
-  buckle.position.set(0, 0.99, -0.13);
-  body.add(buckle);
-
-  // Upper Body Pivot (lumbar spine)
-  const upperBody = new THREE.Group();
-  upperBody.position.y = 1.0;
-  body.add(upperBody);
-
-  // Smooth anatomical Lathe torso (waist -> ribcage -> broad chest -> collar base)
-  const torsoPts = [
-    new THREE.Vector2(0.155, 0.0),
-    new THREE.Vector2(0.16, 0.11),
-    new THREE.Vector2(0.19, 0.27),
-    new THREE.Vector2(0.215, 0.42),
-    new THREE.Vector2(0.185, 0.49),
-    new THREE.Vector2(0.08, 0.52),
-  ];
-  const torsoGeo = new THREE.LatheGeometry(torsoPts, 20);
-  torsoGeo.scale(1.06, 1.0, 0.66);
-  const blazerTorso = new THREE.Mesh(torsoGeo, jacketMat);
-  blazerTorso.castShadow = true;
-  blazerTorso.receiveShadow = true;
-  upperBody.add(blazerTorso);
-
-  // Open blazer front V-panel revealing coral crew-neck tee
-  const teeFront = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.125, 0.095, 0.47, 12, 1, false, Math.PI * 0.72, Math.PI * 0.56),
-    shirtMat,
-  );
-  teeFront.scale.set(1.02, 1, 0.75);
-  teeFront.position.set(0, 0.25, -0.052);
-  upperBody.add(teeFront);
-
-  // Tailored blazer lapels framing the V-opening
-  for (const side of [-1, 1]) {
-    const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.34, 0.024), lapelMat);
-    lapel.position.set(side * 0.088, 0.31, -0.132);
-    lapel.rotation.z = side * -0.18;
-    lapel.rotation.y = side * 0.18;
-    upperBody.add(lapel);
-  }
-
-  // Sculpted blazer hem/skirt tail draping slightly over belt
-  const jacketHem = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.168, 0.182, 0.14, 16, 1, true, -Math.PI * 0.82, Math.PI * 1.64),
-    jacketMat,
-  );
-  jacketHem.scale.set(1.12, 1, 0.74);
-  jacketHem.position.y = -0.05;
-  jacketHem.castShadow = true;
-  upperBody.add(jacketHem);
-
-  // Neck + Anatomical Head Group
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.062, 0.11, 12), skinMat);
-  neck.position.y = 0.55;
-  upperBody.add(neck);
-
-  const headGroup = new THREE.Group();
-  headGroup.position.y = 0.69;
-  upperBody.add(headGroup);
-
-  // Cranium + tapered jaw + subtle nose & ears
-  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.112, 18, 16), skinMat);
-  cranium.scale.set(0.9, 1.05, 0.98);
-  cranium.position.y = 0.025;
-  cranium.castShadow = true;
-  headGroup.add(cranium);
-
-  const jaw = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.052, 0.095, 14), skinMat);
-  jaw.scale.set(0.95, 1, 1.02);
-  jaw.position.set(0, -0.048, -0.012);
-  headGroup.add(jaw);
-
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.042, 6), skinMat);
-  nose.rotation.x = -Math.PI * 0.42;
-  nose.position.set(0, -0.01, -0.114);
-  headGroup.add(nose);
-
-  for (const side of [-1, 1]) {
-    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), skinMat);
-    ear.scale.set(0.45, 1.25, 0.75);
-    ear.position.set(side * 0.102, 0.0, 0.005);
-    headGroup.add(ear);
-  }
-
-  // Styled short coastal hair
-  const hairTop = new THREE.Mesh(new THREE.SphereGeometry(0.118, 16, 14), hairMat);
-  hairTop.scale.set(0.94, 0.86, 1.03);
-  hairTop.position.set(0, 0.058, 0.014);
-  headGroup.add(hairTop);
-
-  const hairFront = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.08, 6, 10), hairMat);
-  hairFront.rotation.z = Math.PI * 0.44;
-  hairFront.position.set(0.012, 0.108, -0.052);
-  headGroup.add(hairFront);
-
-  // Reflective gold-framed aviator sunglasses
-  for (const side of [-0.044, 0.044]) {
-    const lens = new THREE.Mesh(new THREE.SphereGeometry(0.036, 12, 8), shadesMat);
-    lens.scale.set(1.16, 0.82, 0.3);
-    lens.position.set(side, 0.012, -0.106);
-    headGroup.add(lens);
-  }
-  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.009, 0.016), buckleMat);
-  bridge.position.set(0, 0.026, -0.109);
-  headGroup.add(bridge);
-
-  // Articulated Arms (natural shoulder cap -> rolled linen sleeve -> bare skin forearm -> sculpted hand)
-  const makeArm = (side: number) => {
-    const shoulder = new THREE.Group();
-    shoulder.position.set(side * 0.235, 0.44, 0);
-    // Natural outward hang so arms never clip into blazer/hips
-    shoulder.rotation.z = side * 0.08;
-    upperBody.add(shoulder);
-
-    const shoulderCap = new THREE.Mesh(new THREE.SphereGeometry(0.064, 12, 10), jacketMat);
-    shoulderCap.castShadow = true;
-    shoulder.add(shoulderCap);
-
-    const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.05, 0.27, 12), jacketMat);
-    upperArm.position.y = -0.145;
-    upperArm.castShadow = true;
-    shoulder.add(upperArm);
-
-    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.054, 0.04, 12), lapelMat);
-    cuff.position.y = -0.275;
-    shoulder.add(cuff);
-
-    const elbow = new THREE.Group();
-    elbow.position.y = -0.29;
-    shoulder.add(elbow);
-
-    const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(0.044, 10, 8), skinMat);
-    elbow.add(elbowJoint);
-
-    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.034, 0.24, 12), skinMat);
-    forearm.position.y = -0.125;
-    forearm.castShadow = true;
-    elbow.add(forearm);
-
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.04, 10, 8), skinMat);
-    hand.scale.set(0.75, 1.2, 0.95);
-    hand.position.y = -0.27;
-    elbow.add(hand);
-
-    return { shoulder, elbow };
-  };
-
-  const leftArm = makeArm(-1);
-  const rightArm = makeArm(1);
-
-  // Articulated Legs (hip -> tapered thigh -> knee -> calf -> ankle -> sculpted sneaker)
-  const makeLeg = (side: number) => {
-    const hip = new THREE.Group();
-    hip.position.set(side * 0.108, 0.89, 0);
-    body.add(hip);
-
-    const hipCap = new THREE.Mesh(new THREE.SphereGeometry(0.082, 12, 10), pantsMat);
-    hip.add(hipCap);
-
-    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.064, 0.40, 14), pantsMat);
-    thigh.position.y = -0.21;
-    thigh.castShadow = true;
-    hip.add(thigh);
-
-    const knee = new THREE.Group();
-    knee.position.y = -0.42;
-    hip.add(knee);
-
-    const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 8), pantsMat);
-    knee.add(kneeCap);
-
-    const calf = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.048, 0.40, 14), pantsMat);
-    calf.position.y = -0.205;
-    calf.castShadow = true;
-    knee.add(calf);
-
-    const ankle = new THREE.Group();
-    ankle.position.y = -0.415;
-    knee.add(ankle);
-
-    // Sculpted athletic sneaker (heel, toe box, rubber midsole)
-    const heel = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 8), shoeMat);
-    heel.scale.set(0.96, 0.9, 1.15);
-    heel.position.set(0, -0.015, 0.01);
-    ankle.add(heel);
-
-    const forefoot = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.105, 6, 10), shoeMat);
-    forefoot.rotation.x = Math.PI * 0.5;
-    forefoot.scale.set(1.04, 1.0, 0.85);
-    forefoot.position.set(0, -0.025, -0.062);
-    forefoot.castShadow = true;
-    ankle.add(forefoot);
-
-    const sole = new THREE.Mesh(new THREE.BoxGeometry(0.104, 0.026, 0.245), shoeSoleMat);
-    sole.position.set(0, -0.052, -0.048);
-    ankle.add(sole);
-
-    return { hip, knee, ankle };
-  };
-
-  const leftLeg = makeLeg(-1);
-  const rightLeg = makeLeg(1);
-
-  let humanRig: HumanRigController | null = null;
-  let gltfAvatarRoot: THREE.Object3D | null = null;
   const restBoneQuats = new Map<string, THREE.Quaternion>();
   const savedHipsPos = new THREE.Vector3(0, 1.02, 0);
   let wasSeated = false;
@@ -1671,63 +1429,25 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
   const bikeSnapHipsPos = new THREE.Vector3();
   const bikeHipsLerp = new THREE.Vector3();
 
-  const attachGltfCharacter = (model: THREE.Object3D, animations: THREE.AnimationClip[]) => {
-    if (body.parent) {
-      body.parent.remove(body);
-      body.traverse((o) => {
-        if (o instanceof THREE.Mesh) o.geometry.dispose();
-      });
-    }
-    model.position.y = -0.92;
-    model.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && obj.visible) {
-        obj.castShadow = true;
-        obj.receiveShadow = true;
-      }
-    });
-    restBoneQuats.clear();
-    for (const name of AVATAR_POSE_BONES) {
-      const b = model.getObjectByName(name);
-      if (b) restBoneQuats.set(name, b.quaternion.clone());
-    }
-    const hips = model.getObjectByName('Hips');
-    if (hips) savedHipsPos.copy(hips.position);
-
-    tumblePivot.add(model);
-    gltfAvatarRoot = model;
-    humanRig = createHumanRigController(model, animations);
-  };
-
-  // Worn duffle bag for stolen estate loot — slung on the back hip, carried
-  // (visible) from the first steal until the fence buys it or the player drops.
-  const duffleGroup = new THREE.Group();
-  {
-    const canvasMat = new THREE.MeshStandardMaterial({ color: 0x3d4a35, roughness: 0.92 });
-    const strapMat = new THREE.MeshStandardMaterial({ color: 0x241c12, roughness: 0.8 });
-    const bag = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.34, 6, 14), canvasMat);
-    bag.rotation.z = Math.PI / 2;
-    bag.castShadow = true;
-    duffleGroup.add(bag);
-    for (const sx of [-0.14, 0.14]) {
-      const band = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.022, 8, 20), strapMat);
-      band.position.x = sx;
-      band.rotation.y = Math.PI / 2;
-      duffleGroup.add(band);
-    }
-    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.02, 8, 16, Math.PI), strapMat);
-    handle.position.y = 0.14;
-    duffleGroup.add(handle);
-    const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, 0.05), strapMat);
-    pocket.position.set(-0.05, -0.02, 0.17);
-    duffleGroup.add(pocket);
-    duffleGroup.position.set(0.16, 0.38, 0.26);
-    duffleGroup.rotation.set(0.12, 0, 0.45);
-    duffleGroup.visible = false;
-    tumblePivot.add(duffleGroup);
+  for (const name of AVATAR_POSE_BONES) {
+    const bone = avatar.getObjectByName(name);
+    if (bone) restBoneQuats.set(name, bone.quaternion.clone());
   }
-  const setDuffleVisible = (visible: boolean) => {
-    duffleGroup.visible = visible;
-  };
+  savedHipsPos.copy(avatar.getObjectByName('Hips')!.position);
+  const humanRig = createHumanRigController(avatar, animations, preferredWalkClip);
+
+  // Bag for stolen estate loot, worn on the hip until it is sold or dropped.
+  const duffle = model((k) => {
+    k.solid.rod([-0.27, 0, 0], [0.27, 0, 0], 0.16, 0x4d6a4a, 14);
+    for (const x of [-0.15, 0.15]) k.solid.rod([x - 0.02, 0, 0], [x + 0.02, 0, 0], 0.168, 0xd9863d, 14);
+    k.solid.box(-0.1, 0.17, -0.015, 0.1, 0.2, 0.015, 0xd9863d);
+    k.solid.box(-0.1, -0.09, 0.14, 0.1, 0.05, 0.19, 0x3c5539);
+  });
+  duffle.position.set(0.16, 0.38, 0.26);
+  duffle.rotation.set(0.12, 0, 0.45);
+  duffle.visible = false;
+  tumblePivot.add(duffle);
+  const setDuffleVisible = (visible: boolean) => { duffle.visible = visible; };
 
   scene.add(root);
 
@@ -1741,7 +1461,7 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
   ) => {
     // When driving a vehicle, render our REAL street-tough protagonist seated behind the wheel!
     if (s.vehicleId !== null) {
-      if (!gltfAvatarRoot || !activeVehicle || !activeVehicleBodyGroup || hideInHoodCam) {
+      if (!activeVehicle || !activeVehicleBodyGroup || hideInHoodCam) {
         root.visible = false;
         return;
       }
@@ -1761,12 +1481,12 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
       // Center tumblePivot at 0 so Hips local (0,0,0) lands directly on the exact seat coordinate!
       tumblePivot.position.set(0, 0, 0);
       tumblePivot.rotation.set(0, 0, 0);
-      gltfAvatarRoot.position.y = 0;
+      avatar.position.y = 0;
       root.updateWorldMatrix(true, true);
 
       if (bikeFit) {
         bikeMountBlend = Math.min(1, bikeMountBlend + dt * 3.2);
-        applyCyclingPose(gltfAvatarRoot, restBoneQuats, bikeFit, activeVehicle, bikeMountBlend);
+        applyCyclingPose(avatar, restBoneQuats, bikeFit, activeVehicle, bikeMountBlend);
         wasBike = true;
         bikeFitSnap = bikeFit;
         bikePoseSnap = {
@@ -1780,10 +1500,11 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
         };
       } else {
         applySeatedDrivingPose(
-          gltfAvatarRoot,
+          avatar,
           restBoneQuats,
           activeVehicle.steerAngle,
           activeVehicle.config.modelKind === 'yardtruck',
+          footDropIn(activeVehicle.config.modelKind),
         );
         wasBike = false;
         bikeMountBlend = 0;
@@ -1793,18 +1514,18 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
     }
 
     // Restoring on-foot stance cleanly when exiting a car
-    if (wasSeated && gltfAvatarRoot) {
+    if (wasSeated) {
       wasSeated = false;
       if (wasBike && bikeFitSnap !== null) {
         // Bicycle: snapshot the riding transform; the step-off blend below
         // slides the rider down beside the bike over ~0.3 s.
         bikeSnapPos.copy(root.position);
         bikeSnapQuat.copy(root.quaternion);
-        const hipsBone = gltfAvatarRoot.getObjectByName('Hips');
+        const hipsBone = avatar.getObjectByName('Hips');
         if (hipsBone) bikeSnapHipsPos.copy(hipsBone.position);
       } else {
-        gltfAvatarRoot.position.y = -0.92;
-        const hips = gltfAvatarRoot.getObjectByName('Hips');
+        avatar.position.y = -0.92;
+        const hips = avatar.getObjectByName('Hips');
         if (hips) hips.position.copy(savedHipsPos);
         root.rotation.set(0, -s.yaw, 0);
         wasBike = false;
@@ -1813,7 +1534,7 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
 
     // Bicycle step-off blend: pelvis slides from saddle to standing anchor,
     // feet settle to the ground, root eases from seat to the exit spot.
-    if (wasBike && bikeMountBlend > 0 && gltfAvatarRoot && bikeFitSnap && bikePoseSnap && s.koTimer <= 0 && s.hp > 0) {
+    if (wasBike && bikeMountBlend > 0 && bikeFitSnap && bikePoseSnap && s.koTimer <= 0 && s.hp > 0) {
       bikeMountBlend = Math.max(0, bikeMountBlend - dt / 0.3);
       const t = 1 - bikeMountBlend;
       const ease = t * t * (3 - 2 * t);
@@ -1825,10 +1546,10 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
       root.quaternion.slerpQuaternions(bikeSnapQuat, _seatQuat, ease);
       tumblePivot.position.set(0, 0, 0);
       tumblePivot.rotation.set(0, 0, 0);
-      gltfAvatarRoot.position.y = -0.92 * ease;
+      avatar.position.y = -0.92 * ease;
       bikeHipsLerp.lerpVectors(bikeSnapHipsPos, savedHipsPos, ease);
       applyCyclingPose(
-        gltfAvatarRoot,
+        avatar,
         restBoneQuats,
         bikeFitSnap,
         bikePoseSnap,
@@ -1839,13 +1560,13 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
       if (bikeMountBlend <= 0) wasBike = false;
       return;
     }
-    if (wasBike && gltfAvatarRoot) {
+    if (wasBike) {
       // KO interrupted the blend: snap cleanly to the standing restore state.
       wasBike = false;
       bikeMountBlend = 0;
-      resetBikeFingerPose(gltfAvatarRoot);
-      gltfAvatarRoot.position.y = -0.92;
-      const hipsBone = gltfAvatarRoot.getObjectByName('Hips');
+      resetBikeFingerPose(avatar);
+      avatar.position.y = -0.92;
+      const hipsBone = avatar.getObjectByName('Hips');
       if (hipsBone) hipsBone.position.copy(savedHipsPos);
     }
 
@@ -1871,64 +1592,25 @@ export function createPlayerMesh(scene: THREE.Scene): PlayerMeshHandles {
       tumblePivot.position.y = computeTumblePivotY(visualPitch, 0, 'downed');
       tumblePivot.rotation.set(visualPitch, 0, 0);
     }
-    if (humanRig) {
-      if (s.pendingCombatAnim) {
-        humanRig.playCombatAction(s.pendingCombatAnim);
-        s.pendingCombatAnim = null;
-      }
-      humanRig.update(dt, s.speed, s.sprinting, s.grounded, elapsed, ragdollFrozen, {
-        combatStance: s.combatStanceTimer > 0 || s.attackTimer > 0,
-        blocking: s.blocking,
-      });
-      if (gltfAvatarRoot && (ragdollFrozen || s.ragdollMode === 'recovering')) {
-        applyGroundedPose(
-          gltfAvatarRoot,
-          visualPitch,
-          s.fallRoll,
-          s.koTimer > 0 || s.hp <= 0 ? 'downed' : s.ragdollMode,
-          1,
-        );
-      } else {
-        const mode = humanRig.getActiveMode();
-        const skeletalCombatActive =
-          mode === 'punchLeft' ||
-          mode === 'punchRight' ||
-          mode === 'kick' ||
-          mode === 'block' ||
-          mode === 'hitReact';
-        if (gltfAvatarRoot && !ragdollFrozen && s.ragdollMode === 'normal' && !skeletalCombatActive) {
-          applyCombatPoseOverlay(gltfAvatarRoot, s);
-        }
-      }
-      return;
+    if (s.pendingCombatAnim) {
+      humanRig.playCombatAction(s.pendingCombatAnim);
+      s.pendingCombatAnim = null;
     }
-
-    const pose = computeCharacterPose(s, elapsed);
-    body.position.y = pose.bodyOffsetY;
-    upperBody.rotation.x = pose.torsoPitchX;
-    upperBody.rotation.y = pose.torsoTwistY;
-    headGroup.rotation.y = pose.headCounterY;
-
-    leftLeg.hip.rotation.x = pose.leftHipX;
-    leftLeg.knee.rotation.x = pose.leftKneeX;
-    leftLeg.ankle.rotation.x = pose.leftAnkleX;
-
-    rightLeg.hip.rotation.x = pose.rightHipX;
-    rightLeg.knee.rotation.x = pose.rightKneeX;
-    rightLeg.ankle.rotation.x = pose.rightAnkleX;
-
-    leftArm.shoulder.rotation.x = pose.leftShoulderX;
-    leftArm.elbow.rotation.x = pose.leftElbowX;
-
-    rightArm.shoulder.rotation.x = pose.rightShoulderX;
-    rightArm.elbow.rotation.x = pose.rightElbowX;
+    humanRig.update(dt, s.speed, s.sprinting, s.grounded, elapsed, ragdollFrozen, {
+      combatStance: s.combatStanceTimer > 0 || s.attackTimer > 0,
+      blocking: s.blocking,
+    });
+    if (ragdollFrozen || s.ragdollMode === 'recovering') {
+      applyGroundedPose(avatar, visualPitch, s.fallRoll, s.koTimer > 0 || s.hp <= 0 ? 'downed' : s.ragdollMode, 1);
+    } else if (s.ragdollMode === 'normal' && !['punchLeft', 'punchRight', 'kick', 'block', 'hitReact'].includes(humanRig.getActiveMode())) {
+      applyCombatPoseOverlay(avatar, s);
+    }
   };
 
   return {
     root,
-    getAvatarRoot: () => gltfAvatarRoot,
+    getAvatarRoot: () => avatar,
     syncFromState,
-    attachGltfCharacter,
     setDuffleVisible,
   };
 }

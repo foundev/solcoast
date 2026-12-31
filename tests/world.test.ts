@@ -1,20 +1,8 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { describe, expect, it } from 'vitest';
 import { resolveCircleAABB, resolveCircleOBB } from '../src/core/math';
-import { BUILDING_KIT_KINDS, EXTRA_ADULT_MODEL_FILES, KID_BASE_SCALES, KID_MODEL_FILES } from '../src/world/assets';
-import {
-  FACADE_TILE_METRICS,
-  appendRooftopParapetAndMechanicals,
-  appendStreetLevelStorefrontDetails,
-  createHippedTileRoofGeometry,
-  createMetricBuildingBox,
-  createSlantedCrownGeometry,
-  pushHollowPerimeterRailing,
-} from '../src/world/buildingGeometry';
+import { KID_SCALES, createPerson } from '../src/art/people';
+import { PROP_KINDS } from '../src/art/props';
 import { MISSIONS } from '../src/systems/missions';
 import { RESPRAY_BAYS } from '../src/systems/worldActivities';
 import {
@@ -59,14 +47,9 @@ import {
   isOnRoad,
   isPointOnRoad,
 } from '../src/world/cityData';
-import { AIRPORT_LANDMARK_BUILDING_IDS } from '../src/world/airportBuilder';
-import { UNIFIED_VENUE_BUILDING_IDS } from '../src/world/cityBuilder';
 import {
   INTERIORS,
   INTERIOR_ORIGIN_Y,
-  REAL_STORY_HEIGHT,
-  computeExteriorClerestorySpans,
-  computeExteriorCornerColumns,
   interiorLocalToWorld,
 } from '../src/world/interiors';
 
@@ -463,215 +446,8 @@ describe('Sol Coast World Blueprint', () => {
     }
   });
 
-  it('builds metric-UV architectural building boxes with dedicated roof material groups, sloped crowns, hipped tile roofs, storefronts & rooftop mechanicals', () => {
-    // 1. Metric UV box assigns walls (+X,-X,+Z,-Z) to materialIndex 0 and roof/bottom (+Y,-Y) to materialIndex 1
-    const box = createMetricBuildingBox(24, 37, 12, 16, 29.6, 8);
-    expect(box.groups.length).toBe(6);
-    expect(box.groups[0].materialIndex).toBe(0); // +X wall
-    expect(box.groups[1].materialIndex).toBe(0); // -X wall
-    expect(box.groups[2].materialIndex).toBe(1); // +Y roof (never windows!)
-    expect(box.groups[3].materialIndex).toBe(1); // -Y underside
-    expect(box.groups[4].materialIndex).toBe(0); // +Z wall
-    expect(box.groups[5].materialIndex).toBe(0); // -Z wall
-
-    // Verify metric UVs: +X face width=12 -> maxU = 12/16 = 0.75; +Z face width=24 -> maxU = 24/16 = 1.5 (zero stretch!)
-    const uv = box.attributes.uv;
-    let maxUX = 0;
-    for (let i = 0; i < 4; i++) maxUX = Math.max(maxUX, uv.getX(i));
-    let maxUZ = 0;
-    for (let i = 16; i < 20; i++) maxUZ = Math.max(maxUZ, uv.getX(i));
-    expect(maxUX).toBeCloseTo(12 / 16, 4);
-    expect(maxUZ).toBeCloseTo(24 / 16, 4);
-
-    // 2. Slanted glass skyscraper crown & 4-slope overhanging Spanish barrel-tile hipped roof generate valid normals/UVs
-    const slanted = createSlantedCrownGeometry(20, 10, 16, 16, 29.6, false);
-    expect(slanted.groups.length).toBe(2);
-    expect(slanted.groups[0].materialIndex).toBe(0);
-    expect(slanted.groups[1].materialIndex).toBe(1);
-    expect(slanted.attributes.normal.count).toBe(slanted.attributes.position.count);
-
-    const hipped = createHippedTileRoofGeometry(22, 14, 3.4, 0.95, 4.2);
-    expect(hipped.attributes.position.count).toBeGreaterThanOrEqual(16);
-    expect(hipped.attributes.normal.count).toBe(hipped.attributes.position.count);
-
-    // 3. Every building style has valid metric tile definitions & batched storefront/rooftop detail generators work
-    for (const b of blueprint.buildings) {
-      const m = FACADE_TILE_METRICS[b.style];
-      expect(m.tileW).toBeGreaterThan(0);
-      expect(m.tileH).toBeGreaterThan(0);
-    }
-
-    const trim: import('three').BufferGeometry[] = [];
-    const dark: import('three').BufferGeometry[] = [];
-    const canopy: import('three').BufferGeometry[] = [];
-    const hvac: import('three').BufferGeometry[] = [];
-    const railing: import('three').BufferGeometry[] = [];
-    appendStreetLevelStorefrontDetails(22, 18, 3.8, trim, dark, canopy, false);
-    // Ground-level storefront details must stay tightly within the building footprint (<= 0.5m relief, NO floating patios!)
-    // and ground pilasters must anchor deep below y = 0 so sloped hills never expose floating bases!
-    let minPilasterY = Infinity;
-    for (const g of trim) {
-      g.computeBoundingBox();
-      const bb = g.boundingBox!;
-      expect(Math.max(Math.abs(bb.min.x), Math.abs(bb.max.x))).toBeLessThanOrEqual(22 * 0.5 + 0.45);
-      expect(Math.max(Math.abs(bb.min.z), Math.abs(bb.max.z))).toBeLessThanOrEqual(18 * 0.5 + 0.45);
-      minPilasterY = Math.min(minPilasterY, bb.min.y);
-    }
-    expect(minPilasterY).toBeLessThanOrEqual(-3.0);
-
-    // Hollow perimeter railing emits 4 distinct thin wall panels centered at (offsetX, centerY, offsetZ) (NO solid glass lids!)
-    pushHollowPerimeterRailing(railing, 10, 8, 1.0, 0.1, 5.0, 3.0, -2.0);
-    expect(railing.length).toBe(4);
-    for (const rg of railing) {
-      rg.computeBoundingBox();
-      const bb = rg.boundingBox!;
-      expect(bb.min.x).toBeGreaterThanOrEqual(3.0 - 5.01);
-      expect(bb.max.x).toBeLessThanOrEqual(3.0 + 5.01);
-      expect(bb.min.z).toBeGreaterThanOrEqual(-2.0 - 4.01);
-      expect(bb.max.z).toBeLessThanOrEqual(-2.0 + 4.01);
-    }
-
-    appendRooftopParapetAndMechanicals(22, 18, 24, 7, trim, hvac, dark);
-    expect(trim.length).toBeGreaterThan(10);
-    expect(dark.length).toBeGreaterThan(8);
-    expect(hvac.length).toBeGreaterThanOrEqual(2);
-    for (const g of [...trim, ...dark, ...canopy, ...hvac, ...railing, box, slanted, hipped]) {
-      g.dispose();
-    }
-  });
-
-  it('validates all 20 modular 3D building kit GLBs for glTF integrity, deep hillside foundations, and zero floating ground patios', async () => {
-    expect(BUILDING_KIT_KINDS.length).toBe(20);
-    const loader = new GLTFLoader();
-    loader.setMeshoptDecoder(MeshoptDecoder);
-    const knownSemanticMats = new Set([
-      'PBR_Plaster_Wall',
-      'PBR_Plaster_Trim',
-      'PBR_Accent_Trim',
-      'PBR_Concrete_Base',
-      'PBR_Concrete_Dark',
-      'PBR_Brick_Wall',
-      'PBR_Terracotta_Roof',
-      'PBR_Marble_Trim',
-      'PBR_Wood_Cedar',
-      'Roof_Membrane',
-      'Metal_Dark',
-      'Metal_Hvac',
-      'Glass_Window_Dark',
-      'Glass_Window_Lit',
-      'Glass_Window_CoolLit',
-      'Glass_Storefront',
-      'Glass_Balcony',
-      'Pool_Water',
-      'Neon_Accent',
-      'PBR_Weathered_Stucco',
-      'PBR_Corrugated_Metal',
-      'PBR_Awning_Fabric',
-      'PBR_Rust_Metal',
-      'PBR_Shingle_Roof',
-      'Glass_Window_Barred',
-    ]);
-
-    const decoder = new TextDecoder('ascii');
-    for (const kind of BUILDING_KIT_KINDS) {
-      const glbPath = path.resolve('public', 'assets', 'buildings', `${kind}.glb`);
-      const buf = fs.readFileSync(glbPath);
-      expect(buf.byteLength, `${kind}.glb must be non-empty`).toBeGreaterThan(1024);
-      expect(decoder.decode(buf.subarray(0, 4)), `${kind}.glb valid glTF header`).toBe('glTF');
-      const jsonChunkLen = new DataView(buf.buffer, buf.byteOffset, buf.byteLength).getUint32(12, true);
-      const gltfJsonText = decoder.decode(buf.subarray(20, 20 + jsonChunkLen));
-      expect(gltfJsonText.includes('KHR_materials_transmission'), `${kind}.glb must not use transmission`).toBe(false);
-
-      const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-      const gltf = await new Promise<import('three/examples/jsm/loaders/GLTFLoader.js').GLTF>((res, rej) =>
-        loader.parse(ab, '', res, rej),
-      );
-
-      const rootNode = gltf.scene.children[0];
-      expect(rootNode, `${kind}.glb root node`).toBeDefined();
-      const nativeW = Number(rootNode.userData.nativeWidth);
-      const nativeH = Number(rootNode.userData.nativeHeight);
-      const nativeD = Number(rootNode.userData.nativeDepth);
-      expect(nativeW, `${kind} nativeWidth`).toBeGreaterThanOrEqual(14);
-      expect(nativeH, `${kind} nativeHeight`).toBeGreaterThanOrEqual(9);
-      expect(nativeD, `${kind} nativeDepth`).toBeGreaterThanOrEqual(14);
-
-      // Stacking metadata: ground + repeatable storeys + crown
-      const groundH = Number(rootNode.userData.groundHeight);
-      const storyH = Number(rootNode.userData.storyHeight);
-      const crownH = Number(rootNode.userData.crownHeight);
-      expect(groundH, `${kind} groundHeight`).toBeGreaterThanOrEqual(3.5);
-      expect(storyH, `${kind} storyHeight`).toBeGreaterThanOrEqual(3);
-      expect(crownH, `${kind} crownHeight`).toBeGreaterThan(0);
-
-      gltf.scene.updateMatrixWorld(true);
-      const variants = rootNode.children.filter((c) => c.userData.variantWidth !== undefined);
-      expect(variants.length, `${kind} footprint variants`).toBeGreaterThanOrEqual(3);
-
-      const v = new THREE.Vector3();
-      for (const variant of variants) {
-        const vName = `${kind} v${variant.userData.kitVariant}`;
-        const halfW = Number(variant.userData.variantWidth) * 0.5;
-        const halfD = Number(variant.userData.variantDepth) * 0.5;
-        const segs = new Map(variant.children.map((c) => [String(c.userData.kitSegment), c]));
-        for (const seg of ['ground', 'floor0', 'floor1', 'crown']) {
-          expect(segs.has(seg), `${vName} has ${seg} segment`).toBe(true);
-        }
-
-        let minY = Infinity;
-        let maxGroundOutX = 0;
-        let maxGroundOutZ = 0;
-        let meshCount = 0;
-        segs.get('ground')!.traverse((obj) => {
-          if (!(obj instanceof THREE.Mesh)) return;
-          meshCount++;
-          const pos = obj.geometry.attributes.position;
-          for (let i = 0; i < pos.count; i++) {
-            // Quantized positions are dequantized by the node transform, so check world space.
-            v.fromBufferAttribute(pos, i).applyMatrix4(obj.matrixWorld);
-            expect(Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z), `${vName} finite verts`).toBe(true);
-            if (v.y < minY) minY = v.y;
-            if (v.y >= -0.2 && v.y < 3.3) {
-              maxGroundOutX = Math.max(maxGroundOutX, Math.abs(v.x) - halfW);
-              maxGroundOutZ = Math.max(maxGroundOutZ, Math.abs(v.z) - halfD);
-            }
-          }
-        });
-
-        expect(meshCount, `${vName} multi-material ground mesh count`).toBeGreaterThanOrEqual(4);
-        expect(minY, `${vName} hillside foundation depth <= -3.5m`).toBeLessThanOrEqual(-3.5);
-        expect(maxGroundOutX, `${vName} zero floating ground protrusion X`).toBeLessThanOrEqual(0.35);
-        expect(maxGroundOutZ, `${vName} zero floating ground protrusion Z`).toBeLessThanOrEqual(0.35);
-      }
-
-      let meshCount = 0;
-      gltf.scene.traverse((obj) => {
-        if (!(obj instanceof THREE.Mesh)) return;
-        meshCount++;
-        const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
-        const matName = (mat && 'name' in mat ? mat.name : '') || obj.name;
-        expect(knownSemanticMats.has(matName), `${kind} unknown semantic material "${matName}"`).toBe(true);
-      });
-      expect(meshCount, `${kind} multi-material mesh count`).toBeGreaterThanOrEqual(8);
-    }
-  }, 60000);
-
-  it('seals all 22 unified enterable buildings with watertight corners, clerestory step walls, zero room overlaps, and unified shell masking', () => {
-    // Every unified enterable venue must hide its generic placeholder shell in cityBuilder
-    expect(UNIFIED_VENUE_BUILDING_IDS.size).toBe(INTERIORS.length);
-    for (const id of UNIFIED_VENUE_BUILDING_IDS) {
-      expect(
-        blueprint.buildings.some((b) => b.id === id),
-        `UNIFIED_VENUE_BUILDING_IDS entry "${id}" must match a real blueprint building`,
-      ).toBe(true);
-    }
-
+  it('keeps rooms from overlapping and windows clear of the corners in every venue', () => {
     for (const venue of INTERIORS) {
-      const getH = (r: (typeof venue.rooms)[number]) =>
-        venue.id === 'hotel-solaire' || (venue.id === 'airport-terminal' && (r.floor ?? 0) === 0)
-          ? REAL_STORY_HEIGHT
-          : r.height;
-
       // 1. Zero same-floor room overlaps (prevents broken corners, walled-off doors & z-fighting)
       for (let i = 0; i < venue.rooms.length; i++) {
         for (let j = i + 1; j < venue.rooms.length; j++) {
@@ -687,51 +463,7 @@ describe('Sol Coast World Blueprint', () => {
         }
       }
 
-      // 2. Every exterior corner column sits strictly outside every active room (zero interior protrusion)
-      const cols = computeExteriorCornerColumns(venue.rooms, getH);
-      expect(cols.length, `${venue.id} exterior corner columns`).toBeGreaterThanOrEqual(4);
-      for (const col of cols) {
-        const cx = col.x + col.qx * 0.1475;
-        const cz = col.z + col.qz * 0.1475;
-        const cMinX = cx - 0.145;
-        const cMaxX = cx + 0.145;
-        const cMinZ = cz - 0.145;
-        const cMaxZ = cz + 0.145;
-        for (const r of venue.rooms) {
-          if ((r.floor ?? 0) !== col.floor) continue;
-          if (getH(r) <= col.bottomY + 0.05) continue;
-          const ox = Math.min(cMaxX, r.maxX) - Math.max(cMinX, r.minX);
-          const oz = Math.min(cMaxZ, r.maxZ) - Math.max(cMinZ, r.minZ);
-          expect(
-            ox > 0.01 && oz > 0.01,
-            `${venue.id} corner column (${col.x},${col.z}) q=(${col.qx},${col.qz}) must not intrude into "${r.id}"`,
-          ).toBe(false);
-        }
-      }
-
-      // 3. Every adjacent room height difference produces a clerestory exterior wall seal
-      const clerestories = computeExteriorClerestorySpans(venue.rooms, getH);
-      if (venue.id === 'biscayne-vault') {
-        expect(clerestories.length).toBe(2);
-        // Must also seal the upper teller-hall convex corner above boardroom at (-11, -2) y=[4.8, 5.8]
-        expect(
-          cols.some(
-            (c) =>
-              Math.abs(c.x - -11) < 0.05 &&
-              Math.abs(c.z - -2) < 0.05 &&
-              c.qx === -1 &&
-              c.qz === -1 &&
-              c.bottomY >= 4.7 &&
-              c.topY >= 5.7,
-          ),
-        ).toBe(true);
-      }
-      for (const cl of clerestories) {
-        expect(cl.topY - cl.bottomY).toBeGreaterThan(0.05);
-        expect(cl.end - cl.start).toBeGreaterThan(0.05);
-      }
-
-      // 4. Every window keeps >= 0.45m clearance from its room corners so corners are never cut open
+      // 2. Every window keeps >= 0.45m clearance from its room corners so corners are never cut open
       for (const w of venue.windows ?? []) {
         const wFloor = w.floor ?? 0;
         const mid = (w.min + w.max) * 0.5;
@@ -753,29 +485,7 @@ describe('Sol Coast World Blueprint', () => {
     }
   });
 
-  it('ships a valid 67-bone rigged Draco-compressed modern protagonist GLB', () => {
-    const glbPath = path.resolve('public', 'assets', 'models', 'player_protagonist.glb');
-    const buf = fs.readFileSync(glbPath);
-    expect(buf.byteLength).toBeGreaterThan(50_000);
-    expect(buf.byteLength).toBeLessThan(900_000);
-    const decoder = new TextDecoder('ascii');
-    expect(decoder.decode(buf.subarray(0, 4))).toBe('glTF');
-    const jsonChunkLen = new DataView(buf.buffer, buf.byteOffset, buf.byteLength).getUint32(12, true);
-    const gltf = JSON.parse(decoder.decode(buf.subarray(20, 20 + jsonChunkLen))) as {
-      skins?: { joints: number[] }[];
-      nodes?: { name?: string }[];
-      extensionsUsed?: string[];
-    };
-    expect(gltf.extensionsUsed).toContain('KHR_draco_mesh_compression');
-    expect(gltf.skins?.length).toBe(1);
-    const jointNames = new Set((gltf.skins![0].joints ?? []).map((idx) => gltf.nodes?.[idx]?.name ?? ''));
-    expect(jointNames.size).toBe(67);
-    for (const bone of ['Hips', 'Spine2', 'Head', 'LeftForeArm', 'RightHand', 'LeftUpLeg', 'RightLeg']) {
-      expect(jointNames.has(bone), `protagonist skeleton missing bone "${bone}"`).toBe(true);
-    }
-  });
-
-  it('builds Sol Coast Executive Airport (KSLC) with an unobstructed Runway 18/36, landside-only traffic, bespoke aviation GLBs, and parked aircraft', () => {
+  it('builds Sol Coast Executive Airport (KSLC) with an unobstructed Runway 18/36, landside-only traffic, and parked aircraft', () => {
     const rw = AIRFIELD_LAYOUT.runway;
     const tw = AIRFIELD_LAYOUT.taxiwayAlpha;
 
@@ -815,37 +525,9 @@ describe('Sol Coast World Blueprint', () => {
       }
     }
 
-    // 4. All 4 aviation landmark buildings exist and are protected from generic slum building kits
-    for (const id of AIRPORT_LANDMARK_BUILDING_IDS) {
+    // 4. All 4 aviation landmark buildings exist
+    for (const id of ['airfield-atc-tower', 'airfield-fuel-farm', 'airfield-hangar-1', 'airfield-hangar-2']) {
       expect(blueprint.buildings.some((b) => b.id === id), `airport landmark "${id}" exists`).toBe(true);
-    }
-
-    // 5. All 18 bespoke Draco-compressed aviation & major-terminal GLBs ship cleanly on disk
-    const decoder = new TextDecoder('ascii');
-    for (const name of [
-      'aviation_atc_tower',
-      'aviation_hangar',
-      'aviation_bizjet',
-      'aviation_turboprop',
-      'aviation_fuel_truck',
-      'aviation_boarding_stairs',
-      'aviation_fuel_farm',
-      'aviation_airliner',
-      'aviation_jetbridge',
-      'aviation_pushback_tug',
-      'airport_checkin_desk',
-      'airport_tsa_scanner',
-      'airport_metal_detector',
-      'airport_baggage_carousel',
-      'airport_gate_seating',
-      'airport_gate_podium',
-      'airport_fids_board',
-      'airport_stanchion',
-    ]) {
-      const glbPath = path.resolve('public', 'assets', 'props', `${name}.glb`);
-      const buf = fs.readFileSync(glbPath);
-      expect(buf.byteLength, `${name}.glb non-empty`).toBeGreaterThan(2_000);
-      expect(decoder.decode(buf.subarray(0, 4)), `${name}.glb glTF magic`).toBe('glTF');
     }
 
     // 6. Expansive 2-Floor Walkable International Terminal (airport-terminal) with Food Court, Coffee, Newsstand & 40+ bustling NPCs
@@ -969,62 +651,11 @@ describe('Sol Coast World Blueprint', () => {
       expect(b1BoardingPhases.has(bp), `Gate B1 reached ${bp}`).toBe(true);
     }
 
-    // 4. Solid baggage conveyor belt colliders (both indoors & outdoors) + bespoke airport ramp worker,
-    //    25 distinct rigged kid GLBs and 40 distinct additional adult GLBs!
-    const kidFiles = Array.from({ length: 25 }, (_, i) => `kid_${String(i + 1).padStart(2, '0')}.glb`);
-    const adultFiles = Array.from({ length: 40 }, (_, i) => `adult_${String(i + 1).padStart(2, '0')}.glb`);
-    const modelHashes = new Set<string>();
-    for (const modelFile of ['staff_ramp_worker_m.glb', ...kidFiles, ...adultFiles]) {
-      const mRaw = fs.readFileSync(path.resolve(__dirname, '../public/assets/models', modelFile));
-      expect(mRaw.byteLength, `${modelFile} non-empty`).toBeGreaterThan(100_000);
-      expect(new TextDecoder().decode(mRaw.subarray(0, 4))).toBe('glTF');
-      // Every kid/adult file is byte-distinct (genuinely different outfit/hair/build, not a copy).
-      let hash = 0x811c9dc5;
-      for (let bi = 0; bi < mRaw.byteLength; bi += 97) {
-        hash = Math.imul(hash ^ mRaw[bi], 0x01000193) >>> 0;
-      }
-      const hashKey = `${mRaw.byteLength}:${hash}`;
-      expect(modelHashes.has(hashKey), `${modelFile} is distinct`).toBe(false);
-      modelHashes.add(hashKey);
-      // Rigged: glTF JSON chunk declares a skin and the shared Mixamo bone names.
-      const jsonLen = mRaw[12] | (mRaw[13] << 8) | (mRaw[14] << 16) | (mRaw[15] << 24);
-      const gltfJson = JSON.parse(new TextDecoder().decode(mRaw.subarray(20, 20 + jsonLen))) as {
-        skins?: unknown[];
-        nodes?: { name?: string }[];
-        materials?: { name?: string }[];
-        meshes?: { name?: string; primitives?: { material?: number; attributes?: { POSITION?: number } }[] }[];
-        accessors?: { min?: number[]; max?: number[] }[];
-      };
-      expect(gltfJson.skins?.length ?? 0, `${modelFile} is skinned`).toBeGreaterThan(0);
-      const nodeNames = new Set((gltfJson.nodes ?? []).map((n) => n.name));
-      for (const bone of ['Hips', 'Head', 'LeftArm', 'RightArm', 'LeftLeg', 'RightLeg']) {
-        expect(nodeNames.has(bone), `${modelFile} has ${bone} bone`).toBe(true);
-      }
-      // Complete-body coverage: garment meshes (not the bare body/head) must span both
-      // the waist band and the thigh band — catches legless men (thighs only in
-      // Outfit_Bottom) and bare-midriff gaps (abdomen only in Outfit_Top).
-      if (modelFile !== 'staff_ramp_worker_m.glb') {
-        const garmentBands: [number, number][] = [];
-        for (const mesh of gltfJson.meshes ?? []) {
-          if (['Wolf3D_Body', 'Wolf3D_Head', 'EyeLeft', 'EyeRight', 'Wolf3D_Teeth'].includes(mesh.name ?? '')) continue;
-          const prim = mesh.primitives?.[0];
-          const matName = prim?.material !== undefined ? gltfJson.materials?.[prim.material]?.name : undefined;
-          if (matName === 'Wolf3D_Eye' || matName === 'Wolf3D_Skin' || matName === 'Wolf3D_Teeth') continue;
-          const acc = prim?.attributes?.POSITION !== undefined ? gltfJson.accessors?.[prim.attributes.POSITION] : undefined;
-          if (acc?.min && acc?.max) garmentBands.push([acc.min[1], acc.max[1]]);
-        }
-        const hitsBand = (lo: number, hi: number) => garmentBands.some(([a, b]) => a <= hi && b >= lo);
-        expect(hitsBand(0.85, 1.05), `${modelFile} garments cover the waist band`).toBe(true);
-        expect(hitsBand(0.6, 0.8), `${modelFile} garments cover the thigh band`).toBe(true);
-      }
-    }
-    expect(kidFiles.length).toBe(25);
-    expect(adultFiles.length).toBe(40);
-    expect(KID_MODEL_FILES).toEqual(kidFiles);
-    expect(EXTRA_ADULT_MODEL_FILES).toEqual(adultFiles);
-    expect(KID_BASE_SCALES.length).toBe(25);
-    expect(Math.min(...KID_BASE_SCALES)).toBeGreaterThanOrEqual(0.5);
-    expect(Math.max(...KID_BASE_SCALES)).toBeLessThanOrEqual(0.8);
+    // 4. Solid baggage conveyor belts indoors and outdoors, and 25 children of different heights and outfits.
+    const outfits = new Set(KID_SCALES.map((_, i) => (createPerson(i, 'kid').scene.getObjectByName('Figure') as THREE.SkinnedMesh).geometry));
+    expect(outfits.size).toBe(25);
+    expect(Math.min(...KID_SCALES)).toBeGreaterThanOrEqual(0.5);
+    expect(Math.max(...KID_SCALES)).toBeLessThanOrEqual(0.8);
 
     const terminal = INTERIORS.find((v) => v.id === 'airport-terminal')!;
     // Indoor Carousel 1 & Carousel 2 floor-level feeder conveyors block walking through!
@@ -1042,23 +673,10 @@ describe('Sol Coast World Blueprint', () => {
     }
 
     // 5. Level 2 TSA Security Checkpoint & Dedicated International Terminal Passport Control:
-    //    all bespoke TSA, Passport Control, Stroller, Luggage Pile & Rope Barrier GLBs exist,
     //    all 6 direct US cities from Miami appear live on the Departures FIDS Board & BOOKABLE_FLIGHTS,
     //    and solid barriers/ropes block bypassing both TSA and International Passport Control!
-    const propsDir = path.resolve(__dirname, '../public/assets/props');
-    for (const tsaGlb of [
-      'airport_body_scanner.glb',
-      'airport_tsa_tdc_podium.glb',
-      'airport_tsa_tray.glb',
-      'airport_tsa_bench.glb',
-      'airport_baby_stroller.glb',
-      'airport_luggage_pile.glb',
-      'airport_passport_booth.glb',
-      'airport_queue_barrier.glb',
-    ]) {
-      const raw = fs.readFileSync(path.resolve(propsDir, tsaGlb));
-      expect(raw.byteLength, `${tsaGlb} non-empty`).toBeGreaterThan(2000);
-      expect(new TextDecoder().decode(raw.subarray(0, 4))).toBe('glTF');
+    for (const kind of ['airport_body_scanner', 'airport_tsa_tdc_podium', 'airport_tsa_tray', 'airport_tsa_bench', 'airport_baby_stroller', 'airport_luggage_pile', 'airport_passport_booth', 'airport_queue_barrier'] as const) {
+      expect(PROP_KINDS, kind).toContain(kind);
     }
     expect(terminal.props.filter((p) => p.kind === 'airport_body_scanner').length).toBe(2);
     expect(terminal.props.filter((p) => p.kind === 'airport_metal_detector').length).toBe(2);

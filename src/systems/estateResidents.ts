@@ -16,15 +16,15 @@ import {
   type EstateHouseSecurity,
   type ResidentGraph,
 } from './estateSecurity';
-import type { ClonedPerson } from '../world/assets';
+import { createPerson } from '../art/people';
+import { groundShade } from '../art/vehicles';
 
 export type ResidentMode = 'wander' | 'toPanel' | 'downed' | 'hiding';
 
 interface ResidentInstance {
   lotIndex: number;
   root: THREE.Group;
-  holder: THREE.Group;
-  rig: HumanRigController | null;
+  rig: HumanRigController;
   graph: ResidentGraph;
   currentNodeId: string;
   prevNodeId: string | null;
@@ -59,10 +59,6 @@ export class EstateResidents {
     const root = new THREE.Group();
     root.name = 'estate-residents';
     scene.add(root);
-    const shadowGeo = new THREE.CircleGeometry(0.55, 18);
-    const shadowMat = new THREE.MeshBasicMaterial({
-      color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false,
-    });
     ESTATE_LOTS.forEach((lot, lotIndex) => {
       const tier = ESTATE_HOUSES[lotIndex].tier;
       if (!estateOccupancyFor(lotIndex, tier).occupied) return;
@@ -71,18 +67,15 @@ export class EstateResidents {
       const start = estateLocalToWorld(lot, startNode.x, startNode.z);
       const g = new THREE.Group();
       g.position.set(start.x, getGroundHeight(start.x, start.z), start.z);
-      const shadow = new THREE.Mesh(shadowGeo, shadowMat);
-      shadow.rotation.x = -Math.PI / 2;
-      shadow.position.y = 0.04;
-      g.add(shadow);
-      const holder = new THREE.Group();
-      g.add(holder);
+      const person = createPerson(lotIndex * 2 + 7), rig = createHumanRigController(person.scene, person.animations, person.preferredWalkClip);
+      person.scene.traverse((o) => { o.castShadow = false; });
+      rig.update(0.016, 0, false, true, lotIndex * 0.7);
+      g.add(person.scene, groundShade(0.8, 0.8, 0.4));
       root.add(g);
       this.residents.set(lotIndex, {
         lotIndex,
         root: g,
-        holder,
-        rig: null,
+        rig,
         graph,
         currentNodeId: graph.startId,
         prevNodeId: null,
@@ -96,24 +89,6 @@ export class EstateResidents {
         downedBlend: 0,
       });
     });
-  }
-
-  attachGltfPeople(clonePerson: (idx: number) => ClonedPerson | null): void {
-    for (const inst of this.residents.values()) {
-      const cloned = clonePerson(inst.lotIndex * 2 + 7);
-      if (!cloned) continue;
-      cloned.scene.position.y = 0;
-      cloned.scene.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.castShadow = false;
-          obj.receiveShadow = false;
-        }
-      });
-      inst.holder.add(cloned.scene);
-      const rig = createHumanRigController(cloned.scene, cloned.animations, cloned.preferredWalkClip);
-      rig.update(0.016, 0, false, true, inst.lotIndex * 0.7);
-      inst.rig = rig;
-    }
   }
 
   setMode(lotIndex: number, mode: ResidentMode): void {
@@ -256,7 +231,7 @@ export class EstateResidents {
       inst.root.rotation.y = -inst.currentYaw;
       inst.root.rotation.x = -1.45 * inst.downedBlend;
 
-      if (inst.rig && dPlayer < 65) {
+      if (dPlayer < 65) {
         if (isDowned && inst.downedBlend > 0.85) {
           inst.rig.update(0.001, 0, false, true, elapsed, true);
         } else {

@@ -50,7 +50,10 @@ import {
   type VehicleMeshHandles,
   type VehicleState,
 } from './entities/vehicle';
-import type { CarModelKind } from './world/assets';
+import { createCity } from './art/city';
+import { lightLamps } from './art/lamps';
+import { peek } from './art/surfaces';
+import type { VehicleKind as CarModelKind } from './art/vehicles';
 import { CameraController } from './systems/camera';
 import { healHealth } from './core/health';
 import {
@@ -65,6 +68,7 @@ import { CrashEffectsSystem } from './systems/crashEffects';
 import {
   DRAW_DISTANCE_PROFILES,
   createPresetSettings,
+  type GraphicsPresetId,
   detectHardwareProfile,
   loadGraphicsSettings,
   probeGpuRendererString,
@@ -130,18 +134,6 @@ import { NpcDialogueController, type DialogueOption } from './ui/npcDialogue';
 import { QuestJournalController } from './ui/questJournal';
 import { TouchControlsController, type TouchControlsMode } from './ui/touchControls';
 import {
-  BUILDING_KIT_KINDS,
-  INTERIOR_PROP_KINDS,
-  INTERIOR_TEXTURE_KEYS,
-  createSharedDracoLoader,
-  loadBuildingKitAssets,
-  loadGameAssets,
-  loadInteriorPropAssets,
-  loadInteriorTextures,
-  loadWallTextures,
-} from './world/assets';
-import { buildCityScene } from './world/cityBuilder';
-import {
   createCityBlueprint,
   getDistrictAt,
   getGroundHeight,
@@ -171,8 +163,8 @@ import {
 } from './world/airportSimulation';
 import {
   FLOOR_STRIDE_Y,
+  INTERIORS,
   INTERIOR_ORIGIN_Y,
-  createInteriorSystem,
   findNearbyBuildingEntrance,
   findNearbyInteriorDoor,
   findNearbyInteriorElevator,
@@ -184,6 +176,7 @@ import {
   type InteriorDef,
   type InteriorNpcDef,
 } from './world/interiors';
+import { createInteriorSystem } from './world/interiorSystem';
 import { SkySystem, TIME_PRESETS, formatTimeLabel } from './world/sky';
 import {
   BLOOM_CONFIG,
@@ -192,12 +185,10 @@ import {
   createCinematicGradePass,
   ScreenSpaceAoPass,
 } from './world/postfx';
-import { buildStreetProps } from './world/streetProps';
 import { buildLaneGraph } from './world/laneGraph';
 import { buildSidewalkGraph } from './world/sidewalkGraph';
 import { createTrafficSignalController } from './world/trafficSignals';
 import type { DistrictId } from './world/types';
-import { WALL_FINISHES, type WallTextureMap } from './world/wallMaterials';
 
 async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -213,16 +204,14 @@ async function bootstrap(): Promise<void> {
     'Tip: Look for glowing golden [!] markers above sidewalk & indoor contacts — press [E] to talk, ask for intel, and accept contracts!',
     'Tip: Press [J] anytime to open your full Mission Journal, inspect all 50 contracts, and lock GPS directly onto any contact.',
     'Tip: On foot, tap Left-Click (or [G]) for a 3-hit melee combo (Jab → Cross → Power Kick KO) and hold [Q] or Right-Click to guard!',
-    'Tip: Drive into any orange Respray Garage (follow the minimap square) — the door opens, closes behind you, and reopens when the respray is done. Press [E] inside for paint, repair & heat clear.',
+    'Tip: Drive into any paint-splattered Respray Garage (follow the minimap square) — the door opens, closes behind you, and reopens when the respray is done. Press [E] inside for paint, repair & heat clear.',
     'Tip: Wrecked cars get towed to the Everglade Junkyard on the west edge — reclaim yours there, or steal a junker and limp it to a garage for a full rebuild.',
   ];
   if (loadingTip) {
     loadingTip.textContent = tips[Math.floor(Math.random() * tips.length)];
   }
 
-  // Total real tracked asset items: 57 core game assets + Blender/CC0 props + 20 building kit GLBs + 12 interior PBR sets + scene assembly
-  const totalSteps =
-    57 + INTERIOR_PROP_KINDS.length + BUILDING_KIT_KINDS.length + INTERIOR_TEXTURE_KEYS.length + WALL_FINISHES.length + 6;
+  const totalSteps = 100;
   let completedSteps = 0;
   const advanceLoading = (label?: string, count = 1) => {
     completedSteps = Math.min(totalSteps, completedSteps + count);
@@ -288,7 +277,7 @@ async function bootstrap(): Promise<void> {
   renderer.shadowMap.enabled = graphicsSettings.shadows !== 'off';
   renderer.shadowMap.type =
     graphicsSettings.shadows === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = computeExposure(0);
 
   const initialDrawProf = DRAW_DISTANCE_PROFILES[graphicsSettings.drawDistance];
@@ -371,16 +360,21 @@ async function bootstrap(): Promise<void> {
     composer!.render();
   };
 
-  // Build deterministic coastal Miami world + live PMREM reflections + street props
+  // Yields between steps so the loading bar keeps moving while the city is put up.
+  const yieldFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   const blueprint = createCityBlueprint();
   const trafficSignals = createTrafficSignalController(blueprint.trafficSignals);
   const laneGraph = buildLaneGraph(blueprint.trafficNodes);
   const sidewalkGraph = buildSidewalkGraph(blueprint);
   const sky = new SkySystem(scene, renderer);
-  const cityHandles = buildCityScene(scene, blueprint);
-  const streetProps = buildStreetProps(scene, blueprint);
+  const cityStart = completedSteps;
+  const cityHandles = await createCity(scene, blueprint, async (share) => {
+    const label = share <= 0.2 ? 'Laying out streets & beaches…' : share < 0.7 ? 'Raising the neighborhoods…' : share < 0.9 ? 'Planting palms & parks…' : 'Finishing the skyline…';
+    advanceLoading(label, Math.round(cityStart + share * 70) - completedSteps);
+    await yieldFrame();
+  });
   const beaconRenderer = createMissionBeacons(scene);
-  const interiorSystem = createInteriorSystem(scene);
+  const interiorSystem = createInteriorSystem(scene, cityHandles.streetLamps);
   const worldActivityVisuals = createWorldActivityVisuals(scene);
   const pursuitRenderer = createPursuitRenderer(scene);
 
@@ -705,10 +699,6 @@ async function bootstrap(): Promise<void> {
     junker.junker = true;
     junker.inJunkyard = true;
     const meshHandle = createVehicleMesh(junker, scene);
-    const carModel = assets.cloneCarModel(tc.modelKind);
-    if (carModel) {
-      meshHandle.attachGltfCar(carModel, tc.modelKind === 'ferrari');
-    }
     const curDrawProf = DRAW_DISTANCE_PROFILES[graphicsSettings.drawDistance];
     meshHandle.applyGraphicsOptions({
       renderDist: curDrawProf.vehicleRenderDist,
@@ -784,34 +774,9 @@ async function bootstrap(): Promise<void> {
   const pedestrians = createPedestrians(pedPoolSize, sidewalkGraph);
   const pedestrianMeshes = createPedestrianMeshes(pedestrians, scene);
   const coastalBoats = createCoastalBoatFleet();
-  const boatMeshes = createCoastalBoatMeshes(coastalBoats, scene, () => cityHandles.hideFallbackYachts());
-
-  // Wait for ALL real 3D GLB models, Blender props, modular building kit, sky photos & PBR textures behind the
-  // loading screen using ONE shared Draco WASM worker pool (1 worker + staged waves + 256px/128px textures on iPhone!).
-  const isMobileHost = hwProfile.isMobileOrTablet;
-  const mobileTexCap = isIPhoneHost ? 256 : 0;
-  const sharedDraco = createSharedDracoLoader(isMobileHost ? 1 : 4);
-  let assets: Awaited<ReturnType<typeof loadGameAssets>>;
-  let propsMap: Awaited<ReturnType<typeof loadInteriorPropAssets>>;
-  let buildingKitMap: Awaited<ReturnType<typeof loadBuildingKitAssets>>;
-  let interiorTexMap: Awaited<ReturnType<typeof loadInteriorTextures>>;
-  let wallTexMap: WallTextureMap;
-  if (isMobileHost) {
-    assets = await loadGameAssets((label) => advanceLoading(label), sharedDraco, 4, mobileTexCap);
-    buildingKitMap = await loadBuildingKitAssets((label) => advanceLoading(label), sharedDraco, 3);
-    propsMap = await loadInteriorPropAssets((label) => advanceLoading(label), sharedDraco, 4, mobileTexCap);
-    interiorTexMap = await loadInteriorTextures((label) => advanceLoading(label), 3, mobileTexCap);
-    wallTexMap = await loadWallTextures((label) => advanceLoading(label), 3, mobileTexCap);
-  } else {
-    [assets, propsMap, buildingKitMap, interiorTexMap, wallTexMap] = await Promise.all([
-      loadGameAssets((label) => advanceLoading(label), sharedDraco, 16, 0),
-      loadInteriorPropAssets((label) => advanceLoading(label), sharedDraco, 8, 0),
-      loadBuildingKitAssets((label) => advanceLoading(label), sharedDraco, 6),
-      loadInteriorTextures((label) => advanceLoading(label), 6, 0),
-      loadWallTextures((label) => advanceLoading(label), 6, 0),
-    ]);
-  }
-  sharedDraco.dispose();
+  const boatMeshes = createCoastalBoatMeshes(coastalBoats, scene);
+  advanceLoading('Populating streets & venues…', 10);
+  await yieldFrame();
 
   // Rapier3D lives in its own ~4.3 MB lazy chunk, fetched only when a ragdoll
   // is actually needed (first player/pedestrian impact), not on the critical
@@ -837,82 +802,8 @@ async function bootstrap(): Promise<void> {
     return ragdollLoad;
   };
 
-  // Attach every HD 3D model, uniform, HDRI reflection & photographic PBR texture BEFORE rendering the first frame!
-  const yieldFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-  advanceLoading('Assembling Sol Coast skyline…', 1);
-  if (isMobileHost) await yieldFrame();
-
-  sky.setSkyPhotos(assets.skyPhotos);
-  cityHandles.applyPhotoTextures(assets.textures);
-  streetProps.applyPhotoTextures(assets.textures);
-
-  for (const v of vehicles) {
-    const carModel = assets.cloneCarModel(v.config.modelKind);
-    if (carModel) {
-      vehicleMeshes.get(v.id)?.attachGltfCar(
-        carModel,
-        v.config.modelKind === 'ferrari' || v.config.modelKind === 'yardtruck',
-      );
-    }
-  }
-
-  trafficMeshes.attachGltfCars((kind) => assets.cloneCarModel(kind));
-  pursuitRenderer.attachGltfCars((kind) => assets.clonePoliceCar(kind));
-  pursuitRenderer.attachGltfHelicopter(() => assets.clonePoliceHelicopter());
-  cityHandles.attachParkedLotCars((kind) => assets.cloneCarModel(kind));
-  cityHandles.attachPrecinctLotCars((kind) => assets.clonePoliceCar(kind));
-  boatMeshes.attachGltfBoats((kind) => assets.cloneBoatModel(kind));
-  const towTruckModel = assets.cloneTowTruck();
-  if (towTruckModel) towTruckMesh.attachGltf?.(towTruckModel);
-
-  const playerPerson = assets.cloneProtagonist();
-  if (playerPerson) {
-    playerMesh.attachGltfCharacter(playerPerson.scene, playerPerson.animations);
-    // No rest-pose registration here: RagdollPhysicsWorld.spawnRagdoll()
-    // captures it from the live avatar on first spawn anyway.
-  }
-
-  advanceLoading('Populating streets & venues…', 1);
-  if (isMobileHost) await yieldFrame();
-
-  if (assets.pedestrianGltfs.length > 0) {
-    pedestrianMeshes.attachGltfPeople((idx) => assets.clonePedestrian(idx));
-    interiorSystem.attachGltfNpcs((idx, uniform) => assets.clonePedestrian(idx, uniform));
-    missionNpcRenderer.attachGltfPeople((idx, uniform) => assets.clonePedestrian(idx, uniform));
-    estateResidents.attachGltfPeople((idx) => assets.clonePedestrian(idx));
-    pursuitRenderer.attachGltfOfficers((idx, uniform) => assets.clonePedestrian(idx, uniform));
-  }
-
-  if (propsMap.size > 0) {
-    interiorSystem.attachGltfProps(propsMap);
-    cityHandles.attachGltfFountains(propsMap);
-    cityHandles.attachShowcaseBuildings(propsMap);
-    cityHandles.attachWorldProps(propsMap);
-    streetProps.attachGltfProps(propsMap);
-    worldActivityVisuals.attachProps(propsMap);
-  }
-  cityHandles.attachAirportActivity(
-    (kind) => assets.cloneCarModel(kind),
-    (idx, uniform) => assets.clonePedestrian(idx, uniform),
-  );
-
-  advanceLoading('Placing architectural buildings…', 1);
-  if (isMobileHost) await yieldFrame();
-
-  if (buildingKitMap.size > 0) {
-    cityHandles.attachBuildingKit(buildingKitMap, interiorTexMap);
-  }
-  cityHandles.applyWallTextures(wallTexMap);
-  interiorSystem.applyWallTextures(wallTexMap);
-  if (assets.textures.wallArt) interiorSystem.applyWallArt(assets.textures.wallArt);
-  interiorSystem.applyPbrTextures(interiorTexMap);
-  cityHandles.applyShowcaseTextures(interiorTexMap);
-  // Release template Map wrappers once all instances have been cloned/attached (shared geometries/textures stay alive)
-  propsMap.clear();
-  buildingKitMap.clear();
-  assets.releasePostBootTemplates();
-  advanceLoading('Entering Sol Coast…', 1);
-  if (isMobileHost) await yieldFrame();
+  advanceLoading('Entering Sol Coast…', 5);
+  await yieldFrame();
 
   const input = new InputManager(canvas);
   const cameraCtrl = new CameraController();
@@ -1005,7 +896,7 @@ async function bootstrap(): Promise<void> {
           }
           cameraCtrl.addImpactShake(0.18);
           if (ev.propKind !== undefined && ev.propIndex !== undefined) {
-            streetProps.markPropBroken(
+            cityHandles.markPropBroken(
               ev.propKind,
               ev.propIndex,
               ev.propX ?? ev.x,
@@ -1028,7 +919,7 @@ async function bootstrap(): Promise<void> {
             crashEffects.spawnHydrantGeyser(ex, (ev.propY ?? ev.y) + 0.35, ez);
           }
           if (ev.propKind !== undefined && ev.propIndex !== undefined) {
-            streetProps.markPropBroken(
+            cityHandles.markPropBroken(
               ev.propKind,
               ev.propIndex,
               ev.propX ?? ev.x,
@@ -1093,35 +984,6 @@ async function bootstrap(): Promise<void> {
 
   let activeTrafficCount = Math.round(trafficCars.length * graphicsSettings.trafficDensity);
   let activePedCount = Math.round(pedestrians.length * graphicsSettings.pedestrianDensity);
-  let currentAnisotropy = -1;
-  const maxHardwareAniso = Math.max(1, renderer.capabilities.getMaxAnisotropy());
-
-  const applyTextureAnisotropy = (aniso: number) => {
-    const clamped = Math.min(maxHardwareAniso, Math.max(1, aniso));
-    if (clamped === currentAnisotropy) return;
-    currentAnisotropy = clamped;
-    const seen = new Set<THREE.Texture>();
-    const updateTex = (t: THREE.Texture | null | undefined) => {
-      if (!t || seen.has(t)) return;
-      seen.add(t);
-      if (t.anisotropy !== clamped) {
-        t.anisotropy = clamped;
-        t.needsUpdate = true;
-      }
-    };
-    scene.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return;
-      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-      for (const m of mats) {
-        if (!m) continue;
-        const std = m as THREE.MeshStandardMaterial;
-        updateTex(std.map);
-        updateTex(std.normalMap);
-        updateTex(std.roughnessMap);
-        updateTex(std.emissiveMap);
-      }
-    });
-  };
 
   const applyGraphicsSettings = (next: GraphicsSettings, persist = true) => {
     graphicsSettings = { ...next };
@@ -1180,17 +1042,7 @@ async function bootstrap(): Promise<void> {
       streetProps: graphicsSettings.streetProps,
       fountainsAndBirds: graphicsSettings.fountainsAndBirds,
     });
-    streetProps.applyGraphicsOptions({
-      propScale: drawProf.propScale,
-      streetProps: graphicsSettings.streetProps,
-      fountainsAndBirds: graphicsSettings.fountainsAndBirds,
-    });
-    interiorSystem.applyGraphicsOptions({
-      lightBudget: graphicsSettings.interiorLightBudget,
-      windowPeek: graphicsSettings.windowPeek,
-      buildingScale: drawProf.buildingScale,
-      fountainsAndBirds: graphicsSettings.fountainsAndBirds,
-    });
+    interiorSystem.applyGraphicsOptions({ lightBudget: graphicsSettings.interiorLightBudget });
     trafficMeshes.applyGraphicsOptions({
       renderDist: drawProf.trafficRenderDist,
       activeCount: activeTrafficCount,
@@ -1213,7 +1065,6 @@ async function bootstrap(): Promise<void> {
       });
     }
     minimap.setMode(graphicsSettings.minimap);
-    applyTextureAnisotropy(graphicsSettings.anisotropy);
     if (paused) pausedRenderedOnce = false;
   };
 
@@ -1237,7 +1088,6 @@ async function bootstrap(): Promise<void> {
 
   const setOutdoorVisible = (visible: boolean) => {
     cityHandles.root.visible = visible;
-    streetProps.root.visible = visible;
     trafficMeshes.root.visible = visible;
     pedestrianMeshes.root.visible = visible;
     boatMeshes.root.visible = visible;
@@ -2204,7 +2054,7 @@ async function bootstrap(): Promise<void> {
 
       // Optional dynamic resolution scaling: gently drops pixel ratio if FPS dips, restores when smooth.
       // Disabled on iOS/mobile hosts where frequent WebGL framebuffer reallocations can spike memory.
-      if (!paused && graphicsSettings.dynamicResolution && !isMobileHost) {
+      if (!paused && graphicsSettings.dynamicResolution && !hwProfile.isMobileOrTablet) {
         dynResTimer += 0.5;
         if (dynResTimer >= 1.5) {
           dynResTimer = 0;
@@ -2774,23 +2624,15 @@ async function bootstrap(): Promise<void> {
         }
         focusVec.set(pWorld.x, pWorld.y, pWorld.z);
         const skyRes = sky.update(timeOfDayHours, elapsed, focusVec);
-        cityHandles.updateAnimation(
-          elapsed,
-          skyRes.nightFactor,
-          skyRes.sunDirection,
-          skyRes.sunColor,
-          skyRes.fogColor,
-          pWorld.x,
-          pWorld.z,
-        );
-        streetProps.update(elapsed, skyRes.nightFactor, pWorld.x, pWorld.z);
+        lightLamps(skyRes.nightFactor);
+        cityHandles.update(elapsed, pWorld.x, pWorld.z);
         for (const v of vehicles) {
           vehicleMeshes.get(v.id)?.syncFromState(v, skyRes.nightFactor, dt, false, pWorld.x, pWorld.z);
         }
         activeHeadlights.sync(null, skyRes.nightFactor);
         trafficMeshes.syncFromState(trafficCars, skyRes.nightFactor, pWorld.x, pWorld.z, elapsed);
         pedestrianMeshes.syncFromState(pedestrians, dt, pWorld.x, pWorld.z, ragdollWorld);
-        boatMeshes.update(elapsed, dt, skyRes.nightFactor, pWorld.x, pWorld.z);
+        boatMeshes.update(elapsed, dt, pWorld.x, pWorld.z);
         beaconRenderer.update(elapsed, missions, activeInterior.id);
         const indoorAutoEv = missions.update(dt, player.x, player.z, null, {
           activeInteriorId: activeInterior.id,
@@ -3577,14 +3419,7 @@ async function bootstrap(): Promise<void> {
         const promoted = createVehicleState(cfg);
         promoted.y = sc.y;
         promoted.speed = 0;
-        const meshHandle = createVehicleMesh(promoted, scene);
-        const policeModel = assets.clonePoliceCar(sc.modelKind === 'suv' ? 'suv' : 'interceptor');
-        if (policeModel) {
-          meshHandle.attachGltfCar(policeModel, false);
-        } else {
-          const civilianModel = assets.cloneCarModel(sc.modelKind);
-          if (civilianModel) meshHandle.attachGltfCar(civilianModel, false);
-        }
+        const meshHandle = createVehicleMesh(promoted, scene, sc.modelKind === 'suv' ? 'suv' : 'interceptor');
         const curDrawProf = DRAW_DISTANCE_PROFILES[graphicsSettings.drawDistance];
         meshHandle.applyGraphicsOptions({
           renderDist: curDrawProf.vehicleRenderDist,
@@ -3630,10 +3465,6 @@ async function bootstrap(): Promise<void> {
         }
 
         const meshHandle = createVehicleMesh(promoted, scene);
-        const carModel = assets.cloneCarModel(tc.modelKind);
-        if (carModel) {
-          meshHandle.attachGltfCar(carModel, tc.modelKind === 'ferrari');
-        }
         const curDrawProf = DRAW_DISTANCE_PROFILES[graphicsSettings.drawDistance];
         meshHandle.applyGraphicsOptions({
           renderDist: curDrawProf.vehicleRenderDist,
@@ -4355,16 +4186,8 @@ async function bootstrap(): Promise<void> {
 
     focusVec.set(player.x, player.y, player.z);
     const skyRes = sky.update(timeOfDayHours, elapsed, focusVec);
-    cityHandles.updateAnimation(
-      elapsed,
-      skyRes.nightFactor,
-      skyRes.sunDirection,
-      skyRes.sunColor,
-      skyRes.fogColor,
-      player.x,
-      player.z,
-    );
-    streetProps.update(elapsed, skyRes.nightFactor, player.x, player.z);
+    lightLamps(skyRes.nightFactor);
+    cityHandles.update(elapsed, player.x, player.z);
 
     for (const v of vehicles) {
       const occupied = activeVehicle !== null && activeVehicle.id === v.id;
@@ -4382,7 +4205,7 @@ async function bootstrap(): Promise<void> {
     );
     trafficMeshes.syncFromState(trafficCars, skyRes.nightFactor, player.x, player.z, elapsed);
     pedestrianMeshes.syncFromState(pedestrians, dt, player.x, player.z, ragdollWorld);
-    boatMeshes.update(elapsed, dt, skyRes.nightFactor, player.x, player.z);
+    boatMeshes.update(elapsed, dt, player.x, player.z);
     beaconRenderer.update(elapsed, missions, null);
     worldActivityVisuals.update(elapsed, worldActivities, player.x, player.z);
     pursuitRenderer.sync(pursuit, elapsed, dt, skyRes.nightFactor, player.x, player.z);
@@ -4434,6 +4257,9 @@ async function bootstrap(): Promise<void> {
       camera.position.set(inspectOverride.cx, inspectOverride.cy, inspectOverride.cz);
       camera.lookAt(inspectOverride.tx, inspectOverride.ty, inspectOverride.tz);
     }
+    camera.updateMatrixWorld();
+    if (inspectOverride || (activeVehicle && cameraCtrl.mode === 'hood')) peek.value.setScalar(0);
+    else peek.value.set(player.x, player.y + 1.1, player.z).applyMatrix4(camera.matrixWorldInverse);
 
     if (activeVehicle && activeVehicle.style === 'bicycle') {
       // Bicycles have no engine: silence the drivetrain (cadence lives on the HUD).
@@ -4597,16 +4423,8 @@ async function bootstrap(): Promise<void> {
   const initVehicle = getActiveVehicle();
   focusVec.set(player.x, player.y, player.z);
   const initSky = sky.update(timeOfDayHours, 0, focusVec);
-  cityHandles.updateAnimation(
-    0,
-    initSky.nightFactor,
-    initSky.sunDirection,
-    initSky.sunColor,
-    initSky.fogColor,
-    player.x,
-    player.z,
-  );
-  streetProps.update(0, initSky.nightFactor, player.x, player.z);
+  lightLamps(initSky.nightFactor);
+  cityHandles.update(0, player.x, player.z);
   for (const v of vehicles) {
     vehicleMeshes
       .get(v.id)
@@ -4617,11 +4435,21 @@ async function bootstrap(): Promise<void> {
   playerMesh.syncFromState(player, 0, 0.016, initVehicle, initBodyGroup, false);
   trafficMeshes.syncFromState(trafficCars, initSky.nightFactor, player.x, player.z);
   pedestrianMeshes.syncFromState(pedestrians, 0.016, player.x, player.z, ragdollWorld);
-  boatMeshes.update(0, 0.016, initSky.nightFactor, player.x, player.z);
+  boatMeshes.update(0, 0.016, player.x, player.z);
   beaconRenderer.update(0, missions);
   interiorSystem.update(0, 0.016, null, player.x, player.z);
   cameraCtrl.snap();
   cameraCtrl.update(camera, 0.016, player, initVehicle);
+  // Rooms and streets after dark use more lights; preparing for them now avoids a stall at the first door and at dusk.
+  // A thumbnail is enough: only the kind of picture matters, not its size.
+  const thumbnail = graphicsSettings.postProcessing === 'off' ? null : new THREE.WebGLRenderTarget(64, 36, { type: THREE.HalfFloatType, samples: activeWebGLAntialias ? 2 : 0 });
+  updateVisibleWorldMatrices(scene);
+  interiorSystem.rehearse(() => {
+    renderer.setRenderTarget(thumbnail);
+    renderer.render(scene, camera);
+  });
+  renderer.setRenderTarget(null);
+  thumbnail?.dispose();
   minimap.render(
     blueprint,
     player,
@@ -4657,6 +4485,7 @@ async function bootstrap(): Promise<void> {
     const inspectApi = {
       scene,
       camera,
+      setPreset: (id: GraphicsPresetId) => applyGraphicsSettings(createPresetSettings(id), false),
       setView(
         cx: number,
         cy: number,
@@ -4667,21 +4496,26 @@ async function bootstrap(): Promise<void> {
         todHours = 16.6,
         interiorId: InteriorDef['id'] | null = null,
         interiorFloor = 0,
+        standX = 0,
+        standZ = 0,
       ) {
         paused = true;
         timeOfDayHours = todHours;
         inspectOverride = { cx, cy, cz, tx, ty, tz };
         focusVec.set(tx, ty, tz);
+        renderer.info.reset();
         sky.setIndoors(interiorId !== null);
         const s = sky.update(timeOfDayHours, 0, focusVec);
-        cityHandles.updateAnimation(0, s.nightFactor, s.sunDirection, s.sunColor, s.fogColor, cx, cz);
-        streetProps.update(0, s.nightFactor, cx, cz);
+        lightLamps(s.nightFactor);
+        cityHandles.setActiveInteriorBuilding(interiorId);
+        cityHandles.update(0, cx, cz);
+        worldActivityVisuals.update(0, worldActivities, cx, cz);
         interiorSystem.update(
           0,
           0.016,
           interiorId,
-          interiorId ? 0 : cx,
-          interiorId ? 0 : cz,
+          interiorId ? standX : cx,
+          interiorId ? standZ : cz,
           INTERIOR_ORIGIN_Y + interiorFloor * FLOOR_STRIDE_Y,
         );
         camera.position.set(cx, cy, cz);
@@ -4692,6 +4526,13 @@ async function bootstrap(): Promise<void> {
           drawCalls: renderer.info.render.calls,
           triangles: renderer.info.render.triangles,
         };
+      },
+      /** Looks around inside a venue, in its own coordinates (the entrance wall faces +Z). */
+      setRoomView(id: InteriorDef['id'], floor: number, lx: number, eye: number, lz: number, tx: number, ty: number, tz: number, todHours = 14) {
+        const def = INTERIORS.find((d) => d.id === id);
+        if (!def) return null;
+        const base = INTERIOR_ORIGIN_Y + floor * FLOOR_STRIDE_Y, a = interiorLocalToWorld(def, lx, base + eye, lz, floor), b = interiorLocalToWorld(def, tx, base + ty, tz, floor);
+        return inspectApi.setView(a.x, a.y, a.z, b.x, b.y, b.z, todHours, id, floor, tx, tz);
       },
       // Stage the player pedalling a bicycle so rider animation can be screenshot-audited.
       setBikeView(kind: string, todHours = 16.6) {
@@ -4796,6 +4637,17 @@ async function bootstrap(): Promise<void> {
         paused = false;
         return { ok: true, bikeName: bike.name, bikeId: bike.id };
       },
+      /** Drops the player somewhere in the running game, on foot or at the wheel of a car. */
+      play(x: number, z: number, yaw = 0, todHours = 15, vehicleId: string | null = null) {
+        timeOfDayHours = todHours;
+        const car = vehicleId === null ? null : vehicles.find((v) => v.id === vehicleId);
+        if (car) Object.assign(car, { x, z, yaw, y: getGroundHeight(x, z), vx: 0, vz: 0, speed: 0 });
+        Object.assign(player, { x, z, yaw, y: getGroundHeight(x, z), vehicleId: car ? car.id : null });
+        if (hudEl) hudEl.style.display = '';
+        inspectOverride = null;
+        paused = false;
+      },
+      state: () => ({ x: player.x, y: player.y, z: player.z, vehicle: player.vehicleId, venue: activeInterior?.id ?? null, draws: lastDrawCalls, triangles: lastTriangles, cars: vehicles.map((v) => v.id) }),
       // Stage the player beside the locked bike nearest (x,z) in the LIVE
       // loop and report every vehicle within 7m (prompt-shadowing diagnosis).
       diagnoseBikeAt(x: number, z: number, dist = 1.15) {

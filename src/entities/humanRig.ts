@@ -74,12 +74,7 @@ export interface HumanRigController {
   ) => void;
 }
 
-/**
- * Studio optical motion-capture + Blender 5.2 skeletal combat animation controller for
- * Ready Player Me full-body humanoid avatars (`Idle`, `CombatIdle`, `Walk`, `Run`, `Jump`,
- * `PunchLeft`, `PunchRight`, `Kick`, `Block`, `HitReact`) with snappy crossfades and
- * velocity-matched playback speed.
- */
+/** Plays a person's clips (idle, walk, run, jump, punches, kick, block, hit) with quick blends, at a speed that matches how fast they move. */
 export function createHumanRigController(
   model: THREE.Object3D,
   clips: THREE.AnimationClip[],
@@ -422,7 +417,7 @@ export interface AvatarRestPose {
 }
 
 /**
- * Captures the untouched glTF bind/rest pose ONCE on avatar clone BEFORE any AnimationMixer runs,
+ * Captures the untouched rest pose ONCE on a fresh avatar BEFORE any AnimationMixer runs,
  * so ragdoll limits, grounded poses, and get-up recovery never corrupt against a mid-stride frame!
  */
 export function captureAvatarRestPose(avatarRoot: THREE.Object3D): AvatarRestPose {
@@ -1208,7 +1203,7 @@ export function applyLuggageTransferPose(
   const { hips, spine, spine1, spine2, neck, head, lUpLeg, lLeg, lFoot, rUpLeg, rLeg, rFoot, lArm, lFore, lHand, rArm, rFore, rHand } = bones;
 
   if (hips && squat > 0.005) {
-    // Scale-invariant vertical hip drop (works in both meter and centimeter glTF rigs!)
+    // Scale-invariant vertical hip drop (works at any rig scale)
     const baseHipY = Math.abs(rest.hipsPos.y) > 0.05 ? rest.hipsPos.y : 1.0;
     hips.position.y -= baseHipY * (squat * 0.22);
     hips.updateMatrixWorld(true);
@@ -1359,33 +1354,6 @@ export function applyLuggageTransferPose(
   while (dYaw < -Math.PI) dYaw += Math.PI * 2;
   const yaw = opts.fromYaw + dYaw * carryU;
   bagRoot.rotation.set(pitch, yaw, 0, 'YXZ');
-}
-
-/**
- * Backwards-compatible two-handed reach/lift pose helper (for callers without an explicit transfer target).
- */
-export function applyLuggageLiftPose(avatarRoot: THREE.Object3D, weight = 0.9): void {
-  if (weight <= 0.01) return;
-  const personRoot = avatarRoot.parent ?? avatarRoot;
-  const bones = getAvatarBoneCache(avatarRoot);
-  personRoot.updateMatrixWorld(true);
-  personRoot.getWorldQuaternion(_lugRefQ);
-
-  const { spine1, spine2, neck, lArm, lFore, lHand, rArm, rFore, rHand } = bones;
-  if (spine1 && spine2) {
-    aimBoneInAvatarSpace(_lugRefQ, spine1, spine2, _lugDir.set(0, 0.92, -0.38), weight * 0.55);
-  }
-  if (spine2 && neck) {
-    aimBoneInAvatarSpace(_lugRefQ, spine2, neck, _lugDir.set(0, 0.88, -0.46), weight * 0.65);
-  }
-  if (lArm && lFore && lHand) {
-    aimBoneInAvatarSpace(_lugRefQ, lArm, lFore, _lugDir.set(-0.22, -0.58, -0.78), weight);
-    aimBoneInAvatarSpace(_lugRefQ, lFore, lHand, _lugDir.set(0.18, -0.18, -0.96), weight);
-  }
-  if (rArm && rFore && rHand) {
-    aimBoneInAvatarSpace(_lugRefQ, rArm, rFore, _lugDir.set(0.22, -0.58, -0.78), weight);
-    aimBoneInAvatarSpace(_lugRefQ, rFore, rHand, _lugDir.set(-0.18, -0.18, -0.96), weight);
-  }
 }
 
 export type PersonPersonalityKind =

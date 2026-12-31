@@ -254,7 +254,7 @@ export function writeFileAtomicNoSymlink(baseDir, destPath, data, { dirMode = 0o
 }
 
 /**
- * Verifies a local tooling directory (e.g. ~/.cache/solcoast/gltf-opt) exists,
+ * Verifies a local tooling directory (e.g. ~/.cache/solcoast/pw) exists,
  * is not a symlink, is not world-writable, and is owned by the current user.
  */
 export function assertPrivateToolDir(dirPath) {
@@ -262,8 +262,7 @@ export function assertPrivateToolDir(dirPath) {
   const pkgPath = path.join(resolved, 'package.json');
   if (!fs.existsSync(pkgPath)) {
     throw new Error(
-      `Missing gltf-transform tooling at ${resolved}. Install privately with:\n` +
-        `  mkdir -p -m 700 "${resolved}" && npm install --prefix "${resolved}" @gltf-transform/core @gltf-transform/extensions @gltf-transform/functions draco3dgltf meshoptimizer`,
+      `Missing tooling at ${resolved}. Run scripts/setup-tools.sh.`,
     );
   }
   for (const checkPath of [resolved, pkgPath]) {

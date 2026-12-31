@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { distXZ } from '../core/math';
-import type { NpcUniformKind } from '../world/assets';
+import type { Uniform as NpcUniformKind } from '../art/people';
 import { getGroundHeight } from '../world/cityData';
 import { INTERIORS, INTERIOR_ORIGIN_Y, interiorLocalToWorld, type InteriorId } from '../world/interiors';
 import { EXTRA_MISSIONS } from './missionsExtra';

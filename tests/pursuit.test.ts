@@ -376,17 +376,8 @@ describe('Sol Coast Metro Police — Realistic LOS, Escape & Hospital Clearance'
     expect(dx >= 1.28 || dz >= 2.55).toBe(true);
   });
 
-  it('includes all custom Blender police GLBs and neural TTS police voice/SFX MP3 assets on disk', () => {
+  it('includes every police voice line and siren on disk', () => {
     const root = path.resolve(__dirname, '..', 'public', 'assets');
-    for (const glb of [
-      'models/police_suv.glb',
-      'models/police_interceptor.glb',
-      'models/police_helicopter.glb',
-      'models/staff_police_m.glb',
-    ]) {
-      const buf = fs.readFileSync(path.join(root, glb));
-      expect(buf.byteLength).toBeGreaterThan(10_000);
-    }
     for (const mp3 of [
       'audio/police/siren_wail.mp3',
       'audio/police/siren_yelp.mp3',

@@ -1,0 +1,92 @@
+import type { InteriorId } from '../world/interiors';
+import type { Tone } from './props/core';
+
+export type FloorPattern = 'checker' | 'planks' | 'herringbone' | 'terrazzo' | 'tiles' | 'slabs' | 'sunburst' | 'carpet' | 'diamonds' | 'bands';
+export type WallPattern = 'plain' | 'panels' | 'stripes' | 'scallops' | 'tiles' | 'bricks' | 'boards' | 'slats' | 'mural' | 'waves' | 'foam' | 'cast' | 'leaves';
+/** Floor pattern and its two colours, wall pattern and its two colours, then the ceiling. */
+export type Finish = readonly [floor: FloorPattern, a: number, b: number, wall: WallPattern, c: number, d: number, ceiling: number];
+export interface VenueLook {
+  tone: Tone;
+  /** Skirting, cornice and door frames. */
+  trim: number;
+  light: number;
+  /** Lets the lamps set the mood, with little light in between. */
+  dim?: boolean;
+  rooms: Readonly<Record<string, Finish>>;
+}
+
+const tone = (fabric: number, second: number, wood: number, metal: number, stone: number, accent: number): Tone => ({ fabric, second, wood, metal, stone, accent });
+
+/** Every place has its own colours, floors and walls. */
+export const VENUE_LOOKS: Record<InteriorId, VenueLook> = {
+  'hotel-solaire': { tone: tone(0x2f9d94, 0xffb199, 0xc08a56, 0xe8bd62, 0xfff8ec, 0xff6f61), trim: 0xfff8ec, light: 0xffe6c2, rooms: {
+    atrium: ['sunburst', 0xfdf3e0, 0xf6b89c, 'scallops', 0xbfe6dc, 0x9fd6ca, 0xfffaf0], lounge: ['herringbone', 0xc98f5c, 0xb67c4b, 'mural', 0xffd9bf, 0xff8f73, 0xfff3e2],
+    'corridor-2f': ['carpet', 0xe46f63, 0xf7d9b0, 'panels', 0xfbe8cf, 0xf3d4b2, 0xfffaf0], 'suite-201': ['planks', 0xd8a874, 0xcb9862, 'stripes', 0xfff1e0, 0xffd8c4, 0xfffaf0], 'bath-201': ['checker', 0xffffff, 0x8fd0c5, 'tiles', 0xe9f7f3, 0xc9ebe3, 0xffffff],
+    'suite-202': ['planks', 0xd8a874, 0xcb9862, 'leaves', 0xe3f3e4, 0x9ccfae, 0xfffaf0], 'bath-202': ['checker', 0xffffff, 0xf4a990, 'tiles', 0xfff1ea, 0xffd6c7, 0xffffff],
+    'foyer-ph': ['sunburst', 0xffffff, 0xe8bd62, 'scallops', 0x2f9d94, 0x27877f, 0xfff8ec], 'ph-salon': ['diamonds', 0xfffaf0, 0x2f9d94, 'mural', 0xffe9c9, 0xff9d7f, 0xfffaf0], 'ph-master': ['carpet', 0x93cfc6, 0xfff3df, 'panels', 0xf4e3cf, 0xe9cfb2, 0xfffaf0], 'ph-spa': ['tiles', 0xd6efe9, 0xbfe3da, 'waves', 0xe4f6f2, 0x86cfc4, 0xffffff],
+  } },
+  'club-neon': { tone: tone(0x5a2a8c, 0xff4fa3, 0x2b2140, 0x7ae3f2, 0x3a2f58, 0x2cf3ff), trim: 0x2a1f45, light: 0xc79bff, dim: true, rooms: {
+    foyer: ['carpet', 0x7a1f5c, 0xff4fa3, 'slats', 0x2f2350, 0x43306f, 0x1b1430], 'main-floor': ['slabs', 0x2b2346, 0x332a52, 'foam', 0x33275a, 0x4a3880, 0x171128], 'vip-bar': ['checker', 0x3b2d66, 0x241b42, 'waves', 0x3a2a68, 0xff4fa3, 0x1b1430], 'afterhours-lounge': ['carpet', 0x2f4b8f, 0x2cf3ff, 'stripes', 0x2a2456, 0x3b3278, 0x171128],
+  } },
+  'cafe-habana': { tone: tone(0xe2553a, 0xffc84a, 0x8d5430, 0xd9a441, 0xfff0d6, 0x2f8f6b), trim: 0xfff0d6, light: 0xffdfae, rooms: {
+    bakery: ['diamonds', 0xfff0d6, 0xd8543a, 'plain', 0xffd675, 0x2f8f8c, 0xfff6e2], conservatory: ['tiles', 0xd9764a, 0xc9653b, 'leaves', 0xfff0cf, 0x5fae78, 0xfff6e2], roastery: ['slabs', 0xb7aa98, 0xa99c8a, 'tiles', 0xf6efe0, 0x6fb7a8, 0xe9dcc4],
+  } },
+  'wynwood-gallery': { tone: tone(0x3a4bd8, 0xffd23f, 0xd9b483, 0xb9c2c9, 0xffffff, 0xff4f6d), trim: 0xffffff, light: 0xfff6e8, rooms: {
+    atrium: ['slabs', 0xe6e4df, 0xdcd9d3, 'plain', 0xfcfbf8, 0xf1efea, 0xffffff], darkroom: ['slabs', 0x3b3f4a, 0x343843, 'mural', 0x2d2f5e, 0xff4f6d, 0x24262e], studio: ['planks', 0xd9b483, 0xcda673, 'bricks', 0xf4f0e8, 0xe6e0d5, 0xffffff],
+  } },
+  'sol-customs': { tone: tone(0x2b3038, 0xff8a2b, 0xb07a45, 0xc6ced4, 0xe8e4da, 0xff8a2b), trim: 0xff8a2b, light: 0xf4f6ff, rooms: {
+    showroom: ['checker', 0xf5f3ec, 0x2e333b, 'waves', 0xf5f0e4, 0xff8a2b, 0x39404a], 'garage-bay': ['slabs', 0xa9adb0, 0x9ea2a6, 'plain', 0xf1ede2, 0x2f7f9e, 0x4a525c], 'paint-office': ['tiles', 0xe5e8e6, 0xd4d9d7, 'stripes', 0xfff4e2, 0xffc48a, 0xf5f3ec],
+  } },
+  'biscayne-vault': { tone: tone(0x1f6b58, 0xe3c37a, 0x8a5a35, 0xe3b85a, 0xf3efe4, 0x1f8f6b), trim: 0xe3c37a, light: 0xfff0d2, rooms: {
+    'teller-hall': ['diamonds', 0xf6f2e6, 0x1f6b58, 'panels', 0xf0e9d8, 0xe0d5bd, 0xfbf8ef], boardroom: ['herringbone', 0xa06a3f, 0x8f5c35, 'boards', 0xa8713f, 0x96632f, 0xf3e9d6], 'vault-corridor': ['slabs', 0xb9c0c2, 0xaeb5b8, 'cast', 0xcfd5d6, 0xbcc4c6, 0xe5e9e9],
+  } },
+  'marina-charter': { tone: tone(0x27588f, 0xf6f1e4, 0xb98048, 0xd9b25a, 0xf4f1e8, 0xe2483a), trim: 0xffffff, light: 0xfff2d8, rooms: {
+    'charter-desk': ['planks', 0xd9ad78, 0xcb9d67, 'boards', 0xf4f8f9, 0xdfeaee, 0xffffff], 'captains-lounge': ['herringbone', 0xa9703e, 0x986233, 'panels', 0x2f6496, 0x27588a, 0xf3e8d4], 'deck-bar': ['bands', 0xe9d2a6, 0xd9bf90, 'waves', 0xd8f0f4, 0x3fa3bd, 0xffffff],
+  } },
+  'neon-arcade': { tone: tone(0xff4f9a, 0x33c7d9, 0x5b3a86, 0xc9d3dc, 0x3a2b66, 0xffd23f), trim: 0xff4f9a, light: 0xffb6dd, dim: true, rooms: {
+    'arcade-floor': ['terrazzo', 0x2f2560, 0x3b2f78, 'mural', 0x43307f, 0xff5fa8, 0x231a45], 'retro-diner': ['checker', 0xffffff, 0xe2483a, 'tiles', 0x9fe3de, 0x7fd3cd, 0xfff3ec], 'vinyl-lounge': ['planks', 0xb0703c, 0x9d6233, 'stripes', 0xf2a33c, 0xd9632e, 0xf4e3c6],
+  } },
+  'keysol-safehouse': { tone: tone(0xf4efe4, 0x3bb7c4, 0xc9975e, 0xc9d3d8, 0xffffff, 0xff7a5c), trim: 0xffffff, light: 0xfff1dc, rooms: {
+    'villa-living': ['terrazzo', 0xf8f4ea, 0xefe8d9, 'plain', 0xffffff, 0xbfe6ea, 0xffffff], 'ops-den': ['slabs', 0x59636d, 0x525c66, 'slats', 0x3d4a57, 0x4d5c6b, 0x39434d], 'master-suite': ['planks', 0xe2c08e, 0xd6b17d, 'waves', 0xfff6ea, 0xffb48f, 0xffffff],
+  } },
+  'bayview-penthouse': { tone: tone(0x6c4a8f, 0xf3c9d6, 0x6b4630, 0xe7c06a, 0xf6eff2, 0xe85d8a), trim: 0xe7c06a, light: 0xffd9c9, dim: true, rooms: {
+    boutique: ['sunburst', 0xfdf4f4, 0xe9b7c6, 'panels', 0xf9e3e8, 0xf0ccd6, 0xfffafa], 'sky-lounge': ['carpet', 0x4d3570, 0xe7c06a, 'slats', 0x5a4180, 0x6c5296, 0x32234d], 'vip-vault': ['herringbone', 0x7c5236, 0x6d472e, 'panels', 0x7a2f55, 0x6b2749, 0xf0dfc9],
+  } },
+  'emerald-casino': { tone: tone(0x178a5c, 0xe8c75a, 0x7a4726, 0xf0c95a, 0xf4ecd8, 0xd23b4e), trim: 0xf0c95a, light: 0xffe0a8, dim: true, rooms: {
+    'casino-floor': ['carpet', 0xa8283f, 0xf0c95a, 'scallops', 0x1b7a58, 0x238c66, 0xf7edd6], 'high-limit': ['carpet', 0x1a5f8a, 0xf0c95a, 'panels', 0x7b2140, 0x8f2b4d, 0x2b1c2f], 'cashier-cage': ['diamonds', 0xf7f0df, 0x178a5c, 'stripes', 0xf7ecd2, 0xe8d19b, 0xfbf5e6],
+  } },
+  'sol-precinct': { tone: tone(0x2c4f7c, 0xb9c6d2, 0xa87b4e, 0xaab5be, 0xeef0ee, 0xf2b233), trim: 0x2c4f7c, light: 0xf4f8ff, rooms: {
+    'desk-lobby': ['terrazzo', 0xe6e9ea, 0xd8dddf, 'plain', 0xf2f1ea, 0x3f6a9c, 0xffffff], 'dispatch-ops': ['slabs', 0x8d99a3, 0x84909a, 'foam', 0x5b7ba0, 0x4d6c90, 0xdfe5e8], 'holding-cells': ['slabs', 0xb4b8b6, 0xa9adab, 'bricks', 0xdfe0d8, 0xcfd1c8, 0xe6e8e4],
+  } },
+  'biscayne-med': { tone: tone(0x2fa7a0, 0xe7f6f4, 0xd8b487, 0xcdd8dc, 0xffffff, 0xff7f6e), trim: 0x7fd0ca, light: 0xf6fbff, rooms: {
+    'er-reception': ['bands', 0xf5f7f5, 0xa9e0da, 'waves', 0xfafcfb, 0x8fdcd4, 0xffffff], 'trauma-wing': ['tiles', 0xeef4f3, 0xdfe9e8, 'plain', 0xf9fbfa, 0xffb9a8, 0xffffff], 'pharmacy-lab': ['checker', 0xf7faf9, 0xcdebe6, 'boards', 0xf3faf7, 0xd5ece3, 0xffffff],
+  } },
+  'ocean-gym': { tone: tone(0xff5e8e, 0x2fb7c9, 0xd9a569, 0xaeb8c0, 0xfdf6e8, 0xffc93d), trim: 0xffffff, light: 0xfff4dc, rooms: {
+    'surf-shop': ['planks', 0xe8c894, 0xdbb980, 'waves', 0xfff3dc, 0x2fb7c9, 0xffffff], 'iron-floor': ['terrazzo', 0x3d434c, 0x4a515c, 'mural', 0xffd257, 0xff5e8e, 0x4a525c], 'recovery-bar': ['tiles', 0xf2b48a, 0xe6a577, 'leaves', 0xe9f7ea, 0x54b583, 0xffffff],
+  } },
+  'starlight-studio': { tone: tone(0x3f4f9e, 0xff8fb0, 0xb0713f, 0xd6bb78, 0xf0eaf4, 0xffb347), trim: 0x2c2c4a, light: 0xffdccb, dim: true, rooms: {
+    'studio-lobby': ['terrazzo', 0xf4e9ef, 0xe9d8e3, 'stripes', 0xff9fb8, 0xffb6c8, 0xfff4f4], 'mixing-room': ['planks', 0xb87a48, 0xa86c3d, 'foam', 0x3c4a86, 0x4c5b9c, 0xe9d9c4], 'screening-room': ['carpet', 0x7c2436, 0xffb347, 'panels', 0x7c2436, 0x92304a, 0x2a2136],
+  } },
+  'port-hangar': { tone: tone(0x2f63a8, 0xffce3a, 0xbf8a55, 0xb7c1c8, 0xeff1ee, 0xff6a3d), trim: 0x2f63a8, light: 0xf6f8ff, rooms: {
+    'charter-lounge': ['bands', 0xf2f1ea, 0x9fc3e6, 'waves', 0xe6f1fa, 0x5a9ad6, 0xffffff], 'flight-ops': ['slabs', 0xa4acb1, 0x99a1a7, 'mural', 0xdcecf6, 0xff6a3d, 0x57626c], 'hangar-workshop': ['slabs', 0xb9bcba, 0xaeb1af, 'cast', 0xe4e6e2, 0xffce3a, 0x66717a],
+  } },
+  'port-exchange': { tone: tone(0x3c6470, 0xf08a4c, 0x9a6234, 0xb0a58c, 0xe4ddcd, 0xf0b13a), trim: 0x4a3a2c, light: 0xffe4b8, rooms: {
+    'customs-hall': ['checker', 0xe3d9c2, 0x7c8f8c, 'bricks', 0xc4694a, 0xb55c3f, 0x6b5a48], 'cargo-vault': ['slabs', 0xa39f94, 0x98948a, 'cast', 0xbcc7c4, 0xf08a4c, 0x55605f], 'dockside-radio-bar': ['planks', 0x9c6a3e, 0x8b5c34, 'boards', 0x35717a, 0x2d636c, 0xe7d3b0],
+  } },
+  'sunset-observatory': { tone: tone(0x2f3f7f, 0xffc27a, 0x8f5a35, 0xe6bd64, 0xf5efe2, 0xff8f5e), trim: 0xe6bd64, light: 0xffe0b6, rooms: {
+    'dome-rotunda': ['sunburst', 0x24336b, 0xe6bd64, 'mural', 0x2f3f7f, 0xffc27a, 0x24336b], 'horology-vault': ['herringbone', 0x9a6338, 0x89562f, 'panels', 0x37568f, 0x2e4a80, 0xf4e8d2], 'horizon-terrace': ['terrazzo', 0xf7efe0, 0xeadfcb, 'waves', 0xffe3c0, 0xff8f5e, 0xfff8ec],
+  } },
+  'grove-conservatory': { tone: tone(0x4f8f5a, 0xf3b7c1, 0xb5834f, 0xc9a65a, 0xf2efe0, 0xe8709a), trim: 0xffffff, light: 0xfff4d6, rooms: {
+    'orchid-atrium': ['tiles', 0xd98a5f, 0xcb7b50, 'leaves', 0xf1f7e2, 0x6cb36f, 0xffffff], 'apothecary-lab': ['checker', 0xf5f1e1, 0x8fbf95, 'boards', 0xcfe3c8, 0xb9d3b2, 0xfdfbf0], 'banyan-tea-salon': ['planks', 0xc79a63, 0xb98c56, 'leaves', 0xfbe6e2, 0xe8a1ac, 0xfdf6e8],
+  } },
+  'highlands-motorsport': { tone: tone(0xd23340, 0xf5f2ea, 0x3b4048, 0xc3ccd3, 0xf1f1ee, 0x1fb5c9), trim: 0x23272e, light: 0xf6f6ff, dim: true, rooms: {
+    'exotic-showroom': ['slabs', 0xf2f2ef, 0xe6e6e3, 'waves', 0xf5f3ee, 0xd23340, 0x2a2f37], 'neon-fight-arena': ['slabs', 0x3a3f48, 0x33383f, 'bricks', 0x5a2430, 0x6b2c39, 0x24282e], 'telemetry-vip-bar': ['checker', 0xf1f1ee, 0x1f7f8f, 'slats', 0x2b4a56, 0x37606e, 0x24333a],
+  } },
+  'pelican-lighthouse': { tone: tone(0xd8433a, 0xf6f1e4, 0xa97a4a, 0xe0b45a, 0xf6f3ea, 0x2c6f9e), trim: 0xd8433a, light: 0xffe9c4, rooms: {
+    'lantern-gallery': ['bands', 0xf4e6c8, 0xd8433a, 'stripes', 0xffffff, 0xf3d9d2, 0xffffff], 'coast-watch-ops': ['planks', 0xcfa06a, 0xc1915b, 'boards', 0xdfeef4, 0xc9dfe9, 0xffffff], 'smuggler-boathouse': ['planks', 0x8f6a45, 0x805d3b, 'boards', 0x6d7f7a, 0x5f716c, 0xd9c6a2],
+  } },
+  'airport-terminal': { tone: tone(0x2f6f95, 0xffc42e, 0xd2a873, 0xc7d0d5, 0xf5f6f3, 0xff7a5c), trim: 0x2f6f95, light: 0xf6fbff, rooms: {
+    'ticketing-hall': ['terrazzo', 0xf0f2ee, 0xe3e7e3, 'waves', 0xf6f8f6, 0x7fc4d6, 0xffffff], 'arrivals-cafe': ['tiles', 0xe7a27c, 0xda936c, 'leaves', 0xfff3dc, 0x5fb08a, 0xffffff], 'baggage-claim': ['bands', 0xe6eae9, 0xffc42e, 'stripes', 0xf6f8f6, 0xd7e8ee, 0xffffff], 'customs-hall': ['bands', 0xe6eae9, 0x2f6f95, 'panels', 0xeef4f6, 0xd8e6ea, 0xffffff],
+    'tsa-security': ['slabs', 0xdfe3e2, 0xd5dad9, 'stripes', 0xf6f8f6, 0xcfe3ea, 0xffffff], 'duty-free-atrium': ['terrazzo', 0xf5efe2, 0xeadfca, 'mural', 0xffe6cf, 0xff8f6f, 0xffffff], 'gates-north': ['carpet', 0xe06a55, 0xffc9a8, 'waves', 0xfff5ea, 0xff9f7f, 0xffffff], 'gates-south': ['carpet', 0x2f7fa6, 0xa9dbe8, 'waves', 0xeff8fb, 0x6fb9d6, 0xffffff],
+  } },
+};

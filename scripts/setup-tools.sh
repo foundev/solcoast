@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
-# Sol Coast — Automated Dev, Blender 3D, Neural TTS Voice, & GLB Optimization Tooling Setup
+# Sol Coast — tool setup
 #
-# Installs and verifies all tools needed to develop, build, test, sculpt Blender GLB models,
-# optimize/Draco-compress assets, and synthesize neural TTS voice-overs & SFX for Sol Coast.
+# Installs and checks what is needed to develop, build and test Sol Coast and to make its
+# voice lines and sound effects. The art needs no tools: it is drawn by code in src/art.
 #
 # Usage:
-#   bash scripts/setup-tools.sh                 # Install core tools (Node, Blender, ffmpeg, edge-tts, gltf-transform, npm deps)
+#   bash scripts/setup-tools.sh                 # Install core tools (Node, ffmpeg, edge-tts, npm deps)
 #   bash scripts/setup-tools.sh --with-playwright # Also install Playwright + headless Chromium for scripts/visual-inspect.mjs
 #   bash scripts/setup-tools.sh --check         # Verify installed tool versions without modifying anything
 #
 # Notes:
 #   - In disposable Linux containers (e.g., Mjolnir / Ubuntu 24.04), run this once per fresh container.
 #   - Python TTS packages live in ~/.cache/solcoast/venv (0700).
-#   - GLB optimizer packages live in ~/.cache/solcoast/gltf-opt (0700).
 #   - Optional Playwright lives in ~/.cache/solcoast/pw (0700).
 
 set -euo pipefail
@@ -20,7 +19,6 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CACHE_ROOT="${SOLCOAST_CACHE_DIR:-$HOME/.cache/solcoast}"
 VENV_DIR="${SOLCOAST_VENV_DIR:-$CACHE_ROOT/venv}"
-GLTF_OPT_DIR="${SOLCOAST_GLTF_OPT_DIR:-$CACHE_ROOT/gltf-opt}"
 PW_DIR="${SOLCOAST_PW_DIR:-$CACHE_ROOT/pw}"
 
 WITH_PLAYWRIGHT=0
@@ -33,7 +31,7 @@ for arg in "$@"; do
     --check)           CHECK_ONLY=1 ;;
     --skip-npm)        SKIP_NPM=1 ;;
     -h|--help)
-      sed -n '2,18p' "$0"
+      sed -n '2,16p' "$0"
       exit 0
       ;;
     *)
@@ -72,7 +70,6 @@ print_status() {
   log "=== Sol Coast Tooling Status ==="
   printf "  %-18s %s\n" "node:"      "$(has_cmd node && node -v || echo 'MISSING')"
   printf "  %-18s %s\n" "npm:"       "$(has_cmd npm && npm -v || echo 'MISSING')"
-  printf "  %-18s %s\n" "blender:"   "$(has_cmd blender && blender --version 2>/dev/null | head -n1 || echo 'MISSING')"
   printf "  %-18s %s\n" "ffmpeg:"    "$(has_cmd ffmpeg && ffmpeg -version 2>/dev/null | head -n1 | cut -d' ' -f1-3 || echo 'MISSING')"
   printf "  %-18s %s\n" "python3:"   "$(has_cmd python3 && python3 --version || echo 'MISSING')"
   if [ -x "$VENV_DIR/bin/python" ]; then
@@ -81,11 +78,6 @@ print_status() {
     printf "  %-18s %s (%s)\n" "tts venv:" "$tts_ver" "$VENV_DIR"
   else
     printf "  %-18s %s\n" "tts venv:" "MISSING ($VENV_DIR)"
-  fi
-  if [ -d "$GLTF_OPT_DIR/node_modules/@gltf-transform/core" ]; then
-    printf "  %-18s %s (%s)\n" "gltf-transform:" "OK" "$GLTF_OPT_DIR"
-  else
-    printf "  %-18s %s\n" "gltf-transform:" "MISSING ($GLTF_OPT_DIR)"
   fi
   if [ -d "$REPO_ROOT/node_modules" ]; then
     printf "  %-18s %s\n" "node_modules:" "OK ($REPO_ROOT/node_modules)"
@@ -111,7 +103,6 @@ if has_cmd apt-get; then
   NEED_APT=()
 
   has_cmd curl    || NEED_APT+=(curl ca-certificates gnupg)
-  has_cmd blender || NEED_APT+=(blender)
   has_cmd ffmpeg  || NEED_APT+=(ffmpeg)
   has_cmd python3 || NEED_APT+=(python3)
   dpkg -s python3-venv  >/dev/null 2>&1 || NEED_APT+=(python3-venv)
@@ -125,10 +116,10 @@ if has_cmd apt-get; then
     $SUDO apt-get update -qq
     $SUDO apt-get install -y --no-install-recommends "${NEED_APT[@]}"
   else
-    ok "Base apt packages (blender, ffmpeg, python3, venv, numpy, scipy, pil) already installed."
+    ok "Base apt packages (ffmpeg, python3, venv, numpy, scipy, pil) already installed."
   fi
 
-  # Install Node.js 22 LTS if missing or < 22 (Vitest 5 + Vite 6 + gltf-transform require Node >= 22.12)
+  # Install Node.js 22 LTS if missing or < 22 (Vitest 5 requires Node >= 22.12)
   if [ "$(node_major)" -lt 22 ]; then
     NODE_VER="${SOLCOAST_NODE_VERSION:-22.16.0}"
     ARCH="$(uname -m)"
@@ -160,10 +151,10 @@ if has_cmd apt-get; then
     ok "Node.js $(node -v) already installed."
   fi
 else
-  warn "apt-get not found; assuming non-Debian host. Please ensure node>=20, blender>=4.0, ffmpeg, and python3 are on PATH."
+  warn "apt-get not found; assuming non-Debian host. Please ensure node>=22.12, ffmpeg, and python3 are on PATH."
 fi
 
-# 2. Private cache directory for Python TTS venv & gltf-transform (mode 700, required by scripts/lib/safe-net.mjs)
+# 2. Private cache directory for the Python TTS venv and Playwright (mode 700)
 mkdir -p -m 700 "$CACHE_ROOT"
 chmod 700 "$CACHE_ROOT"
 
@@ -200,22 +191,7 @@ exec "$VENV_DIR/bin/edge-tts" "\$@"
 EOF
 chmod +x "$BIN_TARGET/edge-tts"
 
-# 4. Private gltf-transform toolchain for scripts/optimize-glbs.mjs & Draco compression
-mkdir -p -m 700 "$GLTF_OPT_DIR"
-chmod 700 "$GLTF_OPT_DIR"
-if [ ! -d "$GLTF_OPT_DIR/node_modules/@gltf-transform/core" ]; then
-  log "Installing @gltf-transform + draco3dgltf + meshoptimizer into $GLTF_OPT_DIR..."
-  npm install --prefix "$GLTF_OPT_DIR" --no-audit --no-fund \
-    @gltf-transform/core \
-    @gltf-transform/extensions \
-    @gltf-transform/functions \
-    draco3dgltf \
-    meshoptimizer
-else
-  ok "gltf-transform cache already present at $GLTF_OPT_DIR."
-fi
-
-# 5. Optional Playwright + Chromium for visual-inspect.mjs
+# 4. Optional Playwright + Chromium for visual-inspect.mjs
 if [ "$WITH_PLAYWRIGHT" -eq 1 ]; then
   mkdir -p -m 700 "$PW_DIR"
   chmod 700 "$PW_DIR"
@@ -231,7 +207,7 @@ if [ "$WITH_PLAYWRIGHT" -eq 1 ]; then
   fi
 fi
 
-# 6. Project npm dependencies
+# 5. Project npm dependencies
 if [ "$SKIP_NPM" -eq 0 ] && [ ! -d "$REPO_ROOT/node_modules" ]; then
   log "Installing Sol Coast npm dependencies in $REPO_ROOT..."
   (cd "$REPO_ROOT" && npm ci --no-audit --no-fund || npm install --no-audit --no-fund)
@@ -239,8 +215,6 @@ fi
 
 print_status
 ok "All Sol Coast tools are ready!"
-echo "  Run Blender script:  blender --background --python scripts/generate-blender-<name>.py"
 echo "  Run TTS generator:   solcoast-python scripts/generate-npc-voices.py"
 echo "  Run police audio:    solcoast-python scripts/generate-police-audio.py"
-echo "  Optimize GLBs:       node scripts/optimize-glbs.mjs"
 echo "  Run tests & build:   npm test && npm run build"

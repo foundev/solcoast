@@ -18,7 +18,6 @@ import {
   type PostProcessingMode,
   type ReflectionsQuality,
   type ShadowQuality,
-  type WindowPeekMode,
 } from '../systems/graphicsSettings';
 import { MISSIONS, type MissionManager } from '../systems/missions';
 import { computePlayerRank } from '../systems/persistence';
@@ -122,11 +121,9 @@ export class HudController {
   private readonly selReflections = document.getElementById('gfx-reflections') as HTMLSelectElement;
   private readonly selOcean = document.getElementById('gfx-ocean') as HTMLSelectElement;
   private readonly selInteriorLights = document.getElementById('gfx-interior-lights') as HTMLSelectElement;
-  private readonly selAnisotropy = document.getElementById('gfx-anisotropy') as HTMLSelectElement;
   private readonly selDrawDist = document.getElementById('gfx-draw-dist') as HTMLSelectElement;
   private readonly selTraffic = document.getElementById('gfx-traffic') as HTMLSelectElement;
   private readonly selPeds = document.getElementById('gfx-peds') as HTMLSelectElement;
-  private readonly selWindowPeek = document.getElementById('gfx-window-peek') as HTMLSelectElement;
   private readonly selMinimap = document.getElementById('gfx-minimap') as HTMLSelectElement;
   private readonly chkDynamicRes = document.getElementById('gfx-dynamic-res') as HTMLInputElement;
   private readonly chkAntialias = document.getElementById('gfx-antialias') as HTMLInputElement;
@@ -308,11 +305,6 @@ export class HudController {
         d.interiorLightBudget = Number(this.selInteriorLights.value) as 2 | 4 | 8;
       }),
     );
-    this.selAnisotropy.addEventListener('change', () =>
-      applyUpdate((d) => {
-        d.anisotropy = Number(this.selAnisotropy.value) as 1 | 2 | 4 | 8;
-      }),
-    );
     this.selDrawDist.addEventListener('change', () =>
       applyUpdate((d) => {
         d.drawDistance = this.selDrawDist.value as DrawDistanceLevel;
@@ -326,11 +318,6 @@ export class HudController {
     this.selPeds.addEventListener('change', () =>
       applyUpdate((d) => {
         d.pedestrianDensity = Number(this.selPeds.value);
-      }),
-    );
-    this.selWindowPeek.addEventListener('change', () =>
-      applyUpdate((d) => {
-        d.windowPeek = this.selWindowPeek.value as WindowPeekMode;
       }),
     );
     this.selMinimap.addEventListener('change', () =>
@@ -402,11 +389,9 @@ export class HudController {
     this.selReflections.value = s.reflections;
     this.selOcean.value = s.oceanQuality;
     this.selInteriorLights.value = String(s.interiorLightBudget);
-    this.selAnisotropy.value = String(s.anisotropy);
     this.selDrawDist.value = s.drawDistance;
     this.selTraffic.value = String(s.trafficDensity);
     this.selPeds.value = String(s.pedestrianDensity);
-    this.selWindowPeek.value = s.windowPeek;
     this.selMinimap.value = s.minimap;
 
     this.chkDynamicRes.checked = s.dynamicResolution;

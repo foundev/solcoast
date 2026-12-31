@@ -65,6 +65,7 @@ body {
   top: 16px;
   left: 16px;
   min-width: 260px;
+  max-width: 340px;
 }
 
 .brand-row {
@@ -88,6 +89,7 @@ body {
   font-size: 20px;
   font-weight: 800;
   letter-spacing: 0.04em;
+  line-height: 1.2;
   margin-bottom: 6px;
 }
 
@@ -424,6 +426,7 @@ kbd {
   bottom: 16px;
   right: 16px;
   min-width: 225px;
+  max-width: 320px;
 }
 
 .speedo-top {

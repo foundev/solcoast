@@ -1,7 +1,4 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { describe, expect, it } from 'vitest';
 import {
   ENGINE_SYNTH_PROFILES,
@@ -19,8 +16,12 @@ import {
   createTrafficSignalController,
   evaluateSignalPhase,
 } from '../src/world/trafficSignals';
+import { CAR_PLANS } from '../src/art/carBody';
+import { createBoat, type BoatKind } from '../src/art/boats';
+import { createHero, createPerson } from '../src/art/people';
+import { PROP_KINDS, createProp } from '../src/art/props';
+import { carPaint, createCar, headLamp, tailLamp, type CarKind } from '../src/art/vehicles';
 import { createCoastalBoatFleet, stepBoats } from '../src/entities/boats';
-import { createSculptedCarBodyGeometry, createSculptedCabinGeometry } from '../src/entities/carGeometry';
 import {
   applyAnnoyedBehindPose,
   applyBodyScannerPose,
@@ -76,7 +77,6 @@ import {
   stepVehiclePhysics,
 } from '../src/entities/vehicle';
 import { RagdollPhysicsWorld } from '../src/systems/ragdollWorld';
-import { DRACO_DECODER_PATH, INTERIOR_PROP_KINDS, INTERIOR_TEXTURE_KEYS } from '../src/world/assets';
 import { ESTATE_LOTS, PORT_YARD_BLOCK_RECTS, TRAILER_LOTS, createCityBlueprint, getGroundHeight, isDeepWater, isOnCityBlockSidewalk } from '../src/world/cityData';
 import {
   FLOOR_STRIDE_Y,
@@ -373,73 +373,61 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
   });
 
   it('cyclist pose: feet ride the pedals, hands reach the grips, torso leans forward', async () => {
-    const prevSelf = (globalThis as unknown as { self?: unknown }).self;
-    const prevCreateBitmap = (globalThis as unknown as { createImageBitmap?: unknown }).createImageBitmap;
-    try {
-      (globalThis as unknown as { self: unknown }).self = globalThis;
-      (globalThis as unknown as { createImageBitmap: unknown }).createImageBitmap = async () => ({ width: 1, height: 1, close() {} });
-      const loader = new GLTFLoader();
-      const buf = fs.readFileSync(path.resolve(__dirname, '../public/assets/models/avatar_5.glb'));
-      const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-      const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => loader.parse(ab, '', resolve, reject));
-      const avatar = gltf.scene;
-      avatar.rotation.y = Math.PI; // cloneProtagonist mount: Native +Z -> -Z forward
-      const rest = captureAvatarRestPose(avatar);
-      const root = new THREE.Group();
-      const tumble = new THREE.Group();
-      root.add(tumble);
-      tumble.add(avatar);
-      avatar.position.y = 0;
-      const wp = (name: string) => avatar.getObjectByName(name)!.getWorldPosition(new THREE.Vector3());
+    const gltf = createHero();
+    const avatar = gltf.scene;
+    avatar.rotation.y = Math.PI; // cloneProtagonist mount: Native +Z -> -Z forward
+    const rest = captureAvatarRestPose(avatar);
+    const root = new THREE.Group();
+    const tumble = new THREE.Group();
+    root.add(tumble);
+    tumble.add(avatar);
+    avatar.position.y = 0;
+    const wp = (name: string) => avatar.getObjectByName(name)!.getWorldPosition(new THREE.Vector3());
 
-      for (const [kind, fit] of Object.entries(BIKE_FIT)) {
-        if (!fit) continue;
-        root.position.set(fit.seat.x, fit.seat.y, fit.seat.z);
-        for (const crankAngle of [0, Math.PI / 2, Math.PI]) {
-          applyCyclingPose(avatar, rest.quats, fit, {
-            crankAngle, crankOmega: 6, steerAngle: 0.15, pedaling: true, bikeStandBlend: 0, bikeStandSide: 1, rollTilt: 0,
-          }, 1);
-          root.updateMatrixWorld(true);
-          const phase = -crankAngle; // forward pedalling traverses the circle wheels-sense
-          const expR = new THREE.Vector3(0.155, fit.crank.y + Math.sin(phase) * 0.17 + 0.045, fit.crank.z - Math.cos(phase) * 0.17 + 0.05);
-          const expL = new THREE.Vector3(-0.155, fit.crank.y + Math.sin(phase + Math.PI) * 0.17 + 0.045, fit.crank.z - Math.cos(phase + Math.PI) * 0.17 + 0.05);
-          expect(wp('RightFoot').distanceTo(expR), `${kind}@${crankAngle} right foot on pedal`).toBeLessThan(0.07);
-          expect(wp('LeftFoot').distanceTo(expL), `${kind}@${crankAngle} left foot on pedal`).toBeLessThan(0.07);
-          expect(wp('RightHand').distanceTo(new THREE.Vector3(fit.grip.x, fit.grip.y, fit.grip.z)), `${kind} right hand on grip`).toBeLessThan(0.16);
-          expect(wp('LeftHand').distanceTo(new THREE.Vector3(-fit.grip.x, fit.grip.y, fit.grip.z)), `${kind} left hand on grip`).toBeLessThan(0.16);
-          expect(wp('Head').z, `${kind} torso leans forward`).toBeLessThan(wp('Hips').z - 0.08);
-          const rFoot = wp('RightFoot');
-          const toe = avatar.getObjectByName('RightFoot')!.children[0]?.getWorldPosition(new THREE.Vector3());
-          expect(toe, `${kind} toe exists`).toBeDefined();
-          expect(toe!.z, `${kind} toe points forward`).toBeLessThan(rFoot.z - 0.05);
-        }
-        // Direction: as crankAngle increases (forward pedalling), the right
-        // foot at the FRONT of the circle must drive DOWN (power stroke) and
-        // at the TOP must move FORWARD (-Z). Backwards pedalling fails both.
-        const sweep: THREE.Vector3[] = [];
-        for (let i = 0; i < 24; i++) {
-          applyCyclingPose(avatar, rest.quats, fit, {
-            crankAngle: (i * Math.PI) / 12, crankOmega: 6, steerAngle: 0, pedaling: true, bikeStandBlend: 0, bikeStandSide: 1, rollTilt: 0,
-          }, 1);
-          root.updateMatrixWorld(true);
-          sweep.push(wp('RightFoot'));
-        }
-        let frontIdx = 0;
-        for (let i = 1; i < sweep.length; i++) if (sweep[i].z < sweep[frontIdx].z) frontIdx = i;
-        expect(sweep[(frontIdx + 1) % sweep.length].y, `${kind} front foot drives down`).toBeLessThan(sweep[frontIdx].y);
-        let topIdx = 0;
-        for (let i = 1; i < sweep.length; i++) if (sweep[i].y > sweep[topIdx].y) topIdx = i;
-        expect(sweep[(topIdx + 1) % sweep.length].z, `${kind} top foot moves forward`).toBeLessThan(sweep[topIdx].z);
-        // Standstill: down-side foot plants on the ground beside the bike.
+    for (const [kind, fit] of Object.entries(BIKE_FIT)) {
+      if (!fit) continue;
+      root.position.set(fit.seat.x, fit.seat.y, fit.seat.z);
+      for (const crankAngle of [0, Math.PI / 2, Math.PI]) {
         applyCyclingPose(avatar, rest.quats, fit, {
-          crankAngle: 0, crankOmega: 0, steerAngle: 0, pedaling: false, bikeStandBlend: 1, bikeStandSide: 1, rollTilt: 0,
+          crankAngle, crankOmega: 6, steerAngle: 0.15, pedaling: true, bikeStandBlend: 0, bikeStandSide: 1, rollTilt: 0,
         }, 1);
         root.updateMatrixWorld(true);
-        expect(wp('RightFoot').y, `${kind} standstill foot on ground`).toBeLessThan(0.25);
+        const phase = -crankAngle; // forward pedalling traverses the circle wheels-sense
+        const expR = new THREE.Vector3(0.155, fit.crank.y + Math.sin(phase) * 0.17 + 0.045, fit.crank.z - Math.cos(phase) * 0.17 + 0.05);
+        const expL = new THREE.Vector3(-0.155, fit.crank.y + Math.sin(phase + Math.PI) * 0.17 + 0.045, fit.crank.z - Math.cos(phase + Math.PI) * 0.17 + 0.05);
+        expect(wp('RightFoot').distanceTo(expR), `${kind}@${crankAngle} right foot on pedal`).toBeLessThan(0.07);
+        expect(wp('LeftFoot').distanceTo(expL), `${kind}@${crankAngle} left foot on pedal`).toBeLessThan(0.07);
+        expect(wp('RightHand').distanceTo(new THREE.Vector3(fit.grip.x, fit.grip.y, fit.grip.z)), `${kind} right hand on grip`).toBeLessThan(0.16);
+        expect(wp('LeftHand').distanceTo(new THREE.Vector3(-fit.grip.x, fit.grip.y, fit.grip.z)), `${kind} left hand on grip`).toBeLessThan(0.16);
+        expect(wp('Head').z, `${kind} torso leans forward`).toBeLessThan(wp('Hips').z - 0.08);
+        const rFoot = wp('RightFoot');
+        const toe = avatar.getObjectByName('RightFoot')!.children[0]?.getWorldPosition(new THREE.Vector3());
+        expect(toe, `${kind} toe exists`).toBeDefined();
+        expect(toe!.z, `${kind} toe points forward`).toBeLessThan(rFoot.z - 0.05);
       }
-    } finally {
-      (globalThis as unknown as { self?: unknown }).self = prevSelf;
-      (globalThis as unknown as { createImageBitmap?: unknown }).createImageBitmap = prevCreateBitmap;
+      // Direction: as crankAngle increases (forward pedalling), the right
+      // foot at the FRONT of the circle must drive DOWN (power stroke) and
+      // at the TOP must move FORWARD (-Z). Backwards pedalling fails both.
+      const sweep: THREE.Vector3[] = [];
+      for (let i = 0; i < 24; i++) {
+        applyCyclingPose(avatar, rest.quats, fit, {
+          crankAngle: (i * Math.PI) / 12, crankOmega: 6, steerAngle: 0, pedaling: true, bikeStandBlend: 0, bikeStandSide: 1, rollTilt: 0,
+        }, 1);
+        root.updateMatrixWorld(true);
+        sweep.push(wp('RightFoot'));
+      }
+      let frontIdx = 0;
+      for (let i = 1; i < sweep.length; i++) if (sweep[i].z < sweep[frontIdx].z) frontIdx = i;
+      expect(sweep[(frontIdx + 1) % sweep.length].y, `${kind} front foot drives down`).toBeLessThan(sweep[frontIdx].y);
+      let topIdx = 0;
+      for (let i = 1; i < sweep.length; i++) if (sweep[i].y > sweep[topIdx].y) topIdx = i;
+      expect(sweep[(topIdx + 1) % sweep.length].z, `${kind} top foot moves forward`).toBeLessThan(sweep[topIdx].z);
+      // Standstill: down-side foot plants on the ground beside the bike.
+      applyCyclingPose(avatar, rest.quats, fit, {
+        crankAngle: 0, crankOmega: 0, steerAngle: 0, pedaling: false, bikeStandBlend: 1, bikeStandSide: 1, rollTilt: 0,
+      }, 1);
+      root.updateMatrixWorld(true);
+      expect(wp('RightFoot').y, `${kind} standstill foot on ground`).toBeLessThan(0.25);
     }
   });
 
@@ -596,14 +584,22 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     }
   });
 
-  it('builds valid curved lofted car geometries and strolls sidewalk pedestrians cleanly', () => {
-    for (const style of ['supercar', 'sedan', 'spyder', 'coupe'] as const) {
-      const bodyGeo = createSculptedCarBodyGeometry(style);
-      expect(bodyGeo.attributes.position.count).toBeGreaterThan(80);
-      expect(bodyGeo.attributes.normal.count).toBe(bodyGeo.attributes.position.count);
-      const cabinGeo = createSculptedCabinGeometry(style);
-      expect(cabinGeo.attributes.position.count).toBeGreaterThan(50);
+  it('builds eight different cars that stand on their wheels and strolls sidewalk pedestrians cleanly', () => {
+    const mats = { paint: carPaint(0xff0000), head: headLamp(), tail: tailLamp() };
+    const shapes = new Set<string>();
+    for (const kind of ['ferrari', 'spyder', 'gt', 'ev', 'suv', 'taxi', 'coupe', 'jdm'] as const satisfies readonly CarKind[]) {
+      const car = createCar(kind, mats);
+      const size = new THREE.Box3().setFromObject(car.root, true);
+      expect(size.min.y, `${kind} stands on its tyres`).toBeCloseTo(0, 1);
+      expect(size.max.x - size.min.x, `${kind} width`).toBeGreaterThan(1.75);
+      expect(size.max.x - size.min.x, `${kind} width`).toBeLessThan(2.4);
+      expect(size.max.z - size.min.z, `${kind} length`).toBeGreaterThan(4);
+      expect(size.max.z - size.min.z, `${kind} length`).toBeLessThan(5);
+      expect(car.wheels.length, `${kind} wheels turn`).toBe(4);
+      expect(car.steer.length, `${kind} front wheels steer`).toBe(2);
+      shapes.add([size.max.x, size.max.y, size.max.z].map((n) => n.toFixed(2)).join());
     }
+    expect(shapes.size, 'no two cars share a body').toBe(8);
 
     const vehicles = DEFAULT_VEHICLES.map(createVehicleState);
     const peds = createPedestrians(12);
@@ -615,39 +611,10 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     expect(walked).toBeGreaterThanOrEqual(8);
   });
 
-  it('drives Ready Player Me civilian avatar with in-place optical mocap Idle, Walk, and Run clips', async () => {
-    (globalThis as unknown as { self: unknown; createImageBitmap: unknown }).self = globalThis;
-    (globalThis as unknown as { createImageBitmap: unknown }).createImageBitmap = async () => ({
-      width: 1,
-      height: 1,
-      close() {},
-    });
-
-    const loader = new GLTFLoader();
-    const loadLocal = (rel: string) =>
-      new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((resolve, reject) => {
-        const buf = fs.readFileSync(path.resolve(__dirname, '../public/assets', rel));
-        const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-        loader.parse(ab, '', resolve, reject);
-      });
-
-    const [avatar, idleG, walkG, runG, jumpG] = await Promise.all([
-      loadLocal('models/avatar_5.glb'),
-      loadLocal('animations/anim_idle.glb'),
-      loadLocal('animations/anim_walk.glb'),
-      loadLocal('animations/anim_run.glb'),
-      loadLocal('animations/anim_jump.glb'),
-    ]);
-
-    const clips = [
-      Object.assign(idleG.animations[0].clone(), { name: 'Idle' }),
-      Object.assign(walkG.animations[0].clone(), { name: 'Walk' }),
-      Object.assign(runG.animations[0].clone(), { name: 'Run' }),
-      Object.assign(jumpG.animations[0].clone(), { name: 'Jump' }),
-    ];
-
-    const model = avatar.scene;
-    const rig = createHumanRigController(model, clips);
+  it('stands, walks and runs in place with arms swinging against the legs', async () => {
+    const { scene: model, animations } = createHero();
+    model.rotation.y = 0; // measured with +Z as forward
+    const rig = createHumanRigController(model, animations);
     const wp = (name: string) => model.getObjectByName(name)!.getWorldPosition(new THREE.Vector3());
 
     // 1. Idle: relaxed natural human stance with arms beside hips
@@ -688,38 +655,10 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     expect(maxRightAhead).toBeGreaterThan(0.35);
   });
 
-  it('plays all 6 Blender 5.2 skeletal combat clips on the real protagonist rig and lands the 3-hit melee combo', async () => {
-    const loader = new GLTFLoader();
-    const loadLocal = (rel: string) =>
-      new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((resolve, reject) => {
-        const buf = fs.readFileSync(path.resolve(__dirname, '../public/assets', rel));
-        const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-        loader.parse(ab, '', resolve, reject);
-      });
-
-    const [avatar, idleG, combatIdleG, punchLG, punchRG, kickG, blockG, hitReactG] = await Promise.all([
-      loadLocal('models/avatar_5.glb'),
-      loadLocal('animations/anim_idle.glb'),
-      loadLocal('animations/anim_combat_idle.glb'),
-      loadLocal('animations/anim_punch_l.glb'),
-      loadLocal('animations/anim_punch_r.glb'),
-      loadLocal('animations/anim_kick.glb'),
-      loadLocal('animations/anim_block.glb'),
-      loadLocal('animations/anim_hit_react.glb'),
-    ]);
-
-    const clips = [
-      Object.assign(idleG.animations[0].clone(), { name: 'Idle' }),
-      Object.assign(combatIdleG.animations[0].clone(), { name: 'CombatIdle' }),
-      Object.assign(punchLG.animations[0].clone(), { name: 'PunchLeft' }),
-      Object.assign(punchRG.animations[0].clone(), { name: 'PunchRight' }),
-      Object.assign(kickG.animations[0].clone(), { name: 'Kick' }),
-      Object.assign(blockG.animations[0].clone(), { name: 'Block' }),
-      Object.assign(hitReactG.animations[0].clone(), { name: 'HitReact' }),
-    ];
-
-    const model = avatar.scene;
-    const rig = createHumanRigController(model, clips);
+  it('plays every combat clip on the player figure and lands the 3-hit melee combo', async () => {
+    const { scene: model, animations } = createHero();
+    model.rotation.y = 0; // measured with +Z as forward
+    const rig = createHumanRigController(model, animations);
     const wp = (name: string) => model.getObjectByName(name)!.getWorldPosition(new THREE.Vector3());
 
     // 1. Left Jab reaches cleanly forward (+Z in glTF space) at shoulder height
@@ -807,7 +746,7 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     expect(target.pendingRagdollImpact).not.toBeNull();
   });
 
-  it('populates 72 non-clumping locals, 8 drivable car models, multi-model traffic, cruising boats, and valid optimized GLB assets', () => {
+  it('populates 72 non-clumping locals, 8 drivable car models, multi-model traffic, cruising boats, and staff in uniform', () => {
     // 1. 72 distinct pedestrians evenly distributed with NO duplicate base avatars on the same route!
     const peds = createPedestrians(72);
     expect(peds.length).toBe(72);
@@ -845,44 +784,23 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
       expect(Math.hypot(now.x - s.x, now.z - s.z)).toBeGreaterThan(4);
     }
 
-    // 4. Every bundled car & boat GLB is present, valid binary glTF, and game-optimized (< 1 MB)
-    const modelsDir = path.resolve(__dirname, '../public/assets/models');
-    const requiredModels = [
-      'ferrari.glb',
-      'car_spyder.glb',
-      'car_gt.glb',
-      'car_ev.glb',
-      'car_suv.glb',
-      'car_taxi.glb',
-      'car_coupe.glb',
-      'car_jdm.glb',
-      'boat_speedboat.glb',
-      'boat_cruiser.glb',
-      'boat_sailboat.glb',
-      'boat_motorboat.glb',
-      'boat_watertaxi.glb',
-      'boat_cruiseship.glb',
-      'boat_containership.glb',
-      'staff_concierge_f.glb',
-      'staff_security_m.glb',
-      'staff_bartender_m.glb',
-      'staff_waiter_m.glb',
-      'staff_bellhop_m.glb',
-      'staff_maid_f.glb',
-    ];
-    const dec = new TextDecoder();
-    for (const file of requiredModels) {
-      const full = path.resolve(modelsDir, file);
-      const buf = fs.readFileSync(full);
-      expect(buf.byteLength, `${file} non-empty`).toBeGreaterThan(10_000);
-      expect(dec.decode(buf.subarray(0, 4)), `${file} magic`).toBe('glTF');
-      const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-      const jsonLen = view.getUint32(12, true);
-      const gltf = JSON.parse(dec.decode(buf.subarray(20, 20 + jsonLen)));
-      expect(gltf.extensionsUsed ?? [], `${file} must not use slow transmission pass`).not.toContain(
-        'KHR_materials_transmission',
-      );
+    // 4. Every boat is the right size, and staff wear their own uniforms.
+    const lengths = new Map<BoatKind, number>();
+    for (const kind of ['speedboat', 'cruiser', 'sailboat', 'motorboat', 'watertaxi', 'cruiseship', 'containership'] as const satisfies readonly BoatKind[]) {
+      const size = new THREE.Box3().setFromObject(createBoat(kind), true);
+      expect(size.min.y, `${kind} is measured from its keel`).toBeCloseTo(0, 1);
+      expect(size.max.y, `${kind} stands tall enough to board`).toBeGreaterThan(1.2);
+      lengths.set(kind, size.max.z - size.min.z);
     }
+    expect(lengths.get('cruiseship')!).toBeGreaterThan(100);
+    expect(lengths.get('speedboat')!).toBeLessThan(15);
+    const figures = new Set<unknown>();
+    for (const uniform of ['concierge', 'security', 'bartender', 'waiter', 'bellhop', 'maid', 'police', 'ramp'] as const) {
+      const figure = createPerson(0, uniform).scene.getObjectByName('Figure') as THREE.SkinnedMesh;
+      expect(figure.skeleton.bones.length, `${uniform} can move`).toBeGreaterThan(20);
+      figures.add(figure.geometry);
+    }
+    expect(figures.size, 'every job has its own outfit').toBe(8);
   });
 
   it('resolves realistic solid collisions, hood launches, tumbles, slides, and recovery for people & cars', () => {
@@ -1008,17 +926,7 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
   });
 
   it('runs real Rapier3D 11-limb articulated ragdolls with independent limb bending & 3-stage physical get-up', async () => {
-    (globalThis as unknown as { self: unknown; createImageBitmap: unknown }).self = globalThis;
-    (globalThis as unknown as { createImageBitmap: unknown }).createImageBitmap = async () => ({
-      width: 1,
-      height: 1,
-      close() {},
-    });
-
-    const loader = new GLTFLoader();
-    const buf = fs.readFileSync(path.resolve(__dirname, '../public/assets/models/avatar_5.glb'));
-    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-    const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => loader.parse(ab, '', resolve, reject));
+    const gltf = createHero();
 
     const entityRoot = new THREE.Group();
     entityRoot.position.set(140, 0, 20);
@@ -1251,17 +1159,7 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
   });
 
   it('seats the real street-tough protagonist cleanly behind the wheel at 10-and-2 with legs in the footwell', async () => {
-    (globalThis as unknown as { self: unknown; createImageBitmap: unknown }).self = globalThis;
-    (globalThis as unknown as { createImageBitmap: unknown }).createImageBitmap = async () => ({
-      width: 1,
-      height: 1,
-      close() {},
-    });
-
-    const loader = new GLTFLoader();
-    const buf = fs.readFileSync(path.resolve(__dirname, '../public/assets/models/avatar_5.glb'));
-    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-    const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => loader.parse(ab, '', resolve, reject));
+    const gltf = createHero();
 
     const parent = new THREE.Group();
     const avatar = gltf.scene;
@@ -1288,36 +1186,22 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     expect(rHand.x - lHand.x).toBeLessThan(0.45);
     // Turning right (+steerAngle) lifts left hand higher than right hand on the wheel rim
     expect(lHand.y).toBeGreaterThan(rHand.y + 0.03);
-    // Head upright above Hips and feet tucked down in the pedal footwell
+    // Head upright above the hips, knees raised, feet forward on the pedals
     expect(head.y).toBeGreaterThan(0.5);
-    expect(lFoot.y).toBeLessThan(-0.3);
+    expect(wp('LeftLeg').y).toBeGreaterThan(lFoot.y + 0.2);
+    expect(lFoot.z).toBeLessThan(-0.6);
+    expect(lFoot.y).toBeLessThan(-0.05);
   });
 
-  it('supports multi-room building interiors, valid 3D prop GLBs, doorway traversal, and solid wall/furniture/NPC collisions', () => {
-    // 1. Draco decoder files exist at DRACO_DECODER_PATH and all 40 CC0 + Blender interior GLBs are valid
-    const dracoDir = path.resolve(__dirname, '../public', DRACO_DECODER_PATH.replace(/^\/+/, ''));
-    expect(fs.readFileSync(path.resolve(dracoDir, 'draco_decoder.wasm')).byteLength).toBeGreaterThan(50_000);
-    expect(fs.readFileSync(path.resolve(dracoDir, 'draco_wasm_wrapper.js')).byteLength).toBeGreaterThan(10_000);
-
-    // All 8 photographic Poly Haven interior PBR texture sets (diffuse + normal + roughness) exist
-    const texDir = path.resolve(__dirname, '../public/assets/textures');
-    for (const key of INTERIOR_TEXTURE_KEYS) {
-      for (const map of ['diff', 'nor', 'rough']) {
-        expect(fs.readFileSync(path.resolve(texDir, `int_${key}_${map}.jpg`)).byteLength).toBeGreaterThan(1_000);
-      }
-    }
-
-    const propsDir = path.resolve(__dirname, '../public/assets/props');
-    const dec = new TextDecoder();
-    expect(INTERIOR_PROP_KINDS.length).toBe(160);
-    for (const kind of INTERIOR_PROP_KINDS) {
-      const buf = fs.readFileSync(path.resolve(propsDir, `${kind}.glb`));
-      expect(buf.byteLength, `${kind}.glb non-empty`).toBeGreaterThan(2_000);
-      expect(dec.decode(buf.subarray(0, 4)), `${kind}.glb magic`).toBe('glTF');
-      const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-      const jsonLen = view.getUint32(12, true);
-      const gltf = JSON.parse(dec.decode(buf.subarray(20, 20 + jsonLen)));
-      expect(gltf.extensionsUsed ?? []).not.toContain('KHR_materials_transmission');
+  it('supports multi-room building interiors, furniture, doorway traversal, and solid wall/furniture/NPC collisions', () => {
+    // 1. Everything placed in a room is drawn, stands on the floor and stays a sensible size
+    const drawn = new Set<string>(PROP_KINDS);
+    for (const venue of INTERIORS) for (const prop of venue.props) expect(drawn.has(prop.kind), `${venue.id} ${prop.kind} is drawn`).toBe(true);
+    for (const kind of PROP_KINDS) {
+      const size = new THREE.Box3().setFromObject(createProp(kind), true);
+      expect(Number.isFinite(size.min.y + size.max.y), `${kind} has a shape`).toBe(true);
+      if (!/chandelier|pendant|hanging/.test(kind)) expect(size.min.y, `${kind} does not sink into the floor`).toBeGreaterThan(-0.06);
+      expect(Math.max(size.max.x - size.min.x, size.max.y - size.min.y, size.max.z - size.min.z), `${kind} size`).toBeLessThan(22);
     }
 
     // 2. Outdoor doorway detection at real Hotel Solaire facade
@@ -1789,13 +1673,6 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
   });
 
   it('keeps the seated driver locked inside the cabin with zero 1-frame lag during high-speed turns across all vehicle models', async () => {
-    (globalThis as unknown as { self: unknown; createImageBitmap: unknown }).self = globalThis;
-    (globalThis as unknown as { createImageBitmap: unknown }).createImageBitmap = async () => ({
-      width: 1,
-      height: 1,
-      close() {},
-    });
-
     const prevDoc = (globalThis as unknown as { document?: unknown }).document;
     (globalThis as unknown as { document: unknown }).document = {
       createElement: () => ({
@@ -1810,15 +1687,8 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
     };
 
     try {
-      const loader = new GLTFLoader();
-      const buf = fs.readFileSync(path.resolve(__dirname, '../public/assets/models/avatar_5.glb'));
-      const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-      const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => loader.parse(ab, '', resolve, reject));
-      gltf.scene.rotation.y = Math.PI;
-
       const scene = new THREE.Scene();
       const playerMesh = createPlayerMesh(scene);
-      playerMesh.attachGltfCharacter(gltf.scene, []);
 
       // Vehicle hierarchy matching createVehicleMesh: scene -> vehicleRoot -> bodyGroup
       const vehicleRoot = new THREE.Group();
@@ -1899,7 +1769,6 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
 
           for (const boneName of [
             'Head',
-            'HeadTop_End',
             'LeftArm',
             'LeftForeArm',
             'LeftHand',
@@ -1907,7 +1776,7 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
             'RightForeArm',
             'RightHand',
           ]) {
-            const b = gltf.scene.getObjectByName(boneName)!;
+            const b = playerMesh.root.getObjectByName(boneName)!;
             b.getWorldPosition(localBone).applyMatrix4(invBody);
             // Never protrudes laterally outside the narrowest car cabin door (-0.86..+0.86)
             expect(localBone.x, `${modelKind} steer=${steer} ${boneName}.x`).toBeGreaterThan(-0.65);
@@ -1916,11 +1785,11 @@ describe('Driving, On-Foot & Traffic Simulation', () => {
             expect(localBone.y, `${modelKind} steer=${steer} ${boneName}.y`).toBeLessThan(roofHeights[modelKind] - 0.02);
           }
 
-          // Feet stay tucked above the asphalt (never dangling beneath the car's floorpan)
+          // Feet stay inside the car, above its floor
           for (const footName of ['LeftFoot', 'RightFoot']) {
-            const f = gltf.scene.getObjectByName(footName)!;
+            const f = playerMesh.root.getObjectByName(footName)!;
             f.getWorldPosition(localBone).applyMatrix4(invBody);
-            expect(localBone.y, `${modelKind} steer=${steer} ${footName}.y`).toBeGreaterThan(-0.02);
+            expect(localBone.y, `${modelKind} steer=${steer} ${footName}.y`).toBeGreaterThan(modelKind in CAR_PLANS ? CAR_PLANS[modelKind as keyof typeof CAR_PLANS].sill + 0.05 : 0);
           }
         }
       }

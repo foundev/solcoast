@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clamp, distXZ, lerpAngle, yawFromDir } from '../core/math';
+import { createPerson, dressed, type Uniform } from '../art/people';
+import { groundShade } from '../art/vehicles';
 import { createHumanRigController, type HumanRigController } from '../entities/humanRig';
-import type { ClonedPerson, NpcUniformKind } from '../world/assets';
 import { FENCE_SPEC, getGroundHeight } from '../world/cityData';
 import {
   INTERIORS,
@@ -11,14 +12,13 @@ import {
   type InteriorDef,
   type InteriorId,
 } from '../world/interiors';
-import { createContactShadowTexture } from '../world/textures';
 import { MISSIONS, type MissionDef, type MissionManager, type QuestMarkerState } from './missions';
 
 interface OutdoorGiverInstance {
   mission: MissionDef;
   root: THREE.Group;
-  avatarHolder: THREE.Group;
-  rig: HumanRigController | null;
+  avatarHolder: THREE.Object3D;
+  rig: HumanRigController;
   marker: THREE.Group;
   ringMesh: THREE.Mesh;
   currentYaw: number;
@@ -26,8 +26,8 @@ interface OutdoorGiverInstance {
 
 interface FenceInstance {
   root: THREE.Group;
-  avatarHolder: THREE.Group;
-  rig: HumanRigController | null;
+  avatarHolder: THREE.Object3D;
+  rig: HumanRigController;
   ringMesh: THREE.Mesh;
   currentYaw: number;
 }
@@ -53,9 +53,6 @@ interface DoorwayBadgeInstance {
 
 export interface MissionNpcRenderer {
   root: THREE.Group;
-  attachGltfPeople: (
-    clonePerson: (variantIndex?: number, uniform?: NpcUniformKind) => ClonedPerson | null,
-  ) => void;
   update: (
     dt: number,
     elapsed: number,
@@ -189,15 +186,11 @@ const QUEST_PRIORITY_ORDER: Record<QuestMarkerState, number> = {
 
 export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer {
   const root = new THREE.Group();
-  const shadowTex = createContactShadowTexture();
-  const shadowMat = new THREE.MeshBasicMaterial({
-    map: shadowTex,
-    transparent: true,
-    depthWrite: false,
-    opacity: 0.45,
-  });
-  const shadowGeo = new THREE.PlaneGeometry(1.05, 1.05);
-  shadowGeo.rotateX(-Math.PI * 0.5);
+  const standing = (variant: number, uniform: Uniform | undefined, phase: number) => {
+    const person = createPerson(uniform ? variant : dressed(variant), uniform), rig = createHumanRigController(person.scene, person.animations, person.preferredWalkClip);
+    rig.update(0.016, 0, false, true, phase);
+    return { avatarHolder: person.scene, rig };
+  };
 
   const outdoorGivers: OutdoorGiverInstance[] = [];
   const indoorMarkers: IndoorMarkerInstance[] = [];
@@ -237,9 +230,6 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
     gRoot.position.set(m.startX, gy, m.startZ);
     gRoot.rotation.y = -m.giver.facingYaw;
 
-    const shadow = new THREE.Mesh(shadowGeo, shadowMat);
-    shadow.position.y = 0.04;
-    gRoot.add(shadow);
 
     // Subtle warm sidewalk ring under the contact's feet (never blocks traffic!)
     const ringMat = new THREE.MeshBasicMaterial({
@@ -254,8 +244,8 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
     ringMesh.position.y = 0.05;
     gRoot.add(ringMesh);
 
-    const avatarHolder = new THREE.Group();
-    gRoot.add(avatarHolder);
+    const { avatarHolder, rig } = standing(m.giver.avatarIndex + 7, m.giver.uniform, m.giver.avatarIndex * 0.9);
+    gRoot.add(groundShade(0.8, 0.8, 0.4), avatarHolder);
 
     const marker = createQuestMarkerGroup();
     marker.position.set(0, 2.25, 0);
@@ -266,7 +256,7 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
       mission: m,
       root: gRoot,
       avatarHolder,
-      rig: null,
+      rig,
       marker,
       ringMesh,
       currentYaw: m.giver.facingYaw,
@@ -281,9 +271,6 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
     const fgy = getGroundHeight(FENCE_SPEC.x, FENCE_SPEC.z);
     fRoot.position.set(FENCE_SPEC.x, fgy, FENCE_SPEC.z);
     fRoot.rotation.y = -FENCE_SPEC.facingYaw;
-    const fShadow = new THREE.Mesh(shadowGeo, shadowMat);
-    fShadow.position.y = 0.04;
-    fRoot.add(fShadow);
     const fRingMat = new THREE.MeshBasicMaterial({
       color: 0x46f7b4, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false,
     });
@@ -291,10 +278,10 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
     fRing.rotation.x = -Math.PI * 0.5;
     fRing.position.y = 0.05;
     fRoot.add(fRing);
-    const fHolder = new THREE.Group();
-    fRoot.add(fHolder);
+    const { avatarHolder, rig } = standing(FENCE_SPEC.avatarIndex + 7, undefined, 1.3);
+    fRoot.add(groundShade(0.8, 0.8, 0.4), avatarHolder);
     root.add(fRoot);
-    fenceInstance = { root: fRoot, avatarHolder: fHolder, rig: null, ringMesh: fRing, currentYaw: FENCE_SPEC.facingYaw };
+    fenceInstance = { root: fRoot, avatarHolder, rig, ringMesh: fRing, currentYaw: FENCE_SPEC.facingYaw };
   }
 
   // Create overhead markers for every indoor NPC who either gives a mission OR is a mission target
@@ -375,40 +362,6 @@ export function createMissionNpcRenderer(scene: THREE.Scene): MissionNpcRenderer
 
   return {
     root,
-    attachGltfPeople(clonePerson) {
-      if (fenceInstance) {
-        const cloned = clonePerson(FENCE_SPEC.avatarIndex + 7);
-        if (cloned) {
-          cloned.scene.position.y = 0;
-          cloned.scene.traverse((obj) => {
-            if (obj instanceof THREE.Mesh) {
-              obj.castShadow = false;
-              obj.receiveShadow = false;
-            }
-          });
-          fenceInstance.avatarHolder.add(cloned.scene);
-          const rig = createHumanRigController(cloned.scene, cloned.animations, cloned.preferredWalkClip);
-          rig.update(0.016, 0, false, true, 1.3);
-          fenceInstance.rig = rig;
-        }
-      }
-      for (const inst of outdoorGivers) {
-        const cloned = clonePerson(inst.mission.giver.avatarIndex + 7, inst.mission.giver.uniform);
-        if (!cloned) continue;
-        cloned.scene.position.y = 0;
-        cloned.scene.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
-            obj.castShadow = false;
-            obj.receiveShadow = false;
-          }
-        });
-        inst.avatarHolder.add(cloned.scene);
-        const rig = createHumanRigController(cloned.scene, cloned.animations, cloned.preferredWalkClip);
-        rig.update(0.016, 0, false, true, inst.mission.giver.avatarIndex * 0.9);
-        inst.rig = rig;
-      }
-    },
-
     update(
       dt,
       elapsed,

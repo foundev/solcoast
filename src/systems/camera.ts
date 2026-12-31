@@ -12,9 +12,21 @@ import {
   ESTATE_LOTS,
   ESTATE_VARIANT_BLOCKS,
   estateLocalToWorld,
+  RESPRAY_GARAGE_DEPTH,
+  RESPRAY_GARAGE_WIDTH,
+  RESPRAY_GARAGES,
 } from '../world/cityData';
 
 export type CameraMode = 'chase' | 'far' | 'hood';
+
+/** The respray garage around this spot, if any. */
+function garageAt(x: number, z: number): { minX: number; maxX: number; minZ: number; maxZ: number } | null {
+  for (const g of RESPRAY_GARAGES) {
+    const turned = Math.abs(Math.sin(g.yaw)) > 0.5, w = (turned ? RESPRAY_GARAGE_DEPTH : RESPRAY_GARAGE_WIDTH) / 2, d = (turned ? RESPRAY_GARAGE_WIDTH : RESPRAY_GARAGE_DEPTH) / 2;
+    if (Math.abs(x - g.x) < w - 1 && Math.abs(z - g.z) < d - 1) return { minX: g.x - w, maxX: g.x + w, minZ: g.z - d, maxZ: g.z + d };
+  }
+  return null;
+}
 
 export class CameraController {
   public yaw = 0;
@@ -132,8 +144,8 @@ export class CameraController {
           Math.max(activeVehicle.y + height, activeVehicle.y + 1.2),
           activeVehicle.z - camFwd.z * horiz,
         );
-        // Inside an estate garage the chase cam stays inside the shell
-        const vehBlock = this.estateBlockAt(activeVehicle.x, activeVehicle.z);
+        // Inside a garage the chase cam stays inside the shell
+        const vehBlock = this.estateBlockAt(activeVehicle.x, activeVehicle.z) ?? garageAt(activeVehicle.x, activeVehicle.z);
         if (vehBlock) {
           desiredPos.x = clamp(desiredPos.x, vehBlock.minX + 0.7, vehBlock.maxX - 0.7);
           desiredPos.z = clamp(desiredPos.z, vehBlock.minZ + 0.7, vehBlock.maxZ - 0.7);

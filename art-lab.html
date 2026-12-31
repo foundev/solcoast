@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Sol Coast art lab</title>
+    <style>
+      body { margin: 0; overflow: hidden; background: #0b1024; }
+      canvas { display: block; width: 100vw; height: 100vh; }
+      label { position: fixed; left: 16px; bottom: 16px; color: #fff; font: 15px system-ui; text-shadow: 0 1px 3px #000; }
+    </style>
+  </head>
+  <body>
+    <canvas></canvas>
+    <label>Drag to look, scroll to move in, right-drag to slide. Time of day <input id="hour" type="range" min="6" max="22" step="0.1" value="9.5" /></label>
+    <script type="module" src="/src/art/lab.ts"></script>
+  </body>
+</html>

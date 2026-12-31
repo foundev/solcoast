@@ -43,21 +43,25 @@ const AO_COMPUTE_SHADER = {
       return v.xyz / v.w;
     }
 
+    // Depth is only right at the middle of a pixel; reading it off-centre draws stripes on flat walls
+    vec2 centred(vec2 uv) { return (floor(uv * uFullResolution) + 0.5) / uFullResolution; }
+
     void main() {
-      float d = texture2D(tDepth, vUv).x;
+      vec2 here = centred(vUv + 0.25 / uFullResolution);
+      float d = texture2D(tDepth, here).x;
       if (d >= 0.99999) { gl_FragColor = vec4(1.0); return; }
 
-      vec3 p = viewPosAt(vUv, d);
+      vec3 p = viewPosAt(here, d);
       float viewDist = -p.z;
       float fade = 1.0 - smoothstep(uMaxDistance * 0.6, uMaxDistance, viewDist);
       if (fade <= 0.0) { gl_FragColor = vec4(1.0); return; }
 
       // Normal from depth: per axis pick the neighbour closer in depth, so silhouettes don't smear
       vec2 tx = 1.0 / uFullResolution;
-      vec3 pr = viewPosAt(vUv + vec2(tx.x, 0.0), texture2D(tDepth, vUv + vec2(tx.x, 0.0)).x);
-      vec3 pl = viewPosAt(vUv - vec2(tx.x, 0.0), texture2D(tDepth, vUv - vec2(tx.x, 0.0)).x);
-      vec3 pu = viewPosAt(vUv + vec2(0.0, tx.y), texture2D(tDepth, vUv + vec2(0.0, tx.y)).x);
-      vec3 pd = viewPosAt(vUv - vec2(0.0, tx.y), texture2D(tDepth, vUv - vec2(0.0, tx.y)).x);
+      vec3 pr = viewPosAt(here + vec2(tx.x, 0.0), texture2D(tDepth, here + vec2(tx.x, 0.0)).x);
+      vec3 pl = viewPosAt(here - vec2(tx.x, 0.0), texture2D(tDepth, here - vec2(tx.x, 0.0)).x);
+      vec3 pu = viewPosAt(here + vec2(0.0, tx.y), texture2D(tDepth, here + vec2(0.0, tx.y)).x);
+      vec3 pd = viewPosAt(here - vec2(0.0, tx.y), texture2D(tDepth, here - vec2(0.0, tx.y)).x);
       vec3 dx = abs(pr.z - p.z) < abs(p.z - pl.z) ? pr - p : p - pl;
       vec3 dy = abs(pu.z - p.z) < abs(p.z - pd.z) ? pu - p : p - pd;
       vec3 n = normalize(cross(dx, dy));
@@ -66,15 +70,16 @@ const AO_COMPUTE_SHADER = {
       float uvRadius = clamp(uRadius * uProj[1][1] * 0.5 / viewDist, 3.0 * tx.y, 0.12);
       vec2 aspect = vec2(uFullResolution.y / uFullResolution.x, 1.0);
 
-      // Interleaved gradient noise rotates the spiral per pixel; the blur pass smooths it out
-      float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+      // The spiral is turned by one of 16 angles in a repeating 4x4 tile; the 4x4 blur cancels it exactly
+      vec2 cell = mod(floor(gl_FragCoord.xy), 4.0), fine = mod(cell, 2.0), wide = floor(cell * 0.5);
+      float noise = (mod(fine.x * 2.0 + fine.y * 3.0, 4.0) * 4.0 + mod(wide.x * 2.0 + wide.y * 3.0, 4.0)) / 16.0;
       float occlusion = 0.0;
       float r2 = uRadius * uRadius;
       for (int i = 0; i < ${AO_CONFIG.samples}; i++) {
         float fi = float(i);
         float ang = fi * 2.39996 + noise * 6.28318;
         float rr = sqrt((fi + 0.5) / ${AO_CONFIG.samples}.0) * uvRadius;
-        vec2 suv = vUv + vec2(cos(ang), sin(ang)) * rr * aspect;
+        vec2 suv = centred(here + vec2(cos(ang), sin(ang)) * rr * aspect);
         float sd = texture2D(tDepth, suv).x;
         vec3 v = viewPosAt(suv, sd) - p;
         float dist2 = dot(v, v);
@@ -106,6 +111,9 @@ const AO_COMPOSITE_SHADER = {
 
     void main() {
       vec4 col = texture2D(tDiffuse, vUv);
+      // One invalid or endlessly bright pixel would otherwise be spread over the whole screen by the bloom blur.
+      if (any(isnan(col)) || any(isinf(col))) col = vec4(0.0, 0.0, 0.0, 1.0);
+      col.rgb = min(col.rgb, vec3(64.0));
       if (uIntensity <= 0.0) { gl_FragColor = col; return; }
       float zc = viewZ(vUv);
       float sum = 0.0;
@@ -326,47 +334,3 @@ export function createCinematicGradePass(): ShaderPass {
   return new ShaderPass(CINEMATIC_GRADE_SHADER);
 }
 
-/** Wide, soft falloff of lamplight on the ground beneath a street light. */
-export function createLampPoolTexture(): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  // Light from a lamp 6.5 m up reaching the ground r metres away falls off as (1 + (r/h)^2)^-1.5
-  for (let i = 0; i <= 10; i++) {
-    const t = i / 10;
-    const r = (t * 8.5) / 6.5;
-    const edge = 1 - t * t;
-    grad.addColorStop(t, `rgba(255, 255, 255, ${(Math.pow(1 + r * r * 1.6, -1.5) * edge).toFixed(3)})`);
-  }
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-/**
- * Tight, realistic optical inverse-square glow sprite texture for subtle luminaire/headlight pinpoint glints
- * (avoids giant foggy blobs!).
- */
-export function createLightGlowTexture(): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const grad = ctx.createRadialGradient(size * 0.5, size * 0.5, 0, size * 0.5, size * 0.5, size * 0.5);
-  grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.92)');
-  grad.addColorStop(0.12, 'rgba(255, 255, 255, 0.42)');
-  grad.addColorStop(0.30, 'rgba(255, 255, 255, 0.08)');
-  grad.addColorStop(0.62, 'rgba(255, 255, 255, 0.0)');
-  grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}

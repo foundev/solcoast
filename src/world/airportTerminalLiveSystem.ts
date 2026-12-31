@@ -1,13 +1,11 @@
 import * as THREE from 'three';
-import type { ClonedPerson, InteriorPropKind, NpcUniformKind } from './assets';
 import {
   applyLuggagePullPose,
   applyPersonMannerismPose,
-  createHumanRigController,
   createPersonPersonality,
-  type HumanRigController,
   type PersonPersonalityProfile,
 } from '../entities/humanRig';
+import { type Walker, createWalker } from '../entities/walker';
 import {
   evaluateAirportSimulation,
   type FidsBoardEntry,
@@ -16,7 +14,6 @@ import {
   type GateRuntimeState,
 } from './airportSimulation';
 import { createVariedLuggageMesh } from './luggageVariety';
-import { createContactShadowTexture } from './textures';
 
 interface FidsPlacement {
   floor: 0 | 1;
@@ -176,14 +173,14 @@ function renderFidsBoard(
   const isDep = kind === 'departures';
 
   // Deep matte FIDS LCD background
-  ctx.fillStyle = '#09111d';
+  ctx.fillStyle = '#163a52';
   ctx.fillRect(0, 0, W, H);
 
   // Header band
-  ctx.fillStyle = isDep ? '#d99b18' : '#1289b8';
+  ctx.fillStyle = isDep ? '#ffd23f' : '#ff8a6b';
   ctx.fillRect(0, 0, W, 58);
 
-  ctx.fillStyle = isDep ? '#0b121c' : '#ffffff';
+  ctx.fillStyle = isDep ? '#163a52' : '#ffffff';
   ctx.font = '900 32px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
@@ -195,9 +192,9 @@ function renderFidsBoard(
   ctx.fillText(`LOCAL ${clockStr}`, W - 22, 30);
 
   // Column labels strip
-  ctx.fillStyle = '#121f32';
+  ctx.fillStyle = '#0f2c40';
   ctx.fillRect(0, 58, W, 32);
-  ctx.fillStyle = '#8da4c2';
+  ctx.fillStyle = '#9fd3df';
   ctx.font = '800 17px system-ui, sans-serif';
   ctx.textAlign = 'left';
   ctx.fillText('TIME', 22, 75);
@@ -213,12 +210,12 @@ function renderFidsBoard(
   for (let i = 0; i < Math.min(8, rows.length); i++) {
     const r = rows[i];
     const y = startY + i * rowH;
-    ctx.fillStyle = i % 2 === 0 ? '#0d1726' : '#111d2f';
+    ctx.fillStyle = i % 2 === 0 ? '#17415c' : '#1b4a68';
     ctx.fillRect(0, y, W, rowH - 2);
 
     // Subtle left highlight bar for live active terminal gates (A1, A2, B1)
     if (r.isLiveGate) {
-      ctx.fillStyle = isDep ? '#f5b82e' : '#32d4ff';
+      ctx.fillStyle = isDep ? '#ffd23f' : '#ff8a6b';
       ctx.fillRect(0, y, 5, rowH - 2);
     }
 
@@ -264,7 +261,7 @@ function renderFidsBoard(
     const pillW = W - pillX - 16;
     const colors = accentHex(r.accent);
     const dimBlink = r.blinking && !blinkOn;
-    ctx.fillStyle = dimBlink ? '#141e2c' : colors.bg;
+    ctx.fillStyle = dimBlink ? '#1b4a68' : colors.bg;
     ctx.fillRect(pillX, y + 6, pillW, 28);
     ctx.fillStyle = dimBlink ? '#dce6f4' : colors.fg;
     ctx.font = '900 18px system-ui, sans-serif';
@@ -293,11 +290,11 @@ function renderGatePodiumDisplay(
   const H = canvas.height;
   const colors = accentHex(disp.accent);
 
-  ctx.fillStyle = '#091526';
+  ctx.fillStyle = '#163a52';
   ctx.fillRect(0, 0, W, H);
 
   // Top header with Gate number & local time
-  ctx.fillStyle = '#102642';
+  ctx.fillStyle = '#1c5d7d';
   ctx.fillRect(0, 0, W, 74);
   ctx.fillStyle = disp.airlineColor;
   ctx.fillRect(0, 0, 14, 74);
@@ -331,7 +328,7 @@ function renderGatePodiumDisplay(
 
   // Big High-Visibility Status Banner (NOW BOARDING / FINAL CALL / DEPLANING / STANDBY)
   const dimBlink = disp.blinking && !blinkOn;
-  ctx.fillStyle = dimBlink ? '#162436' : colors.bg;
+  ctx.fillStyle = dimBlink ? '#1b4a68' : colors.bg;
   ctx.fillRect(20, 198, W - 40, 62);
   ctx.strokeStyle = colors.fg;
   ctx.lineWidth = 3;
@@ -358,14 +355,10 @@ type PassengerRole =
   | 'boarder_queue'
   | 'late_sprinter';
 
-interface LiveGatePassenger {
+interface LiveGatePassenger extends Walker {
   gateIdx: number;
   slotIdx: number;
   role: PassengerRole;
-  root: THREE.Group;
-  avatarRoot: THREE.Object3D;
-  rig: HumanRigController;
-  personality: PersonPersonalityProfile;
   bag: THREE.Group | null;
   /** Individual deterministic personality/jitter parameters for genuinely messy real-life motion! */
   speedMul: number;
@@ -381,10 +374,6 @@ interface LiveGatePassenger {
 export interface AirportTerminalLiveSystem {
   floor0Group: THREE.Group;
   floor1Group: THREE.Group;
-  attachProps: (propsMap: Map<InteriorPropKind, THREE.Group>) => void;
-  attachNpcs: (
-    clonePedestrian: (variantIndex: number, uniform?: NpcUniformKind) => ClonedPerson | null,
-  ) => void;
   update: (elapsed: number, dt: number, showFloor0: boolean, showFloor1: boolean) => void;
   getDynamicSolidCircles: () => readonly { x: number; z: number; radius: number }[];
 }
@@ -428,7 +417,7 @@ export function createAirportTerminalLiveSystem(floor1Y: number): AirportTermina
     else floor1Group.add(holder);
   }
 
-  // Mount 3 Dual-Sided Live Gate Podium Boarding Monitors directly onto Gates A1, A2 & B1 (`airport_gate_podium.glb`)!
+  // Mount 3 Dual-Sided Live Gate Podium Boarding Monitors directly onto Gates A1, A2 & B1 (the `airport_gate_podium` prop)!
   // Note: `GateTotem` sits at Three.js local Z = +0.38 (thickness 0.18 -> faces at +0.47 & +0.29),
   // so mounting at +0.485 (facing +Z lounge) and +0.265 (facing -Z jetbridge) makes the live screen
   // clearly visible from EVERY approach angle!
@@ -453,21 +442,6 @@ export function createAirportTerminalLiveSystem(floor1Y: number): AirportTermina
   // Pool of 36 messy real-life Level 2 Gate Passengers (12 per gate: A1, A2, B1!)
   const passengers: LiveGatePassenger[] = [];
   const solidCircles: { x: number; z: number; radius: number }[] = [];
-  let loadedPropsMap: Map<InteriorPropKind, THREE.Group> | null = null;
-
-  const attachProps = (propsMap: Map<InteriorPropKind, THREE.Group>) => {
-    loadedPropsMap = propsMap;
-    // Attach varied rolling carry-ons to any already-spawned passengers
-    for (const p of passengers) {
-      if (p.bag) continue;
-      if (p.slotIdx % 5 === 4) continue; // ~20% travel light without a rolling suitcase (realistic!)
-      const bag = createVariedLuggageMesh(propsMap, `gate-${p.gateIdx}-pax-${p.slotIdx}`, true);
-      if (bag) {
-        p.root.add(bag);
-        p.bag = bag;
-      }
-    }
-  };
 
   const roleSchedule: readonly PassengerRole[] = [
     'deplaner_brisk',
@@ -484,88 +458,33 @@ export function createAirportTerminalLiveSystem(floor1Y: number): AirportTermina
     'late_sprinter',
   ];
 
-  const attachNpcs = (
-    clonePedestrian: (variantIndex: number, uniform?: NpcUniformKind) => ClonedPerson | null,
-  ) => {
-    const contactShadowGeo = new THREE.PlaneGeometry(0.92, 0.92);
-    contactShadowGeo.rotateX(-Math.PI * 0.5);
-    const contactShadowMat = new THREE.MeshBasicMaterial({
-      map: createContactShadowTexture(),
-      transparent: true,
-      depthWrite: false,
-      opacity: 0.48,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-    });
-    for (let gi = 0; gi < GATE_ZONES.length; gi++) {
-      const gz = GATE_ZONES[gi];
-      for (let si = 0; si < roleSchedule.length; si++) {
-        // 2 real kids per gate (6 across Gates A1/A2/B1!): one traveling beside parent (`si===2`) & one boarding (`si===8`)!
-        const isKid = si === 2 || si === 8;
-        const kidKind: NpcUniformKind | undefined = isKid ? 'kid' : undefined;
-        const variant = isKid ? gi * 13 + si * 5 : gi * 17 + si * 7 + 1;
-        const cloned = clonePedestrian(variant, kidKind);
-        if (!cloned) continue;
-        cloned.scene.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
-            obj.castShadow = false;
-            obj.receiveShadow = false;
-          }
-        });
-        const seed = gi * 31 + si * 7 + 3;
-        const role = roleSchedule[si];
-        const baseP = createPersonPersonality(seed + 101);
-        const personality: PersonPersonalityProfile = isKid
-          ? { ...baseP, kind: 'curious_tourist', heightScale: 1.0 }
-          : baseP;
-
-        const pRoot = new THREE.Group();
-        if (!isKid) {
-          cloned.scene.scale.setScalar(personality.heightScale);
-        }
-        pRoot.add(cloned.scene);
-        const contactShadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
-        contactShadow.position.y = 0.014;
-        pRoot.add(contactShadow);
-        pRoot.visible = false;
-
-        let bag: THREE.Group | null = null;
-        if (loadedPropsMap && !isKid && si % 5 !== 4) {
-          bag = createVariedLuggageMesh(loadedPropsMap, `gate-${gi}-pax-${si}`, true);
-          if (bag) pRoot.add(bag);
-        }
-
-        const rig = createHumanRigController(cloned.scene, cloned.animations, personality.walkClip);
-        rig.update(0.016, 0, false, true, (gi * 12 + si) * 0.73);
-        floor1Group.add(pRoot);
-
-        // Clumpy, organic scatter coordinates in the gate lounge (NOT a neat grid!)
-        const rx = hash01(seed + 1);
-        const rz = hash01(seed + 2);
-        const loungeX = gz.loungeMinX + rx * (gz.loungeMaxX - gz.loungeMinX);
-        const loungeZ = gz.loungeMinZ + rz * (gz.loungeMaxZ - gz.loungeMinZ);
-
-        passengers.push({
-          gateIdx: gi,
-          slotIdx: si,
-          role,
-          root: pRoot,
-          avatarRoot: cloned.scene,
-          rig,
-          personality,
-          bag,
-          speedMul: personality.speedMul,
-          lateralJitter: (hash01(seed + 4) - 0.5) * 1.45,
-          phaseOffset: hash01(seed + 5),
-          loungeX,
-          loungeZ,
-          coupleOffsetX: role === 'deplaner_couple' ? (si % 2 === 0 ? -0.46 : 0.46) : 0,
-          lingerBias: hash01(seed + 6),
-        });
-      }
+  for (let gi = 0; gi < GATE_ZONES.length; gi++) {
+    const gz = GATE_ZONES[gi];
+    for (let si = 0; si < roleSchedule.length; si++) {
+      // Two children at every gate: one arriving with a parent, one boarding.
+      const isKid = si === 2 || si === 8, seed = gi * 31 + si * 7 + 3, role = roleSchedule[si], base = createPersonPersonality(seed + 101);
+      const personality: PersonPersonalityProfile = isKid ? { ...base, kind: 'curious_tourist', heightScale: 1.0 } : base;
+      const walker = createWalker(isKid ? gi * 13 + si * 5 : gi * 17 + si * 7 + 1, personality, (gi * 12 + si) * 0.73, isKid ? 'kid' : undefined);
+      const bag = isKid || si % 5 === 4 ? null : createVariedLuggageMesh(`gate-${gi}-pax-${si}`, true);
+      if (bag) walker.root.add(bag);
+      walker.root.visible = false;
+      floor1Group.add(walker.root);
+      passengers.push({
+        ...walker,
+        gateIdx: gi,
+        slotIdx: si,
+        role,
+        bag,
+        speedMul: personality.speedMul,
+        lateralJitter: (hash01(seed + 4) - 0.5) * 1.45,
+        phaseOffset: hash01(seed + 5),
+        loungeX: gz.loungeMinX + hash01(seed + 1) * (gz.loungeMaxX - gz.loungeMinX),
+        loungeZ: gz.loungeMinZ + hash01(seed + 2) * (gz.loungeMaxZ - gz.loungeMinZ),
+        coupleOffsetX: role === 'deplaner_couple' ? (si % 2 === 0 ? -0.46 : 0.46) : 0,
+        lingerBias: hash01(seed + 6),
+      });
     }
-    update(0, 0.016, true, true);
-  };
+  }
 
   const faceDir = (dx: number, dz: number) => Math.atan2(-dx, -dz);
 
@@ -859,5 +778,5 @@ export function createAirportTerminalLiveSystem(floor1Y: number): AirportTermina
     }
   };
 
-  return { floor0Group, floor1Group, attachProps, attachNpcs, update, getDynamicSolidCircles: () => solidCircles };
+  return { floor0Group, floor1Group, update, getDynamicSolidCircles: () => solidCircles };
 }

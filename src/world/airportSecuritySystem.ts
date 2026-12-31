@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import type { ClonedPerson, InteriorPropKind, NpcUniformKind } from './assets';
+import type { Uniform } from '../art/people';
+import { createProp } from '../art/props';
+import { CHROME, INK, pad } from '../art/props/core';
+import { board, hanging } from '../art/roomSets';
+import { model } from '../art/surfaces';
 import {
   applyAnnoyedBehindPose,
   applyBodyScannerPose,
@@ -10,13 +14,11 @@ import {
   applyPoliceStopPose,
   applySecurityGesturePose,
   applyStrollerPushPose,
-  createHumanRigController,
   createPersonPersonality,
-  type HumanRigController,
   type PersonPersonalityProfile,
 } from '../entities/humanRig';
-import { createVariedLuggageMesh } from './luggageVariety';
-import { createContactShadowTexture } from './textures';
+import { type Walker, createWalker } from '../entities/walker';
+import { createVariedLuggageMesh, luggageTone } from './luggageVariety';
 import type { PlayerFlightTicket } from './airportSimulation';
 import {
   buildQueuePath,
@@ -162,26 +164,18 @@ export const TSA_SECURITY_LANES: readonly SecurityLaneSpec[] = [
   },
 ];
 
-interface SecurityTraveler {
+interface SecurityTraveler extends Walker {
   laneIdx: number;
   slotIdx: number;
-  root: THREE.Group;
-  avatarRoot: THREE.Object3D;
-  rig: HumanRigController;
-  personality: PersonPersonalityProfile;
   bag: THREE.Group | null;
   tray: THREE.Group | null;
   secondaryFlag: boolean;
   phaseOffset: number;
 }
 
-interface QueuedPersonVisual {
+interface QueuedPersonVisual extends Walker {
   simKind: 'south_tsa' | 'north_tsa' | 'intl_passport';
   agentIdx: number;
-  root: THREE.Group;
-  avatarRoot: THREE.Object3D;
-  rig: HumanRigController;
-  personality: PersonPersonalityProfile;
   bag: THREE.Group | null;
   stroller: THREE.Group | null;
   phoneMesh: THREE.Group | null;
@@ -190,13 +184,9 @@ interface QueuedPersonVisual {
   phase: number;
 }
 
-interface SecurityOfficer {
+interface SecurityOfficer extends Walker {
   role: 'police_overwatch' | 'police_gate' | 'tdc' | 'xray_op' | 'ait_wand' | 'passport_officer' | 'police_intl';
   laneIdx: number;
-  root: THREE.Group;
-  avatarRoot: THREE.Object3D;
-  rig: HumanRigController;
-  personality: PersonPersonalityProfile;
   baseX: number;
   baseZ: number;
   baseYaw: number;
@@ -223,23 +213,8 @@ export interface SecurityPlayerContext {
 
 export interface AirportSecuritySystem {
   group: THREE.Group;
-  attachProps: (propsMap: Map<InteriorPropKind, THREE.Group>) => void;
-  attachNpcs: (
-    clonePedestrian: (variantIndex: number, uniform?: NpcUniformKind) => ClonedPerson | null,
-  ) => void;
   update: (elapsed: number, dt: number, visible: boolean, playerCtx?: SecurityPlayerContext) => void;
   getDynamicSolidCircles: () => readonly DynamicSolidCircle[];
-}
-
-function createWaitTimeSignTexture(waitStdMin: number, waitPreMin: number, tick: number): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 1024;
-  c.height = 192;
-  const ctx = c.getContext('2d')!;
-  drawWaitTimeSign(ctx, c.width, c.height, waitStdMin, waitPreMin, tick);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
 }
 
 function drawWaitTimeSign(
@@ -250,70 +225,36 @@ function drawWaitTimeSign(
   waitPreMin: number,
   tick: number,
 ): void {
-  ctx.fillStyle = '#09172b';
+  ctx.fillStyle = '#163a52';
   ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = '#1462b8';
+  ctx.fillStyle = '#1c5d7d';
   ctx.fillRect(0, 0, w, 52);
-  ctx.strokeStyle = '#36d6ff';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(3, 3, w - 6, h - 6);
 
   ctx.fillStyle = '#ffffff';
   ctx.font = '900 28px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('TSA SECURITY CHECKPOINT  ·  BOARDING PASS & ID REQUIRED', w * 0.5, 27, w - 28);
+  ctx.fillText('SECURITY  ·  HAVE YOUR BOARDING PASS READY', w * 0.5, 27, w - 28);
 
-  ctx.fillStyle = '#10243d';
+  ctx.fillStyle = '#1b4a68';
   ctx.fillRect(22, 66, 470, 108);
-  ctx.fillStyle = '#ffcf48';
+  ctx.fillStyle = '#ffd23f';
   ctx.font = '900 23px system-ui, sans-serif';
   ctx.textAlign = 'left';
   ctx.fillText('STANDARD & FAMILY LANES (1–3)', 40, 96);
-  ctx.fillStyle = '#ff8b3d';
+  ctx.fillStyle = '#ff9d7d';
   ctx.font = '900 32px ui-monospace, SFMono-Regular, monospace';
   ctx.fillText(`BUSY · WAIT: ${waitStdMin} MIN`, 40, 142);
 
-  ctx.fillStyle = '#0f2d28';
+  ctx.fillStyle = '#14624f';
   ctx.fillRect(532, 66, 470, 108);
-  ctx.fillStyle = '#38f29c';
+  ctx.fillStyle = '#6cf5bd';
   ctx.font = '900 23px system-ui, sans-serif';
-  ctx.fillText('TSA PreCheck® / PRIORITY (LANE 4)', 550, 96);
+  ctx.fillText('PRIORITY LANE (4)', 550, 96);
   ctx.fillStyle = '#ffffff';
   ctx.font = '900 32px ui-monospace, SFMono-Regular, monospace';
   const dot = tick % 2 === 0 ? '● ' : '○ ';
   ctx.fillText(`${dot}WAIT: ${waitPreMin} MIN`, 550, 142);
-}
-
-function makePlaqueMesh(
-  title: string,
-  subtitle: string,
-  width: number,
-  height: number,
-  bgHex: string,
-  borderHex: string,
-  titleHex: string,
-): THREE.Mesh {
-  const c = document.createElement('canvas');
-  c.width = 768;
-  c.height = 160;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = bgHex;
-  ctx.fillRect(0, 0, c.width, c.height);
-  ctx.strokeStyle = borderHex;
-  ctx.lineWidth = 8;
-  ctx.strokeRect(5, 5, c.width - 10, c.height - 10);
-  ctx.fillStyle = titleHex;
-  ctx.font = '900 34px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(title, c.width * 0.5, 56, c.width - 44);
-  ctx.fillStyle = '#eaf4ff';
-  ctx.font = '700 24px system-ui, sans-serif';
-  ctx.fillText(subtitle, c.width * 0.5, 112, c.width - 44);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshBasicMaterial({ map: tex }));
 }
 
 /**
@@ -334,7 +275,6 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
   const bodyScannerFx: BodyScannerFx[] = [];
   const metalDetectorFx: MetalDetectorFx[] = [];
   const solidCircles: DynamicSolidCircle[] = [];
-  let loadedPropsMap: Map<InteriorPropKind, THREE.Group> | null = null;
 
   // ── REAL HUMAN STOP-AND-GO SERPENTINE QUEUE PHYSICS SIMULATORS ──
   // Exact zig-zag polylines winding cleanly down every rope aisle & smoothly rounding every stanchion post!
@@ -436,219 +376,57 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
     passportQueueSim.step(0.05);
   }
 
-  // ── 1. ARCHITECTURAL FROSTED-GLASS BARRIERS + RETRACTABLE ROPE STANCHION CORRALS ──
-  const postMat = new THREE.MeshStandardMaterial({ color: 0xc2ccd6, roughness: 0.24, metalness: 0.86 });
-  const baseTrimMat = new THREE.MeshStandardMaterial({ color: 0x132236, roughness: 0.45, metalness: 0.35 });
-  const beltNavyMat = new THREE.MeshStandardMaterial({ color: 0x102850, roughness: 0.72, metalness: 0.05 });
-  const beltGoldMat = new THREE.MeshStandardMaterial({ color: 0xd9a626, roughness: 0.65, metalness: 0.15 });
-  const beltRedMat = new THREE.MeshStandardMaterial({ color: 0xb81d2a, roughness: 0.65, metalness: 0.08 });
-  const glassBarrierMat = new THREE.MeshStandardMaterial({
-    color: 0xaad4ee,
-    roughness: 0.16,
-    metalness: 0.10,
-    transparent: true,
-    opacity: 0.34,
-    depthWrite: false,
-  });
-
-  const addGlassWall = (x0: number, x1: number, z0: number, z1: number, height: number) => {
-    const dx = x1 - x0;
-    const dz = z1 - z0;
-    const isX = dx >= dz;
-    const len = isX ? dx : dz;
-    const midX = (x0 + x1) * 0.5;
-    const midZ = (z0 + z1) * 0.5;
-    const kick = new THREE.Mesh(
-      new THREE.BoxGeometry(isX ? len : 0.14, 0.24, isX ? 0.14 : len),
-      baseTrimMat,
-    );
-    kick.position.set(midX, floor1Y + 0.12, midZ);
-    const glass = new THREE.Mesh(
-      new THREE.BoxGeometry(isX ? Math.max(0.1, len - 0.08) : 0.04, height - 0.32, isX ? 0.04 : Math.max(0.1, len - 0.08)),
-      glassBarrierMat,
-    );
-    glass.position.set(midX, floor1Y + 0.24 + (height - 0.32) * 0.5, midZ);
-    const topRail = new THREE.Mesh(
-      new THREE.BoxGeometry(isX ? len : 0.09, 0.06, isX ? 0.09 : len),
-      postMat,
-    );
-    topRail.position.set(midX, floor1Y + height - 0.03, midZ);
-    group.add(kick, glass, topRail);
-    const postCount = Math.max(2, Math.round(len / 3.5) + 1);
-    for (let pi = 0; pi < postCount; pi++) {
-      const f = pi / (postCount - 1);
-      const px = isX ? x0 + 0.05 + f * Math.max(0.01, len - 0.10) : midX;
-      const pz = isX ? midZ : z0 + 0.05 + f * Math.max(0.01, len - 0.10);
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.04, height, 8), postMat);
-      post.position.set(px, floor1Y + height * 0.5, pz);
-      group.add(post);
+  // Glass walls, queue ropes and signs, all in one model.
+  const NAVY = 0x1c5d7d, BLUE = 0x24557a, SUN = 0xffd23f, CORAL = 0xff7a5c, WHITE = 0xffffff, y = floor1Y;
+  group.add(model((k) => {
+    const wall = (x0: number, x1: number, z0: number, z1: number, height: number) => {
+      const along = x1 - x0 >= z1 - z0, a = along ? x0 : z0, b = along ? x1 : z1, mid = along ? (z0 + z1) / 2 : (x0 + x1) / 2, n = Math.max(1, Math.round((b - a) / 2.4));
+      const slab = (kit: typeof k.solid, u0: number, u1: number, half: number, v0: number, v1: number, color: number) => along ? kit.box(u0, y + v0, mid - half, u1, y + v1, mid + half, color) : kit.box(mid - half, y + v0, u0, mid + half, y + v1, u1, color);
+      slab(k.solid, a, b, 0.07, 0, 0.22, NAVY);
+      slab(k.solid, a, b, 0.05, height - 0.07, height, WHITE);
+      slab(k.clear, a, b, 0.012, 0.22, height - 0.07, 0xcdeef5);
+      for (const f of [-1, 1]) slab(k.solid, a, b, 0.016, 1.18 + f * 0.05, 1.21 + f * 0.05, f > 0 ? SUN : WHITE);
+      for (let i = 0; i <= n; i++) { const u = Math.min(b - 0.04, Math.max(a + 0.04, a + ((b - a) * i) / n)); slab(k.glass, u - 0.03, u + 0.03, 0.045, 0.2, height, CHROME); }
+    };
+    for (const [x0, x1] of TSA_BARRIER_SEGMENTS) wall(x0, x1, 3.43, 3.57, 2.2);
+    for (const g of INTERNATIONAL_PASSPORT_GLASS) wall(g.minX, g.maxX, g.minZ, g.maxZ, g.height);
+    for (const r of TSA_ROPE_BARRIERS) {
+      const dx = r.maxX - r.minX, dz = r.maxZ - r.minZ, along = dx >= dz, len = Math.max(0.3, along ? dx : dz), mx = (r.minX + r.maxX) / 2, mz = (r.minZ + r.maxZ) / 2, shut = Math.abs(mz - 7.22) < 0.15 && Math.abs(mx) < 1;
+      for (const [v, h, c] of [[0.9, 0.055, shut ? CORAL : NAVY], [0.5, 0.045, shut ? CORAL : SUN]] as const) k.solid.box(mx - (along ? len / 2 : 0.012), y + v - h, mz - (along ? 0.012 : len / 2), mx + (along ? len / 2 : 0.012), y + v + h * 0.3, mz + (along ? 0.012 : len / 2), c);
+      const n = Math.max(2, Math.round(len / 2.2) + 1);
+      for (let i = 0; i < n; i++) {
+        const f = i / (n - 1), x = along ? r.minX + f * dx : mx, z = along ? mz : r.minZ + f * dz;
+        k.solid.round(x, y, z, 0.17, 0.15, 0.04, INK, 14); k.glass.round(x, y + 0.04, z, 0.032, 0.032, 0.86, CHROME, 8); k.solid.round(x, y + 0.88, z, 0.046, 0.046, 0.1, shut ? CORAL : NAVY, 10);
+      }
     }
-  };
-
-  // A. TSA Frosted-Glass Security Wall along Z = +3.5
-  for (const [x0, x1] of TSA_BARRIER_SEGMENTS) {
-    addGlassWall(x0, x1, 3.43, 3.57, 2.2);
-  }
-  // B. Dedicated International Terminal Passport Control Glass Partitions (Z = -30.2 & Cross-Pier X = 0)
-  for (const gb of INTERNATIONAL_PASSPORT_GLASS) {
-    addGlassWall(gb.minX, gb.maxX, gb.minZ, gb.maxZ, gb.height);
-  }
-
-  // C. Continuous Retractable-Belt Chrome Stanchion Rope Corrals (TSA Serpentine Queues + Passport Queues!)
-  // Instance all ~111 stanchion posts (333 meshes -> 3 InstancedMeshes = 330 draw calls saved on Airport 2F!)
-  const postBaseGeo = new THREE.CylinderGeometry(0.16, 0.17, 0.04, 12);
-  const postShaftGeo = new THREE.CylinderGeometry(0.030, 0.032, 0.94, 10);
-  const postCapGeo = new THREE.CylinderGeometry(0.042, 0.042, 0.10, 10);
-  const postPositions: Array<{ x: number; z: number }> = [];
-
-  for (const rb of TSA_ROPE_BARRIERS) {
-    const dx = rb.maxX - rb.minX;
-    const dz = rb.maxZ - rb.minZ;
-    const isX = dx >= dz;
-    const len = Math.max(0.3, isX ? dx : dz);
-    const midX = (rb.minX + rb.maxX) * 0.5;
-    const midZ = (rb.minZ + rb.maxZ) * 0.5;
-    const isCenterPoliceGate = Math.abs(midZ - 7.22) < 0.15 && Math.abs(midX) < 1.0;
-
-    // Dual taut horizontal retractable belts (top navy or police-red @ 0.90m, lower gold warning @ 0.48m!)
-    const topBelt = new THREE.Mesh(
-      new THREE.BoxGeometry(isX ? len : 0.024, 0.072, isX ? 0.024 : len),
-      isCenterPoliceGate ? beltRedMat : beltNavyMat,
-    );
-    topBelt.position.set(midX, floor1Y + 0.90, midZ);
-    const lowBelt = new THREE.Mesh(
-      new THREE.BoxGeometry(isX ? len : 0.020, 0.056, isX ? 0.020 : len),
-      beltGoldMat,
-    );
-    lowBelt.position.set(midX, floor1Y + 0.48, midZ);
-    group.add(topBelt, lowBelt);
-
-    // Weighted chrome stanchion posts spaced cleanly every ~2.2m
-    const posts = Math.max(2, Math.round(len / 2.2) + 1);
-    for (let pi = 0; pi < posts; pi++) {
-      const f = pi / (posts - 1);
-      const px = isX ? rb.minX + f * dx : midX;
-      const pz = isX ? midZ : rb.minZ + f * dz;
-      postPositions.push({ x: px, z: pz });
+    for (const e of [1, -1]) {
+      const turn = e > 0 ? 0 : Math.PI;
+      board(k, 0, y + 1.62, 3.5 + e * 0.08, turn, 3.1, 0.62, 'AIRPORT POLICE', 'BOARDING PASS REQUIRED', BLUE, SUN, WHITE);
+      board(k, 0, y + 1.32, 7.22 + e * 0.04, turn, 2.6, 0.5, 'USE SIDE LANES', 'TICKETS ON LEVEL 1', CORAL, WHITE, WHITE);
+      board(k, e * 0.14, y + 1.65, -39, e * Math.PI / 2, 4.2, 0.8, 'INTERNATIONAL', 'PASSPORT CONTROL FIRST', BLUE, SUN, WHITE);
     }
-  }
-  if (postPositions.length > 0) {
-    const baseInst = new THREE.InstancedMesh(postBaseGeo, baseTrimMat, postPositions.length);
-    const shaftInst = new THREE.InstancedMesh(postShaftGeo, postMat, postPositions.length);
-    const capInst = new THREE.InstancedMesh(postCapGeo, baseTrimMat, postPositions.length);
-    const dummy = new THREE.Object3D();
-    for (let i = 0; i < postPositions.length; i++) {
-      const p = postPositions[i];
-      dummy.position.set(p.x, floor1Y + 0.02, p.z);
-      dummy.updateMatrix();
-      baseInst.setMatrixAt(i, dummy.matrix);
-      dummy.position.set(p.x, floor1Y + 0.50, p.z);
-      dummy.updateMatrix();
-      shaftInst.setMatrixAt(i, dummy.matrix);
-      dummy.position.set(p.x, floor1Y + 0.94, p.z);
-      dummy.updateMatrix();
-      capInst.setMatrixAt(i, dummy.matrix);
-    }
-    baseInst.instanceMatrix.needsUpdate = true;
-    shaftInst.instanceMatrix.needsUpdate = true;
-    capInst.instanceMatrix.needsUpdate = true;
-    group.add(baseInst, shaftInst, capInst);
-  }
+    hanging(k, -26, y + 6.1, -28.6, 8.4, 1.3, 'INTERNATIONAL', 'PASSPORT CONTROL   GATE B1', BLUE, 0xffffff, SUN);
+    pad(k.solid, -3.7, y + 3.82, 9.72, 3.7, y + 5.28, 9.88, WHITE, 0.03);
+    for (const x of [-2.8, 2.8]) k.solid.rod([x, y + 5.28, 9.8], [x, y + 6.1, 9.8], 0.03, CHROME, 8);
+  }));
 
-  // D. Architectural Checkpoint Signage & Plaques
-  const policePlaqueF = makePlaqueMesh(
-    'SOL COAST AIRPORT POLICE · TSA',
-    'BOARDING PASS REQUIRED · DO NOT BYPASS',
-    3.1,
-    0.72,
-    '#0b1b30',
-    '#ffd046',
-    '#ffd046',
-  );
-  policePlaqueF.position.set(0, floor1Y + 1.56, 3.58);
-  const policePlaqueB = policePlaqueF.clone();
-  policePlaqueB.position.set(0, floor1Y + 1.56, 3.42);
-  policePlaqueB.rotation.y = Math.PI;
-  group.add(policePlaqueF, policePlaqueB);
-
-  // Police checkpoint rope stanchion stand-sign right at center (0, 7.22)
-  const gateSignF = makePlaqueMesh(
-    'ENTER VIA SECURITY QUEUE LANES',
-    'BUY TICKET AT 1F TICKETING · HAVE BOARDING PASS READY',
-    2.6,
-    0.58,
-    '#2a0d12',
-    '#ff5252',
-    '#ffcf48',
-  );
-  gateSignF.position.set(0, floor1Y + 1.32, 7.25);
-  const gateSignB = gateSignF.clone();
-  gateSignB.position.set(0, floor1Y + 1.32, 7.19);
-  gateSignB.rotation.y = Math.PI;
-  group.add(gateSignF, gateSignB);
-
-  // Dedicated International Terminal Passport Control Overhead Gantry Sign (Z = -28.8, X = -26.0)
-  const intlSignF = makePlaqueMesh(
-    'INTERNATIONAL TERMINAL · CONCOURSE B',
-    'PASSPORT CONTROL REQUIRED  ·  GATE B1 & INTERNATIONAL SKY CLUB',
-    8.4,
-    1.45,
-    '#0a1930',
-    '#f2c138',
-    '#ffd24c',
-  );
-  const intlSignFrame = new THREE.Mesh(new THREE.BoxGeometry(8.56, 1.56, 0.14), baseTrimMat);
-  intlSignFrame.position.set(-26.0, floor1Y + 4.55, -28.6);
-  intlSignF.position.set(-26.0, floor1Y + 4.55, -28.52);
-  const intlSignB = intlSignF.clone();
-  intlSignB.position.set(-26.0, floor1Y + 4.55, -28.68);
-  intlSignB.rotation.y = Math.PI;
-  for (const rx of [-29.2, -22.8]) {
-    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 1.0, 8), postMat);
-    rod.position.set(rx, floor1Y + 5.72, -28.6);
-    group.add(rod);
-  }
-  group.add(intlSignFrame, intlSignF, intlSignB);
-
-  // Cross-Pier International Sterile Divider Plaque (X = 0, Z = -39.0)
-  const pierSignE = makePlaqueMesh(
-    'INTERNATIONAL TERMINAL · CONCOURSE B',
-    'PASSPORT CONTROL REQUIRED — ENTER VIA SOUTH CONCOURSE',
-    4.2,
-    0.84,
-    '#0a1930',
-    '#f2c138',
-    '#ffd24c',
-  );
-  pierSignE.position.set(0.16, floor1Y + 1.65, -39.0);
-  pierSignE.rotation.y = Math.PI * 0.5;
-  const pierSignW = pierSignE.clone();
-  pierSignW.position.set(-0.16, floor1Y + 1.65, -39.0);
-  pierSignW.rotation.y = -Math.PI * 0.5;
-  group.add(pierSignE, pierSignW);
-
-  // Live Overhead TSA Wait-Time & Lane Status Sign mounted on ceiling suspension rods (z = +9.8)
+  // Live board with the waiting times, hung over the queues.
   const signCanvas = document.createElement('canvas');
   signCanvas.width = 1024;
   signCanvas.height = 192;
   const signCtx = signCanvas.getContext('2d')!;
-  const signTex = createWaitTimeSignTexture(11, 3, 0);
+  drawWaitTimeSign(signCtx, 1024, 192, 11, 3, 0);
+  const signTex = new THREE.CanvasTexture(signCanvas);
+  signTex.colorSpace = THREE.SRGBColorSpace;
   const signMat = new THREE.MeshBasicMaterial({ map: signTex });
   const signY = floor1Y + 4.55;
   const signZ = 9.8;
-  const signFrame = new THREE.Mesh(new THREE.BoxGeometry(7.36, 1.46, 0.14), baseTrimMat);
-  signFrame.position.set(0, signY, signZ);
   const signFront = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 1.35), signMat);
   signFront.position.set(0, signY, signZ + 0.08);
   const signBack = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 1.35), signMat);
   signBack.position.set(0, signY, signZ - 0.08);
   signBack.rotation.y = Math.PI;
-  for (const rx of [-2.8, 2.8]) {
-    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 1.0, 8), postMat);
-    rod.position.set(rx, floor1Y + 5.72, signZ);
-    group.add(rod);
-  }
-  group.add(signFrame, signFront, signBack);
+  group.add(signFront, signBack);
   let lastSignTick = -1;
 
   // ── 2. LIVE SCANNER FX (Sweeping Millimeter-Wave Antenna + Status Rings & Metal Detector LEDs!) ──
@@ -677,57 +455,13 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
     }
   }
 
-  const attachProps = (propsMap: Map<InteriorPropKind, THREE.Group>) => {
-    loadedPropsMap = propsMap;
-    const traySrc = propsMap.get('airport_tsa_tray') ?? null;
-    const strollerSrc = propsMap.get('airport_baby_stroller') ?? null;
-
-    for (const tr of travelers) {
-      if (!tr.bag) {
-        const bag = createVariedLuggageMesh(propsMap, `tsa-l${tr.laneIdx}-s${tr.slotIdx}`, true);
-        if (bag) {
-          bag.visible = false;
-          group.add(bag);
-          tr.bag = bag;
-        }
-      }
-      if (!tr.tray && traySrc) {
-        const tray = traySrc.clone(true);
-        tray.visible = false;
-        group.add(tray);
-        tr.tray = tray;
-      }
-    }
-    for (let qi = 0; qi < queuedVisuals.length; qi++) {
-      const qv = queuedVisuals[qi];
-      if (qv.isMomWithStroller && !qv.stroller && strollerSrc) {
-        const st = strollerSrc.clone(true);
-        st.position.set(0, 0, -0.78);
-        qv.root.add(st);
-        qv.stroller = st;
-      } else if (!qv.isMomWithStroller && !qv.isKid && !qv.bag && qi % 4 !== 3) {
-        const bag = createVariedLuggageMesh(propsMap, `queue-real-${qv.simKind}-${qv.agentIdx}`, true);
-        if (bag) {
-          qv.root.add(bag);
-          qv.bag = bag;
-        }
-      }
-    }
-  };
-
-  const attachNpcs = (
-    clonePedestrian: (variantIndex: number, uniform?: NpcUniformKind) => ClonedPerson | null,
-  ) => {
-    const wandGeo = new THREE.BoxGeometry(0.045, 0.045, 0.34);
-    const wandMat = new THREE.MeshStandardMaterial({ color: 0x161a22, roughness: 0.4, metalness: 0.5 });
-    const traySrc = loadedPropsMap?.get('airport_tsa_tray') ?? null;
-    const strollerSrc = loadedPropsMap?.get('airport_baby_stroller') ?? null;
-
+  const wandGeo = new THREE.BoxGeometry(0.045, 0.045, 0.34);
+  const wandMat = new THREE.MeshStandardMaterial({ color: INK, roughness: 0.6 });
     // A. Spawn 4 Armed Airport Police Officers + 6 TSA Screening Officers + 3 CBP Passport Control Officers!
     const officerDefs: {
       role: SecurityOfficer['role'];
       laneIdx: number;
-      uniform: NpcUniformKind;
+      uniform: Uniform;
       variant: number;
       x: number;
       z: number;
@@ -755,216 +489,53 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
       { role: 'passport_officer', laneIdx: 2,  uniform: 'police',   variant: 1, x: -21.5, z: -31.05, yaw: Math.PI },
     ];
 
-    const contactShadowGeo = new THREE.PlaneGeometry(0.92, 0.92);
-    contactShadowGeo.rotateX(-Math.PI * 0.5);
-    const contactShadowMat = new THREE.MeshBasicMaterial({
-      map: createContactShadowTexture(),
-      transparent: true,
-      depthWrite: false,
-      opacity: 0.48,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-    });
-
     for (let oi = 0; oi < officerDefs.length; oi++) {
       const od = officerDefs[oi];
-      const cloned = clonePedestrian(od.variant, od.uniform);
-      if (!cloned) continue;
-      cloned.scene.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.castShadow = false;
-          obj.receiveShadow = false;
-        }
-      });
-      const oRoot = new THREE.Group();
-      oRoot.add(cloned.scene);
-      const oShadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
-      oShadow.position.y = 0.014;
-      oRoot.add(oShadow);
-      oRoot.position.set(od.x, floor1Y, od.z);
-      oRoot.rotation.y = od.yaw;
-      const baseProf = createPersonPersonality(500 + oi * 19);
-      const personality: PersonPersonalityProfile = {
-        ...baseProf,
-        kind: oi % 2 === 0 ? 'calm' : 'brisk_business',
-        leanBias: -0.02,
-      };
-      const rig = createHumanRigController(cloned.scene, cloned.animations, personality.walkClip);
-      rig.update(0.016, 0, false, true, oi * 1.1);
-      group.add(oRoot);
-
+      const walker = createWalker(od.variant, { ...createPersonPersonality(500 + oi * 19), kind: oi % 2 === 0 ? 'calm' : 'brisk_business', leanBias: -0.02 }, oi * 1.1, od.uniform);
+      walker.root.position.set(od.x, floor1Y, od.z);
+      walker.root.rotation.y = od.yaw;
+      group.add(walker.root);
       let wandMesh: THREE.Mesh | undefined;
       if (od.role === 'ait_wand') {
-        const rHand = cloned.scene.getObjectByName('RightHand');
         wandMesh = new THREE.Mesh(wandGeo, wandMat);
         wandMesh.position.set(0, 0.14, 0.04);
         wandMesh.visible = false;
-        if (rHand) rHand.add(wandMesh);
+        walker.avatarRoot.getObjectByName('RightHand')?.add(wandMesh);
       }
-
-      officers.push({
-        role: od.role,
-        laneIdx: od.laneIdx,
-        root: oRoot,
-        avatarRoot: cloned.scene,
-        rig,
-        personality,
-        baseX: od.x,
-        baseZ: od.z,
-        baseYaw: od.yaw,
-        wandMesh,
-      });
+      officers.push({ ...walker, role: od.role, laneIdx: od.laneIdx, baseX: od.x, baseZ: od.z, baseYaw: od.yaw, wandMesh });
     }
 
-    // B. Spawn 20 Active 8-Stage Screening Travelers (5 per lane × 4 lanes)
+    // Five people in each lane work through screening.
     for (let li = 0; li < TSA_SECURITY_LANES.length; li++) {
       for (let si = 0; si < 5; si++) {
         const seed = li * 41 + si * 11 + 7;
-        const personality = createPersonPersonality(seed);
-        const variant = li * 11 + si * 7 + 3;
-        const cloned = clonePedestrian(variant);
-        if (!cloned) continue;
-        cloned.scene.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
-            obj.castShadow = false;
-            obj.receiveShadow = false;
-          }
-        });
-        const pRoot = new THREE.Group();
-        pRoot.scale.setScalar(personality.heightScale);
-        pRoot.add(cloned.scene);
-        const pShadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
-        pShadow.position.y = 0.014;
-        pRoot.add(pShadow);
-        const rig = createHumanRigController(cloned.scene, cloned.animations, personality.walkClip);
-        rig.update(0.016, 0, false, true, seed * 0.4);
-        group.add(pRoot);
-
-        const bag = loadedPropsMap
-          ? createVariedLuggageMesh(loadedPropsMap, `tsa-l${li}-s${si}`, true)
-          : null;
-        if (bag) group.add(bag);
-
-        const tray = traySrc ? traySrc.clone(true) : null;
-        if (tray) group.add(tray);
-
-        travelers.push({
-          laneIdx: li,
-          slotIdx: si,
-          root: pRoot,
-          avatarRoot: cloned.scene,
-          rig,
-          personality,
-          bag,
-          tray,
-          secondaryFlag: li < 2 && si === 2,
-          phaseOffset: (si / 5.0 + li * 0.13) % 1.0,
-        });
+        const walker = createWalker(li * 11 + si * 7 + 3, createPersonPersonality(seed), seed * 0.4), bag = createVariedLuggageMesh(`tsa-l${li}-s${si}`, true), tray = createProp('airport_tsa_tray');
+        group.add(walker.root, bag, tray);
+        travelers.push({ ...walker, laneIdx: li, slotIdx: si, bag, tray, secondaryFlag: li < 2 && si === 2, phaseOffset: (si / 5.0 + li * 0.13) % 1.0 });
       }
     }
 
-    // C. Spawn 48 Real-Physics Serpentine Queue People across South TSA (18), North TSA (18) & Passport Control (12)!
-    //    Includes Moms with Baby Strollers, Kids tethered beside parents, and Phone-Glued scrollers holding glowing 3D smartphones!
-    const phoneBodyGeo = new THREE.BoxGeometry(0.072, 0.145, 0.012);
-    const phoneBodyMat = new THREE.MeshStandardMaterial({ color: 0x11141a, roughness: 0.35, metalness: 0.7 });
-    const phoneScreenGeo = new THREE.PlaneGeometry(0.062, 0.130);
-    const phoneScreenMat = new THREE.MeshBasicMaterial({ color: 0x8be4ff });
-
-    const spawnQueueVisuals = (
-      simKind: QueuedPersonVisual['simKind'],
-      sim: PedestrianQueueSim,
-      seedBase: number,
-    ) => {
+    // Everyone waiting in the three queues: parents with strollers, children, people glued to a phone.
+    const phone = () => { const g = model((k) => { pad(k.solid, -0.036, -0.0725, -0.006, 0.036, 0.0725, 0.006, INK, 0.004); k.glow.box(-0.031, -0.065, 0.006, 0.031, 0.065, 0.0075, 0x8be4ff); }); g.position.set(0.02, 0.09, 0.04); g.rotation.set(-0.45, 0.25, 0.15); return g; };
+    const spawnQueueVisuals = (simKind: QueuedPersonVisual['simKind'], sim: PedestrianQueueSim, seedBase: number) => {
       for (let ai = 0; ai < sim.agents.length; ai++) {
-        const ag = sim.agents[ai];
-        const isMom = ag.behavior === 'family_stroller';
-        const isKid = ag.behavior === 'kid';
-        const isPhone = ag.behavior === 'phone_glued';
-        const variant = isKid ? seedBase + ai * 7 : isMom ? ([0, 2, 5][ai % 3]) : seedBase + ai * 5;
-        const kidKind: NpcUniformKind | undefined = isKid ? 'kid' : undefined;
-        const cloned = clonePedestrian(variant, kidKind);
-        if (!cloned) continue;
-        cloned.scene.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
-            obj.castShadow = false;
-            obj.receiveShadow = false;
-          }
-        });
-
-        const baseP = createPersonPersonality(seedBase + ai * 29);
+        const { behavior } = sim.agents[ai], isMom = behavior === 'family_stroller', isKid = behavior === 'kid', isPhone = behavior === 'phone_glued', base = createPersonPersonality(seedBase + ai * 29);
         const personality: PersonPersonalityProfile = isKid
-          ? { ...baseP, kind: 'curious_tourist', heightScale: 1.0, speedMul: 1.24 }
-          : isPhone
-            ? { ...baseP, kind: 'phone_scroll' }
-            : ag.behavior === 'impatient'
-              ? { ...baseP, kind: 'impatient' }
-              : ag.behavior === 'calm'
-                ? { ...baseP, kind: 'calm' }
-                : baseP;
-
-        const pRoot = new THREE.Group();
-        if (!isKid) {
-          cloned.scene.scale.setScalar(personality.heightScale);
-        }
-        pRoot.add(cloned.scene);
-        const qShadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
-        qShadow.position.y = 0.014;
-        pRoot.add(qShadow);
-
-        // Attach a glowing 3D smartphone directly into LeftHand for phone-glued travelers!
-        let phoneMesh: THREE.Group | null = null;
-        if (isPhone) {
-          const lHand = cloned.scene.getObjectByName('LeftHand');
-          if (lHand) {
-            phoneMesh = new THREE.Group();
-            const body = new THREE.Mesh(phoneBodyGeo, phoneBodyMat);
-            const screen = new THREE.Mesh(phoneScreenGeo, phoneScreenMat);
-            screen.position.set(0, 0, 0.007);
-            phoneMesh.add(body, screen);
-            phoneMesh.position.set(0.02, 0.09, 0.04);
-            phoneMesh.rotation.set(-0.45, 0.25, 0.15);
-            lHand.add(phoneMesh);
-          }
-        }
-
-        let stroller: THREE.Group | null = null;
-        let bag: THREE.Group | null = null;
-        if (isMom && strollerSrc) {
-          stroller = strollerSrc.clone(true);
-          stroller.position.set(0, 0, -0.78);
-          pRoot.add(stroller);
-        } else if (!isMom && !isKid && loadedPropsMap && ai % 4 !== 3) {
-          bag = createVariedLuggageMesh(loadedPropsMap, `queue-real-${simKind}-${ai}`, true);
-          if (bag) pRoot.add(bag);
-        }
-
-        const rig = createHumanRigController(cloned.scene, cloned.animations, personality.walkClip);
-        rig.update(0.016, 0, false, true, (seedBase + ai) * 0.4);
-        group.add(pRoot);
-
-        queuedVisuals.push({
-          simKind,
-          agentIdx: ai,
-          root: pRoot,
-          avatarRoot: cloned.scene,
-          rig,
-          personality,
-          bag,
-          stroller,
-          phoneMesh,
-          isMomWithStroller: isMom,
-          isKid,
-          phase: (seedBase + ai) * 0.87,
-        });
+          ? { ...base, kind: 'curious_tourist', heightScale: 1.0, speedMul: 1.24 }
+          : isPhone ? { ...base, kind: 'phone_scroll' } : behavior === 'impatient' || behavior === 'calm' ? { ...base, kind: behavior } : base;
+        const walker = createWalker(isKid ? seedBase + ai * 7 : isMom ? [1, 3, 5][ai % 3] + (seedBase % 7) * 2 : seedBase + ai * 5, personality, (seedBase + ai) * 0.4, isKid ? 'kid' : undefined);
+        const phoneMesh = isPhone ? phone() : null, stroller = isMom ? createProp('airport_baby_stroller', luggageTone(ai)) : null, bag = !isMom && !isKid && ai % 4 !== 3 ? createVariedLuggageMesh(`queue-real-${simKind}-${ai}`, true) : null;
+        if (phoneMesh) walker.avatarRoot.getObjectByName('LeftHand')?.add(phoneMesh);
+        if (stroller) { stroller.position.set(0, 0, -0.78); walker.root.add(stroller); }
+        if (bag) walker.root.add(bag);
+        group.add(walker.root);
+        queuedVisuals.push({ ...walker, simKind, agentIdx: ai, bag, stroller, phoneMesh, isMomWithStroller: isMom, isKid, phase: (seedBase + ai) * 0.87 });
       }
     };
 
     spawnQueueVisuals('south_tsa', southQueueSim, 900);
     spawnQueueVisuals('north_tsa', northQueueSim, 1300);
     spawnQueueVisuals('intl_passport', passportQueueSim, 1700);
-
-    update(0, 0.016, true);
-  };
 
   const faceDir = (dx: number, dz: number) => Math.atan2(-dx, -dz);
   const _xferFrom = new THREE.Vector3();
@@ -983,7 +554,6 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
       const waitStd = 9 + (Math.floor(elapsed / 40) % 6);
       const waitPre = 2 + (Math.floor(elapsed / 65) % 3);
       drawWaitTimeSign(signCtx, signCanvas.width, signCanvas.height, waitStd, waitPre, tick);
-      signTex.image = signCanvas;
       signTex.needsUpdate = true;
     }
 
@@ -1419,8 +989,6 @@ export function createAirportSecuritySystem(floor1Y: number): AirportSecuritySys
 
   return {
     group,
-    attachProps,
-    attachNpcs,
     update,
     getDynamicSolidCircles: () => solidCircles,
   };

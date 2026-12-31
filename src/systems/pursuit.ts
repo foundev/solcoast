@@ -12,12 +12,11 @@ import {
 } from '../core/math';
 import { computeTumblePivotY } from '../core/physics';
 import { forEachNearbyAABB } from '../core/spatialGrid';
-import { applyGroundedPose, createHumanRigController, type HumanRigController } from '../entities/humanRig';
-import type {
-  ClonedPerson,
-  NpcUniformKind,
-  PoliceVehicleModelKind,
-} from '../world/assets';
+import { applyGroundedPose, createHumanRigController } from '../entities/humanRig';
+import { CAR_PLANS } from '../art/carBody';
+import { carHalos, glowDot, lampDusk, lamps, puffDot } from '../art/lamps';
+import { createPerson } from '../art/people';
+import { type PoliceKind, carPaint, createHelicopter, createPoliceCar, groundShade } from '../art/vehicles';
 import {
   getDistrictAt,
   getGroundHeight,
@@ -27,7 +26,6 @@ import {
   precinctEgressWaypoints,
 } from '../world/cityData';
 import { applyHealthDamage, computeVehicleCollisionDamage } from '../core/health';
-import { createContactShadowTexture } from '../world/textures';
 import type { DistrictId, TrafficNode } from '../world/types';
 
 export type WantedLevel = 0 | 1 | 2 | 3 | 4 | 5;
@@ -2988,11 +2986,6 @@ export class PursuitManager {
 
 export interface PursuitRenderer {
   root: THREE.Group;
-  attachGltfCars: (cloneCar: (kind: PoliceVehicleModelKind) => THREE.Group | null) => void;
-  attachGltfHelicopter: (cloneHeli: () => THREE.Group | null) => void;
-  attachGltfOfficers: (
-    clonePerson: (variantIndex?: number, uniform?: NpcUniformKind) => ClonedPerson | null,
-  ) => void;
   sync: (
     manager: PursuitManager,
     elapsed: number,
@@ -3003,822 +2996,192 @@ export interface PursuitRenderer {
   ) => void;
 }
 
-/** Exact roof mount & grille coordinates measured directly from car_suv.glb, car_ev.glb, and car_gt.glb. */
-const CRUISER_FIT: Record<
-  'suv' | 'ev' | 'gt',
-  {
-    roofY: number;
-    roofZ: number;
-    barScaleX: number;
-    grilleZ: number;
-    grilleY: number;
-    headY: number;
-    headZ: number;
-    headX: number;
-    tailY: number;
-    tailZ: number;
-    showPushBar: boolean;
-  }
-> = {
-  suv: {
-    roofY: 1.735,
-    roofZ: 0.08,
-    barScaleX: 1.0,
-    grilleZ: -2.37,
-    grilleY: 0.72,
-    headY: 0.86,
-    headZ: -2.36,
-    headX: 0.72,
-    tailY: 0.94,
-    tailZ: 2.34,
-    showPushBar: true,
-  },
-  ev: {
-    roofY: 1.535,
-    roofZ: 0.14,
-    barScaleX: 0.92,
-    grilleZ: -2.2,
-    grilleY: 0.56,
-    headY: 0.72,
-    headZ: -2.18,
-    headX: 0.68,
-    tailY: 0.82,
-    tailZ: 2.18,
-    showPushBar: false,
-  },
-  gt: {
-    roofY: 1.28,
-    roofZ: 0.16,
-    barScaleX: 0.86,
-    grilleZ: -2.32,
-    grilleY: 0.44,
-    headY: 0.62,
-    headZ: -2.29,
-    headX: 0.68,
-    tailY: 0.68,
-    tailZ: 2.28,
-    showPushBar: false,
-  },
-};
+const BEAM_VERTEX = `
+  uniform float uBottomRadius, uBeamLen;
+  varying vec2 vUv; varying vec3 vNormalView, vPosView;
+  void main() {
+    vUv = uv;
+    float radius = mix(0.16, uBottomRadius, clamp(1.0 - uv.y, 0.0, 1.0));
+    vec4 p = modelViewMatrix * vec4(position.x * radius, position.y * uBeamLen, position.z * radius, 1.0);
+    vPosView = p.xyz;
+    vNormalView = normalize(normalMatrix * normalize(vec3(normal.x, uBottomRadius / max(1.0, uBeamLen), normal.z)));
+    gl_Position = projectionMatrix * p;
+  }`;
+const BEAM_FRAGMENT = `
+  uniform float uOpacity;
+  varying vec2 vUv; varying vec3 vNormalView, vPosView;
+  void main() {
+    float edge = pow(smoothstep(0.06, 0.88, abs(dot(normalize(vNormalView), normalize(-vPosView)))), 2.15);
+    float along = pow(clamp(vUv.y, 0.0, 1.0), 0.72) * smoothstep(0.0, 0.15, vUv.y) * smoothstep(1.0, 0.96, vUv.y);
+    gl_FragColor = vec4(0.85, 0.93, 1.0, edge * along * uOpacity);
+  }`;
 
-/**
- * Renders showroom-quality Sol Coast Metro Police (SCPD) clearcoat interceptors
- * (flush-mounted aerodynamic LED lightbar + bloom strobe halos, grille wig-wags, SUV PIT push-bumper,
- * tinted clearcoat glass, glowing LED headlights/taillights, grounded contact shadow & dynamic suspension)
- * AND properly grounded, foot-synced 3D uniformed police officers!
- */
+/** Draws the police: patrol cars, pursuit cars, officers on foot and the helicopter with its searchlight. */
 export function createPursuitRenderer(scene: THREE.Scene): PursuitRenderer {
   const root = new THREE.Group();
-
-  // High-gloss clearcoat automotive police materials (matching player & traffic PBR quality)
-  const paintMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0b1220,
-    metalness: 0.78,
-    roughness: 0.14,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.05,
-    envMapIntensity: 1.7,
-  });
-  const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x050b16,
-    roughness: 0.04,
-    metalness: 0.25,
-    clearcoat: 1.0,
-    envMapIntensity: 2.0,
-  });
-  const headMat = new THREE.MeshStandardMaterial({
-    color: 0xfff8e6,
-    emissive: 0xffeec0,
-    emissiveIntensity: 1.5,
-  });
-  const tailMat = new THREE.MeshStandardMaterial({
-    color: 0xff1e3e,
-    emissive: 0xff1133,
-    emissiveIntensity: 1.15,
-  });
-  const chromeMat = new THREE.MeshStandardMaterial({
-    color: 0xe6edf8,
-    metalness: 0.94,
-    roughness: 0.12,
-  });
-  const bumperSteelMat = new THREE.MeshStandardMaterial({
-    color: 0x161b24,
-    metalness: 0.86,
-    roughness: 0.3,
-  });
-  const barHousingMat = new THREE.MeshStandardMaterial({
-    color: 0x10151f,
-    metalness: 0.75,
-    roughness: 0.26,
-  });
-  const smokedLensMat = new THREE.MeshPhysicalMaterial({
-    color: 0xdbe6f6,
-    roughness: 0.08,
-    metalness: 0.05,
-    clearcoat: 1.0,
-    transparent: true,
-    opacity: 0.42,
-  });
-  const uniformNavyMat = new THREE.MeshStandardMaterial({
-    color: 0x111f3c,
-    roughness: 0.76,
-    metalness: 0.04,
-  });
-
-  const shadowTex = createContactShadowTexture();
-  const glowCanvas = document.createElement('canvas');
-  glowCanvas.width = 64;
-  glowCanvas.height = 64;
-  const gCtx = glowCanvas.getContext('2d');
-  if (gCtx) {
-    const grad = gCtx.createRadialGradient(32, 32, 2, 32, 32, 31);
-    grad.addColorStop(0, 'rgba(255,255,255,1)');
-    grad.addColorStop(0.35, 'rgba(255,255,255,0.65)');
-    grad.addColorStop(0.75, 'rgba(255,255,255,0.16)');
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    gCtx.fillStyle = grad;
-    gCtx.fillRect(0, 0, 64, 64);
-  }
-  const glowTex = new THREE.CanvasTexture(glowCanvas);
-
-  const carShadowMat = new THREE.MeshBasicMaterial({
-    map: shadowTex,
-    transparent: true,
-    depthWrite: false,
-    opacity: 0.56,
-  });
-  const carShadowGeo = new THREE.PlaneGeometry(2.55, 5.1);
-  carShadowGeo.rotateX(-Math.PI * 0.5);
-
-  const headGlowMat = new THREE.SpriteMaterial({
-    map: glowTex,
-    color: 0xfff3d4,
-    transparent: true,
-    opacity: 0.38,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const brakeGlowMat = new THREE.SpriteMaterial({
-    map: glowTex,
-    color: 0xff2238,
-    transparent: true,
-    opacity: 0.48,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-
-  const makeCruiserRig = () => {
-    const g = new THREE.Group();
-    g.visible = false;
-
-    // Grounded contact shadow directly on road surface (never tilts with chassis pitch/roll!)
-    const contactShadow = new THREE.Mesh(carShadowGeo, carShadowMat);
-    contactShadow.position.y = 0.035;
-    g.add(contactShadow);
-
-    // Suspended chassis pivot for realistic braking dive & corner body roll
-    const bodyPivot = new THREE.Group();
-    g.add(bodyPivot);
-
-    const fallback = new THREE.Mesh(new THREE.BoxGeometry(1.92, 1.28, 4.45), paintMat);
-    fallback.position.y = 0.72;
-    bodyPivot.add(fallback);
-
-    const modelSlot = new THREE.Group();
-    bodyPivot.add(modelSlot);
-
-    // Sculpted tubular steel PIT push-bumper (mounted ONLY on SUV cruisers, flush to front nose!)
-    const pushBar = new THREE.Group();
-    pushBar.position.set(0, 0.58, -2.39);
-    const tubeGeo = new THREE.CylinderGeometry(0.032, 0.032, 1.06, 10);
-    tubeGeo.rotateZ(Math.PI * 0.5);
-    const topTube = new THREE.Mesh(tubeGeo, bumperSteelMat);
-    topTube.position.y = 0.16;
-    const midTube = new THREE.Mesh(tubeGeo, bumperSteelMat);
-    midTube.position.y = -0.02;
-    const uprightGeo = new THREE.BoxGeometry(0.065, 0.44, 0.14);
-    const leftUp = new THREE.Mesh(uprightGeo, bumperSteelMat);
-    leftUp.position.set(-0.36, 0.06, 0.03);
-    const rightUp = new THREE.Mesh(uprightGeo, bumperSteelMat);
-    rightUp.position.set(0.36, 0.06, 0.03);
-    pushBar.add(topTube, midTube, leftUp, rightUp);
-    bodyPivot.add(pushBar);
-
-    // Flush-mounted sleek aerodynamic low-profile LED lightbar with rubber roof mounting feet
-    const barGroup = new THREE.Group();
-    barGroup.position.set(0, 1.735, 0.08);
-    // Mounting feet reaching down cleanly into the roof curve (zero floating gap!)
-    const footGeo = new THREE.BoxGeometry(0.08, 0.09, 0.14);
-    const leftFoot = new THREE.Mesh(footGeo, barHousingMat);
-    leftFoot.position.set(-0.46, -0.025, 0);
-    const rightFoot = new THREE.Mesh(footGeo, barHousingMat);
-    rightFoot.position.set(0.46, -0.025, 0);
-    // Low-profile chamfered aluminum center spine
-    const barSpine = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.036, 0.2), barHousingMat);
-    barSpine.position.y = 0.02;
-    const centerCap = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.068, 0.22), barHousingMat);
-    centerCap.position.y = 0.048;
-    // Left Red & Right Blue high-intensity LED cores inside smoked optical housings
-    const redCoreMat = new THREE.MeshBasicMaterial({ color: 0x551120 });
-    const blueCoreMat = new THREE.MeshBasicMaterial({ color: 0x0e3b52 });
-    const redCore = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.046, 0.14), redCoreMat);
-    redCore.position.set(-0.29, 0.052, 0);
-    const blueCore = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.046, 0.14), blueCoreMat);
-    blueCore.position.set(0.29, 0.052, 0);
-    const leftLens = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.066, 0.21), smokedLensMat);
-    leftLens.position.set(-0.3, 0.052, 0);
-    const rightLens = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.066, 0.21), smokedLensMat);
-    rightLens.position.set(0.3, 0.052, 0);
-    // Additive emergency strobe bloom halos
-    const redHaloMat = new THREE.SpriteMaterial({
-      map: glowTex,
-      color: 0xff1e44,
-      transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const blueHaloMat = new THREE.SpriteMaterial({
-      map: glowTex,
-      color: 0x1ee0ff,
-      transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const redHalo = new THREE.Sprite(redHaloMat);
-    redHalo.position.set(-0.32, 0.07, 0);
-    redHalo.scale.set(1.35, 1.35, 1);
-    const blueHalo = new THREE.Sprite(blueHaloMat);
-    blueHalo.position.set(0.32, 0.07, 0);
-    blueHalo.scale.set(1.35, 1.35, 1);
-
-    barGroup.add(leftFoot, rightFoot, barSpine, centerCap, redCore, blueCore, leftLens, rightLens, redHalo, blueHalo);
-    bodyPivot.add(barGroup);
-
-    // Front grille wig-wag strobe LEDs (tucked cleanly into intake)
-    const grilleGroup = new THREE.Group();
-    const grilleRed = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.036, 0.03), redCoreMat);
-    grilleRed.position.x = -0.22;
-    const grilleBlue = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.036, 0.03), blueCoreMat);
-    grilleBlue.position.x = 0.22;
-    grilleGroup.add(grilleRed, grilleBlue);
-    bodyPivot.add(grilleGroup);
-
-    // Headlight & brake-light subtle glow sprites
-    const headLeft = new THREE.Sprite(headGlowMat);
-    headLeft.scale.set(0.68, 0.68, 1);
-    const headRight = new THREE.Sprite(headGlowMat);
-    headRight.scale.set(0.68, 0.68, 1);
-    const brakeLeft = new THREE.Sprite(brakeGlowMat);
-    brakeLeft.scale.set(0.62, 0.62, 1);
-    const brakeRight = new THREE.Sprite(brakeGlowMat);
-    brakeRight.scale.set(0.62, 0.62, 1);
-    bodyPivot.add(headLeft, headRight, brakeLeft, brakeRight);
-
-    root.add(g);
-    return {
-      group: g,
-      bodyPivot,
-      fallback,
-      modelSlot,
-      pushBar,
-      barGroup,
-      grilleGroup,
-      redCoreMat,
-      blueCoreMat,
-      redHalo,
-      blueHalo,
-      redHaloMat,
-      blueHaloMat,
-      headLeft,
-      headRight,
-      brakeLeft,
-      brakeRight,
-    };
-  };
-
-  const pursuitHandles = Array.from({ length: MAX_PURSUIT_CRUISERS }, makeCruiserRig);
-  const patrolHandles = Array.from({ length: AMBIENT_PATROL_ROUTES.length }, makeCruiserRig);
-
-  // ─── 5-STAR SCPD AIR-1 POLICE HELICOPTER RIG + VOLUMETRIC SEARCHLIGHT BEAM ──
-  const heliRoot = new THREE.Group();
-  heliRoot.visible = false;
-  const heliBodyPivot = new THREE.Group();
-  heliRoot.add(heliBodyPivot);
-  const heliModelSlot = new THREE.Group();
-  heliBodyPivot.add(heliModelSlot);
-
-  // Fallback silhouette in case GLB is still loading
-  const heliFallback = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.5, 5.2), paintMat);
-  heliFallback.position.y = 1.6;
-  heliBodyPivot.add(heliFallback);
-
-  const heliStrobeRedMat = new THREE.MeshBasicMaterial({ color: 0xff1e44 });
-  const heliStrobeBlueMat = new THREE.MeshBasicMaterial({ color: 0x1ee0ff });
-  const heliRedHaloMat = new THREE.SpriteMaterial({
-    map: glowTex,
-    color: 0xff1e44,
-    transparent: true,
-    opacity: 0.7,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const heliBlueHaloMat = new THREE.SpriteMaterial({
-    map: glowTex,
-    color: 0x1ee0ff,
-    transparent: true,
-    opacity: 0.7,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const heliRedHalo = new THREE.Sprite(heliRedHaloMat);
-  heliRedHalo.position.set(-0.32, 0.82, -0.35);
-  heliRedHalo.scale.set(2.4, 2.4, 1);
-  const heliBlueHalo = new THREE.Sprite(heliBlueHaloMat);
-  heliBlueHalo.position.set(0.32, 0.82, -0.35);
-  heliBlueHalo.scale.set(2.4, 2.4, 1);
-  heliBodyPivot.add(heliRedHalo, heliBlueHalo);
-
-  // Exact Nightsun SX-16 chin-pod searchlight mount anchor (matches SearchlightLens in police_helicopter.glb!)
-  const heliSearchlightOrigin = new THREE.Object3D();
-  heliSearchlightOrigin.position.set(0.75, 0.74, -2.31);
-  heliBodyPivot.add(heliSearchlightOrigin);
-
-  // Bright xenon lens core flare directly on the Nightsun pod
-  const heliLensFlareMat = new THREE.SpriteMaterial({
-    map: glowTex,
-    color: 0xeaf6ff,
-    transparent: true,
-    opacity: 0.85,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const heliLensFlare = new THREE.Sprite(heliLensFlareMat);
-  heliLensFlare.scale.set(2.0, 2.0, 1);
-  heliSearchlightOrigin.add(heliLensFlare);
-
-  // Real physical Three.js SpotLight casting directional xenon illumination onto streets, cars & player!
-  // Kept visible = true permanently (intensity = 0 when inactive) to avoid mid-game GLSL shader recompiles.
-  const heliSpotTarget = new THREE.Object3D();
-  root.add(heliSpotTarget);
-  const heliSpotLight = new THREE.SpotLight(0xeef6ff, 0, 145, 0.175, 0.52, 1.15);
-  heliSpotLight.visible = false;
-  heliSpotLight.target = heliSpotTarget;
-  root.add(heliSpotLight);
-
-  // Custom soft-edge Fresnel + axial-attenuation volumetric xenon beam shaft (ZERO hard plastic cone edges!)
-  const beamGeo = new THREE.CylinderGeometry(1.0, 1.0, 1.0, 28, 6, true);
-  beamGeo.translate(0, -0.5, 0);
-  const beamUniforms = {
-    uColor: { value: new THREE.Color(0xd9eeff) },
-    uOpacity: { value: 0.1 },
-    uTopRadius: { value: 0.16 },
-    uBottomRadius: { value: 8.5 },
-    uBeamLen: { value: 50.0 },
-    uTime: { value: 0.0 },
-  };
-  const beamMat = new THREE.ShaderMaterial({
-    uniforms: beamUniforms,
-    vertexShader: `
-      uniform float uTopRadius;
-      uniform float uBottomRadius;
-      uniform float uBeamLen;
-      varying vec2 vUv;
-      varying vec3 vNormalView;
-      varying vec3 vPosView;
-      void main() {
-        vUv = uv;
-        float t = clamp(1.0 - uv.y, 0.0, 1.0);
-        float radius = mix(uTopRadius, uBottomRadius, t);
-        vec3 pos = vec3(position.x * radius, position.y * uBeamLen, position.z * radius);
-        float slope = (uBottomRadius - uTopRadius) / max(1.0, uBeamLen);
-        vec3 coneNormal = normalize(vec3(normal.x, slope, normal.z));
-        vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
-        vPosView = mvPos.xyz;
-        vNormalView = normalize(normalMatrix * coneNormal);
-        gl_Position = projectionMatrix * mvPos;
-      }
-    `,
-    fragmentShader: `
-      uniform vec3 uColor;
-      uniform float uOpacity;
-      uniform float uTime;
-      varying vec2 vUv;
-      varying vec3 vNormalView;
-      varying vec3 vPosView;
-      void main() {
-        vec3 viewDir = normalize(-vPosView);
-        float fresnel = abs(dot(normalize(vNormalView), viewDir));
-        float edgeFade = pow(smoothstep(0.06, 0.88, fresnel), 2.15);
-        // Brightest near the Nightsun lens, attenuating realistically down through coastal haze
-        float axial = pow(clamp(vUv.y, 0.0, 1.0), 0.72)
-          * smoothstep(0.0, 0.15, vUv.y)
-          * smoothstep(1.0, 0.96, vUv.y);
-        float dust = 0.91 + 0.09 * sin(vUv.y * 16.0 - uTime * 1.7 + vUv.x * 12.566);
-        float alpha = edgeFade * axial * dust * uOpacity;
-        if (alpha < 0.002) discard;
-        gl_FragColor = vec4(uColor, alpha);
-      }
-    `,
-    transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending,
-  });
-  const searchlightBeam = new THREE.Mesh(beamGeo, beamMat);
-  searchlightBeam.frustumCulled = false;
-  searchlightBeam.visible = false;
-  root.add(searchlightBeam);
-
-  // Realistic tightly-bounded soft-penumbra elliptical ground illumination pool (matches oblique cone projection!)
-  const spotCanvas = document.createElement('canvas');
-  spotCanvas.width = 128;
-  spotCanvas.height = 128;
-  const sCtx = spotCanvas.getContext('2d');
-  if (sCtx) {
-    const sGrad = sCtx.createRadialGradient(64, 64, 4, 64, 64, 62);
-    sGrad.addColorStop(0.0, 'rgba(244, 250, 255, 1.0)');
-    sGrad.addColorStop(0.45, 'rgba(228, 242, 255, 0.68)');
-    sGrad.addColorStop(0.76, 'rgba(204, 228, 255, 0.20)');
-    sGrad.addColorStop(1.0, 'rgba(185, 215, 255, 0.0)');
-    sCtx.fillStyle = sGrad;
-    sCtx.fillRect(0, 0, 128, 128);
-  }
-  const spotPoolTex = new THREE.CanvasTexture(spotCanvas);
-  const spotPoolGeo = new THREE.PlaneGeometry(2, 2);
-  spotPoolGeo.rotateX(-Math.PI * 0.5);
-  const spotPoolMat = new THREE.MeshBasicMaterial({
-    map: spotPoolTex,
-    color: 0xeef7ff,
-    transparent: true,
-    opacity: 0.22,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  });
-  const spotPoolMesh = new THREE.Mesh(spotPoolGeo, spotPoolMat);
-  spotPoolMesh.visible = false;
-  root.add(spotPoolMesh);
-
-  let heliMainRotor: THREE.Object3D | null = null;
-  let heliTailRotor: THREE.Object3D | null = null;
-  const _beamFrom = new THREE.Vector3();
-  const _beamTo = new THREE.Vector3();
-  const _beamDir = new THREE.Vector3();
-  const _beamUp = new THREE.Vector3(0, -1, 0);
-  const _beamQuat = new THREE.Quaternion();
-
-  root.add(heliRoot);
-
-  // Uniformed 3D Police Officers with grounded tumblePivot matching pedestrians.ts!
-  const officerShadowMat = new THREE.MeshBasicMaterial({
-    map: shadowTex,
-    transparent: true,
-    depthWrite: false,
-    opacity: 0.48,
-  });
-  const officerShadowGeo = new THREE.PlaneGeometry(0.95, 0.95);
-  officerShadowGeo.rotateX(-Math.PI * 0.5);
-
-  const officerCount = BEAT_OFFICER_POSTS.length + 4;
-  const officerHandles = Array.from({ length: officerCount }, () => {
-    const g = new THREE.Group();
-    g.visible = false;
-
-    const shadow = new THREE.Mesh(officerShadowGeo, officerShadowMat);
-    shadow.position.y = 0.03;
-    g.add(shadow);
-
-    const tumblePivot = new THREE.Group();
-    tumblePivot.position.y = 0.92;
-    g.add(tumblePivot);
-
-    root.add(g);
-    return {
-      group: g,
-      tumblePivot,
-      avatarRoot: null as THREE.Object3D | null,
-      rig: null as HumanRigController | null,
-    };
-  });
-
   scene.add(root);
 
-  const attachCarToHandle = (
-    h: ReturnType<typeof makeCruiserRig>,
-    kind: 'suv' | 'ev' | 'gt',
-    cloneCar: (k: PoliceVehicleModelKind) => THREE.Group | null,
-  ) => {
-    const policeKind: PoliceVehicleModelKind = kind === 'suv' ? 'suv' : 'interceptor';
-    const model = cloneCar(policeKind);
-    if (!model) return;
-    let hasBuiltInLightbar = false;
-    let hasBuiltInPushBar = false;
-    model.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return;
-      obj.castShadow = false;
-      obj.receiveShadow = false;
-      const objName = obj.name.toLowerCase();
-      const matName = Array.isArray(obj.material)
-        ? ''
-        : (obj.material?.name ?? '').toLowerCase();
-
-      if (objName.includes('lightbarred') || objName.includes('grillered')) {
-        obj.material = h.redCoreMat;
-        hasBuiltInLightbar = true;
-      } else if (objName.includes('lightbarblue') || objName.includes('grilleblue')) {
-        obj.material = h.blueCoreMat;
-        hasBuiltInLightbar = true;
-      } else if (objName.includes('pushbar')) {
-        hasBuiltInPushBar = true;
-      } else if (matName === 'paint' || matName.startsWith('body paint') || matName === 'body_color') {
-        obj.material = paintMat;
-      } else if (matName.startsWith('glass') || matName.includes('tinted glass') || matName === 'policetintglass') {
-        obj.material = glassMat;
-      } else if (matName === 'redlens' || matName.includes('tail lamp') || matName === 'policetaillight') {
-        obj.material = tailMat;
-      } else if (matName === 'clearlens' || matName.includes('clear lamp') || matName === 'policeheadlight') {
-        obj.material = headMat;
-      } else if (matName === 'chrome' || matName === 'metal_chrome' || matName === 'policechrome') {
-        obj.material = chromeMat;
-      }
-    });
-    h.modelSlot.add(model);
-    h.fallback.visible = false;
-
-    const fit = CRUISER_FIT[policeKind === 'suv' ? 'suv' : 'ev'];
-    h.barGroup.position.set(0, fit.roofY, fit.roofZ);
-    h.barGroup.scale.set(fit.barScaleX, 1, 1);
-    if (hasBuiltInLightbar) {
-      // Hide procedural lightbar geometry & keep ONLY the bright red/blue bloom strobe halos over the Blender lightbar!
-      for (const child of h.barGroup.children) {
-        child.visible = child instanceof THREE.Sprite;
-      }
-      h.grilleGroup.visible = false;
-    }
-    h.pushBar.visible = !hasBuiltInPushBar && fit.showPushBar;
-    h.grilleGroup.position.set(0, fit.grilleY, fit.grilleZ);
-    h.headLeft.position.set(-fit.headX, fit.headY, fit.headZ);
-    h.headRight.position.set(fit.headX, fit.headY, fit.headZ);
-    h.brakeLeft.position.set(-fit.headX, fit.tailY, fit.tailZ);
-    h.brakeRight.position.set(fit.headX, fit.tailY, fit.tailZ);
+  // Flashing lamps. `hot` ones alternate; `idle` ones are switched off.
+  const lamp = (color: number) => new THREE.MeshBasicMaterial({ color });
+  const halo = (color: number) => new THREE.SpriteMaterial({ map: glowDot, color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+  const hot = { red: lamp(0xff2342), blue: lamp(0x2a7dff), redHalo: halo(0xff2342), blueHalo: halo(0x2a7dff) };
+  const idle = { red: lamp(0x5c1a24), blue: lamp(0x1d3a66) };
+  const RED = [new THREE.Color(0x3b0b16), new THREE.Color(0xff2342)], BLUE = [new THREE.Color(0x0b1e42), new THREE.Color(0x3a8cff)], AMBER = new THREE.Color(0xffae33);
+  const sprite = (m: THREE.SpriteMaterial, x: number, y: number, z: number, size: number) => {
+    const s = new THREE.Sprite(m);
+    s.position.set(x, y, z);
+    s.scale.set(size, size, 1);
+    return s;
   };
+
+  const paint = carPaint(0x1d3557);
+  const makeCruiser = (kind: PoliceKind) => {
+    const group = new THREE.Group(), body = new THREE.Group(), plan = CAR_PLANS[kind === 'suv' ? 'suv' : 'ev'];
+    const model = createPoliceCar(kind, { paint, head: lamps.headOn, tail: lamps.tailOn, red: idle.red, blue: idle.blue });
+    const halos = carHalos(plan.width, plan.front, -plan.rear, plan.belt[0][1] - 0.06, plan.belt[plan.belt.length - 1][1] - 0.12);
+    const flash = new THREE.Group();
+    flash.add(sprite(hot.redHalo, -0.36, plan.roof + 0.1, 0, 1.4), sprite(hot.blueHalo, 0.36, plan.roof + 0.1, 0, 1.4));
+    const part = (name: string) => model.root.getObjectByName(name) as THREE.Mesh;
+    body.add(model.root, halos.head, halos.tail, flash);
+    group.add(groundShade(plan.width + 0.7, plan.front - plan.rear + 0.7), body);
+    group.visible = false;
+    root.add(group);
+    model.root.traverse((o) => { o.castShadow = false; });
+    return { group, body, model, halos, flash, red: part('red'), blue: part('blue'), tail: part('tail'), radius: plan.wheel };
+  };
+  const pursuitCars = Array.from({ length: MAX_PURSUIT_CRUISERS }, (_, i) => makeCruiser(i % 3 === 0 ? 'suv' : 'interceptor'));
+  const patrolCars = AMBIENT_PATROL_ROUTES.map((_, i) => makeCruiser(i % 2 === 0 ? 'suv' : 'interceptor'));
+
+  type Cruiser = PursuitManager['cruisers'][number];
+  const drawCruiser = (h: ReturnType<typeof makeCruiser>, c: Cruiser, dt: number, lit: boolean, visible: boolean, dusk: number) => {
+    h.group.visible = visible;
+    if (!visible) return;
+    h.group.position.set(c.x, c.y, c.z);
+    h.group.rotation.y = -c.yaw;
+    h.body.rotation.set(c.pitchTilt, 0, c.rollTilt);
+    for (const w of h.model.wheels) w.rotation.x -= (c.speed * dt) / h.radius;
+    h.red.material = lit ? hot.red : idle.red;
+    h.blue.material = lit ? hot.blue : idle.blue;
+    h.flash.visible = lit;
+    h.tail.material = c.braking ? lamps.tailBrake : lamps.tailOn;
+    h.halos.head.visible = dusk > 0.05;
+    h.halos.tail.visible = c.braking || dusk > 0.05;
+    for (const o of h.halos.tail.children) (o as THREE.Sprite).material = c.braking ? lamps.haloBrake : lamps.haloTail;
+  };
+
+  // Helicopter, with a searchlight that lights the street and a soft visible beam.
+  const heliRoot = new THREE.Group(), heliBody = new THREE.Group(), heli3d = createHelicopter(hot.red, hot.blue);
+  heliRoot.visible = false;
+  heliBody.add(heli3d.root, sprite(hot.redHalo, -0.32, 0.82, -0.35, 2.4), sprite(hot.blueHalo, 0.32, 0.82, -0.35, 2.4));
+  const lampPod = new THREE.Object3D(), podHalo = new THREE.SpriteMaterial({ map: glowDot, color: 0xeaf6ff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+  const podFlare = sprite(podHalo, 0, 0, 0, 2);
+  lampPod.position.set(0.75, 0.74, -2.31);
+  lampPod.add(podFlare);
+  heliBody.add(lampPod);
+  heliRoot.add(heliBody);
+  const spotTarget = new THREE.Object3D(), spot = new THREE.SpotLight(0xeef6ff, 0, 145, 0.175, 0.52, 1.15);
+  spot.visible = false;
+  spot.target = spotTarget;
+  const beamUniforms = { uOpacity: { value: 0.1 }, uBottomRadius: { value: 8.5 }, uBeamLen: { value: 50 } };
+  const beam = new THREE.Mesh(
+    new THREE.CylinderGeometry(1, 1, 1, 28, 6, true).translate(0, -0.5, 0),
+    new THREE.ShaderMaterial({ uniforms: beamUniforms, vertexShader: BEAM_VERTEX, fragmentShader: BEAM_FRAGMENT, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
+  );
+  beam.frustumCulled = false;
+  beam.visible = false;
+  const poolMaterial = new THREE.MeshBasicMaterial({ map: puffDot, color: 0xeef7ff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const pool = new THREE.Mesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), poolMaterial);
+  pool.visible = false;
+  root.add(heliRoot, spotTarget, spot, beam, pool);
+  const from = new THREE.Vector3(), to = new THREE.Vector3(), dir = new THREE.Vector3(), down = new THREE.Vector3(0, -1, 0);
+
+  const officers = Array.from({ length: BEAT_OFFICER_POSTS.length + 4 }, (_, i) => {
+    const group = new THREE.Group(), tumble = new THREE.Group(), person = createPerson(i + 3, 'police');
+    group.visible = false;
+    tumble.position.y = 0.92;
+    person.scene.position.y = -0.92;
+    tumble.add(person.scene);
+    group.add(groundShade(0.8, 0.8, 0.4), tumble);
+    root.add(group);
+    const rig = createHumanRigController(person.scene, person.animations, person.preferredWalkClip);
+    rig.update(0.016, 0, false, true, i * 0.6);
+    return { group, tumble, avatar: person.scene, rig };
+  });
 
   return {
     root,
-    attachGltfCars(cloneCar) {
-      pursuitHandles.forEach((h, i) => {
-        const kind: 'suv' | 'ev' | 'gt' = i % 3 === 0 ? 'suv' : i % 3 === 1 ? 'ev' : 'gt';
-        attachCarToHandle(h, kind, cloneCar);
-      });
-      patrolHandles.forEach((h, i) => {
-        const kind: 'suv' | 'ev' = i % 2 === 0 ? 'suv' : 'ev';
-        attachCarToHandle(h, kind, cloneCar);
-      });
-    },
-
-    attachGltfHelicopter(cloneHeli) {
-      const model = cloneHeli();
-      if (!model) return;
-      model.traverse((obj) => {
-        if (obj.name === 'MainRotor') {
-          heliMainRotor = obj;
-        } else if (obj.name === 'TailRotor') {
-          heliTailRotor = obj;
-        } else if (obj instanceof THREE.Mesh) {
-          obj.castShadow = false;
-          obj.receiveShadow = false;
-          if (obj.name === 'StrobeRed') {
-            obj.material = heliStrobeRedMat;
-          } else if (obj.name === 'StrobeBlue') {
-            obj.material = heliStrobeBlueMat;
-          }
-        }
-      });
-      heliModelSlot.add(model);
-      heliFallback.visible = false;
-    },
-
-    attachGltfOfficers(clonePerson) {
-      officerHandles.forEach((h, i) => {
-        // Use dedicated Blender-tailored Sol Coast Metro Police officer GLB (uniform: 'police')!
-        const cloned = clonePerson(i + 3, 'police') ?? clonePerson(i + 3, 'security');
-        if (!cloned) return;
-        // Align avatar feet solidly to y=0 under tumblePivot at y=0.92 (exact match with pedestrians.ts!)
-        cloned.scene.position.y = -0.92;
-
-        // Only apply fallback recolor if the dedicated police GLB wasn't available
-        const hasPoliceCap = Boolean(cloned.scene.getObjectByName('PoliceCapCrown'));
-        if (!hasPoliceCap) {
-          cloned.scene.traverse((obj) => {
-            if (!(obj instanceof THREE.Mesh)) return;
-            const matName = Array.isArray(obj.material) ? '' : (obj.material?.name ?? '');
-            if (matName === 'SecBlackSuit' || matName === 'SecBlackPants') {
-              obj.material = uniformNavyMat;
-            }
-          });
-        }
-
-        h.tumblePivot.add(cloned.scene);
-        h.avatarRoot = cloned.scene;
-        const rig = createHumanRigController(cloned.scene, cloned.animations, cloned.preferredWalkClip);
-        rig.update(0.016, 0, false, true, i * 0.6);
-        h.rig = rig;
-      });
-    },
-
     sync(manager, elapsed, dt = 1 / 60, nightFactor = 0.35, focusX?: number, focusZ?: number) {
-      const flashFast = Math.sin(elapsed * 20) > 0;
-      const flashSearch = Math.sin(elapsed * 9) > 0;
-      const isSearching = manager.phase === 'searching';
-      const hasFocus = focusX !== undefined && focusZ !== undefined;
-      const pursuitCullSq = 320 * 320;
-      const patrolCullSq = 240 * 240;
-      const officerCullSq = 125 * 125;
-      const officerAnimSq = 85 * 85;
+      const searching = manager.phase === 'searching', beat = Math.sin(elapsed * (searching ? 9 : 20)) > 0 ? 1 : 0, dusk = lampDusk(nightFactor);
+      hot.red.color.copy(beat && searching ? AMBER : RED[beat]);
+      hot.blue.color.copy(BLUE[1 - beat]);
+      hot.redHalo.opacity = beat ? 0.8 : 0.04;
+      hot.blueHalo.opacity = beat ? 0.04 : 0.8;
+      const distSq = (o: { x: number; z: number }) => (focusX === undefined || focusZ === undefined ? 0 : (o.x - focusX) ** 2 + (o.z - focusZ) ** 2);
 
-      // 1. Active Pursuit Interceptor Cruisers
-      for (let i = 0; i < pursuitHandles.length; i++) {
+      pursuitCars.forEach((h, i) => {
         const c = manager.cruisers[i];
-        const h = pursuitHandles[i];
-        let vis = c.active;
-        if (vis && hasFocus) {
-          const dx = c.x - focusX!;
-          const dz = c.z - focusZ!;
-          vis = dx * dx + dz * dz < pursuitCullSq;
-        }
-        h.group.visible = vis;
-        if (!vis) continue;
-        h.group.position.set(c.x, c.y, c.z);
-        h.group.rotation.y = -c.yaw;
-        h.bodyPivot.rotation.set(c.pitchTilt, 0, c.rollTilt);
-
-        const flash = isSearching ? flashSearch : flashFast;
-        const redHex = flash ? (isSearching ? 0xffae33 : 0xff1e44) : 0x3b0b16;
-        const blueHex = flash ? 0x0b2a42 : 0x1ee0ff;
-        h.redCoreMat.color.setHex(redHex);
-        h.blueCoreMat.color.setHex(blueHex);
-        h.redHalo.visible = true;
-        h.blueHalo.visible = true;
-        h.redHaloMat.opacity = flash ? (isSearching ? 0.55 : 0.85) : 0.04;
-        h.blueHaloMat.opacity = flash ? 0.04 : isSearching ? 0.55 : 0.85;
-        h.brakeLeft.visible = c.braking;
-        h.brakeRight.visible = c.braking;
-      }
-
-      // 2. Ambient Beat Patrol Cruisers
-      for (let i = 0; i < patrolHandles.length; i++) {
+        drawCruiser(h, c, dt, true, c.active && distSq(c) < 320 * 320, dusk);
+      });
+      patrolCars.forEach((h, i) => {
         const c = manager.patrolCruisers[i];
-        const h = patrolHandles[i];
-        let vis = c.active;
-        if (vis && hasFocus) {
-          const dx = c.x - focusX!;
-          const dz = c.z - focusZ!;
-          vis = dx * dx + dz * dz < patrolCullSq;
-        }
-        h.group.visible = vis;
-        if (!vis) continue;
-        h.group.position.set(c.x, c.y, c.z);
-        h.group.rotation.y = -c.yaw;
-        h.bodyPivot.rotation.set(c.pitchTilt, 0, c.rollTilt);
+        drawCruiser(h, c, dt, manager.heatLevel > 0 && (manager.phase === 'chase' || c.hasVisual), c.active && distSq(c) < 240 * 240, dusk);
+      });
 
-        const lightsHot = manager.heatLevel > 0 && (manager.phase === 'chase' || c.hasVisual);
-        if (lightsHot) {
-          h.redCoreMat.color.setHex(flashFast ? 0xff1e44 : 0x3b0b16);
-          h.blueCoreMat.color.setHex(flashFast ? 0x0b2a42 : 0x1ee0ff);
-          h.redHalo.visible = true;
-          h.blueHalo.visible = true;
-          h.redHaloMat.opacity = flashFast ? 0.8 : 0.04;
-          h.blueHaloMat.opacity = flashFast ? 0.04 : 0.8;
-        } else {
-          h.redCoreMat.color.setHex(0x4c1120);
-          h.blueCoreMat.color.setHex(0x164a66);
-          h.redHalo.visible = false;
-          h.blueHalo.visible = false;
-        }
-        h.brakeLeft.visible = c.braking;
-        h.brakeRight.visible = c.braking;
-      }
-
-      // 3. Uniformed Police Officers on foot (distance-culled + skip distant AnimationMixer!)
-      for (let i = 0; i < officerHandles.length && i < manager.officers.length; i++) {
-        const off = manager.officers[i];
-        const h = officerHandles[i];
-        let vis = off.active;
-        let dSq = 0;
-        if (vis && hasFocus) {
-          const dx = off.x - focusX!;
-          const dz = off.z - focusZ!;
-          dSq = dx * dx + dz * dz;
-          vis = dSq < officerCullSq;
-        }
-        h.group.visible = vis;
-        if (!vis) continue;
-
+      for (let i = 0; i < officers.length && i < manager.officers.length; i++) {
+        const off = manager.officers[i], h = officers[i], far = distSq(off);
+        h.group.visible = off.active && far < 125 * 125;
+        if (!h.group.visible) continue;
         h.group.position.set(off.x, off.y, off.z);
         h.group.rotation.y = -off.yaw;
-
-        const downed = off.downedTimer > 0;
-        const mode = downed ? 'downed' : Math.abs(off.fallPitch) > 0.05 ? 'recovering' : 'normal';
-        h.tumblePivot.position.y = computeTumblePivotY(off.fallPitch, 0, mode);
-        h.tumblePivot.rotation.set(off.fallPitch, 0, 0);
-
-        if (h.rig && (!hasFocus || dSq < officerAnimSq)) {
-          if (off.pendingHitReact) {
-            off.pendingHitReact = false;
-            h.rig.playCombatAction('hitReact');
-          }
-          const isRunning = !downed && off.actualSpeed > 2.6;
-          const animSpeed = downed ? 0.1 : off.actualSpeed * 2.25;
-          h.rig.update(
-            dt,
-            animSpeed,
-            isRunning,
-            true,
-            elapsed + i,
-            downed,
-            { combatStance: manager.heatLevel > 0 && off.hasVisual && off.actualSpeed < 0.25 },
-          );
-          if (h.avatarRoot && (downed || Math.abs(off.fallPitch) > 0.12)) {
-            applyGroundedPose(h.avatarRoot, off.fallPitch, 0, mode, i + 7);
-          }
+        const downed = off.downedTimer > 0, mode = downed ? 'downed' : Math.abs(off.fallPitch) > 0.05 ? 'recovering' : 'normal';
+        h.tumble.position.y = computeTumblePivotY(off.fallPitch, 0, mode);
+        h.tumble.rotation.set(off.fallPitch, 0, 0);
+        if (far >= 85 * 85) continue;
+        if (off.pendingHitReact) {
+          off.pendingHitReact = false;
+          h.rig.playCombatAction('hitReact');
         }
+        h.rig.update(dt, downed ? 0.1 : off.actualSpeed * 2.25, !downed && off.actualSpeed > 2.6, true, elapsed + i, downed, {
+          combatStance: manager.heatLevel > 0 && off.hasVisual && off.actualSpeed < 0.25,
+        });
+        if (downed || Math.abs(off.fallPitch) > 0.12) applyGroundedPose(h.avatar, off.fallPitch, 0, mode, i + 7);
       }
 
-      // 4. 5-Star SCPD Air-1 Police Helicopter (spinning main/tail rotors + Nightsun xenon searchlight!)
       const heli = manager.helicopter;
-      heliRoot.visible = heli.active;
-      searchlightBeam.visible = heli.active;
-      spotPoolMesh.visible = heli.active;
-      if (heli.active) {
-        heliRoot.position.set(heli.x, heli.y, heli.z);
-        heliRoot.rotation.y = -heli.yaw;
-        heliBodyPivot.rotation.set(heli.pitchTilt, 0, heli.rollTilt);
-
-        if (heliMainRotor) {
-          heliMainRotor.rotation.y = heli.rotorAngle;
-        }
-        if (heliTailRotor) {
-          heliTailRotor.rotation.x = heli.tailRotorAngle;
-        }
-
-        heliStrobeRedMat.color.setHex(flashFast ? 0xff1e44 : 0x3a0a14);
-        heliStrobeBlueMat.color.setHex(flashFast ? 0x0b2a42 : 0x1ee0ff);
-        heliRedHaloMat.opacity = flashFast ? 0.82 : 0.08;
-        heliBlueHaloMat.opacity = flashFast ? 0.08 : 0.82;
-
-        // Measure exact world position of the Nightsun searchlight pod on the banking fuselage
-        heliRoot.updateMatrixWorld(true);
-        heliSearchlightOrigin.getWorldPosition(_beamFrom);
-        _beamTo.set(heli.spotX, heli.spotY + 0.06, heli.spotZ);
-        _beamDir.subVectors(_beamTo, _beamFrom);
-        const beamLen = Math.max(4, _beamDir.length());
-        _beamDir.divideScalar(beamLen);
-        _beamQuat.setFromUnitVectors(_beamUp, _beamDir);
-
-        // Adapt searchlight beam, real SpotLight & ground ellipse realistically to day/dusk/night!
-        const nf = clamp(nightFactor, 0, 1);
-        const halfAngle = 0.165; // ~9.5 deg crisp Nightsun xenon half-angle
-        const beamEndRadius = clamp(beamLen * Math.tan(halfAngle), 3.2, 11.2);
-
-        // Real Three.js SpotLight casting directional light onto asphalt, buildings, vehicles & player
-        heliSpotLight.visible = true;
-        heliSpotLight.position.copy(_beamFrom);
-        heliSpotLight.angle = halfAngle + 0.015;
-        heliSpotLight.intensity = lerp(16, 125, nf);
-        heliSpotTarget.position.set(heli.spotX, heli.spotY, heli.spotZ);
-        heliSpotTarget.updateMatrixWorld();
-
-        // Crisp Nightsun lens flare on chin pod
-        heliLensFlareMat.opacity = lerp(0.55, 0.95, nf);
-        const flareScale = lerp(1.5, 2.5, nf);
-        heliLensFlare.scale.set(flareScale, flareScale, 1);
-
-        // Soft-edge Fresnel volumetric shaft (subtle in sunny daylight, atmospheric xenon beam at dusk/night)
-        searchlightBeam.position.copy(_beamFrom);
-        searchlightBeam.quaternion.copy(_beamQuat);
-        beamUniforms.uTopRadius.value = 0.16;
-        beamUniforms.uBottomRadius.value = beamEndRadius;
-        beamUniforms.uBeamLen.value = beamLen;
-        beamUniforms.uOpacity.value = lerp(0.025, 0.155, nf);
-        beamUniforms.uTime.value = elapsed;
-
-        // Perspective-matched elliptical ground pool hugging terrain along the oblique beam direction
-        const sinElev = clamp((_beamFrom.y - _beamTo.y) / beamLen, 0.38, 1.0);
-        const minorR = beamEndRadius * 0.96;
-        const majorR = Math.min(minorR / sinElev, 15.0);
-        const poolPulse = 0.985 + 0.015 * Math.sin(elapsed * 7.5);
-        spotPoolMesh.position.set(heli.spotX, heli.spotY + 0.08, heli.spotZ);
-        spotPoolMesh.rotation.set(0, Math.atan2(_beamFrom.x - _beamTo.x, _beamFrom.z - _beamTo.z), 0);
-        spotPoolMesh.scale.set(minorR * poolPulse, 1, majorR * poolPulse);
-        spotPoolMat.opacity = lerp(0.055, 0.24, nf);
-      } else {
-        heliSpotLight.visible = false;
-        heliSpotLight.intensity = 0;
+      heliRoot.visible = beam.visible = pool.visible = spot.visible = heli.active;
+      if (!heli.active) {
+        spot.intensity = 0;
+        return;
       }
+      heliRoot.position.set(heli.x, heli.y, heli.z);
+      heliRoot.rotation.y = -heli.yaw;
+      heliBody.rotation.set(heli.pitchTilt, 0, heli.rollTilt);
+      heli3d.main.rotation.y = heli.rotorAngle;
+      heli3d.tail.rotation.x = heli.tailRotorAngle;
+
+      heliRoot.updateMatrixWorld(true);
+      lampPod.getWorldPosition(from);
+      to.set(heli.spotX, heli.spotY + 0.06, heli.spotZ);
+      dir.subVectors(to, from);
+      const length = Math.max(4, dir.length()), night = clamp(nightFactor, 0, 1), half = 0.165, wide = clamp(length * Math.tan(half), 3.2, 11.2);
+      dir.divideScalar(length);
+      spot.position.copy(from);
+      spot.angle = half + 0.015;
+      spot.intensity = lerp(16, 125, night);
+      spotTarget.position.set(heli.spotX, heli.spotY, heli.spotZ);
+      spotTarget.updateMatrixWorld();
+      podHalo.opacity = lerp(0.55, 0.95, night);
+      podFlare.scale.setScalar(lerp(1.5, 2.5, night));
+      beam.position.copy(from);
+      beam.quaternion.setFromUnitVectors(down, dir);
+      beamUniforms.uBottomRadius.value = wide;
+      beamUniforms.uBeamLen.value = length;
+      beamUniforms.uOpacity.value = lerp(0.025, 0.155, night);
+      // The lit patch stretches as the beam slants.
+      pool.position.set(heli.spotX, heli.spotY + 0.08, heli.spotZ);
+      pool.rotation.set(0, Math.atan2(from.x - to.x, from.z - to.z), 0);
+      pool.scale.set(wide * 0.96, 1, Math.min((wide * 0.96) / clamp((from.y - to.y) / length, 0.38, 1), 15));
+      poolMaterial.opacity = lerp(0.055, 0.24, night);
     },
   };
 }
